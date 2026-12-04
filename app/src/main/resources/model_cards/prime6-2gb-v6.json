@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "name": "prime6-2gb-v6",
- "about": "Prime6-2GB: the smaller v6 one-pass summarizer for phones under 8 GB. SAME prompt, sampler and one_pass values as prime6-3.5gb-v6 until the maintainer says otherwise (TODO: confirm). Prime6-3.5GB (Nemotron-3.5-Bolt-E4B D2_S12), the first v6 model: a one-pass meeting summarizer, not a reader. The whole transcript (cut into parts of at most 32k tokens at speaker changes) is read in one user turn and the model writes the minutes directly: a plan line, 3-6 '## ' topics with an [m:ss] anchor per sentence, then '## 決定' and '## 待辦'. The prompt is upstream eval/onepass_summary.py PROMPT_PROSE_RD_PLAN (--prose-rd --rd-plan) verbatim, with {len} = rd_len (800 + 500 chars per hour, cap 2200). Sampler as evaluated (docs/voxsumdroid-integration.md 12.1): T 0.2, DRY 0.8 / 1.75 / 2 / last 512, repeat penalty 1.05 / last 256, end-of-turn banned until min(1500 chars, 7 % of the part's characters). The one_pass keys are the Android card's (part_tokens, slack_tokens, min_chars, min_fraction, max_topics, meta_cut, strip_lists); context, len_*, live_assumed_s, decided/actions, plan, merge_join and pending_max_tokens are read by iOS and optional. The end-of-turn ban holds the template's stop ids. PLACEHOLDERS pending the maintainer's export: the title prompt (distill/v5_title.py), the meta guard pattern, top_k/top_p, the DRY breakers, whether penalties see the prompt (lt_server.py), and the merged-title join. Ask keeps the mobile-v2 Ask prompts at a 4k context. Android: this file is the iOS card (wt-ios-prime6-v6) verbatim; Android reads the same keys.",
+ "about": "Prime6-2GB: the smaller v6 one-pass summarizer. Its revision is not published yet: this card is the Prime6-3.5GB card (same prompt, sampler, rules) until the maintainer publishes Prime6-2GB's own prompts and sampler_profile.json (TODO). Prime6-3.5GB (checkpoint ltD2S12K8ML07Gm6NL), the first v6 model: a one-pass meeting summarizer. Source of every value: HF Luigi/Prime6-3.5GB-meeting-summarizer-zh-LiteRT @ 33c5483035b754c3b7f8548462ff4244b6aeaf72 (prompts/summary_prompt.txt, prompts/title_prompt.txt, sampler_profile.json) and meeting-summarizer docs/voxsumdroid-integration.md §12 @ c55b41b4. one_pass.prompt = summary_prompt.txt with {tx} written {transcript}; title.prompt = title_prompt.txt ({outline} = '- 標題：首句' lines). Stop ids 1 and 106 (§12 Q2). Ask: §12 Q10 says keep the Gemma card for Ask; this card's ask section is the mobile-v2 one and is unused while Ask runs on a Gemma model.",
  "mode": "one_pass",
  "template": {
   "bos": "<bos>",
@@ -13,14 +13,18 @@
   "sep": "\n",
   "stop_ids": [
    1,
-   50,
    106
   ]
  },
  "sampler": {
   "top_k": 40,
   "top_p": 0.95,
-  "temp": 0.2,
+  "temp": 0.7,
+  "min_p": 0.05,
+  "softcap": 30.0,
+  "chain": true,
+  "seed": 1,
+  "history_prompt_tail": 1024,
   "repeat_penalty": 1.05,
   "repeat_last_n": 256,
   "dry_multiplier": 0.8,
@@ -35,29 +39,29 @@
   ]
  },
  "one_pass": {
-  "prompt": "以下是一場會議或節目的完整逐字稿（含時間戳與講者）。請用繁體中文寫出一份易讀的會議摘要，讓沒參加會議的人能快速掌握重點：\n- 依主題組織，不要依時間順序逐段記錄。分成 3 至 6 個主題，每個主題以獨立一行「## 主題名稱」開頭，下面用 2 至 5 句連貫的段落說明該主題的重點與結論。\n- 最後加上「## 決定」與「## 待辦」兩節，各用「- 」條列；逐字稿中沒有明確的決定或待辦，就只寫「- 無」。\n- 句子要通順完整，一句可以包含同一段討論中相關的兩個事實，但不要堆砌細節；不寫客套、程序性的話，也不要重複。\n- 每一句（含條列）結尾都附上一個時間錨點「[分:秒]」，錨點是逐字稿中直接說出該事實的那一行的時間，例如「外資調升台積電目標價至 3500 元 [0:20]。」\n- 全文約 {len} 字（依會議長度而定），內容要涵蓋會議的前段、中段與後段。\n- 只寫逐字稿中明確出現的內容，不得推測，並遵守：\n  1. 只有逐字稿中明確表示同意、通過或定案時，才寫「決定」「達成共識」；僅是提議、假設或「可能要」的，寫成「提出」「建議」「討論」。\n  2. 只有逐字稿中明確說出的講者、部門或職稱才可作為主詞；不確定是誰說的，就不寫主詞。\n  3. 數字、金額、日期、百分比必須逐字照抄原文，不要換算、不要湊整。\n  4. 不要把不同時間點的內容合併成同一句，寧可少寫，不要補充背景。\n- 動筆前先寫一行計畫，列出各主題及其在逐字稿中的時間範圍，格式為「# 計畫：主題一（起–迄）；主題二（起–迄）」，空一行後再寫摘要。\n\n逐字稿：\n{transcript}",
-  "max_tokens": 2000,
+  "prompt": "以下是一場會議或節目的完整逐字稿（含時間戳與講者）。請用繁體中文寫出一份易讀的會議摘要，讓沒參加會議的人能快速掌握重點：\n- 依主題組織，不要依時間順序逐段記錄。分成 3 至 6 個主題，每個主題以獨立一行「## 主題名稱」開頭，下面用 2 至 5 句連貫的段落說明該主題的重點與結論。\n- 句子要通順完整，一句可以包含同一段討論中相關的兩個事實，但不要堆砌細節；不寫客套、程序性的話，也不要重複。\n- 每一句結尾都附上一個時間錨點「[分:秒]」，錨點是逐字稿中直接說出該事實的那一行的時間\n- 全文約 1500 至 1900 字（依會議長度而定），內容要涵蓋會議的前段、中段與後段。\n- 只寫逐字稿中明確出現的內容，不得推測，並遵守：\n  1. 只有逐字稿中明確表示同意、通過或定案時，才寫「決定」「達成共識」；僅是提議、假設或「可能要」的，寫成「提出」「建議」「討論」。\n  2. 只有逐字稿中明確說出的講者、部門或職稱才可作為主詞；不確定是誰說的，就不寫主詞。\n  3. 數字、金額、日期、百分比必須逐字照抄原文，不要換算、不要湊整。\n  4. 不要把不同時間點的內容合併成同一句，寧可少寫，不要補充背景。\n- 動筆前先寫一行計畫，列出各主題及其在逐字稿中的時間範圍，格式為「# 計畫：主題一（起–迄）；主題二（起–迄）」，空一行後再寫摘要。\n\n逐字稿：\n{transcript}",
+  "max_tokens": 3000,
   "part_tokens": 0,
   "slack_tokens": 256,
   "min_chars": 1500,
   "min_fraction": 0.07,
   "max_topics": 6,
-  "meta_cut": "^\\s*(?:[（(]\\s*(?:註|注|備註|附註|說明|Note)|(?:註|注|備註|附註|說明|Note)\\s*[：:]|以上(?:為|是|就是)?(?:本次)?(?:會議)?(?:的)?摘要|本摘要)",
+  "meta_cut": "備註|字數|句數|符合要求|依要求|根據要求|格式與內容|已嚴格遵守|時間錨點均|\\*\\*[（(]|^\\s*[（(]|^\\s*\\[[\\d:–\\-, ]+\\][；。]?\\s*$",
   "strip_lists": true,
-  "context": 32768,
-  "len_base": 800,
-  "len_per_hour": 500,
-  "len_cap": 2200,
-  "live_assumed_s": 3600,
-  "decided": "決定",
-  "actions": "待辦",
-  "plan": "^\\s*(# ?計畫[：:][^\\n]*)\\n+",
-  "merge_join": "、",
-  "pending_max_tokens": 2048
+  "merge_join": "；",
+  "min_rounds": 3,
+  "ban_ids_until_min": [
+   1,
+   106
+  ],
+  "ban_section_ids_after_plan": [
+   1408,
+   11722
+  ]
  },
  "title": {
-  "prompt": "以下是一場會議的摘要：\n\n{notes}\n\n為這場會議寫一個標題，不超過 20 個字。只輸出標題。",
-  "max_tokens": 48,
+  "prompt": "以下是一場會議摘要各段的標題與首句。請為整場會議寫一個總標題：點出一個主軸，最多再帶兩個子題，不要逐項列舉；涵蓋全場，不偏重開頭；只用下列內容中出現的資訊，不提具體個股或人名；約 20 字，不超過 30 字，只輸出標題本身。\n\n{outline}",
+  "max_tokens": 64,
   "label": "^(會議|会议|標題|标题|主題|主题|Title|Meeting)\\s*[:：]\\s*"
  },
  "ask": {

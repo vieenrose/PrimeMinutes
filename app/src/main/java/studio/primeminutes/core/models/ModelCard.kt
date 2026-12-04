@@ -57,8 +57,16 @@ data class ModelCard(
         val minChars: Int = 1500,
         val minFraction: Double = 0.07,
         val maxTopics: Int = 6,
+        /** Upstream meta guard, on the text a min-length continuation appends (§12 Q8). */
         val metaCut: Regex? = null,
         val stripLists: Boolean = true,
+        /** merge6's title join (§12 Q9: `A；B`). */
+        val mergeJoin: String = "；",
+        /** Min-length continuation rounds (§12 Q8, ML07G): ids banned while the reply is too short, ids banned
+         *  once it has as many `##` sections as plan items (`##`, `▁##`). */
+        val minRounds: Int = 3,
+        val banUntilMin: Set<Int> = setOf(1, 106),
+        val banSectionAfterPlan: Set<Int> = setOf(1408, 11722),
         /** The prompt's `{len}` (target length in characters, upstream rd_len): lenBase + lenPerHour per hour
          *  of the part's meeting time, rounded to 100, capped at lenCap, written "l-100 至 l+100". Live,
          *  the meeting's length is unknown: [liveAssumedS] stands in (iOS does the same). */
@@ -236,6 +244,9 @@ data class ModelCard(
                         maxTopics = o.optInt("max_topics", 6),
                         metaCut = o.optString("meta_cut").ifEmpty { null }?.let { Regex(it) },
                         stripLists = o.optBoolean("strip_lists", true),
+                        mergeJoin = o.optString("merge_join", "；"), minRounds = o.optInt("min_rounds", 3),
+                        banUntilMin = o.optJSONArray("ban_ids_until_min")?.let { a -> (0 until a.length()).map { a.getInt(it) }.toSet() } ?: setOf(1, 106),
+                        banSectionAfterPlan = o.optJSONArray("ban_section_ids_after_plan")?.let { a -> (0 until a.length()).map { a.getInt(it) }.toSet() } ?: setOf(1408, 11722),
                         lenBase = o.optInt("len_base", 800), lenPerHour = o.optInt("len_per_hour", 500),
                         lenCap = o.optInt("len_cap", 2200), liveAssumedS = o.optInt("live_assumed_s", 3600),
                     )

@@ -32,20 +32,36 @@ class OnePassCardTest {
         assertEquals(1500, op.minChars)
         assertEquals(0.07, op.minFraction, 1e-9)
         assertEquals(6, op.maxTopics)
-        assertEquals(setOf(1, 50, 106), prime6.template.stopIds)
+        assertEquals(setOf(1, 106), prime6.template.stopIds)        // §12 Q2
         assertEquals(2, prime6.template.bosId)
         assertTrue(op.maxTokens < prime6.maxCtx)
     }
 
-    /** Placeholders never reach a user: not offered, never runnable, never downloadable. */
-    @Test fun pendingArtifactsAreNotOffered() {
-        assertTrue(prime6.pendingArtifacts)
-        assertFalse(LlmRegistry.OFFERED.any { it.id == prime6.id })
-        assertTrue(LlmRegistry.LISTED.any { it.id == prime6.id })
-        assertEquals(LlmRegistry.DEFAULT_ID, LlmRegistry.runnable(prime6.id) { true }.id)
-        assertTrue(prime6.files.values.all { it.second == LlmRegistry.TODO_SHA })
+    /** Prime6-3.5GB is published (manifest.json @ 33c54830): offered, runnable, real sizes and hashes. Prime6-2GB is
+     *  not: listed, never offered, run or downloaded. */
+    @Test fun publishedAndPendingArtifacts() {
+        assertFalse(prime6.pendingArtifacts)
+        assertTrue(LlmRegistry.OFFERED.any { it.id == prime6.id })
+        assertEquals(prime6.id, LlmRegistry.runnable(prime6.id) { true }.id)
+        assertTrue(prime6.revision.endsWith("/Luigi/Prime6-3.5GB-meeting-summarizer-zh-LiteRT/resolve/33c5483035b754c3b7f8548462ff4244b6aeaf72"))
+        assertEquals(2_661_100_416L to "8f3576ea4683a767769feb666bef322e1754b13b2a2ac2dec2f2b07e4f186b51", prime6.files.getValue("prime6_3p5gb_main.tflite"))
+        assertTrue(prime6.files.values.all { it.first > 0 && Regex("[0-9a-f]{64}").matches(it.second) })
+        assertTrue("${prime6.mainFile}.ids" in prime6.files && "auxiliary.tflite" in prime6.files)
+        val small = LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID)
+        assertTrue(small.pendingArtifacts)
+        assertFalse(LlmRegistry.OFFERED.any { it.id == small.id })
+        assertEquals(LlmRegistry.DEFAULT_ID, LlmRegistry.runnable(small.id) { true }.id)
         assertEquals(4, LlmRegistry.LISTED.size)
-        LlmRegistry.V6_IDS.forEach { assertTrue(LlmRegistry.byId(it).pendingArtifacts) }
+    }
+
+    private fun sha(t: String) = java.security.MessageDigest.getInstance("SHA-256").digest(t.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /** The card's prompts are the published files byte for byte (the prompts folder, sha256 from manifest.json). */
+    @Test fun promptsAreThePublishedFiles() {
+        assertEquals("deaef7358a517c839246c9121062b37dc9319b0764e79800f3a4fcdc77b483c2", sha(prime6.card.onePass!!.prompt.replace("{transcript}", "{tx}")))
+        assertEquals("5c6c9463945e8f2365e33f30b83beaa8a7ffe9c16756f8abe36d10d9a1faa1c3", sha(prime6.card.title.prompt))
+        assertTrue(prime6.card.onePass!!.prompt.contains("全文約 1500 至 1900 字"))
+        assertEquals(64, prime6.card.title.maxTokens)
     }
 
     @Test fun ramGates() {
@@ -56,10 +72,21 @@ class OnePassCardTest {
         assertTrue(LlmRegistry.fitsRam(prime6, 7 * gib + gib / 3))          // an 8 GB phone
     }
 
-    /** §12.1: T 0.2, DRY 0.8 / 1.75 / 2 / 512, repeat 1.05 / 256. */
+    /** sampler_profile.json / §12 Q7: T 0.7 (not §12.1's 0.2), min-p 0.05, softcap 30, seed 1, prompt tail 1024,
+     *  DRY 0.8 / 1.75 / 2 / 512, repeat 1.05 / 256; ML07G rounds (§12 Q8). */
     @Test fun prime6SamplerProfile() {
         val s = prime6.sampler
-        assertEquals(0.2f, s.temp)
+        assertEquals(0.7f, s.temp)
+        assertEquals(0.05f, s.minP)
+        assertEquals(30f, s.softcap)
+        assertTrue(s.chain)
+        assertEquals(1, s.seed)
+        assertEquals(1024, s.historyPromptTail)
+        assertEquals(listOf("\n", ":", "\"", "*"), s.dryBreakers)
+        val op = prime6.card.onePass!!
+        assertEquals(3000, op.maxTokens); assertEquals(3, op.minRounds)
+        assertEquals(setOf(1, 106), op.banUntilMin); assertEquals(setOf(1408, 11722), op.banSectionAfterPlan)
+        assertEquals("；", op.mergeJoin)
         assertEquals(1.05f, s.repeatPenalty)
         assertEquals(256, s.repeatLastN)
         assertEquals(0.8f, s.dryMultiplier)
@@ -71,18 +98,22 @@ class OnePassCardTest {
 
     @Test fun samplerMapsToTheEngineArrays() {
         val p = SamplerProfile(40, 0.95f, 0.2f, repeatPenalty = 1.05f, repeatLastN = 256, dryMultiplier = 0.8f, dryBase = 1.75f,
-            dryAllowedLength = 2, dryLastN = 512, dryBreakers = listOf("\n", "ab", ":"), logitBias = mapOf(9 to -1f, 3 to Float.NEGATIVE_INFINITY))
-        // A fake tokenizer: one token per character.
-        val n = NativeSampler.of(p, temp = 0.3f, seed = 7, banIds = setOf(106, 1, 50)) { t -> IntArray(t.length) { t[it].code } }
-        assertEquals(listOf(0.3f, 0.95f, 1.05f, 0.8f, 1.75f), n.f.toList())
-        assertEquals(listOf(40, 7, 256, 2, 512), n.i.toList())
-        assertEquals(listOf('\n'.code, ':'.code), n.breakers.toList())     // "ab" is two tokens: dropped
+            dryAllowedLength = 2, dryLastN = 512, dryBreakers = listOf("\n", ":"), logitBias = mapOf(9 to -1f, 3 to Float.NEGATIVE_INFINITY),
+            minP = 0.05f, softcap = 30f, chain = true, historyPromptTail = 1024)
+        // The tokenizer's breaker lookup gets every breaker character at once.
+        var asked = ""
+        val n = NativeSampler.of(p, temp = 0.3f, seed = 7, banIds = setOf(106, 1, 50)) { chars -> asked = chars; intArrayOf(12, 5, 12) }
+        assertEquals("\n:", asked)
+        assertEquals(listOf(0.3f, 0.95f, 1.05f, 0.8f, 1.75f, 0.05f, 30f), n.f.toList())
+        assertEquals(listOf(40, 7, 256, 2, 512, 1, 1024), n.i.toList())
+        assertEquals(listOf(5, 12), n.breakers.toList())
         assertEquals(listOf(3, 9), n.biasIds.toList())
         assertEquals(listOf(Float.NEGATIVE_INFINITY, -1f), n.biasValues.toList())
         assertEquals(listOf(1, 50, 106), n.banIds.toList())
         // The mobile cards: nothing extended.
         val d = NativeSampler.of(ModelCard.DEFAULT.sampler, 0.2f, 0, emptySet()) { IntArray(1) }
-        assertEquals(listOf(0.2f, 0.95f, 1f, 0f, 1.75f), d.f.toList())
+        assertEquals(listOf(0.2f, 0.95f, 1f, 0f, 1.75f, 0f, 0f), d.f.toList())
+        assertEquals(0, d.breakers.size)
         assertEquals(0, d.banIds.size)
     }
 
@@ -121,14 +152,11 @@ class OnePassCardTest {
         assertEquals(prime6.sampler, small.sampler)
     }
 
-    /** The upstream PROMPT_PROSE_RD_PLAN (iOS card verbatim): {len} = rd_len, 800 + 500 per hour, cap 2200. */
-    @Test fun prime6PromptAndLengthRule() {
+    @Test fun prime6PromptShape() {
         val op = prime6.card.onePass!!
-        assertTrue(op.prompt.contains("{len}") && op.prompt.endsWith("{transcript}"))
+        assertTrue(op.prompt.endsWith("逐字稿：\n{transcript}"))
         assertTrue(op.head.contains("# 計畫："))
-        assertEquals("700 至 900", op.lengthRange(0))
-        assertEquals("1200 至 1400", op.lengthRange(3600))
-        assertEquals("2100 至 2300", op.lengthRange(10 * 3600))   // capped
-        assertEquals(0.2f, LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID).sampler.temp)
+        assertEquals("", op.tail)
+        assertEquals(0.7f, LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID).sampler.temp)
     }
 }

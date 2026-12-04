@@ -62,7 +62,7 @@ data class LlmSpec(
  * for v6 summarizers (§12.1) the engine's repeat penalty, DRY and logit bias (cpp/mfa/sampler.h).
  * The defaults switch every extension off: a card without them samples exactly as before.
  *
- * [dryBreakers]: strings a repeat never spans (each single-token one becomes a breaker id).
+ * [dryBreakers]: characters; every token whose piece contains one of them is a DRY breaker (lt_server BRK).
  * [logitBias]: token id -> additive bias (-Infinity bans). The min-length EOS ban lives in the
  * one-pass card ([ModelCard.OnePassCard.minChars]); it bans the template's stop ids.
  */
@@ -72,9 +72,13 @@ data class SamplerProfile(
     val dryMultiplier: Float = 0f, val dryBase: Float = 1.75f, val dryAllowedLength: Int = 2, val dryLastN: Int = 0,
     val dryBreakers: List<String> = emptyList(),
     val logitBias: Map<Int, Float> = emptyMap(),
+    /** v6 (meeting-summarizer eval/lt_server.py `chain`): min-p, the logit softcap, the chain order and the
+     *  prompt tail the penalties see; seed fixed by the card (lt_server: 1). */
+    val minP: Float = 0f, val softcap: Float = 0f, val chain: Boolean = false, val historyPromptTail: Int = 0,
+    val seed: Int = 0,
 ) {
     /** Whether any engine-side extension is on (else the plain top-k/top-p/temperature path runs). */
-    val extended: Boolean get() = repeatPenalty != 1f || dryMultiplier > 0f || logitBias.isNotEmpty()
+    val extended: Boolean get() = repeatPenalty != 1f || dryMultiplier > 0f || logitBias.isNotEmpty() || chain || softcap > 0f
 
     companion object {
         fun parse(s: org.json.JSONObject) = SamplerProfile(
@@ -86,6 +90,8 @@ data class SamplerProfile(
             logitBias = s.optJSONObject("logit_bias")?.let { b ->
                 b.keys().asSequence().associate { it.toInt() to (if (b.optString(it) == "-inf") Float.NEGATIVE_INFINITY else b.getDouble(it).toFloat()) }
             } ?: emptyMap(),
+            minP = s.optDouble("min_p", 0.0).toFloat(), softcap = s.optDouble("softcap", 0.0).toFloat(),
+            chain = s.optBoolean("chain", false), historyPromptTail = s.optInt("history_prompt_tail", 0), seed = s.optInt("seed", 0),
         )
     }
 }
@@ -168,8 +174,8 @@ object LlmRegistry {
             promptSha = MOBILE_V2_PROMPT_SHA,
             card = ModelCard.load("gemma4-meeting-agent-zh-v2"),
         ),
-        prime6(PRIME6_ID, "Prime6-3.5GB one-pass summarizer (v6)", "Prime6", "prime6-3.5gb-mobile", "prime6-3.5gb-v6", PRIME6_MIN_RAM),
-        prime6(PRIME6_2GB_ID, "Prime6-2GB one-pass summarizer (v6)", "Prime6-2GB", "prime6-2gb-mobile", "prime6-2gb-v6", PRIME6_2GB_MIN_RAM),
+        prime6Large(),
+        prime6Small(),
     )
 
     /** The large E4B models (offered on 8 GB phones only). */
@@ -214,13 +220,11 @@ object LlmRegistry {
     const val E4B_MIN_RAM = 7L * 1024 * 1024 * 1024
 
     /**
-     * Prime6 at 32k, estimated (NOT yet measured on a phone — validate on the A53 / Note10+ before release):
-     * the split graph's host RSS is 3.39–3.41 GB (§12.2 #9); the mobile layout's int8 KV cache at 32k adds
-     * about layers x 2 x KV x C x d ≈ 24 x 2 x 2 x 32768 x 256 B ≈ 0.8 GB, the attention scratch (rows x C
-     * scores + the dequantized K/V columns) ≈ 0.25 GB, the T x C mask 4 MB: ~4.5 GB for the reader, ~5.8 GB
-     * with the live ASR + diarization engine (~1.25 GB PSS). Only 8 GB phones (~7.3 GiB totalMem) hold that;
-     * a 6 GB phone (~5.5 GiB) would be killed. Same value as [E4B_MIN_RAM]; it also gates live
-     * (concurrent) one-pass reading, so the live-reader gate of ReaderWorker is not enough on its own.
+     * Prime6-3.5GB, measured by the maintainer on a Galaxy A53 in the split layout with the published engine:
+     * VmHWM 3.12 GB (3,600-token prompt), 3.33 GB at 32k (integration note §12 RAM). With the live ASR +
+     * diarization engine (~1.25 GB PSS) that is ~4.6 GB: an 8 GB phone (~7.3 GiB totalMem) holds it; a 6 GB
+     * phone (~5.5 GiB, ~1 GB kept by the system) would be at the low-memory killer's edge. Kept at 7 GiB until
+     * measured in the app WITH the ASR on a phone (then it may come down, §12). It also gates live reading.
      */
     const val PRIME6_MIN_RAM = 7L * 1024 * 1024 * 1024
     /** The phone size Settings names for [PRIME6_MIN_RAM] (an "8 GB" phone reads ~7.3 GiB). */
@@ -246,32 +250,58 @@ object LlmRegistry {
     const val TODO_SHA = "TODO-sha256-from-maintainer-export"
 
     /**
-     * The v6 one-pass summarizer. Every artifact field below is a PLACEHOLDER (TODO): the HF repo,
-     * revision, file names, byte sizes and SHA-256s come from the maintainer's validated mobile export
-     * (meeting-summarizer `~/.cache/prime6_mobile`: fused mobile layout with the 30·tanh(x/30) softcap
-     * baked in, Bolt's `.spiece`, KL-checked). Until they are set, [LlmSpec.pendingArtifacts] keeps the
-     * model out of [OFFERED] and out of every download.
+     * Prime6-3.5GB, as published (HF `Luigi/Prime6-3.5GB-meeting-summarizer-zh-LiteRT` @ 33c54830, `manifest.json`;
+     * meeting-summarizer reports/v6_release_manifest.md): the split-cache graph D2_S12 with its reduced-vocabulary
+     * `.ids`, the auxiliary RoPE/mask model, the quantized embedders and the Gemma-4 `.spiece`, one flat folder.
+     * Run by the maintainer's engine (cpp/mfa, split layout). The prompts and sampler are in the card.
      */
-    private fun prime6(id: String, displayName: String, shortName: String, dirName: String, cardName: String, minRam: Long): LlmSpec {
-        val repo = "Luigi/TODO-$id-mobile"                     // TODO: HF repo (from the maintainer's manifest)
-        val rev = "TODO-revision-commit-sha"                   // TODO: pinned commit
-        val dir = "mobile-v6/mfa"                              // TODO: folder layout of the export
+    private fun prime6Large(): LlmSpec = LlmSpec(
+        id = PRIME6_ID, displayName = "Prime6-3.5GB one-pass summarizer (v6)", shortName = "Prime6",
+        dirName = "prime6-3.5gb-litert",
+        revision = "https://huggingface.co/Luigi/Prime6-3.5GB-meeting-summarizer-zh-LiteRT/resolve/33c5483035b754c3b7f8548462ff4244b6aeaf72",
+        files = mapOf(
+            "auxiliary.tflite" to (2_792_660L to "a38e79f2ccf8ce4bea6488192e83ac51ef03f3b30c7d7d8b3ad1346bb26f20c2"),
+            "embedder_quantized.tflite" to (348_137_600L to "ea2311b93a48e405e1fc1f130bfb48f86cc86af11816339da7e7d0271dc33f64"),
+            "per_layer_embedder_quantized.tflite" to (1_421_880_640L to "22d61d92b9f8dd2e7a2340130bdf06390bc6d477d79205b284fa1d4cee521ccd"),
+            "prime6_3p5gb_main.tflite" to (2_661_100_416L to "8f3576ea4683a767769feb666bef322e1754b13b2a2ac2dec2f2b07e4f186b51"),
+            "prime6_3p5gb_main.tflite.ids" to (126_944L to "44e862a85803c46681396f9646f4aa0a6a6602347eb178f5407522a429ac281e"),
+            "tokenizer.spiece" to (4_689_013L to "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),
+        ),
+        mainFile = "prime6_3p5gb_main.tflite",
+        tokenizerFile = "tokenizer.spiece",
+        maxCtx = 32768,
+        systemPromptFile = "",
+        card = ModelCard.load("prime6-3.5gb-v6"),
+        minRam = PRIME6_MIN_RAM,
+        generation = "v6",
+    )
+
+    /**
+     * Prime6-2GB: NOT published yet (v6_release_manifest.md: evaluation, judgement and KL check pending). Every
+     * artifact field is a PLACEHOLDER; [LlmSpec.pendingArtifacts] keeps it out of [OFFERED] and of every download.
+     * The layout below assumes it ships like Prime6-3.5GB (TODO: the maintainer's manifest).
+     */
+    private fun prime6Small(): LlmSpec {
+        val repo = "Luigi/TODO-Prime6-2GB-meeting-summarizer-zh-LiteRT"   // TODO: HF repo
+        val rev = "TODO-revision-commit-sha"                              // TODO: pinned commit
         return LlmSpec(
-            id = id, displayName = displayName, shortName = shortName,
-            dirName = dirName,
+            id = PRIME6_2GB_ID, displayName = "Prime6-2GB one-pass summarizer (v6)", shortName = "Prime6-2GB",
+            dirName = "prime6-2gb-litert",
             revision = "https://huggingface.co/$repo/resolve/$rev",
             files = mapOf(
-                "$dir/Section1_SP_Tokenizer.spiece" to (0L to TODO_SHA),                          // TODO: Bolt .spiece
-                "$dir/Section2_TFLiteModel_tf_lite_embedder.tflite" to (0L to TODO_SHA),          // TODO
-                "$dir/Section3_TFLiteModel_tf_lite_per_layer_embedder.tflite" to (0L to TODO_SHA), // TODO
-                "$dir/prefill_decode_fused.tflite" to (0L to TODO_SHA),                           // TODO: per-token KV graph
+                "auxiliary.tflite" to (0L to TODO_SHA),                          // TODO
+                "embedder_quantized.tflite" to (0L to TODO_SHA),                 // TODO
+                "per_layer_embedder_quantized.tflite" to (0L to TODO_SHA),       // TODO
+                "prime6_2gb_main.tflite" to (0L to TODO_SHA),                    // TODO: name
+                "prime6_2gb_main.tflite.ids" to (0L to TODO_SHA),                // TODO
+                "tokenizer.spiece" to (4_689_013L to "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),   // Gemma-4's (§12 Q2), to confirm
             ),
-            mainFile = "$dir/prefill_decode_fused.tflite",
-            tokenizerFile = "$dir/Section1_SP_Tokenizer.spiece",
+            mainFile = "prime6_2gb_main.tflite",
+            tokenizerFile = "tokenizer.spiece",
             maxCtx = 32768,
-            systemPromptFile = "",                 // the v5 RD prompt is in the card (one_pass.prompt)
-            card = ModelCard.load(cardName),
-            minRam = minRam,
+            systemPromptFile = "",
+            card = ModelCard.load("prime6-2gb-v6"),
+            minRam = PRIME6_2GB_MIN_RAM,
             generation = "v6",
             pendingArtifacts = true,
         )

@@ -417,7 +417,7 @@ private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (S
     val current = LlmRegistry.current(selected).id
     // v6: only the models this phone may pick (LlmRegistry.v6For); the v4 readers stay until the migration
     // (docs/design/prime6-migration.md) removes them.
-    val options = LlmRegistry.LISTED.filter { it.id !in LlmRegistry.V6_IDS || LlmRegistry.fitsRam(it, totalMem) }
+    val options = LlmRegistry.LISTED.filter { it.id !in LlmRegistry.V6_IDS || it.id == LlmRegistry.v6For(totalMem) }
         .mapNotNull { spec -> readerModelLabel(spec.id)?.let { spec to it } }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEach { (spec, labelRes) ->

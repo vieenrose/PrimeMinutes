@@ -41,7 +41,7 @@ class ModelReuseTest {
         assertEquals(v2.id, LlmRegistry.current(v1.id).id)
         assertEquals(v2.id, LlmRegistry.current(v2.id).id)
         assertEquals(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.current(LlmRegistry.E2B_MOBILE_ID).id)   // E2B stays mobile-v1
-        assertEquals(listOf(LlmRegistry.E2B_MOBILE_ID, v2.id), LlmRegistry.OFFERED.map { it.id })
+        assertEquals(listOf(LlmRegistry.E2B_MOBILE_ID, v2.id, LlmRegistry.PRIME6_ID), LlmRegistry.OFFERED.map { it.id })
     }
 
     /** Mid-migration the user always has a reader: v1 runs until v2 is installed. */
