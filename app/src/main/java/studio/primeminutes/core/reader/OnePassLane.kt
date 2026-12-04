@@ -33,6 +33,8 @@ class OnePassLane(
     private val ctx: Int,
     private val events: (AgentEvent) -> Unit,
     provisionalSec: Double = 10.0,
+    /** The meeting's length when known (a file, a finished transcript), for the prompt's `{len}`; null = live. */
+    private val expectedSeconds: Int? = null,
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
@@ -46,11 +48,15 @@ class OnePassLane(
     private var failure: Throwable? = null
 
     // --- lane-thread state ---
-    private val headTokens: IntArray by lazy { llm.tokenize(llm.template.userFirst, true) + llm.tokenize(op.head, false) }
-    private val tailTokens: IntArray by lazy { llm.tokenize(op.tail, false) + llm.tokenize(llm.template.p2, true) }
+    /** Meeting time where the next part starts (for its `{len}`). */
+    private var partStartS = 0
+    private fun len(fromS: Int) = op.lengthRange(expectedSeconds?.let { maxOf(0, it - fromS) } ?: op.liveAssumedS)
+    private fun headTokens(fromS: Int): IntArray =
+        llm.tokenize(llm.template.userFirst, true) + llm.tokenize(op.head.replace("{len}", len(fromS)), false)
+    private val tailTokens: IntArray by lazy { llm.tokenize(op.tail.replace("{len}", len(0)), false) + llm.tokenize(llm.template.p2, true) }
     /** Transcript tokens a part may hold. */
     val budget: Int by lazy {
-        if (op.partTokens > 0) op.partTokens else ctx - headTokens.size - tailTokens.size - op.maxTokens - op.slackTokens
+        if (op.partTokens > 0) op.partTokens else ctx - headTokens(0).size - tailTokens.size - op.maxTokens - op.slackTokens
     }
     private val committed = ArrayList<Line>()
     private var committedTokens = 0
@@ -118,7 +124,7 @@ class OnePassLane(
 
     private fun openPart() {
         llm.resetCache()
-        check(llm.append(headTokens) >= 0) { "one-pass: prompt head refused" }
+        check(llm.append(headTokens(partStartS)) >= 0) { "one-pass: prompt head refused" }
         open = true
         events(AgentEvent.State(AgentState.LISTENING, window = parts.size + 1, ctxTokens = llm.seqLength(), ctxMax = ctx))
     }
@@ -161,6 +167,7 @@ class OnePassLane(
         val known = committed.map { ReaderProtocol.formatTs(it.startS) }.toSet()
         OnePass.cleanPart(raw, known, llm.template.end, op.metaCut, op.stripLists).takeIf { it.isNotBlank() }?.let(parts::add)
         partLines += committed.toList()
+        partStartS = (run.firstOrNull()?.first ?: committed.lastOrNull())?.startS ?: partStartS
         committed.clear(); committedTokens = 0
         open = false
         if (reopen) openPart()

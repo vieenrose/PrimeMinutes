@@ -114,6 +114,11 @@ object OnePass {
      * with "、", bodies one after the other. Sentences are never edited. Text before the first heading
      * stays in front.
      */
+    // TODO(maintainer: merge6 contract): iOS (OnePassLane.compose) differs and the two must converge once
+    // upstream merge6 is known: iOS takes the "## 決定" / "## 待辦" sections out of the topics before merging (items of
+    // every part pooled, "- 無" when empty), merges only the topics with a card-set join (merge_join "、"), drops
+    // the "# 計畫：" plan line (card `plan` regex) and strips lists from topics only. Android merges every "##"
+    // section (決定/待辦 included, so one can be merged into a topic), keeps the plan line and strips all lists.
     fun merge(text: String, maxTopics: Int = 6): String {
         val (pre, secs0) = sections(text)
         val secs = secs0.toMutableList()

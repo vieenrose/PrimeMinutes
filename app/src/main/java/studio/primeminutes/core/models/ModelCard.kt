@@ -59,12 +59,21 @@ data class ModelCard(
         val maxTopics: Int = 6,
         val metaCut: Regex? = null,
         val stripLists: Boolean = true,
+        /** The prompt's `{len}` (target length in characters, upstream rd_len): lenBase + lenPerHour per hour
+         *  of the part's meeting time, rounded to 100, capped at lenCap, written "l-100 至 l+100". Live,
+         *  the meeting's length is unknown: [liveAssumedS] stands in (iOS does the same). */
+        val lenBase: Int = 800, val lenPerHour: Int = 500, val lenCap: Int = 2200, val liveAssumedS: Int = 3600,
     ) {
         init { require(prompt.contains(TRANSCRIPT)) { "one-pass prompt has no $TRANSCRIPT slot" } }
         /** The prompt before / after the transcript: the head is prefilled first, the tail at the end. */
         val head: String get() = prompt.substringBefore(TRANSCRIPT)
         val tail: String get() = prompt.substringAfter(TRANSCRIPT)
         /** The reply's minimum length (characters) for a part of [partChars] transcript characters. */
+        fun lengthRange(seconds: Int): String {
+            val raw = lenBase + lenPerHour * maxOf(0, seconds) / 3600.0
+            val l = minOf(lenCap, Math.rint(raw / 100).toInt() * 100)
+            return "${l - 100} 至 ${l + 100}"
+        }
         fun minReplyChars(partChars: Int): Int = minOf(minChars, (minFraction * partChars).toInt()).coerceAtLeast(0)
         companion object { const val TRANSCRIPT = "{transcript}" }
     }
@@ -227,6 +236,8 @@ data class ModelCard(
                         maxTopics = o.optInt("max_topics", 6),
                         metaCut = o.optString("meta_cut").ifEmpty { null }?.let { Regex(it) },
                         stripLists = o.optBoolean("strip_lists", true),
+                        lenBase = o.optInt("len_base", 800), lenPerHour = o.optInt("len_per_hour", 500),
+                        lenCap = o.optInt("len_cap", 2200), liveAssumedS = o.optInt("live_assumed_s", 3600),
                     )
                 },
             )

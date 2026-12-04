@@ -114,6 +114,17 @@ object LlmRegistry {
     /** Prime6-3.5GB (Nemotron-3.5-Bolt-E4B D2_S12): the first v6 model, a one-pass 32k summarizer
      *  (integration note §12). Its artifacts are placeholders until the mobile export is validated. */
     const val PRIME6_ID = "prime6-3.5gb"
+    /** Prime6-2GB: the smaller v6 one-pass summarizer, for phones under the [PRIME6_MIN_RAM] gate. */
+    const val PRIME6_2GB_ID = "prime6-2gb"
+    val V6_IDS = listOf(PRIME6_ID, PRIME6_2GB_ID)
+
+    /** The v6 model a phone with [totalMem] bytes runs: Prime6-3.5GB from [PRIME6_MIN_RAM], Prime6-2GB from
+     *  [PRIME6_2GB_MIN_RAM], none below (gates to validate on devices). */
+    fun v6For(totalMem: Long): String? = when {
+        totalMem >= PRIME6_MIN_RAM -> PRIME6_ID
+        totalMem >= PRIME6_2GB_MIN_RAM -> PRIME6_2GB_ID
+        else -> null
+    }
 
     val ALL: List<LlmSpec> = listOf(
         // The mobile graphs (integration note §12, §13): Google's Gemma-4 mobile weights carrying our
@@ -157,7 +168,8 @@ object LlmRegistry {
             promptSha = MOBILE_V2_PROMPT_SHA,
             card = ModelCard.load("gemma4-meeting-agent-zh-v2"),
         ),
-        prime6(),
+        prime6(PRIME6_ID, "Prime6-3.5GB one-pass summarizer (v6)", "Prime6", "prime6-3.5gb-mobile", "prime6-3.5gb-v6", PRIME6_MIN_RAM),
+        prime6(PRIME6_2GB_ID, "Prime6-2GB one-pass summarizer (v6)", "Prime6-2GB", "prime6-2gb-mobile", "prime6-2gb-v6", PRIME6_2GB_MIN_RAM),
     )
 
     /** The large E4B models (offered on 8 GB phones only). */
@@ -214,6 +226,19 @@ object LlmRegistry {
     /** The phone size Settings names for [PRIME6_MIN_RAM] (an "8 GB" phone reads ~7.3 GiB). */
     const val PRIME6_MIN_RAM_GB = 8
 
+    /**
+     * Prime6-2GB, estimated (NOT measured — device validation needed; its export does not exist yet): a ~2 GB
+     * graph (file-backed, mostly resident while reading) + the 32k int8 KV cache (≈0.8 GB if it keeps the
+     * 3.5GB model's KV heads and caching layers; less if it has fewer) + ≈0.25 GB attention scratch ≈ 3.1 GB,
+     * ≈4.4 GB with the live ASR + diarization engine (~1.25 GB PSS). A 6 GB phone reports ~5.5 GiB of totalMem
+     * and keeps ~1 GB for the system: 5 GiB is the floor (6 GB phones and up); 4 GB phones (~3.6 GiB) are not
+     * offered a v6 model. Context stays 32768: the KV cache is the part that grows with it, and 0.8 GB still
+     * fits under this floor; if the device run shows otherwise, drop maxCtx (16k halves KV + scratch) before
+     * raising the gate. Same value gates live (concurrent) reading.
+     */
+    const val PRIME6_2GB_MIN_RAM = 5L * 1024 * 1024 * 1024
+    const val PRIME6_2GB_MIN_RAM_GB = 6
+
     /** See [LlmSpec.auxCtx]. */
     const val AUX_CTX = 4096
 
@@ -227,13 +252,13 @@ object LlmRegistry {
      * baked in, Bolt's `.spiece`, KL-checked). Until they are set, [LlmSpec.pendingArtifacts] keeps the
      * model out of [OFFERED] and out of every download.
      */
-    private fun prime6(): LlmSpec {
-        val repo = "Luigi/TODO-prime6-3.5gb-mobile"            // TODO: HF repo
+    private fun prime6(id: String, displayName: String, shortName: String, dirName: String, cardName: String, minRam: Long): LlmSpec {
+        val repo = "Luigi/TODO-$id-mobile"                     // TODO: HF repo (from the maintainer's manifest)
         val rev = "TODO-revision-commit-sha"                   // TODO: pinned commit
         val dir = "mobile-v6/mfa"                              // TODO: folder layout of the export
         return LlmSpec(
-            id = PRIME6_ID, displayName = "Prime6-3.5GB one-pass summarizer (v6)", shortName = "Prime6",
-            dirName = "prime6-3.5gb-mobile",
+            id = id, displayName = displayName, shortName = shortName,
+            dirName = dirName,
             revision = "https://huggingface.co/$repo/resolve/$rev",
             files = mapOf(
                 "$dir/Section1_SP_Tokenizer.spiece" to (0L to TODO_SHA),                          // TODO: Bolt .spiece
@@ -245,8 +270,8 @@ object LlmRegistry {
             tokenizerFile = "$dir/Section1_SP_Tokenizer.spiece",
             maxCtx = 32768,
             systemPromptFile = "",                 // the v5 RD prompt is in the card (one_pass.prompt)
-            card = ModelCard.load("prime6-3.5gb-v6"),
-            minRam = PRIME6_MIN_RAM,
+            card = ModelCard.load(cardName),
+            minRam = minRam,
             generation = "v6",
             pendingArtifacts = true,
         )

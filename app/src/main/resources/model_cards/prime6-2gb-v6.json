@@ -1,0 +1,78 @@
+{
+ "schema": 1,
+ "name": "prime6-2gb-v6",
+ "about": "Prime6-2GB: the smaller v6 one-pass summarizer for phones under 8 GB. SAME prompt, sampler and one_pass values as prime6-3.5gb-v6 until the maintainer says otherwise (TODO: confirm). Prime6-3.5GB (Nemotron-3.5-Bolt-E4B D2_S12), the first v6 model: a one-pass meeting summarizer, not a reader. The whole transcript (cut into parts of at most 32k tokens at speaker changes) is read in one user turn and the model writes the minutes directly: a plan line, 3-6 '## ' topics with an [m:ss] anchor per sentence, then '## 決定' and '## 待辦'. The prompt is upstream eval/onepass_summary.py PROMPT_PROSE_RD_PLAN (--prose-rd --rd-plan) verbatim, with {len} = rd_len (800 + 500 chars per hour, cap 2200). Sampler as evaluated (docs/voxsumdroid-integration.md 12.1): T 0.2, DRY 0.8 / 1.75 / 2 / last 512, repeat penalty 1.05 / last 256, end-of-turn banned until min(1500 chars, 7 % of the part's characters). The one_pass keys are the Android card's (part_tokens, slack_tokens, min_chars, min_fraction, max_topics, meta_cut, strip_lists); context, len_*, live_assumed_s, decided/actions, plan, merge_join and pending_max_tokens are read by iOS and optional. The end-of-turn ban holds the template's stop ids. PLACEHOLDERS pending the maintainer's export: the title prompt (distill/v5_title.py), the meta guard pattern, top_k/top_p, the DRY breakers, whether penalties see the prompt (lt_server.py), and the merged-title join. Ask keeps the mobile-v2 Ask prompts at a 4k context. Android: this file is the iOS card (wt-ios-prime6-v6) verbatim; Android reads the same keys.",
+ "mode": "one_pass",
+ "template": {
+  "bos": "<bos>",
+  "bos_id": 2,
+  "system": "<|turn>system\n",
+  "user": "<|turn>user\n",
+  "model": "<|turn>model\n",
+  "end": "<turn|>",
+  "sep": "\n",
+  "stop_ids": [
+   1,
+   50,
+   106
+  ]
+ },
+ "sampler": {
+  "top_k": 40,
+  "top_p": 0.95,
+  "temp": 0.2,
+  "repeat_penalty": 1.05,
+  "repeat_last_n": 256,
+  "dry_multiplier": 0.8,
+  "dry_base": 1.75,
+  "dry_allowed_length": 2,
+  "dry_last_n": 512,
+  "dry_breakers": [
+   "\n",
+   ":",
+   "\"",
+   "*"
+  ]
+ },
+ "one_pass": {
+  "prompt": "以下是一場會議或節目的完整逐字稿（含時間戳與講者）。請用繁體中文寫出一份易讀的會議摘要，讓沒參加會議的人能快速掌握重點：\n- 依主題組織，不要依時間順序逐段記錄。分成 3 至 6 個主題，每個主題以獨立一行「## 主題名稱」開頭，下面用 2 至 5 句連貫的段落說明該主題的重點與結論。\n- 最後加上「## 決定」與「## 待辦」兩節，各用「- 」條列；逐字稿中沒有明確的決定或待辦，就只寫「- 無」。\n- 句子要通順完整，一句可以包含同一段討論中相關的兩個事實，但不要堆砌細節；不寫客套、程序性的話，也不要重複。\n- 每一句（含條列）結尾都附上一個時間錨點「[分:秒]」，錨點是逐字稿中直接說出該事實的那一行的時間，例如「外資調升台積電目標價至 3500 元 [0:20]。」\n- 全文約 {len} 字（依會議長度而定），內容要涵蓋會議的前段、中段與後段。\n- 只寫逐字稿中明確出現的內容，不得推測，並遵守：\n  1. 只有逐字稿中明確表示同意、通過或定案時，才寫「決定」「達成共識」；僅是提議、假設或「可能要」的，寫成「提出」「建議」「討論」。\n  2. 只有逐字稿中明確說出的講者、部門或職稱才可作為主詞；不確定是誰說的，就不寫主詞。\n  3. 數字、金額、日期、百分比必須逐字照抄原文，不要換算、不要湊整。\n  4. 不要把不同時間點的內容合併成同一句，寧可少寫，不要補充背景。\n- 動筆前先寫一行計畫，列出各主題及其在逐字稿中的時間範圍，格式為「# 計畫：主題一（起–迄）；主題二（起–迄）」，空一行後再寫摘要。\n\n逐字稿：\n{transcript}",
+  "max_tokens": 2000,
+  "part_tokens": 0,
+  "slack_tokens": 256,
+  "min_chars": 1500,
+  "min_fraction": 0.07,
+  "max_topics": 6,
+  "meta_cut": "^\\s*(?:[（(]\\s*(?:註|注|備註|附註|說明|Note)|(?:註|注|備註|附註|說明|Note)\\s*[：:]|以上(?:為|是|就是)?(?:本次)?(?:會議)?(?:的)?摘要|本摘要)",
+  "strip_lists": true,
+  "context": 32768,
+  "len_base": 800,
+  "len_per_hour": 500,
+  "len_cap": 2200,
+  "live_assumed_s": 3600,
+  "decided": "決定",
+  "actions": "待辦",
+  "plan": "^\\s*(# ?計畫[：:][^\\n]*)\\n+",
+  "merge_join": "、",
+  "pending_max_tokens": 2048
+ },
+ "title": {
+  "prompt": "以下是一場會議的摘要：\n\n{notes}\n\n為這場會議寫一個標題，不超過 20 個字。只輸出標題。",
+  "max_tokens": 48,
+  "label": "^(會議|会议|標題|标题|主題|主题|Title|Meeting)\\s*[:：]\\s*"
+ },
+ "ask": {
+  "answer_tokens": 320,
+  "no_excerpts": "(no excerpts)",
+  "speaker_line": "{speaker}: {text}",
+  "system": {
+   "zh-Hans": "你是会议助理。只能根据下列会议摘录回答问题，不得加入摘录以外的信息。每个论点后面附上出处标签，格式与摘录开头的标签完全相同，例如 [[2]]。问题的用词可能和摘录不同，请找意思相同的内容。只有在每段摘录都没有相关内容时，才说「会议记录中没有提到」。回答请简短，使用简体中文。",
+   "zh-Hant": "你是會議助理。只能根據下列會議摘錄回答問題，不得加入摘錄以外的資訊。每個論點後面附上出處標籤，格式與摘錄開頭的標籤完全相同，例如 [[2]]。問題的用詞可能和摘錄不同，請找意思相同的內容。只有在每段摘錄都沒有相關內容時，才說「會議記錄中沒有提到」。回答請簡短，使用繁體中文。",
+   "en": "You are a meeting assistant. Answer only from the meeting excerpts below; never add facts that are not in them. After each claim, cite its source tag exactly as it appears at the start of the excerpt, e.g. [[2]]. If the excerpts do not contain the answer, say that the meetings do not mention it. Be brief and answer in English. Do not add a currency the excerpts do not name."
+  },
+  "answer_in": {
+   "en": "\n\n（請用英文回答；摘錄裡沒有答案時，就說 \"The meetings do not mention it.\"）Answer in English.",
+   "zh-Hant": "\n\n（請用繁體中文回答；摘錄裡沒有答案時，就說「會議記錄中沒有提到」。）",
+   "zh-Hans": "\n\n（请用简体中文回答；摘录里没有答案时，就说「会议记录中没有提到」。）"
+  }
+ }
+}

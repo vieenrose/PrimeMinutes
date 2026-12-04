@@ -415,7 +415,10 @@ private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (S
     val bigRam = totalMem >= LlmRegistry.E4B_MIN_RAM
     // A replaced model's choice shows as its successor (E4B mobile-v1 -> mobile-v2): only those are listed.
     val current = LlmRegistry.current(selected).id
-    val options = LlmRegistry.LISTED.mapNotNull { spec -> readerModelLabel(spec.id)?.let { spec to it } }
+    // v6: only the models this phone may pick (LlmRegistry.v6For); the v4 readers stay until the migration
+    // (docs/design/prime6-migration.md) removes them.
+    val options = LlmRegistry.LISTED.filter { it.id !in LlmRegistry.V6_IDS || LlmRegistry.fitsRam(it, totalMem) }
+        .mapNotNull { spec -> readerModelLabel(spec.id)?.let { spec to it } }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEach { (spec, labelRes) ->
             val id = spec.id
@@ -438,7 +441,7 @@ private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (S
             SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.E2B_MOBILE_ID).totalBytes),
             SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.E4B_MOBILE_V2_ID).totalBytes),
         ) + (if (bigRam) "" else "\n" + stringResource(R.string.reader_model_e4b_ram)) +
-            "\n" + stringResource(R.string.reader_model_prime6_hint, LlmRegistry.PRIME6_MIN_RAM_GB) +
+            "\n" + stringResource(R.string.reader_model_prime6_hint, if (totalMem >= LlmRegistry.PRIME6_MIN_RAM) LlmRegistry.PRIME6_MIN_RAM_GB else LlmRegistry.PRIME6_2GB_MIN_RAM_GB) +
             (if (LlmRegistry.byId(LlmRegistry.PRIME6_ID).pendingArtifacts) " " + stringResource(R.string.reader_model_prime6_pending) else ""),
         style = MaterialTheme.typography.bodySmall,
         color = pal.Slate400,
@@ -450,6 +453,7 @@ private fun readerModelLabel(id: String): Int? = when (id) {
     LlmRegistry.E2B_MOBILE_ID -> R.string.reader_model_e2b
     LlmRegistry.E4B_MOBILE_V2_ID -> R.string.reader_model_e4b
     LlmRegistry.PRIME6_ID -> R.string.reader_model_prime6
+    LlmRegistry.PRIME6_2GB_ID -> R.string.reader_model_prime6_2gb
     else -> null
 }
 
@@ -592,6 +596,7 @@ private fun prettyModelName(name: String): String {
         LlmRegistry.E4B_MOBILE_ID -> return stringResource(R.string.reader_model_e4b_v1)
         LlmRegistry.E4B_MOBILE_V2_ID -> return stringResource(R.string.reader_model_e4b)
         LlmRegistry.PRIME6_ID -> return stringResource(R.string.reader_model_prime6)
+        LlmRegistry.PRIME6_2GB_ID -> return stringResource(R.string.reader_model_prime6_2gb)
     }
     return name.removeSuffix("-gguf")
 }
