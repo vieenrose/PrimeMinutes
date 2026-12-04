@@ -136,11 +136,18 @@ import os
             let r = ReaderFactory.make(dir: Dev.env["VOX_READER_DIR"].map { $0.hasPrefix("/") ? $0 : NSHomeDirectory() + "/" + $0 } ?? stored, model: rm)
             let agentUi = self.screen.agent
             let reader = MeetingReader(llm: r.llm, systemPrompt: r.systemPrompt, events: { e in Task { @MainActor in agentUi.apply(e) } }, budget: rm.budget, card: rm.card)
+            // A one-pass model (Prime6, card mode one_pass) gets the one-pass lane instead of the note reader: the same
+            // stable lines, prefilled as they come (live: real time; a file: its duration sets the length range).
+            let onePass: OnePassLane? = rm.card.mode == .onePass ? (r.llm as? OnePassLlm).map {
+                OnePassLane(llm: $0, card: rm.card, expectedSeconds: live ? nil : Int(seconds), events: { e in Task { @MainActor in agentUi.apply(e) } })
+            } : nil
+            if rm.card.mode == .onePass && onePass == nil { StatusLog.add("trace one-pass card on a session without the extended sampler: note reader") }
             let llm = r.llm; await MainActor.run { self.readerCancel = { llm.cancel() } }
-            do { try reader.start() } catch { Prefs.reportReadFailure(); await MainActor.run { self.screen.status = L("reader_error", "\(error)") }; return }
+            do { if let onePass { try onePass.start() } else { try reader.start() } } catch { Prefs.reportReadFailure(); await MainActor.run { self.screen.status = L("reader_error", "\(error)") }; return }
             Storage.reclaimReplaced()   // the chosen model loads: a model it replaced (kept during a migration) can go
-            let conv = TextConv(); let lowRam = ReaderGate.readsAfterTranscription(physical: ProcessInfo.processInfo.physicalMemory)   // only 3 GB phones cannot hold ASR + diarizer + E2B at once
-            let worker = ReaderWorker(reader, paused: lowRam && cached == nil)
+            // Only 3 GB phones cannot hold ASR + diarizer + E2B at once; a model with its own live gate (Prime6) adds it.
+            let conv = TextConv(); let lowRam = ReaderGate.readsAfterTranscription(physical: ProcessInfo.processInfo.physicalMemory, liveMinPhysical: rm.liveMinPhysicalBytes)
+            let worker = ReaderWorker(onePass ?? reader, paused: lowRam && cached == nil)
             defer { worker.stop() }
             let sk = skipper ?? SilenceSkipper()   // nothing skipped → identity
             // Resume: the saved prefix goes to the reader first; fresh lines are mapped to original-audio time (offset + skipped
@@ -218,20 +225,34 @@ import os
             func stoppedReading() -> Bool { guard StopFlag.on else { return false }; StatusLog.add("trace stop while reading: transcript kept, the reader reruns on resume"); return true }
             if stoppedReading() { return }
             var readError = worker.failure
-            if readError == nil && !silent { do { _ = try reader.finish() } catch { readError = error; StatusLog.add("trace reader.finish error: \(error)") } }
+            var onePassOut: OnePassResult? = nil
+            if readError == nil && !silent {
+                do { if let onePass { onePassOut = try onePass.finish(); StatusLog.add("trace one-pass: \(onePassOut!.parts) part(s), \(onePass.dropped) stale line(s) dropped") } else { _ = try reader.finish() } }
+                catch { readError = error; StatusLog.add("trace reader.finish error: \(error)") }
+            }
             if stoppedReading() { return }
-            // Model guardrail: this job's off-protocol counts, logged (a warning above the card's threshold), shown, saved.
-            let rg = reader.guardCounts, gc = rm.card.reader.guardrail, over = rg.exceeds(gc)
-            StatusLog.add((over ? "WARNING guard: off-protocol output above \(gc.maxOffProtocolRate): " : "guard: ") + rg.summary)
-            await MainActor.run { agentUi.apply(.guardCounts(rg, exceeded: over)) }
+            var rg: ReaderGuard? = nil
+            if onePass == nil {
+                // Model guardrail: this job's off-protocol counts, logged (a warning above the card's threshold), shown, saved.
+                let g = reader.guardCounts, gc = rm.card.reader.guardrail, over = g.exceeds(gc); rg = g
+                StatusLog.add((over ? "WARNING guard: off-protocol output above \(gc.maxOffProtocolRate): " : "guard: ") + g.summary)
+                await MainActor.run { agentUi.apply(.guardCounts(g, exceeded: over)) }
+            }
             // A failed reading is not an empty meeting: no title or summary from a half-read journal, and the
             // cause on the status line (Android readFailed). The transcript is still archived.
-            let journal = readError == nil && !silent ? reader.journal : []
-            // Title, prose and the minutes in the meeting's language, as the reader heard it (the card's variant for it).
-            let langCard = rm.card.forLanguage(reader.language)
-            let sum = ReaderSummarizer(llm: r.llm, card: langCard)
-            // No notes at all (a short or off-topic recording): one plain line, not five empty sections (Android summary_no_notes).
-            let t = journal.isEmpty ? nil : sum.title(journal), prose = journal.isEmpty ? nil : sum.prose(journal) ?? langCard.reader.minutes(journal)
+            let journal = onePass == nil && readError == nil && !silent ? reader.journal : []
+            let t: String?, prose: String?
+            if onePass != nil {
+                // One pass: the minutes are the summary; no notes, no actions (Ask still reads the transcript).
+                t = readError == nil ? onePassOut?.title : nil
+                prose = readError == nil ? onePassOut.flatMap { $0.minutes.isEmpty ? nil : $0.minutes } : nil
+            } else {
+                // Title, prose and the minutes in the meeting's language, as the reader heard it (the card's variant for it).
+                let langCard = rm.card.forLanguage(reader.language)
+                let sum = ReaderSummarizer(llm: r.llm, card: langCard)
+                // No notes at all (a short or off-topic recording): one plain line, not five empty sections (Android summary_no_notes).
+                t = journal.isEmpty ? nil : sum.title(journal); prose = journal.isEmpty ? nil : sum.prose(journal) ?? langCard.reader.minutes(journal)
+            }
             let (fl, fn, ft, fp) = (conv.utterances(final), conv.notes(journal), conv.text(t ?? ""), prose.map { conv.text($0) } ?? "")
             let summaryText = fp.isEmpty && !fl.isEmpty && readError == nil ? L("summary_no_notes") : fp
             let why = readError.map { String(String(describing: $0).split(separator: "\n").first ?? "").prefix(120) }

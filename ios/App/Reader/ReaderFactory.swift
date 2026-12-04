@@ -26,6 +26,10 @@ enum ReaderFactory {
             return (StubLlm(), fallback, false)
         }
         StatusLog.add("reader on the \(eng.onGpu ? "GPU" : "CPU")")
+        // One pass (Prime6, 32k, sliding-window graph): the session only ever extends its cache; parts start with a reset.
+        // The one-pass lane only appends; the guard makes any backward edit a full re-prefill instead of a corrupt ring
+        // (window: PLACEHOLDER 512, the SWA of the Prime6 export, to confirm with the maintainer).
+        if model.card.mode == .onePass { eng.setSwaGuard(512); StatusLog.add("trace one-pass engine, per-token KV \(eng.perTokenKv)") }
         let prompt = (try? String(contentsOfFile: dir + "/system_prompt.txt", encoding: .utf8)) ?? fallback
         return (MfaSession(engine: eng, tok: tok, template: model.template), prompt, true)
         #endif

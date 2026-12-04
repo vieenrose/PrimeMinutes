@@ -1,13 +1,21 @@
 import Foundation
 
+/// What the worker feeds lines to: the meeting reader (notes) or the one-pass lane (Prime6, minutes; no notes).
+protocol LineReader: AnyObject {
+    func offer(_ line: Line) throws
+    /// The notes so far (empty for a one-pass lane).
+    var journal: [Note] { get }
+}
+extension MeetingReader: LineReader {}
+
 /// Runs the reader on its own thread: on slow CPUs (A12: ~12 tok/s prefill) a reader call takes 1-2 min, and inline it
 /// would throttle the transcription. Lines queue up; the reader catches up behind the ASR and after it.
 final class ReaderWorker: @unchecked Sendable {
-    private let reader: MeetingReader, lock = NSCondition()
+    private let reader: LineReader, lock = NSCondition()
     private var queue: [Line] = [], busy = false, paused = false, stopped = false, snapshot: [Note] = [], total = 0, done = 0
     private var error: Error?
     /// `paused`: hold the lines until `resume()` (low-RAM devices read after the transcription, not during it).
-    init(_ r: MeetingReader, paused: Bool = false) {
+    init(_ r: LineReader, paused: Bool = false) {
         reader = r; self.paused = paused
         // Low priority (like the Android reader lane): ASR is the only lane that loses data when it runs late.
         let t = Thread { [self] in
