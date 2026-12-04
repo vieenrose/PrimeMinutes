@@ -13,6 +13,8 @@ Sampler::Sampler(const SamplerParams& p) : p_(p), hist_(p.history_seed), rng_(p.
 
 void Sampler::process(float* L, size_t vocab, bool ban_active) const {
     const float NEG = -std::numeric_limits<float>::infinity();
+    if (p_.softcap > 0.f)   // lt_server.step: every logit, -inf -> -softcap
+        for (size_t i = 0; i < vocab; ++i) L[i] = p_.softcap * std::tanh(L[i] / p_.softcap);
     for (const auto& b : p_.bias)
         if (b.first >= 0 && (size_t)b.first < vocab) L[b.first] += b.second;
     if (ban_active)
@@ -54,7 +56,7 @@ void Sampler::process(float* L, size_t vocab, bool ban_active) const {
             }
             for (const auto& [tok, len] : best) {
                 if (len < p_.dry_allowed_length || tok < 0 || (size_t)tok >= vocab) continue;
-                const int e = std::min(len - p_.dry_allowed_length, 40);   // keeps pow finite
+                const int e = std::min(len - p_.dry_allowed_length, 60);   // lt_server caps the exponent at 60
                 L[tok] -= p_.dry_multiplier * std::pow(p_.dry_base, (float)e);
             }
         }
@@ -78,11 +80,35 @@ int draw(const float* L, size_t vocab, float temp, int top_k, float top_p, std::
     return cand[keep - 1].second;
 }
 
+int draw_chain(const float* L, size_t vocab, float temp, int top_k, float top_p, float min_p, std::mt19937& rng,
+               std::vector<std::pair<float, int>>& cand) {
+    const int k = top_k > 0 ? std::min<int>(top_k, (int)vocab) : (int)vocab;
+    cand.resize(vocab);
+    for (size_t i = 0; i < vocab; ++i) cand[i] = {L[i], (int)i};
+    std::partial_sort(cand.begin(), cand.begin() + k, cand.end(), [](auto& a, auto& b) { return a.first > b.first; });
+    // top-p at T 1: keep = #(cumsum < top_p) + 1
+    std::vector<double> p(k); double sum = 0;
+    for (int i = 0; i < k; ++i) sum += p[i] = std::exp((double)cand[i].first - cand[0].first);
+    int keep = 0; double acc = 0;
+    for (int i = 0; i < k; ++i) { acc += p[i] / sum; if (acc < top_p) ++keep; else break; }
+    keep = std::min(k, keep + 1);
+    // min-p over the kept ones (renormalized: the ratio to the first is unchanged)
+    int n = 0;
+    for (int i = 0; i < keep; ++i) if (p[i] >= min_p * p[0]) cand[n++] = cand[i];
+    if (temp <= 0.f || n == 1) return cand[0].second;
+    std::vector<double> q(n); double tot = 0;
+    for (int i = 0; i < n; ++i) tot += q[i] = std::exp(((double)cand[i].first - cand[0].first) / temp);
+    double r = std::uniform_real_distribution<double>(0, tot)(rng);
+    for (int i = 0; i < n; ++i) { r -= q[i]; if (r <= 0) return cand[i].second; }
+    return cand[n - 1].second;
+}
+
 int Sampler::sample(const float* L, size_t vocab, bool ban_active) {
     if (!p_.processes())   // the mobile-v2 cards: no copy, the original path
         return draw(L, vocab, p_.temp, p_.top_k, p_.top_p, rng_, cand_);
     work_.assign(L, L + vocab);
     process(work_.data(), vocab, ban_active);
+    if (p_.chain) return draw_chain(work_.data(), vocab, p_.temp, p_.top_k, p_.top_p, p_.min_p, rng_, cand_);
     return draw(work_.data(), vocab, p_.temp, p_.top_k, p_.top_p, rng_, cand_);
 }
 

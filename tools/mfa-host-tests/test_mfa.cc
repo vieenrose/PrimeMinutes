@@ -9,107 +9,53 @@
 #include <string>
 #include <vector>
 
-#include "i8_attn_core.h"
+#include "litert/c/litert_common.h"
+#include "litert/c/litert_tensor_buffer.h"
+#include "split_attn.h"
 #include "sampler.h"
 
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { ++fails; fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 
-// ---- i8 attention ------------------------------------------------------------------------------
+// ---- per-token int8 KV writes (split_attn.cc, the maintainer's engine) ---------------------------
 
-// Naive reference over dequantized floats. per_token: x = q * s[h,t]; else x = (q - z) * s.
-static void naive(int KV, int R, int d, int T, int C, const std::vector<float>& q, const std::vector<int8_t>& K,
-                  const std::vector<int8_t>& V, const std::vector<uint8_t>& mask, int end, const float* mf,
-                  const float* ksc, const float* vsc, std::vector<double>& out) {
-    out.assign((size_t)KV * R * d, 0.0);
-    for (int h = 0; h < KV; ++h)
-        for (int r = 0; r < R; ++r) {
-            const int t = r % T;
-            std::vector<double> s(C, -INFINITY);
-            double mx = -INFINITY;
-            for (int j = 0; j < end; ++j) {
-                if (!mask[(size_t)t * C + j]) continue;
-                double dot = 0;
-                for (int x = 0; x < d; ++x) {
-                    const double kq = ksc ? K[((size_t)h * C + j) * d + x] * (double)ksc[h * C + j]
-                                          : (K[((size_t)h * C + j) * d + x] - mf[2]) * (double)mf[1];
-                    dot += q[((size_t)h * R + r) * d + x] * kq;
-                }
-                s[j] = mf[0] * dot; mx = std::max(mx, s[j]);
-            }
-            double sum = 0;
-            for (int j = 0; j < end; ++j) if (s[j] > -INFINITY) { s[j] = std::exp(s[j] - mx); sum += s[j]; } else s[j] = 0;
-            for (int x = 0; x < d; ++x) {
-                double acc = 0;
-                for (int j = 0; j < end; ++j) {
-                    const double vq = vsc ? V[((size_t)h * d + x) * C + j] * (double)vsc[h * C + j]
-                                          : (V[((size_t)h * d + x) * C + j] - mf[4]) * (double)mf[3];
-                    acc += s[j] * vq;
-                }
-                out[((size_t)h * R + r) * d + x] = sum > 0 ? acc / sum : 0;
-            }
-        }
+// split_attn.cc's custom op calls three LiteRT functions; the host test only uses the KV writers.
+extern "C" {
+LiteRtStatus LiteRtGetTensorBufferSize(LiteRtTensorBuffer, size_t*) { return kLiteRtStatusErrorRuntimeFailure; }
+LiteRtStatus LiteRtLockTensorBuffer(LiteRtTensorBuffer, void**, LiteRtTensorBufferLockMode) { return kLiteRtStatusErrorRuntimeFailure; }
+LiteRtStatus LiteRtUnlockTensorBuffer(LiteRtTensorBuffer) { return kLiteRtStatusOk; }
 }
 
-// Symmetric per-token quantization of float K/V (the export's §11 rule): s = max|x| / 127, floor 1e-12.
-static void quant_per_token(int KV, int C, int d, const std::vector<float>& Kf, const std::vector<float>& Vf,
-                            std::vector<int8_t>& K, std::vector<int8_t>& V, std::vector<float>& ks, std::vector<float>& vs) {
-    K.assign((size_t)KV * C * d, 0); V.assign((size_t)KV * d * C, 0); ks.assign((size_t)KV * C, 0); vs.assign((size_t)KV * C, 0);
-    for (int h = 0; h < KV; ++h)
-        for (int t = 0; t < C; ++t) {
-            float mk = 0, mv = 0;
-            for (int x = 0; x < d; ++x) { mk = std::max(mk, std::fabs(Kf[((size_t)h * C + t) * d + x])); mv = std::max(mv, std::fabs(Vf[((size_t)h * d + x) * C + t])); }
-            const float sk = std::max(mk / 127.f, 1e-12f), sv = std::max(mv / 127.f, 1e-12f);
-            ks[h * C + t] = sk; vs[h * C + t] = sv;
-            for (int x = 0; x < d; ++x) {
-                K[((size_t)h * C + t) * d + x] = (int8_t)std::lround(Kf[((size_t)h * C + t) * d + x] / sk);
-                V[((size_t)h * d + x) * C + t] = (int8_t)std::lround(Vf[((size_t)h * d + x) * C + t] / sv);
-            }
-        }
-}
-
-static void test_attn(bool per_token, int R, int T, const char* what) {
-    const int KV = 2, d = 64, C = 96, start = 40;
-    std::mt19937 rng(7);
-    std::normal_distribution<float> nd(0.f, 1.f);
-    std::vector<float> q((size_t)KV * R * d), Kf((size_t)KV * C * d), Vf((size_t)KV * d * C);
-    for (auto& x : q) x = nd(rng);
-    // Token-varying magnitudes: what per-tensor scales lose and per-token scales keep.
-    for (int h = 0; h < KV; ++h) for (int t = 0; t < C; ++t) {
-        const float mag = 0.05f + 4.f * (t % 7) / 7.f;
-        for (int x = 0; x < d; ++x) { Kf[((size_t)h * C + t) * d + x] = mag * nd(rng); Vf[((size_t)h * d + x) * C + t] = mag * nd(rng); }
+static void test_kv_write() {
+    const int KV = 2, d = 256, TS = 8, C = 16;
+    std::mt19937 rng(5); std::normal_distribution<float> nd(0.f, 1.f);
+    std::vector<float> K((size_t)KV * TS * d), V((size_t)KV * d * TS);
+    for (int h = 0; h < KV; ++h) for (int t = 0; t < TS; ++t) {
+        const float mag = 0.01f + 3.f * t;   // token-varying magnitudes
+        for (int x = 0; x < d; ++x) { K[((size_t)h * TS + t) * d + x] = mag * nd(rng); V[((size_t)h * d + x) * TS + t] = mag * nd(rng); }
     }
-    std::vector<int8_t> K, V; std::vector<float> ks, vs;
-    float mf[5] = {0.125f, 0.03f, 1.f, 0.03f, -2.f};
-    if (per_token) quant_per_token(KV, C, d, Kf, Vf, K, V, ks, vs);
-    else {
-        K.resize(Kf.size()); V.resize(Vf.size());
-        for (size_t i = 0; i < K.size(); ++i) K[i] = (int8_t)((rng() % 255) - 127);
-        for (size_t i = 0; i < V.size(); ++i) V[i] = (int8_t)((rng() % 255) - 127);
-    }
-    const int n = std::min(T, 5);
-    const int end = start + n;
-    std::vector<uint8_t> mask((size_t)T * C, 0);
-    for (int t = 0; t < n; ++t) for (int j = 0; j <= start + t; ++j) mask[(size_t)t * C + j] = 1;
-    // a sliding window on row 1: its first 10 columns hidden
-    if (n > 1) for (int j = 0; j < 10; ++j) mask[(size_t)1 * C + j] = 0;
-    int32_t param[7] = {start, end, end, 0, 0, 0, 0};
-    int32_t mi[4] = {KV, R, d, T};
-    std::vector<float> out((size_t)KV * R * d, 0.f);
-    i8_attn_compute(q.data(), K.data(), V.data(), mask.data(), param, mf, mi,
-                    per_token ? ks.data() : nullptr, per_token ? vs.data() : nullptr, out.data(), C, 2);
-    std::vector<double> ref;
-    naive(KV, R, d, T, C, q, K, V, mask, end, mf, per_token ? ks.data() : nullptr, per_token ? vs.data() : nullptr, ref);
+    std::vector<int8_t> kc((size_t)KV * C * d, 0), vc((size_t)KV * d * C, 0);
+    std::vector<float> ks((size_t)KV * C, 0), vs((size_t)KV * C, 0);
+    const int n = 6, start = 13;   // positions 13..18: slots 13,14,15,0,1,2 of a 16-slot ring
+    split_kv_write_k(K.data(), KV, TS, d, n, start, kc.data(), ks.data(), C);
+    split_kv_write_v(V.data(), KV, TS, d, n, start, vc.data(), vs.data(), C);
     double worst = 0;
-    for (int h = 0; h < KV; ++h) for (int r = 0; r < R; ++r) {
-        if (r % T >= n) continue;   // padding rows: unspecified
+    for (int h = 0; h < KV; ++h) for (int t = 0; t < n; ++t) {
+        const int slot = (start + t) % C;
+        float mk = 0, mv = 0;
+        for (int x = 0; x < d; ++x) { mk = std::max(mk, std::fabs(K[((size_t)h * TS + t) * d + x])); mv = std::max(mv, std::fabs(V[((size_t)h * d + x) * TS + t])); }
+        CHECK(std::fabs(ks[h * C + slot] - mk / 127.f) < 1e-6f * mk, "k scale h%d t%d", h, t);
+        CHECK(std::fabs(vs[h * C + slot] - mv / 127.f) < 1e-6f * mv, "v scale h%d t%d", h, t);
         for (int x = 0; x < d; ++x) {
-            const size_t i = ((size_t)h * R + r) * d + x;
-            worst = std::max(worst, std::fabs(out[i] - ref[i]) / (1e-3 + std::fabs(ref[i])));
+            const float k = kc[((size_t)h * C + slot) * d + x] * ks[h * C + slot], v = vc[((size_t)h * d + x) * C + slot] * vs[h * C + slot];
+            worst = std::max(worst, (double)std::fabs(k - K[((size_t)h * TS + t) * d + x]) / mk);
+            worst = std::max(worst, (double)std::fabs(v - V[((size_t)h * d + x) * TS + t]) / mv);
         }
     }
-    CHECK(worst < 2e-3, "%s: worst relative error %g", what, worst);
-    printf("attn %-28s worst rel err %.2e\n", what, worst);
+    CHECK(worst <= 0.5 / 127 + 1e-6, "dequant error %g of the row max (per-token symmetric: <= half a step)", worst);
+    // untouched slots stay zero (no write outside [start, start + n) mod C)
+    for (int h = 0; h < KV; ++h) for (int slot = 3; slot < 13; ++slot) CHECK(ks[h * C + slot] == 0.f && vs[h * C + slot] == 0.f, "slot %d written", slot);
+    printf("kv write  per-token int8, ring wrap   worst dequant err %.2e of row max\n", worst);
 }
 
 // ---- sampler -----------------------------------------------------------------------------------
@@ -139,6 +85,11 @@ static void dump_sampler_cases(const char* path) {
         cases.push_back({"all_ban", p, {7, 8, 9, 7, 8, 9, 7, 8}, true}); }
     {   mfa::SamplerParams p; p.bias = {{7, -2.5f}}; p.ban_ids = {1, 50};
         cases.push_back({"ban_off", p, {}, false}); }
+    {   // Prime6 (sampler_profile.json): softcap 30, repeat 1.05/256, DRY 0.8/1.75/2/512, ban 1/106, chain
+        mfa::SamplerParams p; p.softcap = 30.f; p.chain = true; p.min_p = 0.05f; p.top_k = 40; p.top_p = 0.95f; p.temp = 0.7f;
+        p.repeat_penalty = 1.05f; p.repeat_last_n = 256; p.dry_multiplier = 0.8f; p.dry_base = 1.75f; p.dry_allowed_length = 2;
+        p.dry_last_n = 512; p.dry_breakers = {10, 11}; p.ban_ids = {1, 6};
+        cases.push_back({"prime6", p, {4, 5, 6, 7, 10, 4, 5, 6, 7, 12, 4, 5, 6}, true}); }
     fprintf(f, "[\n");
     for (size_t c = 0; c < cases.size(); ++c) {
         auto& k = cases[c];
@@ -149,7 +100,11 @@ static void dump_sampler_cases(const char* path) {
         auto arr = [&](const std::vector<float>& v) { std::string o = "["; for (size_t i = 0; i < v.size(); ++i) { char b[32]; snprintf(b, sizeof b, std::isinf(v[i]) ? "\"-inf\"" : "%.9g", v[i]); o += (i ? "," : "") + std::string(b); } return o + "]"; };
         auto iarr = [&](const std::vector<int>& v) { std::string o = "["; for (size_t i = 0; i < v.size(); ++i) o += (i ? "," : "") + std::to_string(v[i]); return o + "]"; };
         std::string bias = "["; for (size_t i = 0; i < k.p.bias.size(); ++i) { char b[64]; snprintf(b, sizeof b, "%s[%d,%.9g]", i ? "," : "", k.p.bias[i].first, k.p.bias[i].second); bias += b; } bias += "]";
-        fprintf(f, "{\"name\":\"%s\",\"repeat_penalty\":%.9g,\"repeat_last_n\":%d,\"dry_multiplier\":%.9g,\"dry_base\":%.9g,"
+        std::string draws = "[";
+        if (k.p.chain) for (unsigned sd = 0; sd < 200; ++sd) { mfa::SamplerParams q = k.p; q.seed = sd; mfa::Sampler s2(q); draws += (sd ? "," : "") + std::to_string(s2.sample(L.data(), vocab, k.ban)); }
+        draws += "]";
+        fprintf(f, "{\"draws\":%s,\"chain\":%s,\"min_p\":%.9g,\"top_k\":%d,\"top_p\":%.9g,\"softcap\":%.9g,", draws.c_str(), k.p.chain ? "true" : "false", k.p.min_p, k.p.top_k, k.p.top_p, k.p.softcap);
+        fprintf(f, "\"name\":\"%s\",\"repeat_penalty\":%.9g,\"repeat_last_n\":%d,\"dry_multiplier\":%.9g,\"dry_base\":%.9g,"
                    "\"dry_allowed_length\":%d,\"dry_last_n\":%d,\"breakers\":%s,\"bias\":%s,\"ban_ids\":%s,\"ban\":%s,"
                    "\"history\":%s,\"logits\":%s,\"processed\":%s}%s\n",
                 k.name, k.p.repeat_penalty, k.p.repeat_last_n, k.p.dry_multiplier, k.p.dry_base, k.p.dry_allowed_length, k.p.dry_last_n,
@@ -210,10 +165,7 @@ static void test_reuse() {
 }
 
 int main(int argc, char** argv) {
-    test_attn(false, 4, 4, "per-tensor decode (direct)");
-    test_attn(false, 128, 32, "per-tensor prefill");
-    test_attn(true, 4, 4, "per-token decode (direct)");
-    test_attn(true, 128, 32, "per-token prefill");
+    test_kv_write();
     test_sampler_basics();
     test_reuse();
     if (argc > 1) dump_sampler_cases(argv[1]);

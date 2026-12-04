@@ -117,8 +117,8 @@ Java_studio_primeminutes_core_llm_MfaEngine_nativeGenerate(JNIEnv* env, jclass, 
     return arr;
 }
 
-// The full sampler (sampler.h). f = [temp, top_p, repeat_penalty, dry_multiplier, dry_base];
-// i = [top_k, seed, repeat_last_n, dry_allowed_length, dry_last_n]. Arrays may be null.
+// The full sampler (sampler.h). f = [temp, top_p, repeat_penalty, dry_multiplier, dry_base, min_p, softcap];
+// i = [top_k, seed, repeat_last_n, dry_allowed_length, dry_last_n, chain, history_prompt_tail]. Arrays may be null.
 JNIEXPORT jintArray JNICALL
 Java_studio_primeminutes_core_llm_MfaEngine_nativeGenerateEx(JNIEnv* env, jclass, jlong h, jintArray jids, jint maxNew,
                                                     jfloatArray jf, jintArray ji, jintArray jbreakers,
@@ -141,10 +141,11 @@ Java_studio_primeminutes_core_llm_MfaEngine_nativeGenerateEx(JNIEnv* env, jclass
     };
     const std::vector<int> ids = ivec(jids), iv = ivec(ji), biasIds = ivec(jbiasIds);
     const std::vector<float> fv = fvec(jf), biasVals = fvec(jbiasVals);
-    if (fv.size() < 5 || iv.size() < 5 || biasIds.size() != biasVals.size()) { throwJava(env, "bad sampler params"); return nullptr; }
+    if (fv.size() < 7 || iv.size() < 7 || biasIds.size() != biasVals.size()) { throwJava(env, "bad sampler params"); return nullptr; }
     mfa::SamplerParams p;
     p.temp = fv[0]; p.top_p = fv[1]; p.repeat_penalty = fv[2]; p.dry_multiplier = fv[3]; p.dry_base = fv[4];
     p.top_k = iv[0]; p.seed = (unsigned)iv[1]; p.repeat_last_n = iv[2]; p.dry_allowed_length = iv[3]; p.dry_last_n = iv[4];
+    p.min_p = fv[5]; p.softcap = fv[6]; p.chain = iv[5] != 0; p.history_prompt_tail = iv[6];
     p.dry_breakers = ivec(jbreakers);
     for (size_t i = 0; i < biasIds.size(); ++i) p.bias.emplace_back(biasIds[i], biasVals[i]);
     p.ban_ids = ivec(jban);
@@ -250,6 +251,21 @@ Java_studio_primeminutes_core_llm_SpTokenizer_nativeDecode(JNIEnv* env, jclass, 
     tok(h)->Decode(ids, &out);
     jbyteArray arr = env->NewByteArray((jsize)out.size());
     env->SetByteArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+    return arr;
+}
+
+// Ids whose piece contains any character of [chars] (DRY sequence breakers, lt_server.py BRK).
+JNIEXPORT jintArray JNICALL
+Java_studio_primeminutes_core_llm_SpTokenizer_nativeIdsContaining(JNIEnv* env, jclass, jlong h, jstring jchars) {
+    const std::string chars = str(env, jchars);
+    std::vector<int> ids;
+    const int n = tok(h)->GetPieceSize();
+    for (int i = 0; i < n; ++i) {
+        const std::string& p = tok(h)->IdToPiece(i);
+        if (p.find_first_of(chars) != std::string::npos) ids.push_back(i);
+    }
+    jintArray arr = env->NewIntArray((jsize)ids.size());
+    env->SetIntArrayRegion(arr, 0, (jsize)ids.size(), reinterpret_cast<const jint*>(ids.data()));
     return arr;
 }
 
