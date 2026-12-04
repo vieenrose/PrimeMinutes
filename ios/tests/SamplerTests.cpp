@@ -1,0 +1,56 @@
+// Host test of the shared engine sampler (native/mfa/sampler.cc, the same file as Android cpp/mfa): bias, the
+// min-length ban, repeat penalty, DRY, and the SWA reuse guard. Hand-computed llama.cpp values.
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include "sampler.h"
+using namespace mfa;
+static int fails = 0;
+static void check(bool c, const char* w) { if (!c) { ++fails; std::printf("FAIL %s\n", w); } }
+static bool near(float a, float b) { return std::fabs(a - b) < 1e-5f; }
+int main() {
+    const float NEG = -std::numeric_limits<float>::infinity();
+    {   // default profile: untouched, greedy draw = argmax
+        SamplerParams p; Sampler s(p); float L[4] = {1, 3, 2, 0};
+        check(!p.processes(), "default profile does not process");
+        check(s.sample(L, 4, false) == 1, "greedy argmax");
+    }
+    {   // ban on/off + bias
+        SamplerParams p; p.ban_ids = {1}; p.bias = {{2, -1.f}}; Sampler s(p);
+        float L[4] = {1, 3, 2, 0};
+        s.process(L, 4, true); check(L[1] == NEG && near(L[2], 1.f), "ban -inf while on, bias added");
+        float M[4] = {1, 3, 2, 0}; check(s.sample(M, 4, false) == 1, "ban lifted: stop token allowed");
+        float N[4] = {1, 3, 2, 0}; check(s.sample(N, 4, true) == 0 || s.sample(N, 4, true) == 2, "ban on: never the banned id");
+    }
+    {   // repeat penalty 1.05 over the window, once per distinct token
+        SamplerParams p; p.repeat_penalty = 1.05f; p.repeat_last_n = 2; p.history_seed = {0, 1, 1}; Sampler s(p);
+        float L[3] = {2, 2, -2};
+        s.process(L, 3, false);
+        check(near(L[0], 2.f), "token outside the window untouched");
+        check(near(L[1], 2.f / 1.05f), "positive logit divided once");
+        SamplerParams q = p; q.history_seed = {2}; Sampler t(q); float M[3] = {2, 2, -2}; t.process(M, 3, false);
+        check(near(M[2], -2.f * 1.05f), "negative logit multiplied");
+    }
+    {   // DRY: history 5 6 7 | 5 6 -> token 7 extends a repeat of length 2: 0.8 * 1.75^(2-2) = 0.8
+        SamplerParams p; p.dry_multiplier = 0.8f; p.dry_base = 1.75f; p.dry_allowed_length = 2; p.dry_last_n = 512;
+        p.history_seed = {5, 6, 7, 5, 6}; Sampler s(p);
+        float L[8] = {0, 0, 0, 0, 0, 0, 0, 0}; s.process(L, 8, false);
+        check(near(L[7], -0.8f) && near(L[5], 0.f), "DRY length 2 penalty");
+        SamplerParams q = p; q.history_seed = {4, 5, 6, 7, 4, 5, 6}; Sampler t(q);
+        float M[8] = {0}; t.process(M, 8, false); check(near(M[7], -0.8f * 1.75f), "DRY length 3 penalty");
+        SamplerParams r = q; r.dry_breakers = {5}; Sampler u(r);
+        float N[8] = {0}; u.process(N, 8, false); check(near(N[7], 0.f), "repeat never spans a breaker");
+        SamplerParams w = p; w.history_seed = {5, 7, 5}; Sampler v(w);
+        float O[8] = {0}; v.process(O, 8, false); check(near(O[7], 0.f), "below allowed length: no penalty");
+    }
+    {   // reuse plan + SWA guard
+        std::vector<int> fed(600, 1), ids = fed; ids.push_back(2); bool rw = true;
+        check(plan_reuse(fed, ids, 512, &rw) == 600 && !rw, "forward append reuses all");
+        check(plan_reuse(fed, fed, 512, &rw) == 599 && !rw, "same sequence: last token re-fed by decode, allowed");
+        std::vector<int> back(fed.begin(), fed.begin() + 300); back.push_back(9);
+        check(plan_reuse(fed, back, 512, &rw) == 0 && rw, "backward edit past the window: re-prefill from 0");
+        check(plan_reuse(fed, back, 0, &rw) == 300 && !rw, "guard off: plain prefix reuse (mobile-v2)");
+    }
+    std::printf(fails ? "sampler: %d failed\n" : "sampler: all passed\n", fails);
+    return fails ? 1 : 0;
+}

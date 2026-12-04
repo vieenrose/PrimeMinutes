@@ -43,3 +43,6 @@ swiftc -parse-as-library -O $D/../App/QueueResume.swift $D/QueueResumeTests.swif
 swiftc -parse-as-library -O $D/../App/ShareCore.swift $D/../App/CiteWindow.swift $D/CiteWindowTests.swift -o $O/cite-window-tests && $O/cite-window-tests
 swiftc -parse-as-library -O $R/ModelCard.swift $R/MeetingReader.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/ReaderWorker.swift $D/ReaderWorkerTests.swift -o $O/reader-worker-tests
 VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/reader-worker-tests
+swiftc -parse-as-library -O $R/ModelCard.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/MeetingReader.swift $R/ReaderWorker.swift $R/ReaderSummarizer.swift $R/OnePassLane.swift $R/ReaderGate.swift $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $D/OnePassTests.swift -o $O/one-pass-tests
+VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/one-pass-tests $D/../App/Resources
+clang++ -std=c++17 -O2 -I$D/../native/mfa $D/../native/mfa/sampler.cc $D/SamplerTests.cpp -o $O/sampler-tests && $O/sampler-tests
