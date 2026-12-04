@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "sampler.h"
+
 namespace mfa {
 
 struct Stats {
@@ -19,6 +21,7 @@ struct Stats {
     int generated = 0;
     double prefill_s = 0, decode_s = 0;
     std::string reason;    // stop | length | cancel | ctx
+    bool rewound = false;  // the SWA guard refused a backward edit: the prompt was prefilled from 0
 };
 
 class Engine {
@@ -38,6 +41,25 @@ public:
                               float top_p, unsigned seed, const std::function<bool(int)>& on_token,
                               Stats* stats);
 
+    // The same with the full sampler (repeat penalty, DRY, logit bias, min-length ban: sampler.h).
+    // The ban (params.ban_ids) is active from the start when params.ban_ids is non-empty, until
+    // set_ban_active(false) (callable from on_token, e.g. once the reply is long enough).
+    std::vector<int> generate(const std::vector<int>& ids, int max_new, const SamplerParams& params,
+                              const std::function<bool(int)>& on_token, Stats* stats);
+
+    void set_ban_active(bool on) { ban_ = on; }
+
+    // > 0: the graph's sliding-window layers keep a ring of this many positions; a request that edits
+    // the cache behind its frontier then re-prefills from position 0 (plan_reuse). 0 (default): off.
+    void set_swa_guard(int window) { swa_guard_ = window; }
+
+    // Forget the cache: the next request prefills from 0, and the per-token scale buffers (state
+    // inputs other than kv_cache_*) are zeroed.
+    void reset();
+
+    // The graph carries per-token int8 KV scales (k_scale / v_scale state inputs, §11).
+    bool per_token_kv() const;
+
     // Teacher-forced agreement: prefill [ids], then feed [forced] one token at a time and count the
     // steps where the greedy choice is the next forced token. A backend that computes wrong (a
     // corrupted KV cache gets the first token right, then garbage) scores near 0 against the CPU's
@@ -55,6 +77,8 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     std::atomic<bool> cancel_{false};
+    std::atomic<bool> ban_{false};
+    int swa_guard_ = 0;
     std::vector<int> stops_{106, 1, 50};
 };
 

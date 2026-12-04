@@ -73,7 +73,7 @@ Java_studio_primeminutes_core_llm_MfaEngine_nativeLoad(JNIEnv* env, jclass, jstr
                                                 jint threads, jstring cache, jint backend) {
     try {
         auto* e = new mfa::Engine(str(env, dir), str(env, main), ctx, threads, str(env, cache), backend);
-        LOGI("loaded %s, context %d", str(env, main).c_str(), e->context());
+        LOGI("loaded %s, context %d, kv %s", str(env, main).c_str(), e->context(), e->per_token_kv() ? "per-token" : "per-tensor");
         return reinterpret_cast<jlong>(e);
     } catch (const std::exception& ex) {
         LOGE("load failed: %s", ex.what());
@@ -116,6 +116,80 @@ Java_studio_primeminutes_core_llm_MfaEngine_nativeGenerate(JNIEnv* env, jclass, 
     env->SetIntArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jint*>(out.data()));
     return arr;
 }
+
+// The full sampler (sampler.h). f = [temp, top_p, repeat_penalty, dry_multiplier, dry_base];
+// i = [top_k, seed, repeat_last_n, dry_allowed_length, dry_last_n]. Arrays may be null.
+JNIEXPORT jintArray JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeGenerateEx(JNIEnv* env, jclass, jlong h, jintArray jids, jint maxNew,
+                                                    jfloatArray jf, jintArray ji, jintArray jbreakers,
+                                                    jintArray jbiasIds, jfloatArray jbiasVals, jintArray jban,
+                                                    jintArray jseed, jobject cb, jdoubleArray jstats) {
+    if (!h) { throwJava(env, "engine not loaded"); return nullptr; }
+    auto ivec = [&](jintArray a) {
+        std::vector<int> v;
+        if (!a) return v;
+        v.resize(env->GetArrayLength(a));
+        env->GetIntArrayRegion(a, 0, (jsize)v.size(), reinterpret_cast<jint*>(v.data()));
+        return v;
+    };
+    auto fvec = [&](jfloatArray a) {
+        std::vector<float> v;
+        if (!a) return v;
+        v.resize(env->GetArrayLength(a));
+        env->GetFloatArrayRegion(a, 0, (jsize)v.size(), v.data());
+        return v;
+    };
+    const std::vector<int> ids = ivec(jids), iv = ivec(ji), biasIds = ivec(jbiasIds);
+    const std::vector<float> fv = fvec(jf), biasVals = fvec(jbiasVals);
+    if (fv.size() < 5 || iv.size() < 5 || biasIds.size() != biasVals.size()) { throwJava(env, "bad sampler params"); return nullptr; }
+    mfa::SamplerParams p;
+    p.temp = fv[0]; p.top_p = fv[1]; p.repeat_penalty = fv[2]; p.dry_multiplier = fv[3]; p.dry_base = fv[4];
+    p.top_k = iv[0]; p.seed = (unsigned)iv[1]; p.repeat_last_n = iv[2]; p.dry_allowed_length = iv[3]; p.dry_last_n = iv[4];
+    p.dry_breakers = ivec(jbreakers);
+    for (size_t i = 0; i < biasIds.size(); ++i) p.bias.emplace_back(biasIds[i], biasVals[i]);
+    p.ban_ids = ivec(jban);
+    p.history_seed = ivec(jseed);
+    jmethodID onToken = nullptr;
+    if (cb) onToken = env->GetMethodID(env->GetObjectClass(cb), "onToken", "(I)Z");
+    mfa::Stats st;
+    std::vector<int> out;
+    try {
+        out = engine(h)->generate(ids, maxNew, p,
+            [&](int t) -> bool {
+                if (!onToken) return true;
+                const jboolean go = env->CallBooleanMethod(cb, onToken, (jint)t);
+                if (env->ExceptionCheck()) return false;
+                return go == JNI_TRUE;
+            }, &st);
+    } catch (const std::exception& ex) {
+        throwJava(env, ex.what());
+        return nullptr;
+    }
+    if (env->ExceptionCheck()) return nullptr;
+    if (jstats && env->GetArrayLength(jstats) >= 6) {
+        const double s[6] = {(double)st.prefilled, (double)st.reused, (double)st.generated, st.prefill_s, st.decode_s,
+                             st.rewound ? 1.0 : 0.0};
+        env->SetDoubleArrayRegion(jstats, 0, 6, s);
+    }
+    jintArray arr = env->NewIntArray((jsize)out.size());
+    env->SetIntArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jint*>(out.data()));
+    return arr;
+}
+
+JNIEXPORT void JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeSetBan(JNIEnv*, jclass, jlong h, jboolean on) { if (h) engine(h)->set_ban_active(on == JNI_TRUE); }
+
+JNIEXPORT void JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeSetSwaGuard(JNIEnv*, jclass, jlong h, jint window) { if (h) engine(h)->set_swa_guard(window); }
+
+JNIEXPORT void JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeReset(JNIEnv* env, jclass, jlong h) {
+    if (!h) return;
+    try { engine(h)->reset(); } catch (const std::exception& ex) { throwJava(env, ex.what()); }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativePerTokenKv(JNIEnv*, jclass, jlong h) { return h && engine(h)->per_token_kv() ? JNI_TRUE : JNI_FALSE; }
 
 JNIEXPORT jint JNICALL
 Java_studio_primeminutes_core_llm_MfaEngine_nativeAgree(JNIEnv* env, jclass, jlong h, jintArray jids, jintArray jforced) {
