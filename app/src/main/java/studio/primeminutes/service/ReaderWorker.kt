@@ -280,7 +280,7 @@ internal class ReaderWorker(private val host: Host) {
         val main = File(dir, spec.mainFile)
         val engine = studio.primeminutes.core.llm.MfaEngine.load(
             main.parentFile!!.path, ctx = spec.maxCtx, threads = host.threads(),
-            weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, stopIds = spec.template.stopIds,
+            weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, main = main.path, stopIds = spec.template.stopIds,
         )
         // One pass (v6, 32k, sliding-window graph): the lane only appends; the guard turns any backward edit into a
         // full re-prefill instead of a corrupt SWA ring (window 512: PLACEHOLDER, to confirm with the export; iOS same).
@@ -570,7 +570,7 @@ internal class ReaderWorker(private val host: Host) {
             withContext(Dispatchers.Default) {
                 studio.primeminutes.core.llm.MfaEngine.load(
                     File(dir, spec.mainFile).parentFile!!.path, ctx = spec.maxCtx, threads = host.threads(),
-                    weightCache = cache.path, stopIds = spec.template.stopIds,
+                    weightCache = cache.path, main = File(dir, spec.mainFile).path, stopIds = spec.template.stopIds,
                 ).close()
             }
         } catch (e: Throwable) {

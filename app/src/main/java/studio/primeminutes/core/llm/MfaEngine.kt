@@ -164,6 +164,12 @@ class SpTokenizer private constructor(@Volatile private var handle: Long) : Clos
     fun encode(text: String): IntArray = lock.readLock().withLock { if (handle == 0L) IntArray(0) else nativeEncode(handle, text) }
 
     /** Decoded text; a reply cut mid-character ends with U+FFFD, which a later call completes. */
+    /** Ids whose piece contains any of [chars] (DRY sequence breakers); computed once per tokenizer. */
+    fun idsContaining(chars: String): IntArray = lock.readLock().withLock {
+        if (handle == 0L) IntArray(0) else breakerCache.getOrPut(chars) { nativeIdsContaining(handle, chars) }
+    }
+    private val breakerCache = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
+
     fun decode(ids: IntArray): String = lock.readLock().withLock {
         if (handle == 0L) "" else String(nativeDecode(handle, ids), Charsets.UTF_8)
     }
@@ -180,6 +186,7 @@ class SpTokenizer private constructor(@Volatile private var handle: Long) : Clos
         @JvmStatic private external fun nativeLoad(path: String): Long
         @JvmStatic private external fun nativeEncode(h: Long, text: String): IntArray
         @JvmStatic private external fun nativeDecode(h: Long, ids: IntArray): ByteArray
+        @JvmStatic private external fun nativeIdsContaining(h: Long, chars: String): IntArray
         @JvmStatic private external fun nativeFree(h: Long)
     }
 }

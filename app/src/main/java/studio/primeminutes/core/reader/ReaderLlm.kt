@@ -21,13 +21,16 @@ interface ReaderLlm {
     fun generateContinue(maxTokens: Int, stop: String, temp: Float, onToken: (String) -> Unit): String
 
     /**
-     * [generateContinue] with a model's full sampler ([sampler]: repeat penalty, DRY, logit bias) and a
-     * minimum reply length: the template's stop ids cannot end the reply before it is [minChars]
-     * characters long (one-pass summaries). An engine without those extensions samples as
-     * [generateContinue] does.
+     * [generateContinue] with a model's full sampler ([sampler]: softcap, repeat penalty, DRY, min-p, the v6
+     * chain) and [ban]: token ids that cannot be drawn during this call (the min-length rounds ban the
+     * end-of-turn ids, then `##`). [seed] overrides the profile's. An engine without those extensions
+     * samples as [generateContinue] does.
      */
-    fun generateWith(maxTokens: Int, stop: String, sampler: studio.primeminutes.core.models.SamplerProfile, minChars: Int,
-                     onToken: (String) -> Unit): String = generateContinue(maxTokens, stop, sampler.temp, onToken)
+    fun generateWith(maxTokens: Int, stop: String, sampler: studio.primeminutes.core.models.SamplerProfile, ban: Set<Int> = emptySet(),
+                     seed: Int = sampler.seed, onToken: (String) -> Unit): String = generateContinue(maxTokens, stop, sampler.temp, onToken)
+
+    /** Whether the last [generateWith] ended on an end-of-turn id (the min-length rounds only extend a stopped reply). */
+    val lastStop: Boolean get() = true
 
     fun seqLength(): Int
 
