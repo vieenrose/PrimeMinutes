@@ -20,8 +20,20 @@ interface ReaderLlm {
      *  end of generation or [maxTokens]; [onToken] receives streamed pieces. */
     fun generateContinue(maxTokens: Int, stop: String, temp: Float, onToken: (String) -> Unit): String
 
+    /**
+     * [generateContinue] with a model's full sampler ([sampler]: repeat penalty, DRY, logit bias) and a
+     * minimum reply length: the template's stop ids cannot end the reply before it is [minChars]
+     * characters long (one-pass summaries). An engine without those extensions samples as
+     * [generateContinue] does.
+     */
+    fun generateWith(maxTokens: Int, stop: String, sampler: studio.primeminutes.core.models.SamplerProfile, minChars: Int,
+                     onToken: (String) -> Unit): String = generateContinue(maxTokens, stop, sampler.temp, onToken)
+
     fun seqLength(): Int
 
     /** Clear the cache and the sequence. */
     fun reset()
+
+    /** [reset], and make the engine forget its cache too (no prefix reuse; per-token KV scales zeroed). */
+    fun resetCache() = reset()
 }

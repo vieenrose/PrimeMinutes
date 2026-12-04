@@ -81,6 +81,36 @@ class MfaSession(
         return text
     }
 
+    override fun generateWith(
+        maxTokens: Int, stop: String, sampler: studio.primeminutes.core.models.SamplerProfile, minChars: Int, onToken: (String) -> Unit,
+    ): String {
+        if (!sampler.extended && minChars <= 0) return generateContinue(maxTokens, stop, sampler.temp, onToken)
+        val gen = ArrayList<Int>()
+        var shown = ""
+        var stopped = false
+        var banned = minChars > 0
+        val room = engine.context - seq.size - 1
+        if (room <= 0 || cancelled) return ""
+        val ns = NativeSampler.of(sampler, sampler.temp, seed, if (minChars > 0) template.stopIds else emptySet()) { tok.encode(it) }
+        engine.generate(seq.toIntArray(), minOf(maxTokens, room), ns) { id ->
+            gen += id
+            val text = tok.decode(gen.toIntArray())
+            val stable = text.trimEnd('\uFFFD')
+            if (stable.length > shown.length && stable.startsWith(shown)) { onToken(stable.substring(shown.length)); shown = stable }
+            // Long enough: the reply may end now.
+            if (banned && stable.length >= minChars) { banned = false; engine.setBan(false) }
+            if (stop.isNotEmpty() && text.contains(stop)) { stopped = true; false } else true
+        }
+        val kept = gen.filter { it !in template.stopIds }
+        var text = tok.decode(kept.toIntArray())
+        if (stopped) text = text.substring(0, text.indexOf(stop) + stop.length)
+        seq += kept
+        return text
+    }
+
+    /** Forget the engine's cache too (per-token KV scales zeroed): between one-pass parts. */
+    override fun resetCache() { seq.clear(); engine.reset() }
+
     override fun seqLength(): Int = seq.size
 
     override fun reset() { seq.clear() }

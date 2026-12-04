@@ -22,8 +22,10 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
     /** The context length the graph was loaded with (tokens). */
     val context: Int get() = lock.readLock().withLock { if (handle == 0L) 0 else nativeContext(handle) }
 
-    /** What the last [generate] call did. */
-    data class Stats(val prefilled: Int, val reused: Int, val generated: Int, val prefillSec: Double, val decodeSec: Double)
+    /** What the last [generate] call did. [rewound]: the SWA guard refused a backward edit and the
+     *  prompt was prefilled from 0 ([setSwaGuard]). */
+    data class Stats(val prefilled: Int, val reused: Int, val generated: Int, val prefillSec: Double, val decodeSec: Double,
+                     val rewound: Boolean = false)
 
     var lastStats: Stats? = null
         private set
@@ -46,6 +48,37 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
             return out
         }
     }
+
+    /**
+     * [generate] with the engine's full sampler ([NativeSampler]: repeat penalty, DRY, logit bias, and
+     * the EOS ban that holds until [setBan] (false) — call it from [onToken] once the reply is long
+     * enough).
+     */
+    fun generate(ids: IntArray, maxNew: Int, sampler: NativeSampler, onToken: TokenCallback? = null): IntArray {
+        lock.readLock().withLock {
+            check(handle != 0L) { "engine closed" }
+            val st = DoubleArray(6)
+            val out = MfaCompute.run {
+                nativeGenerateEx(handle, ids, maxNew, sampler.f, sampler.i, sampler.breakers, sampler.biasIds, sampler.biasValues,
+                    sampler.banIds, null, onToken, st)
+            }
+            lastStats = Stats(st[0].toInt(), st[1].toInt(), st[2].toInt(), st[3], st[4], st[5] != 0.0)
+            return out
+        }
+    }
+
+    /** Lift (false) or set the EOS ban of the running [generate]; callable from its token callback. */
+    fun setBan(on: Boolean) { lock.readLock().withLock { if (handle != 0L) nativeSetBan(handle, on) } }
+
+    /** > 0: the graph's sliding-window layers are a ring of this many positions; a request editing the
+     *  cache behind its frontier is then prefilled again from 0 instead of corrupting it. */
+    fun setSwaGuard(window: Int) { lock.readLock().withLock { if (handle != 0L) nativeSetSwaGuard(handle, window) } }
+
+    /** Forget the cache (the next request prefills from 0) and zero the per-token KV scales. */
+    fun reset() { lock.readLock().withLock { if (handle != 0L) MfaCompute.run { nativeReset(handle) } } }
+
+    /** The graph carries per-token int8 KV scales (v6 exports, integration note §11). */
+    val perTokenKv: Boolean get() = lock.readLock().withLock { handle != 0L && nativePerTokenKv(handle) }
 
     /**
      * Teacher-forced agreement: prefill [ids], feed [forced] token by token and count the steps where
@@ -90,6 +123,14 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
             h: Long, ids: IntArray, maxNew: Int, temp: Float, topK: Int, topP: Float, seed: Int,
             cb: TokenCallback?, stats: DoubleArray,
         ): IntArray
+        @JvmStatic private external fun nativeGenerateEx(
+            h: Long, ids: IntArray, maxNew: Int, f: FloatArray, i: IntArray, breakers: IntArray?, biasIds: IntArray?,
+            biasVals: FloatArray?, ban: IntArray?, historySeed: IntArray?, cb: TokenCallback?, stats: DoubleArray,
+        ): IntArray
+        @JvmStatic private external fun nativeSetBan(h: Long, on: Boolean)
+        @JvmStatic private external fun nativeSetSwaGuard(h: Long, window: Int)
+        @JvmStatic private external fun nativeReset(h: Long)
+        @JvmStatic private external fun nativePerTokenKv(h: Long): Boolean
         @JvmStatic private external fun nativeAgree(h: Long, ids: IntArray, forced: IntArray): Int
         @JvmStatic private external fun nativeSetStops(h: Long, stops: IntArray)
         @JvmStatic private external fun nativeCancel(h: Long)
