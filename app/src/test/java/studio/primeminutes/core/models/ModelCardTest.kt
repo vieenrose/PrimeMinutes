@@ -9,7 +9,7 @@ class ModelCardTest {
     private val card = ModelCard.DEFAULT
 
     @Test fun everyShippedModelHasACard() {
-        LlmRegistry.ALL.forEach { assert(it.card.name.startsWith("gemma4-meeting-agent-zh")) { it.id } }
+        LlmRegistry.ALL.filterNot { it.isOnePass }.forEach { assert(it.card.name.startsWith("gemma4-meeting-agent-zh")) { it.id } }
         assertEquals("gemma4-meeting-agent-zh-v2", LlmRegistry.byId(LlmRegistry.E4B_MOBILE_V2_ID).card.name)
     }
 
@@ -27,7 +27,7 @@ class ModelCardTest {
     /** Every shipped model: one prose reply of 1600 tokens up to a 2000-token journal, then parts of about
      *  600 tokens of notes (at most 4), with a segment prompt in each prompt language (§11). */
     @Test fun shippedCardsSegmentLongJournals() {
-        LlmRegistry.ALL.forEach { spec ->
+        LlmRegistry.ALL.filterNot { it.isOnePass }.forEach { spec ->
             for (lang in listOf("zh", "en")) {
                 val p = spec.card.forLanguage(lang).prose
                 assertEquals(spec.id, 1600, p.maxTokens)
@@ -46,7 +46,7 @@ class ModelCardTest {
      *  windows, a reading turn and slack (MeetingReader.openWindow): a budget that cannot hold that
      *  restarts before every window forever. */
     @Test fun budgetsFitTheContextAndTurnsCanStop() {
-        LlmRegistry.ALL.forEach { spec ->
+        LlmRegistry.ALL.filterNot { it.isOnePass }.forEach { spec ->
             val c = spec.card
             assert(c.budget.ctxBudget <= spec.maxCtx) { "${spec.id}: ctx budget ${c.budget.ctxBudget} > graph ${spec.maxCtx}" }
             assert(2 * c.budget.windowTokens + c.reader.readMax + 600 <= c.budget.ctxBudget) { "${spec.id}: a window cannot fit" }

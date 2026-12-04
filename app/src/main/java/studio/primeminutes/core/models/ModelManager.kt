@@ -236,7 +236,7 @@ class ModelManager(context: Context) {
         spec.weightCacheFile.takeIf { it.isNotBlank() }?.let { File(llmDir(spec), it) }
     fun llmTokenizer(spec: LlmSpec): File = File(llmDir(spec), spec.tokenizerFile)
 
-    fun llmReady(spec: LlmSpec): Boolean =
+    fun llmReady(spec: LlmSpec): Boolean = !spec.pendingArtifacts &&
         spec.files.all { (rel, meta) -> File(llmDir(spec), rel).length() == meta.first } &&
             runCatching { File(llmDir(spec), REVISION_MARKER).readText().trim() }.getOrNull() == spec.revision
 
@@ -364,6 +364,7 @@ class ModelManager(context: Context) {
      */
     suspend fun ensureLlmModel(spec: LlmSpec, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
         if (llmReady(spec)) { reclaimRetiredLlm(); onProgress(1f); return@withContext }
+        check(!spec.pendingArtifacts) { "${spec.id}: artifacts not published yet" }
         val dir = llmDir(spec).apply { mkdirs() }
         val marked = beginSet(dir, spec.revision, spec.files.keys + WEIGHT_CACHE)
         val total = spec.totalBytes

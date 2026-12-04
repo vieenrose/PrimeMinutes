@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "name": "prime6-3.5gb-v6",
+  "about": "Prime6-3.5GB (Nemotron-3.5-Bolt-E4B D2_S12), the first v6 model: a one-pass summarizer over parts of up to 32k tokens (meeting-summarizer docs/voxsumdroid-integration.md §12). PLACEHOLDERS, marked TODO: the one_pass prompt (must be the exact v5 RD prompt with the plan line, --prose-rd --rd-plan), the title prompt (distill/v5_title.py), meta_cut and the DRY sequence breakers. The template, stop ids and sampler values are §12.1's.",
+  "mode": "one_pass",
+  "template": {
+    "bos": "<bos>",
+    "bos_id": 2,
+    "system": "<|turn>system\n",
+    "user": "<|turn>user\n",
+    "model": "<|turn>model\n",
+    "end": "<turn|>",
+    "sep": "\n",
+    "stop_ids": [
+      1,
+      50,
+      106
+    ]
+  },
+  "sampler": {
+    "top_k": 40,
+    "top_p": 0.95,
+    "temp": 0.2,
+    "repeat_penalty": 1.05,
+    "repeat_last_n": 256,
+    "dry_multiplier": 0.8,
+    "dry_base": 1.75,
+    "dry_allowed_length": 2,
+    "dry_last_n": 512,
+    "dry_breakers": [
+      "\n",
+      ":",
+      "\"",
+      "*"
+    ]
+  },
+  "one_pass": {
+    "prompt": "TODO(v5 RD prompt, exact text from meeting-summarizer): 以下是一場會議的逐字稿，每行是 [時間] 發言者: 內容。\n\n{transcript}\n\n先寫一行計畫，列出 3 到 6 個主題；再為每個主題寫一節，以「## 主題」開頭，用連貫的句子（不要條列）說明討論了什麼、決定了什麼、誰要做什麼、還有什麼沒解決，每句句尾附上逐字稿的時間，例如 [12:34]。",
+    "max_tokens": 3000,
+    "part_tokens": 0,
+    "slack_tokens": 64,
+    "min_chars": 1500,
+    "min_fraction": 0.07,
+    "max_topics": 6,
+    "meta_cut": "^\\s*(（?\\(?(注|註|备注|備註|說明|说明|Note)\\s*[:：]|以上(是|為|为)|這份摘要|这份摘要|(本|此)摘要(已|根據|根据))",
+    "strip_lists": true
+  },
+  "title": {
+    "prompt": "TODO(v5_title.py prompt): 以下是一場會議的摘要：\n\n{notes}\n\n為這場會議寫一個標題，不超過 20 個字。只輸出標題。",
+    "max_tokens": 48,
+    "label": "^(會議|会议|標題|标题|主題|主题|Title|Meeting)\\s*[:：]\\s*"
+  },
+  "ask": {
+    "answer_tokens": 320,
+    "no_excerpts": "(no excerpts)",
+    "speaker_line": "{speaker}: {text}",
+    "system": {
+      "zh-Hans": "你是会议助理。只能根据下列会议摘录回答问题，不得加入摘录以外的信息。每个论点后面附上出处标签，格式与摘录开头的标签完全相同，例如 [[2]]。问题的用词可能和摘录不同，请找意思相同的内容。只有在每段摘录都没有相关内容时，才说「会议记录中没有提到」。回答请简短，使用简体中文。",
+      "zh-Hant": "你是會議助理。只能根據下列會議摘錄回答問題，不得加入摘錄以外的資訊。每個論點後面附上出處標籤，格式與摘錄開頭的標籤完全相同，例如 [[2]]。問題的用詞可能和摘錄不同，請找意思相同的內容。只有在每段摘錄都沒有相關內容時，才說「會議記錄中沒有提到」。回答請簡短，使用繁體中文。",
+      "en": "You are a meeting assistant. Answer only from the meeting excerpts below; never add facts that are not in them. After each claim, cite its source tag exactly as it appears at the start of the excerpt, e.g. [[2]]. If the excerpts do not contain the answer, say that the meetings do not mention it. Be brief and answer in English. Do not add a currency the excerpts do not name."
+    },
+    "answer_in": {
+      "en": "\n\n（請用英文回答；摘錄裡沒有答案時，就說 \"The meetings do not mention it.\"）Answer in English.",
+      "zh-Hant": "\n\n（請用繁體中文回答；摘錄裡沒有答案時，就說「會議記錄中沒有提到」。）",
+      "zh-Hans": "\n\n（请用简体中文回答；摘录里没有答案时，就说「会议记录中没有提到」。）"
+    }
+  }
+}

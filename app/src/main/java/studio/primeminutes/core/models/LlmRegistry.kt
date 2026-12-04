@@ -40,14 +40,55 @@ data class LlmSpec(
      *  listed so a phone that has it keeps reading with it until its successor is installed (then its
      *  files are deleted), and so meetings and notes it wrote keep their provenance. */
     val replacedBy: String? = null,
+    /** Total RAM (ActivityManager totalMem) from which Settings offers this model; 0 = every phone. */
+    val minRam: Long = 0L,
+    /** Model generation shown next to its name (`v4` note readers, `v6` one-pass summarizers). */
+    val generation: String = "v4",
+    /** True while [files] / [revision] are placeholders waiting for the maintainer's export: such a
+     *  model is listed but never offered nor downloaded. */
+    val pendingArtifacts: Boolean = false,
 ) {
     val totalBytes: Long get() = files.values.sumOf { it.first }
+    /** The context for everything but the reading itself — Ask, the benchmark, backend probes: at most
+     *  4k, so a 32k summarizer never makes them allocate a 32k cache, mask and attention scratch. */
+    val auxCtx: Int get() = minOf(maxCtx, LlmRegistry.AUX_CTX)
+    val isOnePass: Boolean get() = card.mode == ModelCard.Mode.ONE_PASS
     val template: ChatTemplate get() = card.template
     val sampler: SamplerProfile get() = card.sampler
 }
 
-/** The reader's sampler (integration note §13.4: top-k 40, top-p 0.95, T 0.2 in the shipped card). */
-data class SamplerProfile(val topK: Int, val topP: Float, val temp: Float)
+/**
+ * The reader's sampler (integration note §13.4: top-k 40, top-p 0.95, T 0.2 in the shipped card), and
+ * for v6 summarizers (§12.1) the engine's repeat penalty, DRY and logit bias (cpp/mfa/sampler.h).
+ * The defaults switch every extension off: a card without them samples exactly as before.
+ *
+ * [dryBreakers]: strings a repeat never spans (each single-token one becomes a breaker id).
+ * [logitBias]: token id -> additive bias (-Infinity bans). The min-length EOS ban lives in the
+ * one-pass card ([ModelCard.OnePassCard.minChars]); it bans the template's stop ids.
+ */
+data class SamplerProfile(
+    val topK: Int, val topP: Float, val temp: Float,
+    val repeatPenalty: Float = 1f, val repeatLastN: Int = 0,
+    val dryMultiplier: Float = 0f, val dryBase: Float = 1.75f, val dryAllowedLength: Int = 2, val dryLastN: Int = 0,
+    val dryBreakers: List<String> = emptyList(),
+    val logitBias: Map<Int, Float> = emptyMap(),
+) {
+    /** Whether any engine-side extension is on (else the plain top-k/top-p/temperature path runs). */
+    val extended: Boolean get() = repeatPenalty != 1f || dryMultiplier > 0f || logitBias.isNotEmpty()
+
+    companion object {
+        fun parse(s: org.json.JSONObject) = SamplerProfile(
+            topK = s.getInt("top_k"), topP = s.getDouble("top_p").toFloat(), temp = s.getDouble("temp").toFloat(),
+            repeatPenalty = s.optDouble("repeat_penalty", 1.0).toFloat(), repeatLastN = s.optInt("repeat_last_n", 0),
+            dryMultiplier = s.optDouble("dry_multiplier", 0.0).toFloat(), dryBase = s.optDouble("dry_base", 1.75).toFloat(),
+            dryAllowedLength = s.optInt("dry_allowed_length", 2), dryLastN = s.optInt("dry_last_n", 0),
+            dryBreakers = s.optJSONArray("dry_breakers")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            logitBias = s.optJSONObject("logit_bias")?.let { b ->
+                b.keys().asSequence().associate { it.toInt() to (if (b.optString(it) == "-inf") Float.NEGATIVE_INFINITY else b.getDouble(it).toFloat()) }
+            } ?: emptyMap(),
+        )
+    }
+}
 
 /**
  * The on-device summarizer: the Gemma-4-E2B meeting agent (QAT, Q4_0, Apache-2.0), fine-tuned as a
@@ -69,6 +110,10 @@ object LlmRegistry {
     const val E4B_MOBILE_V2_ID = "gemma4-e4b-meeting-agent-zh-mobile-v2"
     /** E2B mobile-v1 on the LiteRT engine; it replaced the llama.cpp v11 GGUF (2026-10-03). */
     const val DEFAULT_ID = E2B_MOBILE_ID
+
+    /** Prime6-3.5GB (Nemotron-3.5-Bolt-E4B D2_S12): the first v6 model, a one-pass 32k summarizer
+     *  (integration note §12). Its artifacts are placeholders until the mobile export is validated. */
+    const val PRIME6_ID = "prime6-3.5gb"
 
     val ALL: List<LlmSpec> = listOf(
         // The mobile graphs (integration note §12, §13): Google's Gemma-4 mobile weights carrying our
@@ -112,13 +157,20 @@ object LlmRegistry {
             promptSha = MOBILE_V2_PROMPT_SHA,
             card = ModelCard.load("gemma4-meeting-agent-zh-v2"),
         ),
+        prime6(),
     )
 
     /** The large E4B models (offered on 8 GB phones only). */
     val E4B_IDS = setOf(E4B_MOBILE_ID, E4B_MOBILE_V2_ID)
 
-    /** The models Settings offers: the ones nothing replaces. */
-    val OFFERED: List<LlmSpec> get() = ALL.filter { it.replacedBy == null }
+    /** The models Settings offers: the ones nothing replaces and whose artifacts are final. */
+    val OFFERED: List<LlmSpec> get() = ALL.filter { it.replacedBy == null && !it.pendingArtifacts }
+
+    /** The models Settings lists, in order (a pending one shows disabled). */
+    val LISTED: List<LlmSpec> get() = ALL.filter { it.replacedBy == null }
+
+    /** Whether a phone with [totalMem] bytes of RAM may pick [spec]. */
+    fun fitsRam(spec: LlmSpec, totalMem: Long): Boolean = totalMem >= spec.minRam
 
     /** The model a saved choice [id] stands for today: [id], or what replaced it (followed to the end). */
     fun current(id: String): LlmSpec {
@@ -133,7 +185,8 @@ object LlmRegistry {
      * keeps reading; else the current one (to be downloaded).
      */
     fun runnable(id: String, ready: (LlmSpec) -> Boolean): LlmSpec {
-        val want = current(id)
+        // A model whose artifacts are still placeholders is never run: the default stands in.
+        val want = current(id).takeUnless { it.pendingArtifacts } ?: byId(DEFAULT_ID)
         if (ready(want)) return want
         return ALL.firstOrNull { it.replacedBy != null && it.id != want.id && current(it.id).id == want.id && ready(it) } ?: want
     }
@@ -148,12 +201,64 @@ object LlmRegistry {
     /** E4B takes ~3 GB next to the ASR engine: offered on 8 GB phones only (totalMem reads ~7.3 GiB there). */
     const val E4B_MIN_RAM = 7L * 1024 * 1024 * 1024
 
+    /**
+     * Prime6 at 32k, estimated (NOT yet measured on a phone — validate on the A53 / Note10+ before release):
+     * the split graph's host RSS is 3.39–3.41 GB (§12.2 #9); the mobile layout's int8 KV cache at 32k adds
+     * about layers x 2 x KV x C x d ≈ 24 x 2 x 2 x 32768 x 256 B ≈ 0.8 GB, the attention scratch (rows x C
+     * scores + the dequantized K/V columns) ≈ 0.25 GB, the T x C mask 4 MB: ~4.5 GB for the reader, ~5.8 GB
+     * with the live ASR + diarization engine (~1.25 GB PSS). Only 8 GB phones (~7.3 GiB totalMem) hold that;
+     * a 6 GB phone (~5.5 GiB) would be killed. Same value as [E4B_MIN_RAM]; it also gates live
+     * (concurrent) one-pass reading, so the live-reader gate of ReaderWorker is not enough on its own.
+     */
+    const val PRIME6_MIN_RAM = 7L * 1024 * 1024 * 1024
+    /** The phone size Settings names for [PRIME6_MIN_RAM] (an "8 GB" phone reads ~7.3 GiB). */
+    const val PRIME6_MIN_RAM_GB = 8
+
+    /** See [LlmSpec.auxCtx]. */
+    const val AUX_CTX = 4096
+
+    /** A placeholder for an artifact field the maintainer's export will fill (never a real hash). */
+    const val TODO_SHA = "TODO-sha256-from-maintainer-export"
+
+    /**
+     * The v6 one-pass summarizer. Every artifact field below is a PLACEHOLDER (TODO): the HF repo,
+     * revision, file names, byte sizes and SHA-256s come from the maintainer's validated mobile export
+     * (meeting-summarizer `~/.cache/prime6_mobile`: fused mobile layout with the 30·tanh(x/30) softcap
+     * baked in, Bolt's `.spiece`, KL-checked). Until they are set, [LlmSpec.pendingArtifacts] keeps the
+     * model out of [OFFERED] and out of every download.
+     */
+    private fun prime6(): LlmSpec {
+        val repo = "Luigi/TODO-prime6-3.5gb-mobile"            // TODO: HF repo
+        val rev = "TODO-revision-commit-sha"                   // TODO: pinned commit
+        val dir = "mobile-v6/mfa"                              // TODO: folder layout of the export
+        return LlmSpec(
+            id = PRIME6_ID, displayName = "Prime6-3.5GB one-pass summarizer (v6)", shortName = "Prime6",
+            dirName = "prime6-3.5gb-mobile",
+            revision = "https://huggingface.co/$repo/resolve/$rev",
+            files = mapOf(
+                "$dir/Section1_SP_Tokenizer.spiece" to (0L to TODO_SHA),                          // TODO: Bolt .spiece
+                "$dir/Section2_TFLiteModel_tf_lite_embedder.tflite" to (0L to TODO_SHA),          // TODO
+                "$dir/Section3_TFLiteModel_tf_lite_per_layer_embedder.tflite" to (0L to TODO_SHA), // TODO
+                "$dir/prefill_decode_fused.tflite" to (0L to TODO_SHA),                           // TODO: per-token KV graph
+            ),
+            mainFile = "$dir/prefill_decode_fused.tflite",
+            tokenizerFile = "$dir/Section1_SP_Tokenizer.spiece",
+            maxCtx = 32768,
+            systemPromptFile = "",                 // the v5 RD prompt is in the card (one_pass.prompt)
+            card = ModelCard.load("prime6-3.5gb-v6"),
+            minRam = PRIME6_MIN_RAM,
+            generation = "v6",
+            pendingArtifacts = true,
+        )
+    }
+
     /** embedder, per-layer embedder and the fused graph, in that order; plus the shared tokenizer. */
     private fun mobile(
         id: String, displayName: String, shortName: String, dirName: String, repo: String, rev: String,
         dir: String, prompt: String, sizes: List<Pair<Long, String>>,
         promptSha: String = MOBILE_V1_PROMPT_SHA, card: ModelCard = ModelCard.DEFAULT, replacedBy: String? = null,
     ) = LlmSpec(
+        minRam = if (shortName == "E4B") E4B_MIN_RAM else 0L,
         id = id, displayName = displayName, shortName = shortName, dirName = dirName,
         revision = "https://huggingface.co/$repo/resolve/$rev",
         files = mapOf(

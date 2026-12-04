@@ -399,28 +399,29 @@ private fun FontScaleSlider(enabled: Boolean) {
     }
 }
 
-/** The AI-notes model: E2B, or E4B on 8 GB phones. */
+/** The AI-notes model: E2B, E4B on 8 GB phones, and the v6 one-pass Prime6 (8 GB phones, once its
+ *  artifacts are published). Every model Settings lists is a chip; one the phone cannot hold, or one
+ *  still waiting for its artifacts, shows disabled. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (String) -> Unit) {
     val pal = LocalPrimeMinutesPalette.current
     val context = LocalContext.current
-    val bigRam = remember {
+    val totalMem = remember {
         val mi = android.app.ActivityManager.MemoryInfo()
         (context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
-        mi.totalMem >= LlmRegistry.E4B_MIN_RAM
+        mi.totalMem
     }
-    // A replaced model's choice shows as its successor (E4B mobile-v1 -> mobile-v2): only those are offered.
+    val bigRam = totalMem >= LlmRegistry.E4B_MIN_RAM
+    // A replaced model's choice shows as its successor (E4B mobile-v1 -> mobile-v2): only those are listed.
     val current = LlmRegistry.current(selected).id
-    val options = listOf(
-        LlmRegistry.E2B_MOBILE_ID to R.string.reader_model_e2b,
-        LlmRegistry.E4B_MOBILE_V2_ID to R.string.reader_model_e4b,
-    )
+    val options = LlmRegistry.LISTED.mapNotNull { spec -> readerModelLabel(spec.id)?.let { spec to it } }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { (id, labelRes) ->
+        options.forEach { (spec, labelRes) ->
+            val id = spec.id
             FilterChip(
                 selected = current == id,
-                enabled = enabled && (id !in LlmRegistry.E4B_IDS || bigRam),
+                enabled = enabled && !spec.pendingArtifacts && LlmRegistry.fitsRam(spec, totalMem),
                 onClick = { onSelect(id) },
                 label = { Text(stringResource(labelRes)) },
                 colors = FilterChipDefaults.filterChipColors(
@@ -436,10 +437,20 @@ private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (S
             R.string.reader_model_hint,
             SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.E2B_MOBILE_ID).totalBytes),
             SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.E4B_MOBILE_V2_ID).totalBytes),
-        ) + if (bigRam) "" else "\n" + stringResource(R.string.reader_model_e4b_ram),
+        ) + (if (bigRam) "" else "\n" + stringResource(R.string.reader_model_e4b_ram)) +
+            "\n" + stringResource(R.string.reader_model_prime6_hint, LlmRegistry.PRIME6_MIN_RAM_GB) +
+            (if (LlmRegistry.byId(LlmRegistry.PRIME6_ID).pendingArtifacts) " " + stringResource(R.string.reader_model_prime6_pending) else ""),
         style = MaterialTheme.typography.bodySmall,
         color = pal.Slate400,
     )
+}
+
+/** The chip label of a listed reader model, null for one Settings does not show. */
+private fun readerModelLabel(id: String): Int? = when (id) {
+    LlmRegistry.E2B_MOBILE_ID -> R.string.reader_model_e2b
+    LlmRegistry.E4B_MOBILE_V2_ID -> R.string.reader_model_e4b
+    LlmRegistry.PRIME6_ID -> R.string.reader_model_prime6
+    else -> null
 }
 
 /** Lists downloaded models with sizes and a per-item delete (re-downloads on next use). */
@@ -580,6 +591,7 @@ private fun prettyModelName(name: String): String {
         LlmRegistry.E2B_MOBILE_ID -> return stringResource(R.string.reader_model_e2b)
         LlmRegistry.E4B_MOBILE_ID -> return stringResource(R.string.reader_model_e4b_v1)
         LlmRegistry.E4B_MOBILE_V2_ID -> return stringResource(R.string.reader_model_e4b)
+        LlmRegistry.PRIME6_ID -> return stringResource(R.string.reader_model_prime6)
     }
     return name.removeSuffix("-gguf")
 }
