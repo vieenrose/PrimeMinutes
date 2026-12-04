@@ -24,6 +24,14 @@ struct ReaderModel {
     /// reads that run (ReaderGate.forLoad); 0 = no check.
     var minAvailableBytes: UInt64 = 0
     var fallback: String? = nil
+    /// The model generation shown next to its name in Settings (`v4` = the Gemma-4 meeting agents, `v6` = Prime6).
+    var generation = "v4"
+    /// False while the registry entry still holds placeholder artifacts (revision, sizes, sha256 not yet published):
+    /// such a model is never offered, downloaded or loaded (a nil or made-up hash would install unchecked bytes).
+    var pinned = true
+    /// Below this much RAM the summarizer runs after the transcription instead of beside ASR + diarizer (on top of
+    /// ReaderGate.readAfterTranscriptionBelow); 0 = the general gate only.
+    var liveMinPhysicalBytes: UInt64 = 0
     var template: ChatTemplate { card.template }
     var budget: ReaderBudget { card.budget }
     /// Bytes to download for the whole model (the registry's sizes; the GPU graph is not part of it).
@@ -112,13 +120,62 @@ struct ReaderModel {
         m.minPhysicalBytes = e4bMinPhysical; m.minAvailableBytes = e4bMinAvailable; m.fallback = "E2B"
         return m
     }()
+    /// Prime6-3.5GB (Nemotron-3.5-Bolt-E4B D2_S12), the first v6 model: a one-pass 32k summarizer (card `prime6-3.5gb-v6`,
+    /// mode one_pass), not a note reader. Mobile layout as the Gemma-4 graphs (tokenizer, two embedders, fused
+    /// prefill/decode graph), exported by the maintainer (meeting-summarizer `~/.cache/prime6_mobile`, softcap baked in).
+    ///
+    /// PLACEHOLDER ARTIFACTS: repo, revision, file names, sizes and sha256 are not published yet — `pinned` stays false
+    /// (never offered, downloaded or loaded) until `prime6Artifacts` holds the exported values. Do not fill in guesses.
+    static let prime6Id = "prime6-3.5gb"
+    static let prime6Artifacts = Prime6Artifacts(
+        repo: "Luigi/Prime6-3.5GB-LiteRT",          // PLACEHOLDER repo slug
+        rev: "",                                      // PLACEHOLDER pinned HF commit
+        dir: "mobile/mfa",                            // PLACEHOLDER folder in the repo
+        tokenizer: (0, nil), embedder: (0, nil), perLayerEmbedder: (0, nil), main: (0, nil))   // PLACEHOLDER (bytes, sha256)
+    struct Prime6Artifacts {
+        let repo: String, rev: String, dir: String
+        let tokenizer: (Int64, String?), embedder: (Int64, String?), perLayerEmbedder: (Int64, String?), main: (Int64, String?)
+        /// Every artifact has a revision, a size and a sha256.
+        var complete: Bool {
+            !rev.isEmpty && [tokenizer, embedder, perLayerEmbedder, main].allSatisfy { $0.0 > 0 && ($0.1?.count ?? 0) == 64 }
+        }
+    }
+    /// Prime6 on the 8 GB class of iPhone only (a 6 GB 14 Pro Max reports 5637 MB; 8 GB phones about 7.5 GiB). Estimated, NOT
+    /// measured: host RSS of the split graph is 3.39-3.41 GB; the int8 KV cache at 32k adds ~0.8 GB (24 layers x 2 x 2 KV
+    /// heads x 32768 x 256 B), attention scratch ~0.25 GB: ~4.5 GB for the summarizer, beside ~0.4 GB of ASR + diarizer
+    /// (the same estimate as Android PRIME6_MIN_RAM). A 6 GB phone leaves the app about 3.3 GB (increased-memory-limit
+    /// entitlement, measured with E4B): too little. NEEDS DEVICE VALIDATION (mobile-layout footprint at 32k on an 8 GB
+    /// iPhone; clean mmap'd weight pages do not count against the limit, so the real need may be lower) before it ships;
+    /// below `prime6MinAvailable` free the run reads with E4B.
+    static let prime6MinPhysical: UInt64 = 7 << 30, prime6MinAvailable: UInt64 = 4_500_000_000
+    static let prime6: ReaderModel = {
+        let a = prime6Artifacts
+        func f(_ name: String, _ v: (Int64, String?)) -> ModelFile { ModelFile(name: name, remote: a.dir + "/" + name, size: v.0, sha256: v.1) }
+        var m = ReaderModel(id: prime6Id, repo: a.repo, rev: a.rev, files: [
+            f("Section1_SP_Tokenizer.spiece", a.tokenizer),
+            f("Section2_TFLiteModel_tf_lite_embedder.tflite", a.embedder),
+            f("Section3_TFLiteModel_tf_lite_per_layer_embedder.tflite", a.perLayerEmbedder),
+            f("prefill_decode_fused.tflite", a.main),
+        ])
+        m.card = .load("prime6-3.5gb-v6")
+        m.generation = "v6"; m.pinned = a.complete
+        m.minPhysicalBytes = prime6MinPhysical; m.minAvailableBytes = prime6MinAvailable; m.fallback = e4bV2Id
+        m.liveMinPhysicalBytes = prime6MinPhysical
+        return m
+    }()
     /// Every notes model the app knows (offered or being migrated away from).
-    static let readers: [ReaderModel] = [.e2b, .e4b, .e4bV2]
+    static let readers: [ReaderModel] = [.e2b, .e4b, .e4bV2, .prime6]
+    /// The Settings choices, in order (a replaced model is not one): (choice id, model it stands for).
+    static let choices: [(id: String, model: ReaderModel)] = [("E2B", .e2b), ("E4B", .e4bV2), (prime6Id, .prime6)]
+    /// The choices this phone may pick: pinned, and its RAM class allows them (ReaderGate.offered).
+    static func offered(physical: UInt64) -> [(id: String, model: ReaderModel)] {
+        choices.filter { $0.model.pinned && ReaderGate.offered(physical: physical, minPhysical: $0.model.minPhysicalBytes) }
+    }
     static var replacements: [String: String] { Dictionary(uniqueKeysWithValues: readers.compactMap { m in m.replacedBy.map { (m.id, $0) } }) }
     static func byId(_ id: String) -> ReaderModel { readers.first { $0.id == id } ?? .e2b }
 }
 
-enum ModelStoreError: Error { case badStatus(Int), size(String), hash(String) }
+enum ModelStoreError: Error { case badStatus(Int), size(String), hash(String), unpinned(String) }
 
 actor ModelStore {
     let root: URL
@@ -140,7 +197,7 @@ actor ModelStore {
     /// Every file at its pinned size AND from the pinned revision: a re-pinned fine-tune of the same
     /// architecture has the same sizes, so the size alone would keep the old weights.
     func isComplete(_ m: ReaderModel) -> Bool {
-        guard sizesMatch(m) else { return false }
+        guard m.pinned, sizesMatch(m) else { return false }
         if marked(m) { return true }
         // Files from before the marker existed: they can only come from the revision pinned then, which
         // is this one until the first re-pin ships, so stamp them once instead of re-downloading GBs.
@@ -151,6 +208,7 @@ actor ModelStore {
 
     /// Downloads what is missing; `progress` gets (bytes done, bytes total) over the whole model.
     func download(_ m: ReaderModel, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
+        guard m.pinned else { throw ModelStoreError.unpinned(m.id) }   // placeholder artifacts: nothing to fetch or check against
         let d = dir(m), fm = FileManager.default
         try fm.createDirectory(at: d, withIntermediateDirectories: true)
         let stamp = d.appendingPathComponent(Self.revisionMarker)

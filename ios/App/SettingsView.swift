@@ -77,14 +77,17 @@ struct SettingsView: View {
                 }
                 Section {
                     Picker(L("notes_model"), selection: $reader) {
-                        Text(L("reader_model_e2b") + " · 2.2 GB").tag("E2B")
-                        if Prefs.e4bAllowed { Text(L("reader_model_e4b") + " · 3.3 GB").tag("E4B") }
+                        // Every model this phone may pick (pinned, RAM class), with its generation badge and download size.
+                        ForEach(Prefs.readerChoices, id: \.id) { c in
+                            Text(ReaderChoiceLabel.text(c.model) + " · " + c.model.generation + " · " + SizeFormat.bytes(c.model.totalBytes)).tag(c.id)
+                        }
                     }.pickerStyle(.inline).labelsHidden()
                     .onChange(of: reader) { Prefs.readerId = reader }
                     .disabled(locked)
                     .id("readerModel")
                 } header: { Text(L("settings_reader_model")) } footer: {
-                    Text(L("reader_model_hint", SizeFormat.bytes(ReaderModel.e2b.totalBytes), SizeFormat.bytes(ReaderModel.e4bV2.totalBytes)) + (Prefs.e4bAllowed ? "" : "\n" + L("reader_model_e4b_ram")))
+                    Text(L("reader_model_hint", SizeFormat.bytes(ReaderModel.e2b.totalBytes), SizeFormat.bytes(ReaderModel.e4bV2.totalBytes)) + (Prefs.e4bAllowed ? "" : "\n" + L("reader_model_e4b_ram"))
+                         + (Prefs.readerChoices.contains { $0.id == ReaderModel.prime6Id } ? "\n" + L("reader_model_prime6_hint") : ""))
                 }
                 Section { Toggle(L("settings_hw_monitor"), isOn: $hwMonitor) } footer: { Text(L("settings_hw_monitor_hint")) }
                 Section {
@@ -151,6 +154,17 @@ struct SettingsView: View {
             .navigationDestination(isPresented: $showPeople) { PeopleScreen(library: m.library, openMeeting: openMeeting) }
             .navigationTitle(L("settings"))
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("done")) { dismiss() } } }
+        }
+    }
+}
+
+/// A reader model's name in the Settings picker.
+enum ReaderChoiceLabel {
+    static func text(_ m: ReaderModel) -> String {
+        switch m.id {
+        case "E2B": return L("reader_model_e2b")
+        case ReaderModel.prime6Id: return L("reader_model_prime6")
+        default: return L("reader_model_e4b")
         }
     }
 }

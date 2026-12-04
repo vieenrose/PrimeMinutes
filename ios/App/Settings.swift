@@ -99,8 +99,13 @@ enum Prefs {
     static func typeSizeSteps(_ i: Int) -> Int? { [nil, -2, 0, 2, 4][min(max(i, 0), 4)] }
     /// E4B is offered from the 6 GB class of phone up (the registry's `minPhysicalBytes`).
     static var e4bAllowed: Bool { ReaderGate.offered(physical: ProcessInfo.processInfo.physicalMemory, minPhysical: ReaderModel.e4bV2.minPhysicalBytes) }
+    /// The Settings choices this phone has (ReaderModel.offered: pinned, RAM class).
+    static var readerChoices: [(id: String, model: ReaderModel)] { ReaderModel.offered(physical: ProcessInfo.processInfo.physicalMemory) }
     static var readerId: String {
-        get { let v = Dev.env["VOX_READER_ID"] ?? UserDefaults.standard.string(forKey: "reader") ?? "E2B"; return v == "E4B" && e4bAllowed ? v : "E2B" }
+        get {
+            let v = Dev.env["VOX_READER_ID"] ?? UserDefaults.standard.string(forKey: "reader") ?? "E2B"
+            return ReaderChoiceGate.resolve(v, offered: readerChoices.map(\.id))
+        }
         set { UserDefaults.standard.set(newValue, forKey: "reader") }
     }
     /// The model the choice stands for today (E4B = mobile-v2, Android `LlmRegistry.current`): what is downloaded.
@@ -143,11 +148,11 @@ enum Storage {
         /// Android prettyModelName: the reader's chip name, the speech pair's model names, caches as "(compile cache)".
         var label: String {
             if let r = name.range(of: ".xnnpack_cache") { return L("storage_compile_cache", String(name[..<r.lowerBound])) }
-            switch name { case "nemo": return "X-ASR + Nemotron-3"; case "E2B": return L("reader_model_e2b"); case "E4B": return L("reader_model_e4b_v1"); case ReaderModel.e4bV2Id: return L("reader_model_e4b"); case ReaderModel.embedId: return "EmbeddingGemma 2 270M"; default: return name }
+            switch name { case "nemo": return "X-ASR + Nemotron-3"; case "E2B": return L("reader_model_e2b"); case "E4B": return L("reader_model_e4b_v1"); case ReaderModel.prime6Id: return L("reader_model_prime6"); case ReaderModel.e4bV2Id: return L("reader_model_e4b"); case ReaderModel.embedId: return "EmbeddingGemma 2 270M"; default: return name }
         }
         /// The XNNPACK weight cache inside a reader folder (rebuilt on next load when deleted with it).
         var cacheBytes: Int64 { (try? FileManager.default.attributesOfItem(atPath: url.appendingPathComponent(ModelStore.weightCache).path)[.size] as? Int64) ?? 0 }
-        var kind: String { let n = name.lowercased(); if n == ReaderModel.embedId { return "model_kind_embed" }; return n.contains("asr") || n.contains("diariz") || n.contains("nemotron") ? "model_kind_asr" : (n.contains("gemma") || n.contains("mfa") || n.contains("litert") || n.contains("reader") || n.hasSuffix(".litertlm") ? "model_kind_llm" : "model_kind_other") } }
+        var kind: String { let n = name.lowercased(); if n == ReaderModel.embedId { return "model_kind_embed" }; return n.contains("asr") || n.contains("diariz") || n.contains("nemotron") ? "model_kind_asr" : (n.contains("gemma") || n.contains("prime6") || n.contains("mfa") || n.contains("litert") || n.contains("reader") || n.hasSuffix(".litertlm") ? "model_kind_llm" : "model_kind_other") } }
     static var modelsRoot: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("models") }
     static func size(_ u: URL) -> Int64 {
         guard let e = FileManager.default.enumerator(at: u, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
@@ -192,7 +197,7 @@ enum Storage {
     }
     /// The chosen reader's files are all there (synchronous twin of ModelStore.isComplete).
     static func ready(_ m: ReaderModel) -> Bool {
-        m.files.allSatisfy { (try? FileManager.default.attributesOfItem(atPath: modelsRoot.appendingPathComponent(m.id).appendingPathComponent($0.name).path)[.size] as? Int64) == $0.size }
+        m.pinned && m.files.allSatisfy { (try? FileManager.default.attributesOfItem(atPath: modelsRoot.appendingPathComponent(m.id).appendingPathComponent($0.name).path)[.size] as? Int64) == $0.size }
     }
 }
 

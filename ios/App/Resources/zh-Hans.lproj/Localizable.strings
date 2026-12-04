@@ -166,6 +166,8 @@
 "reader_model_e4b_v1" = "移动版 E4B v1";
 "reader_model_e4b_ram" = "E4B 需要 6 GB 以上内存的手机。";
 "reader_model_hint" = "移动版模型使用更快的引擎，记忆范围较短。E2B：下载 %1$@，约占 1.3 GB 内存。E4B：%2$@，约 3 GB 内存，错误较少。";
+"reader_model_prime6" = "Prime6 3.5 GB";
+"reader_model_prime6_hint" = "Prime6（v6）一次读完整场会议，直接按主题写出会议纪要，不生成 AI 笔记。需要 8 GB 内存的手机。";
 "model_kind_asr" = "转录模型";
 "model_kind_llm" = "AI 笔记模型";
 "model_kind_other" = "其他";
