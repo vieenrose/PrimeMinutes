@@ -40,6 +40,9 @@ typedef struct mfa_sampler {
     const int* bias_ids; const float* bias_values; int n_bias;   // static additive logit bias (-INFINITY bans)
     const int* ban_ids; int n_ban;                  // -inf while the engine's ban is on (from the start of the call)
     const int* history_seed; int n_history_seed;    // tokens counted as history before the first sampled one
+    // v6 (lt_server.py chain; the JNI's f[5..6] / i[5..6]): min-p, the logit softcap (0 = off), the chain order (top-k,
+    // top-p and min-p at T 1, then temperature), and the prompt tail the penalties see when history_seed is empty.
+    float min_p; float softcap; int chain; int history_prompt_tail;
 } mfa_sampler;
 void mfa_sampler_default(mfa_sampler* s);   // temp 0, top_k 40, top_p 0.95, every extension off, all arrays NULL
 
@@ -57,6 +60,9 @@ void mfa_set_swa_guard(mfa_engine* e, int window);
 int mfa_reset(mfa_engine* e, char* err, int err_len);
 // 1 when the graph carries per-token int8 KV scales (k_scale / v_scale state, v6 exports), else 0.
 int mfa_per_token_kv(mfa_engine* e);
+// Ids whose piece contains any byte of `chars` (DRY sequence breakers, lt_server.py BRK; the JNI's
+// nativeIdsContaining). *out freed with mfa_ids_free; returns the count.
+int mfa_tok_ids_containing(mfa_tok* t, const char* chars, int** out);
 
 // Teacher-forced agreement: prefill ids, feed forced token by token and count the steps whose greedy
 // choice is the next forced token (a backend that computes wrong scores near 0). -1 on failure.

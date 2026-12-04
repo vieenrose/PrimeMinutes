@@ -2,9 +2,13 @@
 // JNI and platform types so the same file builds for Android, iOS (ios/native/mfa) and the host
 // tests (tools/mfa-host-tests).
 //
-// Order of the logit processing (llama.cpp's default chain, which the upstream evaluation used):
-//   logit bias (+ the min-length EOS ban) -> repeat penalty -> DRY -> top-k -> top-p -> temperature
-//   -> draw. temp <= 0 (or top_k == 1) is greedy over the processed logits.
+// Order of the logit processing, as the maintainer's evaluation server (meeting-summarizer
+// eval/lt_server.py `step` + `chain`, integration note §12 Q7):
+//   softcap 30·tanh(x/30) (applied to every logit, the -inf of the reduced vocabulary included: -30)
+//   -> logit bias (+ the min-length ban) -> repeat penalty -> DRY -> top-k -> top-p (at T 1) -> min-p
+//   -> temperature -> draw. temp <= 0 (or one candidate left) is greedy.
+// chain = false keeps the original Prime Minutes draw (top-k, then top-p on the tempered
+// probabilities) for the mobile-v1/v2 cards, so they sample exactly as before.
 #pragma once
 
 #include <cstdint>
@@ -18,19 +22,26 @@ struct SamplerParams {
     float temp = 0.f;
     int top_k = 40;
     float top_p = 0.95f;
+    float min_p = 0.f;                  // chain only
+    float softcap = 0.f;                // 0 = off
+    bool chain = false;                 // the v6 (lt_server.py) order and top-p/min-p at T 1
     unsigned seed = 0;
+    // The engine seeds the history with the last history_prompt_tail tokens of the prompt (lt_server: 1024)
+    // when history_seed is empty.
+    int history_prompt_tail = 0;
     // Repeat penalty (llama.cpp / CTRL): a token seen in the last repeat_last_n tokens of the history
     // has its logit divided by repeat_penalty when positive, multiplied when negative. 1 = off.
     float repeat_penalty = 1.f;
     int repeat_last_n = 0;
-    // DRY (llama.cpp's port of koboldcpp's sampler): a token that would extend a repeat of the
+    // DRY (lt_server.py `dry`, llama.cpp semantics): a token that would extend a repeat of the
     // history's suffix of length n >= dry_allowed_length is penalized by
     // dry_multiplier * dry_base^(n - dry_allowed_length). multiplier 0 = off.
     float dry_multiplier = 0.f;
     float dry_base = 1.75f;
     int dry_allowed_length = 2;
     int dry_last_n = 0;                 // history window searched; 0 = off
-    std::vector<int> dry_breakers;      // token ids a repeat never spans (single-token breakers)
+    std::vector<int> dry_breakers;      // token ids a repeat never spans (lt_server: every token whose piece
+                                        // contains \n : " or *)
     // Static additive logit bias (-inf bans a token).
     std::vector<std::pair<int, float>> bias;
     // Banned (-inf) while the engine's ban flag is set (the min-length EOS ban: the caller clears it
@@ -41,7 +52,7 @@ struct SamplerParams {
     std::vector<int> history_seed;
 
     bool processes() const {
-        return repeat_penalty != 1.f || dry_multiplier > 0.f || !bias.empty() || !ban_ids.empty();
+        return repeat_penalty != 1.f || dry_multiplier > 0.f || !bias.empty() || !ban_ids.empty() || softcap > 0.f || chain;
     }
 };
 
@@ -67,6 +78,11 @@ private:
     std::vector<float> work_;
     std::vector<std::pair<float, int>> cand_;
 };
+
+// The v6 draw (lt_server.py `chain` after DRY): top-k, top-p and min-p on the T-1 probabilities, then
+// temperature. Greedy at temp <= 0 or with one candidate.
+int draw_chain(const float* L, size_t vocab, float temp, int top_k, float top_p, float min_p, std::mt19937& rng,
+               std::vector<std::pair<float, int>>& cand);
 
 // Top-k / top-p / temperature draw over already processed logits (the original Impl::sample).
 int draw(const float* L, size_t vocab, float temp, int top_k, float top_p, std::mt19937& rng,

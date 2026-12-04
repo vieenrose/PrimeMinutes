@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "sampler.h"
+#include "sampler.h"   // PM
 
 namespace mfa {
 
@@ -21,7 +21,7 @@ struct Stats {
     int generated = 0;
     double prefill_s = 0, decode_s = 0;
     std::string reason;    // stop | length | cancel | ctx
-    bool rewound = false;  // the SWA guard refused a backward edit: the prompt was prefilled from 0
+    bool rewound = false;  // PM: the SWA guard refused a backward edit (snapshot or prefill from 0)
 };
 
 class Engine {
@@ -41,23 +41,17 @@ public:
                               float top_p, unsigned seed, const std::function<bool(int)>& on_token,
                               Stats* stats);
 
-    // The same with the full sampler (repeat penalty, DRY, logit bias, min-length ban: sampler.h).
-    // The ban (params.ban_ids) is active from the start when params.ban_ids is non-empty, until
-    // set_ban_active(false) (callable from on_token, e.g. once the reply is long enough).
+    // PM: the same with the full sampler (sampler.h: repeat penalty, DRY, logit bias, softcap, min-p, ban).
+    // The ban (params.ban_ids) holds from the start when non-empty, until set_ban_active(false).
     std::vector<int> generate(const std::vector<int>& ids, int max_new, const SamplerParams& params,
                               const std::function<bool(int)>& on_token, Stats* stats);
-
     void set_ban_active(bool on) { ban_ = on; }
-
-    // > 0: the graph's sliding-window layers keep a ring of this many positions; a request that edits
-    // the cache behind its frontier then re-prefills from position 0 (plan_reuse). 0 (default): off.
+    // PM: a mask-layout graph whose sliding-window layers are a ring of `window` positions (the split
+    // graph's ring is found at load and always guarded). 0: off.
     void set_swa_guard(int window) { swa_guard_ = window; }
-
-    // Forget the cache: the next request prefills from 0, and the per-token scale buffers (state
-    // inputs other than kv_cache_*) are zeroed.
+    // PM: forget the cache (next request prefills from 0), zero the kv_scale_* buffers, drop SWA snapshots.
     void reset();
-
-    // The graph carries per-token int8 KV scales (k_scale / v_scale state inputs, §11).
+    // PM: the graph is the int8 split-cache layout with per-token KV scales (Prime6).
     bool per_token_kv() const;
 
     // Teacher-forced agreement: prefill [ids], then feed [forced] one token at a time and count the
@@ -65,6 +59,13 @@ public:
     // corrupted KV cache gets the first token right, then garbage) scores near 0 against the CPU's
     // greedy reply; a correct one near forced.size().
     int agree(const std::vector<int>& ids, const std::vector<int>& forced);
+
+    // Low-level access for an external sampler (grammar, DRY): prefill ids[0, n-1) reusing the cached
+    // prefix (returns the tokens reused), then step() feeds one token at pos and returns the logits
+    // (valid until the next call). vocab(): logits length.
+    int prefill_prefix(const std::vector<int>& ids);
+    const float* step(int tok, int pos);
+    int vocab() const;
 
     // Callable from any thread: the running generate() stops after its current step.
     void cancel() { cancel_ = true; }
@@ -77,8 +78,8 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     std::atomic<bool> cancel_{false};
-    std::atomic<bool> ban_{false};
-    int swa_guard_ = 0;
+    std::atomic<bool> ban_{false};   // PM
+    int swa_guard_ = 0;              // PM
     std::vector<int> stops_{106, 1, 50};
 };
 

@@ -12,19 +12,7 @@
 //          4 param  (1,1,1,7)  int32    [start, end, end, ...]
 //          5 meta_f [beta, k_scale, k_zero, v_scale, v_zero]
 //          6 meta_i [KV, R, d, T]
-//          7 k_scale (1,KV,C)  f32      per-token mode only (see below)
-//          8 v_scale (1,KV,C)  f32      per-token mode only
 // Output : 0 ctx    (1,KV,R,d) f32
-//
-// Two quantization modes, chosen per call:
-//   per-tensor (7 inputs: Google's mobile graphs, mobile-v1/v2): x = (q - zero) * scale with the
-//     scalars of meta_f;
-//   per-token  (9 inputs, Prime6 / v6 exports, integration note §11): symmetric per head and cache
-//     column, s[h,t] = max|x[h,t,:]| / 127 (floor 1e-12), no zero point:
-//       score[t] = beta * k_scale[h,t] * dot(q, K[h,t,:])
-//       ctx      = sum_t p[t] * v_scale[h,t] * V[h,:,t] / sum_t p[t]
-//     meta_f's scalars are ignored (zero points 0). The scale columns are cache state like K/V:
-//     the graph writes column t with K/V column t.
 //
 // Masked columns are excluded from the softmax (the graph selects a large negative value,
 // whose exp underflows to 0). Sums and the output are accumulated in double: the next layers
@@ -32,9 +20,7 @@
 // to the reference for the argmax to agree (lesson of vieenrose/LiteRT turboquant-tq3). The
 // dot products run in float (vectorized) over chunks summed in double; the softmax normalizer is
 // kept in double.
-#ifndef I8_ATTN_CORE_ONLY
 #include "i8_attn.h"
-#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -44,51 +30,9 @@
 #include <mutex>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#else
-#include <atomic>
-#include <thread>
-#endif
+#include "par.h"
 
-// Parallel loops. OpenMP where the toolchain has it (Android); on Apple (no OpenMP in the SDK) a
-// libdispatch fan-out with the same two schedules — contiguous chunks, or a shared task counter.
-#ifdef _OPENMP
-static int max_threads() { return omp_get_max_threads(); }
-template <class F> static void par_static(int nth, int n, F f) {
-#pragma omp parallel for schedule(static) num_threads(nth)
-  for (int i = 0; i < n; ++i) f(i);
-}
-template <class F> static void par_dynamic(int nth, int n, F f) {
-#pragma omp parallel for schedule(dynamic) num_threads(nth)
-  for (int i = 0; i < n; ++i) f(i);
-}
-#else
-#include <dispatch/dispatch.h>
-static int max_threads() { return (int)std::thread::hardware_concurrency(); }
-template <class F> static void par_static(int nth, int n, F f) {
-  nth = std::max(1, std::min(nth, n));
-  if (nth == 1) { for (int i = 0; i < n; ++i) f(i); return; }
-  dispatch_apply((size_t)nth, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t t) {
-    const int a = (int)((long long)n * t / nth), b = (int)((long long)n * (t + 1) / nth);
-    for (int i = a; i < b; ++i) f(i);
-  });
-}
-template <class F> static void par_dynamic(int nth, int n, F f) {
-  nth = std::max(1, std::min(nth, n));
-  if (nth == 1) { for (int i = 0; i < n; ++i) f(i); return; }
-  std::atomic<int> next{0};
-  std::atomic<int>* const np = &next;   // blocks capture by const copy
-  dispatch_apply((size_t)nth, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t) {
-    for (int i; (i = np->fetch_add(1)) < n;) f(i);
-  });
-}
-#endif
-
-#include "i8_attn_core.h"
-#ifndef I8_ATTN_CORE_ONLY
 #include "litert/c/litert_tensor_buffer.h"
-#endif
 
 namespace {
 
@@ -154,18 +98,65 @@ static inline void dot_tile(const float* A, size_t lda, int mu, const BT* B, siz
     }
 }
 
-}  // namespace
+struct Op {
+  int threads = 0;
+};
 
-extern "C" int i8_attn_compute(const float* q, const int8_t* K, const int8_t* V, const uint8_t* mask,
-                               const int32_t* param, const float* mf, const int32_t* mi,
-                               const float* ksc, const float* vsc, float* out, int C, int threads) {
+LiteRtStatus Init(void*, const void*, size_t) { return kLiteRtStatusOk; }
+
+LiteRtStatus OutLayouts(void*, size_t num_inputs, const LiteRtLayout* in, size_t num_outputs,
+                        LiteRtLayout* out) {
+  if (num_inputs < 1 || num_outputs != 1) return kLiteRtStatusErrorInvalidArgument;
+  out[0] = in[0];                       // ctx has the shape of q
+  return kLiteRtStatusOk;
+}
+
+LiteRtStatus Destroy(void*) { return kLiteRtStatusOk; }
+
+LiteRtStatus Run(void* user_data, size_t num_inputs, const LiteRtTensorBuffer* inputs,
+                 size_t num_outputs, LiteRtTensorBuffer* outputs) {
+  if (num_inputs != 7 || num_outputs != 1) {
+    fprintf(stderr, "i8_attention: %zu inputs, %zu outputs\n", num_inputs, num_outputs);
+    return kLiteRtStatusErrorInvalidArgument;
+  }
+  const Op* op = static_cast<const Op*>(user_data);
+  // The static scratch buffers below are shared: two graphs running at once (reader + a second
+  // engine, e.g. Ask) would race on them (host: SIGSEGV, or silently wrong attention).
+  static std::mutex run_mu;
+  std::lock_guard<std::mutex> lock(run_mu);
+  size_t nb[7], ob;
+  void* p[7];
+  void* po;
+  for (int i = 0; i < 7; ++i) {
+    if (LiteRtGetTensorBufferSize(inputs[i], &nb[i]) != kLiteRtStatusOk ||
+        LiteRtLockTensorBuffer(inputs[i], &p[i], kLiteRtTensorBufferLockModeRead) != kLiteRtStatusOk) {
+      fprintf(stderr, "i8_attention: cannot lock input %d\n", i);
+      return kLiteRtStatusErrorRuntimeFailure;
+    }
+  }
+  if (LiteRtGetTensorBufferSize(outputs[0], &ob) != kLiteRtStatusOk ||
+      LiteRtLockTensorBuffer(outputs[0], &po, kLiteRtTensorBufferLockModeWrite) != kLiteRtStatusOk)
+    return kLiteRtStatusErrorRuntimeFailure;
+
+  const float* q = (const float*)p[0];
+  const int8_t* K = (const int8_t*)p[1];
+  const int8_t* V = (const int8_t*)p[2];
+  const uint8_t* mask = (const uint8_t*)p[3];
+  const int32_t* param = (const int32_t*)p[4];
+  const float* mf = (const float*)p[5];
+  const int32_t* mi = (const int32_t*)p[6];
+  float* out = (float*)po;
   const int KV = mi[0], R = mi[1], d = mi[2], T = mi[3];
-  const bool per_token = ksc != nullptr && vsc != nullptr;
-  {
+  const int C = (int)(nb[3] / (size_t)T);
+  LiteRtStatus st = kLiteRtStatusOk;
+  if ((size_t)KV * C * d > nb[1] || (size_t)KV * d * C > nb[2] || (size_t)KV * R * d * 4 > nb[0] ||
+      ob < (size_t)KV * R * d * 4) {
+    st = kLiteRtStatusErrorInvalidArgument;
+    fprintf(stderr, "i8_attention: sizes q %zu K %zu V %zu mask %zu param %zu mf %zu mi %zu out %zu; KV %d R %d d %d T %d C %d\n",
+            nb[0], nb[1], nb[2], nb[3], nb[4], nb[5], nb[6], ob, KV, R, d, T, C);
+  } else {
     const int end = param[2] > 0 ? std::min(param[2], C) : C;
-    const float beta = mf[0];
-    const float ks = per_token ? 1.f : mf[1], kz = per_token ? 0.f : mf[2];
-    const float vs = per_token ? 1.f : mf[3], vz = per_token ? 0.f : mf[4];
+    const float beta = mf[0], ks = mf[1], kz = mf[2], vs = mf[3], vz = mf[4];
     const int rows = KV * R;
     // visible column range of each token row (causal or sliding window: contiguous)
     std::vector<int> lo(T), hi(T);
@@ -195,7 +186,7 @@ extern "C" int i8_attn_compute(const float* q, const int8_t* K, const int8_t* V,
     std::vector<double> sums(rows, 0.0);
     // Few rows (decode: one token) gain nothing from many threads, and every extra OpenMP thread
     // competes with XNNPACK's own pool between ops; prefill rows use them all.
-    const int all = threads > 0 ? threads : max_threads();
+    const int all = op->threads > 0 ? op->threads : par_max_threads();
     const int nth = rows <= 32 ? std::min(2, all) : all;
     // the live columns of the cache, converted to float once per call (int8 -> f32, zero point
     // removed): Kf (KV, C, d) on rows [jlo, jhi), Vf (KV, d, C) on columns [jlo, jhi)
@@ -209,13 +200,13 @@ extern "C" int i8_attn_compute(const float* q, const int8_t* K, const int8_t* V,
     if (!direct) { kbuf.resize((size_t)KV * C * d); vbuf.resize((size_t)KV * d * C); }
     float* const Kf = kbuf.data();
     float* const Vf = vbuf.data();
-    par_static(nth, (direct ? 0 : KV * (jhi - jlo)), [&](int hj) {
+    par_static((!direct) ? nth : 1, (direct ? 0 : KV * (jhi - jlo)), [&](int hj) {
       const int h = hj / (jhi - jlo), j = jlo + hj % (jhi - jlo);
       const int8_t* kr = K + ((size_t)h * C + j) * d;
       float* kf = Kf + ((size_t)h * C + j) * d;
       for (int x = 0; x < d; ++x) kf[x] = (float)kr[x] - kz;
     });
-    par_static(nth, (direct ? 0 : KV * d), [&](int hx) {
+    par_static((!direct) ? nth : 1, (direct ? 0 : KV * d), [&](int hx) {
       const int8_t* vr = V + (size_t)hx * C;
       float* vf = Vf + (size_t)hx * C;
       for (int j = jlo; j < jhi; ++j) vf[j] = (float)vr[j] - vz;
@@ -235,12 +226,7 @@ extern "C" int i8_attn_compute(const float* q, const int8_t* K, const int8_t* V,
         else dot_tile(qb, d, nr, Kf + ((size_t)h * C + j) * d, d, nj, d, 0.f, tile);
         for (int u = 0; u < nr; ++u) {
           float* Sr = S + ((size_t)h * R + r0 + u) * C + j;
-          if (per_token) {
-            const float* kc = ksc + (size_t)h * C + j;
-            for (int v = 0; v < nj; ++v) Sr[v] = beta * kc[v] * tile[u][v];
-          } else {
-            for (int v = 0; v < nj; ++v) Sr[v] = beta * ks * tile[u][v];
-          }
+          for (int v = 0; v < nj; ++v) Sr[v] = beta * ks * tile[u][v];
         }
       }
     });
@@ -258,9 +244,8 @@ extern "C" int i8_attn_compute(const float* q, const int8_t* K, const int8_t* V,
       for (int j = b; j < std::min(C, (b + 3) & ~3); ++j) Sr[j] = 0.f;
       for (int j = a; j < b; ++j) {
         const float pj = (j >= lo[t] && j < hi[t] && m[j]) ? expf(Sr[j] - mx) : 0.f;
+        Sr[j] = pj;
         sum += pj;
-        // per-token: V's column scale folds into the probability (the normalizer keeps p alone)
-        Sr[j] = per_token ? pj * vsc[(size_t)h * C + j] : pj;
       }
       sums[i] = sum;
     });
@@ -286,69 +271,7 @@ extern "C" int i8_attn_compute(const float* q, const int8_t* K, const int8_t* V,
       }
     });
   }
-  return 0;
-}
-
-#ifndef I8_ATTN_CORE_ONLY
-namespace {
-
-struct Op {
-  int threads = 0;
-};
-
-LiteRtStatus Init(void*, const void*, size_t) { return kLiteRtStatusOk; }
-
-LiteRtStatus OutLayouts(void*, size_t num_inputs, const LiteRtLayout* in, size_t num_outputs,
-                        LiteRtLayout* out) {
-  if (num_inputs < 1 || num_outputs != 1) return kLiteRtStatusErrorInvalidArgument;
-  out[0] = in[0];                       // ctx has the shape of q
-  return kLiteRtStatusOk;
-}
-
-LiteRtStatus Destroy(void*) { return kLiteRtStatusOk; }
-
-LiteRtStatus Run(void* user_data, size_t num_inputs, const LiteRtTensorBuffer* inputs,
-                 size_t num_outputs, LiteRtTensorBuffer* outputs) {
-  if ((num_inputs != 7 && num_inputs != 9) || num_outputs != 1) {
-    fprintf(stderr, "i8_attention: %zu inputs, %zu outputs\n", num_inputs, num_outputs);
-    return kLiteRtStatusErrorInvalidArgument;
-  }
-  const Op* op = static_cast<const Op*>(user_data);
-  // The static scratch buffers below are shared: two graphs running at once (reader + a second
-  // engine, e.g. Ask) would race on them (host: SIGSEGV, or silently wrong attention).
-  static std::mutex run_mu;
-  std::lock_guard<std::mutex> lock(run_mu);
-  size_t nb[9], ob;
-  void* p[9];
-  void* po;
-  for (int i = 0; i < (int)num_inputs; ++i) {
-    if (LiteRtGetTensorBufferSize(inputs[i], &nb[i]) != kLiteRtStatusOk ||
-        LiteRtLockTensorBuffer(inputs[i], &p[i], kLiteRtTensorBufferLockModeRead) != kLiteRtStatusOk) {
-      fprintf(stderr, "i8_attention: cannot lock input %d\n", i);
-      return kLiteRtStatusErrorRuntimeFailure;
-    }
-  }
-  if (LiteRtGetTensorBufferSize(outputs[0], &ob) != kLiteRtStatusOk ||
-      LiteRtLockTensorBuffer(outputs[0], &po, kLiteRtTensorBufferLockModeWrite) != kLiteRtStatusOk)
-    return kLiteRtStatusErrorRuntimeFailure;
-
-  const int32_t* mi = (const int32_t*)p[6];
-  const int KV = mi[0], R = mi[1], d = mi[2], T = mi[3];
-  const int C = (int)(nb[3] / (size_t)T);
-  const bool per_token = num_inputs == 9;
-  LiteRtStatus st = kLiteRtStatusOk;
-  if ((size_t)KV * C * d > nb[1] || (size_t)KV * d * C > nb[2] || (size_t)KV * R * d * 4 > nb[0] ||
-      ob < (size_t)KV * R * d * 4 || (per_token && (nb[7] < (size_t)KV * C * 4 || nb[8] < (size_t)KV * C * 4))) {
-    st = kLiteRtStatusErrorInvalidArgument;
-    fprintf(stderr, "i8_attention: sizes q %zu K %zu V %zu mask %zu param %zu mf %zu mi %zu out %zu; KV %d R %d d %d T %d C %d\n",
-            nb[0], nb[1], nb[2], nb[3], nb[4], nb[5], nb[6], ob, KV, R, d, T, C);
-  } else {
-    i8_attn_compute((const float*)p[0], (const int8_t*)p[1], (const int8_t*)p[2], (const uint8_t*)p[3],
-                    (const int32_t*)p[4], (const float*)p[5], mi,
-                    per_token ? (const float*)p[7] : nullptr, per_token ? (const float*)p[8] : nullptr,
-                    (float*)po, C, op->threads);
-  }
-  for (int i = 0; i < (int)num_inputs; ++i) LiteRtUnlockTensorBuffer(inputs[i]);
+  for (int i = 0; i < 7; ++i) LiteRtUnlockTensorBuffer(inputs[i]);
   LiteRtUnlockTensorBuffer(outputs[0]);
   return st;
 }
@@ -365,4 +288,3 @@ extern "C" void i8_attn_kernel(int threads, LiteRtCustomOpKernel* kernel, void**
   kernel->Destroy = Destroy;
   *user_data = &g_op;
 }
-#endif  // I8_ATTN_CORE_ONLY

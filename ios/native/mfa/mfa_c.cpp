@@ -73,6 +73,7 @@ int mfa_generate_ex(mfa_engine* h, const int* ids, int n, int max_new, const mfa
     if (s->bias_ids && s->bias_values) for (int i = 0; i < s->n_bias; ++i) p.bias.emplace_back(s->bias_ids[i], s->bias_values[i]);
     p.ban_ids = vec(s->ban_ids, s->n_ban);
     p.history_seed = vec(s->history_seed, s->n_history_seed);
+    p.min_p = s->min_p; p.softcap = s->softcap; p.chain = s->chain != 0; p.history_prompt_tail = s->history_prompt_tail;
     mfa::Stats st;
     try {
         std::vector<int> r = h->e->generate(std::vector<int>(ids, ids + n), max_new, p,
@@ -130,6 +131,17 @@ char* mfa_tok_decode(mfa_tok* t, const int* ids, int n, int* nbytes) {
     std::memcpy(p, s.c_str(), s.size() + 1);
     *nbytes = static_cast<int>(s.size());
     return p;
+}
+
+int mfa_tok_ids_containing(mfa_tok* t, const char* chars, int** out) {
+    const std::string cs = chars ? chars : "";
+    std::vector<int> ids;
+    const int n = t->sp.GetPieceSize();
+    for (int i = 0; i < n; ++i)
+        if (t->sp.IdToPiece(i).find_first_of(cs) != std::string::npos) ids.push_back(i);
+    *out = static_cast<int*>(std::malloc(sizeof(int) * (ids.size() + 1)));
+    std::memcpy(*out, ids.data(), sizeof(int) * ids.size());
+    return static_cast<int>(ids.size());
 }
 
 void mfa_tok_free(mfa_tok* t) { delete t; }

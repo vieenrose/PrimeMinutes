@@ -6,7 +6,7 @@ set -e
 SDK=${1:-iphoneos}; ARCH=${2:-arm64}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); M=$ROOT/ios/native/mfa; B=$ROOT/build-ios/$SDK-$ARCH; mkdir -p $B/mfa-obj
 MIN=$([ $SDK = iphonesimulator ] && echo -mios-simulator-version-min=17.0 || echo -miphoneos-version-min=17.0)
-for f in $M/mfa_c.cpp $M/mfa_engine.cc $M/sampler.cc $M/i8_attn.cc $M/embedder.cc $M/embed_c.cpp; do
+for f in $M/mfa_c.cpp $M/mfa_engine.cc $M/sampler.cc $M/i8_attn.cc $M/split_attn.cc $M/embedder.cc $M/embed_c.cpp; do
   xcrun --sdk $SDK clang++ -c -O3 -std=c++17 -fexceptions -fblocks -Wno-unknown-pragmas -arch $ARCH \
     -isysroot $(xcrun --sdk $SDK --show-sdk-path) $MIN -I$M -I$M/third_party -I$ROOT/native/sentencepiece/src $f -o $B/mfa-obj/$(basename $f | sed 's/\.[a-z]*$//').o
 done

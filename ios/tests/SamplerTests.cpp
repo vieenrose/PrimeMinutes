@@ -51,6 +51,16 @@ int main() {
         check(plan_reuse(fed, back, 512, &rw) == 0 && rw, "backward edit past the window: re-prefill from 0");
         check(plan_reuse(fed, back, 0, &rw) == 300 && !rw, "guard off: plain prefix reuse (mobile-v2)");
     }
+    {   // v6: softcap on every logit (-inf -> -cap), chain draw greedy at T 0, min-p prunes
+        SamplerParams p; p.softcap = 30.f; p.chain = true; Sampler s(p);
+        check(p.processes(), "softcap/chain processes");
+        float L[3] = {60.f, NEG, 0.f}; s.process(L, 3, false);
+        check(near(L[0], 30.f * std::tanh(2.f)) && near(L[1], -30.f) && near(L[2], 0.f), "softcap 30·tanh(x/30)");
+        float M[3] = {1.f, 5.f, 2.f}; check(s.sample(M, 3, false) == 1, "chain greedy at temp 0");
+        SamplerParams q; q.chain = true; q.temp = 1.f; q.min_p = 0.5f; q.seed = 3; Sampler t(q);
+        bool only = true; for (int i = 0; i < 50; ++i) { float N[3] = {0.f, 10.f, 0.f}; only &= t.sample(N, 3, false) == 1; }
+        check(only, "min-p 0.5 keeps only the dominant token");
+    }
     std::printf(fails ? "sampler: %d failed\n" : "sampler: all passed\n", fails);
     return fails ? 1 : 0;
 }
