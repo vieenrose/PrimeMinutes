@@ -29,11 +29,12 @@ final class StubLlm: ReaderLlm {
 
 extension StubLlm: OnePassLlm {
     /// Canned one-pass minutes citing the first and last `[m:ss]` of the part, so the Prime6 flow runs on the simulator.
-    func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, minChars: Int, onToken: (String) -> Void) -> String {
+    var lastStop: Bool { true }
+    func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, ban: Set<Int>, seed: Int, onToken: (String) -> Void) -> String {
         let text = String(String.UnicodeScalarView(seq.compactMap(Unicode.Scalar.init(_:))))
         let ts = Self.ts.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)).map { (text as NSString).substring(with: $0.range(at: 1)) }
         let a = ts.first ?? "0:00", b = ts.last ?? a
-        let reply = "# 計畫：（模擬）主題（\(a)–\(b)）\n\n## （模擬）會議重點\n\n會議討論進行中 [\(a)]。後段持續討論 [\(b)]。\n\n## 決定\n\n- 無\n\n## 待辦\n\n- 無"
+        let reply = "# 計畫：（模擬）主題（\(a)–\(b)）\n\n## （模擬）會議重點\n\n會議討論進行中 [\(a)]。後段持續討論 [\(b)]。"
         onToken(reply); seq += tokenize(reply, special: false)
         return reply
     }

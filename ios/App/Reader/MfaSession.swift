@@ -20,6 +20,19 @@ final class SpTokenizer {
         defer { mfa_ids_free(out) }
         return (0..<n).map { Int(out![$0]) }
     }
+    /// Ids whose piece contains any character of `chars` (DRY sequence breakers, lt_server.py BRK); cached per string.
+    func idsContaining(_ chars: String) -> [Int] {
+        breakerLock.lock(); defer { breakerLock.unlock() }
+        if let c = breakerCache[chars] { return c }
+        var out: UnsafeMutablePointer<Int32>?
+        let n = Int(mfa_tok_ids_containing(h, chars, &out))
+        defer { mfa_ids_free(out) }
+        let ids = (0..<n).map { Int(out![$0]) }
+        breakerCache[chars] = ids
+        return ids
+    }
+    private var breakerCache: [String: [Int]] = [:]
+    private let breakerLock = NSLock()
     /// A reply cut mid-character ends with U+FFFD, which a later call completes.
     func decode(_ ids: [Int]) -> String {
         let a = ids.map { Int32($0) }
@@ -39,9 +52,10 @@ final class MfaEngine {
     /// `dir` = the folder with the three `.tflite` files; `weightCache` is built on first load (CPU).
     /// `gpuGraph`: run on the GPU (ML Drift Metal) with this prefill/decode graph instead.
     /// `stopIds`: the model's end-of-reply tokens (its `ChatTemplate.stopIds`).
-    init(dir: String, ctx: Int, threads: Int, weightCache: String, gpuGraph: String? = nil, stopIds: Set<Int> = ModelCard.default.template.stopIds) throws {
+    init(dir: String, ctx: Int, threads: Int, weightCache: String, gpuGraph: String? = nil, stopIds: Set<Int> = ModelCard.default.template.stopIds,
+         main: String = "prefill_decode_fused.tflite") throws {
         var err = [CChar](repeating: 0, count: 1024)
-        guard let p = mfa_load(dir, gpuGraph ?? dir + "/prefill_decode_fused.tflite", Int32(ctx), Int32(threads),
+        guard let p = mfa_load(dir, gpuGraph ?? dir + "/" + main, Int32(ctx), Int32(threads),
                                gpuGraph == nil ? weightCache : "", gpuGraph == nil ? 0 : 1, &err, 1024)
         else { throw ReaderError(description: "mobile reader load failed: " + String(cString: err)) }
         h = p; onGpu = gpuGraph != nil
@@ -106,6 +120,7 @@ final class MfaEngine {
                     s.bias_ids = bip.baseAddress; s.bias_values = bvp.baseAddress; s.n_bias = Int32(bip.count)
                     s.ban_ids = banp.baseAddress; s.n_ban = Int32(banp.count)
                     s.history_seed = hsp.baseAddress; s.n_history_seed = Int32(hsp.count)
+                    s.min_p = p.minP; s.softcap = p.softcap; s.chain = p.chain ? 1 : 0; s.history_prompt_tail = Int32(p.historyPromptTail)
                     return withUnsafeMutablePointer(to: &box) { ptr in
                         mfa_generate_ex(h, a, Int32(a.count), Int32(maxNew), &s, seed,
                                         { id, user in user!.assumingMemoryBound(to: CB.self).pointee(Int(id)) ? 1 : 0 },
@@ -158,6 +173,8 @@ final class MfaSession: ReaderLlm {
     private let topK: Int, topP: Float, seed: UInt32
     let template: ChatTemplate
     private var seq: [Int] = []
+    /// Whether the last `generateProfiled` ended on an end-of-turn id (OnePassLlm).
+    internal(set) var lastStop = false
     /// Sticky: a stopped reading stays stopped through its remaining windows until `resume()`.
     private let cancelledLock = NSLock()
     private var cancelled = false
@@ -228,23 +245,26 @@ extension MfaSession: OnePassLlm {
         do { try engine.reset() } catch { StatusLog.add("trace one-pass reset failed: \(error)") }
     }
 
-    func generateProfiled(maxTokens: Int, sampler p: ModelCard.Sampler, minChars: Int, onToken: (String) -> Void) -> String {
+    /// Android `MfaSession.generateWith`: the card's sampler, `ban` held for the whole call, `seed` the call's.
+    func generateProfiled(maxTokens: Int, sampler p: ModelCard.Sampler, ban: Set<Int>, seed: Int, onToken: (String) -> Void) -> String {
+        lastStop = false
         let room = engine.context - seq.count - 1
         if room <= 0 || isCancelled { return "" }
-        // DRY breakers as token ids: a breaker string that is one token (llama.cpp also matches multi-token ones; the
-        // default set is single tokens in a SentencePiece vocabulary).
-        let breakers = p.dryBreakers.compactMap { b -> Int? in let t = tok.encode(b); return t.count == 1 ? t[0] : nil }
-        let ban = minChars > 0 ? template.stopIds.sorted() : []   // the min-length rule bans the end-of-turn ids (as Android)
-        // Penalty history from the prompt's tail only when the card says the evaluation server did so.
-        let hist = p.historyFromPrompt ? Array(seq.suffix(max(p.repeatLastN, p.dryLastN))) : []
-        var gen: [Int] = [], shown = "", lifted = ban.isEmpty
-        let ids = (try? engine.generateEx(seq, maxNew: min(maxTokens, room), sampler: p, breakers: breakers, banIds: ban, historySeed: hist, seed: seed) { [tok, engine] id in
+        // DRY breakers: every token whose piece contains one of the breaker characters (lt_server.py BRK, as Android).
+        let breakers = p.dryBreakers.isEmpty ? [] : tok.idsContaining(p.dryBreakers.joined())
+        // History: the prompt's tail when the card names one (the engine takes history_prompt_tail), else the older
+        // iOS flag; the reply's tokens follow.
+        let hist = p.historyPromptTail == 0 && p.historyFromPrompt ? Array(seq.suffix(max(p.repeatLastN, p.dryLastN))) : []
+        var gen: [Int] = [], shown = ""
+        let ids = (try? engine.generateEx(seq, maxNew: min(maxTokens, room), sampler: p, breakers: breakers, banIds: ban.sorted(),
+                                          historySeed: hist, seed: UInt32(truncatingIfNeeded: seed)) { [tok] id in
             gen.append(id)
             var stable = tok.decode(gen); while stable.hasSuffix("\u{FFFD}") { stable.removeLast() }
-            if !lifted && stable.count >= minChars { lifted = true; engine.setBan(false) }   // long enough: the model may end its turn
             if stable.utf16.count > shown.utf16.count && stable.hasPrefix(shown) { onToken(String(stable.dropFirst(shown.count))); shown = stable }
             return true
         }) ?? gen
+        // The engine returns the end-of-turn id it stopped on (the callback never sees it).
+        lastStop = ids.last.map { template.stopIds.contains($0) } ?? false
         let kept = ids.filter { !template.stopIds.contains($0) }
         seq += kept
         return tok.decode(kept)

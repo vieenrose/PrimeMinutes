@@ -31,6 +31,9 @@ struct ReaderModel {
     /// False while the registry entry still holds placeholder artifacts (revision, sizes, sha256 not yet published):
     /// such a model is never offered, downloaded or loaded (a nil or made-up hash would install unchecked bytes).
     var pinned = true
+    /// The graph the engine loads as its main model, and the SentencePiece file (Android `LlmSpec.mainFile`): the Gemma-4
+    /// mobile names unless the export names them otherwise (Prime6: `prime6_3p5gb_main.tflite`, `tokenizer.spiece`).
+    var mainFile = "prefill_decode_fused.tflite", tokenizerFile = "Section1_SP_Tokenizer.spiece"
     /// Below this much RAM the summarizer runs after the transcription instead of beside ASR + diarizer (on top of
     /// ReaderGate.readAfterTranscriptionBelow); 0 = the general gate only.
     var liveMinPhysicalBytes: UInt64 = 0
@@ -126,7 +129,7 @@ struct ReaderModel {
     /// mode one_pass), not a note reader. Split-cache layout: tokenizer, two quantized embedders, main graph +
     /// reduced-vocab .ids and auxiliary.tflite (RoPE, masks, cache update); KV quantized per token by the engine.
     ///
-    /// Artifacts pinned from the published release; `pinned` stays false until the iOS engine loads the split layout.
+    /// Artifacts pinned from the published release (NEEDS DEVICE VALIDATION: memory gate, speed, output).
     static let prime6Id = "prime6-3.5gb"
     static let prime6Artifacts = Prime6Artifacts(
         repo: "Luigi/Prime6-3.5GB-meeting-summarizer-zh-LiteRT", rev: "33c5483035b754c3b7f8548462ff4244b6aeaf72", dir: "",
@@ -138,9 +141,8 @@ struct ReaderModel {
             ("prime6_3p5gb_main.tflite.ids", 126_944, "44e862a85803c46681396f9646f4aa0a6a6602347eb178f5407522a429ac281e"),
             ("auxiliary.tflite", 2_792_660, "a38e79f2ccf8ce4bea6488192e83ac51ef03f3b30c7d7d8b3ad1346bb26f20c2"),
         ],
-        // The split-cache graph needs the maintainer's engine (aux graph, named KV binding, .ids scatter); the in-tree
-        // ios/native/mfa runs only the fused mobile layout. Stays false (never offered) until that engine is ported.
-        engineReady: false)
+        // The split-cache graph runs on the maintainer's engine (@280605e5, ported into ios/native/mfa with split_attn).
+        engineReady: true)
     struct Prime6Artifacts {
         let repo: String, rev: String, dir: String
         let files: [(String, Int64, String?)]
@@ -151,6 +153,7 @@ struct ReaderModel {
             files.map { ModelFile(name: $0.0, remote: dir.isEmpty ? $0.0 : dir + "/" + $0.0, size: $0.1, sha256: $0.2) }
         }
         /// The graph the engine loads as the main model (the largest .tflite).
+        var tokenizer: String { files.first { $0.0.hasSuffix(".spiece") }?.0 ?? "Section1_SP_Tokenizer.spiece" }
         var main: String { files.filter { $0.0.hasSuffix(".tflite") }.max { $0.1 < $1.1 }?.0 ?? "prefill_decode_fused.tflite" }
     }
     /// Prime6 on the 8 GB class of iPhone only (a 6 GB 14 Pro Max reports 5637 MB; 8 GB phones about 7.5 GiB). Estimated, NOT
@@ -165,6 +168,7 @@ struct ReaderModel {
         let a = prime6Artifacts
         var m = ReaderModel(id: prime6Id, repo: a.repo, rev: a.rev, files: a.modelFiles)
         m.card = .load("prime6-3.5gb-v6")
+        m.mainFile = a.main; m.tokenizerFile = a.tokenizer
         m.generation = "v6"; m.pinned = a.complete
         m.minPhysicalBytes = prime6MinPhysical; m.minAvailableBytes = prime6MinAvailable; m.fallback = prime6SmallId
         m.liveMinPhysicalBytes = prime6MinPhysical
@@ -192,6 +196,7 @@ struct ReaderModel {
         let a = prime6SmallArtifacts
         var m = ReaderModel(id: prime6SmallId, repo: a.repo, rev: a.rev, files: a.modelFiles)
         m.card = .load("prime6-2gb-v6")
+        m.mainFile = a.main; m.tokenizerFile = a.tokenizer
         m.generation = "v6"; m.pinned = a.complete
         m.minPhysicalBytes = ReaderGate.readAfterTranscriptionBelow; m.maxPhysicalBytes = prime6MinPhysical
         m.minAvailableBytes = prime6SmallMinAvailable; m.liveMinPhysicalBytes = prime6SmallLiveMinPhysical

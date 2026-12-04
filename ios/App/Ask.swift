@@ -214,7 +214,7 @@ final class AskHolder: @unchecked Sendable {
     private var engine: MfaEngine?, tok: SpTokenizer?, session: MfaSession?, modelId: String?
     func tokenizer() throws -> SpTokenizer {
         if let tok { return tok }
-        let t = try SpTokenizer(path: Storage.modelsRoot.appendingPathComponent(modelId ?? Prefs.reader.id).appendingPathComponent("Section1_SP_Tokenizer.spiece").path)
+        let t = try SpTokenizer(path: Storage.modelsRoot.appendingPathComponent(modelId ?? Prefs.reader.id).appendingPathComponent(ReaderModel.byId(modelId ?? Prefs.reader.id).tokenizerFile).path)
         tok = t; return t
     }
     func open() throws -> MfaSession {
@@ -226,7 +226,7 @@ final class AskHolder: @unchecked Sendable {
         let dir = Storage.modelsRoot.appendingPathComponent(m.id).path
         let t0 = Date()
         let e = try MfaEngine(dir: dir, ctx: m.card.askContext,   // Ask never opens a summarizer's 32k context
-                               threads: Prefs.effectiveThreads, weightCache: dir + "/" + ModelStore.weightCache, stopIds: m.template.stopIds)
+                               threads: Prefs.effectiveThreads, weightCache: dir + "/" + ModelStore.weightCache, stopIds: m.template.stopIds, main: m.mainFile)
         StatusLog.add(String(format: "reader loaded for Ask in %.1f s", Date().timeIntervalSince(t0)))
         let s = MfaSession(engine: e, tok: try tokenizer(), template: m.template)
         engine = e; session = s; modelId = m.id

@@ -65,8 +65,11 @@ struct ModelCard {
         /// default, as on Android (history = the reply only); `history_from_prompt` in the card. OPEN: which one
         /// upstream's evaluation server (lt_server.py) did.
         var historyFromPrompt = false
-        /// Any penalty or bias beyond plain top-k / top-p / temperature (the engine's extended sampler is needed).
-        var extended: Bool { repeatPenalty != 1 || dryMultiplier > 0 || !logitBias.isEmpty }
+        /// v6 (meeting-summarizer eval/lt_server.py `chain`, Android `SamplerProfile`): min-p, the logit softcap, the chain
+        /// order, the prompt tail the penalties see (`history_prompt_tail`) and the card's fixed seed.
+        var minP: Float = 0, softcap: Float = 0, chain = false, historyPromptTail = 0, seed = 0
+        /// Any engine-side extension beyond plain top-k / top-p / temperature (the engine's extended sampler is needed).
+        var extended: Bool { repeatPenalty != 1 || dryMultiplier > 0 || !logitBias.isEmpty || chain || softcap > 0 }
     }
 
     /// A one-shot instruction over the notes; `prompt` has a `{notes}` slot. `label` strips a label the
@@ -125,6 +128,7 @@ struct ModelCard {
             let repeat_penalty: Float?, repeat_last_n: Int?
             let dry_multiplier: Float?, dry_base: Float?, dry_allowed_length: Int?, dry_last_n: Int?, dry_breakers: [String]?
             let history_from_prompt: Bool?
+            let min_p: Float?, softcap: Float?, chain: Bool?, history_prompt_tail: Int?, seed: Int?
             let logit_bias: [String: Bias]?
         }
         /// A bias value: a number, or the string "-inf" (a ban).
@@ -142,7 +146,8 @@ struct ModelCard {
             let part_tokens: Int?, slack_tokens: Int?, min_chars: Int?, min_fraction: Double?, max_topics: Int?
             let meta_cut: String?, strip_lists: Bool?
             let context: Int?, len_base: Int?, len_per_hour: Int?, len_cap: Int?, live_assumed_s: Int?
-            let decided: String?, actions: String?, plan: String?, merge_join: String?, pending_max_tokens: Int?
+            let plan: String?, merge_join: String?, pending_max_tokens: Int?
+            let min_rounds: Int?, ban_ids_until_min: [Int]?, ban_section_ids_after_plan: [Int]?
         }
         struct B: Decodable { let window_tokens: Int, ctx_budget: Int, restart_budget: Int }
         struct R: Decodable {
@@ -195,7 +200,8 @@ struct ModelCard {
                               dryMultiplier: s.dry_multiplier ?? 0, dryBase: s.dry_base ?? 1.75, dryAllowedLength: s.dry_allowed_length ?? 2,
                               dryLastN: s.dry_last_n ?? 0, dryBreakers: s.dry_breakers ?? [],
                               logitBias: Dictionary(uniqueKeysWithValues: (s.logit_bias ?? [:]).compactMap { k, v in Int(k).map { ($0, v.v) } }),
-                              historyFromPrompt: s.history_from_prompt ?? false)
+                              historyFromPrompt: s.history_from_prompt ?? false, minP: s.min_p ?? 0, softcap: s.softcap ?? 0,
+                              chain: s.chain ?? false, historyPromptTail: s.history_prompt_tail ?? 0, seed: s.seed ?? 0)
         let template = ChatTemplate(bos: t.bos, bosId: t.bos_id, system: t.system, user: t.user, model: t.model, end: t.end, sep: t.sep, stopIds: Set(t.stop_ids))
         let ask = AskCard(answerTokens: j.ask.answer_tokens, noExcerpts: j.ask.no_excerpts, system: j.ask.system, answerIn: j.ask.answer_in ?? [:], speakerLine: j.ask.speaker_line)
         if mode == .onePass {
@@ -207,9 +213,10 @@ struct ModelCard {
             let op = OnePassCard(prompt: o.prompt, maxTokens: o.max_tokens, context: ctx, headroom: slack, partTokens: o.part_tokens ?? 0,
                                  minChars: o.min_chars ?? 1500, minFraction: o.min_fraction ?? 0.07,
                                  lenBase: o.len_base ?? 800, lenPerHour: o.len_per_hour ?? 500, lenCap: o.len_cap ?? 2200, liveAssumedS: o.live_assumed_s ?? 3600,
-                                 maxTopics: o.max_topics ?? 6, decided: o.decided ?? "決定", actions: o.actions ?? "待辦",
+                                 maxTopics: o.max_topics ?? 6, minRounds: o.min_rounds ?? 3, banUntilMin: Set(o.ban_ids_until_min ?? [1, 106]),
+                                 banSectionAfterPlan: Set(o.ban_section_ids_after_plan ?? [1408, 11722]),
                                  plan: rx(o.plan ?? #"^\s*(# ?計畫[：:][^\n]*)\n+"#), metaGuard: o.meta_cut.flatMap { $0.isEmpty ? nil : rx($0) },
-                                 mergeJoin: o.merge_join ?? "、", stripLists: o.strip_lists ?? true, pendingMaxTokens: o.pending_max_tokens ?? 2048)
+                                 mergeJoin: o.merge_join ?? "；", stripLists: o.strip_lists ?? true, pendingMaxTokens: o.pending_max_tokens ?? 2048)
             return ModelCard(name: j.name, mode: .onePass, onePass: op, template: template, sampler: sampler,
                              budget: ReaderBudget(windowTokens: 0, ctxBudget: ctx, restartBudget: 0), reader: .unused,
                              title: one(j.title), prose: j.prose.map(one) ?? one(j.title), ask: ask)
@@ -378,13 +385,16 @@ struct OnePassCard {
     /// A live part's head is prefilled before its length is known: it assumes this many seconds (kept for the whole part,
     /// so the cached prefix stays valid).
     let liveAssumedS: Int
-    /// Topics kept after `merge6` (the decisions / actions sections are not topics), and those two sections' titles.
-    let maxTopics: Int, decided: String, actions: String
+    /// `##` sections a part keeps after `merge6`.
+    let maxTopics: Int
+    /// Min-length continuation rounds (§12 Q8, ML07G): ids banned while the reply is too short, and ids (`##`, `▁##`)
+    /// banned once it has as many sections as plan items.
+    let minRounds: Int, banUntilMin: Set<Int>, banSectionAfterPlan: Set<Int>
     /// The plan line the model writes first (`split_plan`): removed from the minutes. Group 1 = the line.
     let plan: NSRegularExpression
-    /// A line the model writes about itself once it is past the ban (a note, a closing remark): the reply is cut there.
+    /// Upstream meta guard (`meta_cut`), on the text a min-length continuation appends: a self-note ends the reply there.
     let metaGuard: NSRegularExpression?
-    /// How two merged topics' titles are joined; whether list markers are taken out of topic paragraphs.
+    /// How two merged sections' titles are joined (§12 Q9: `A；B`); whether list markers are taken out.
     let mergeJoin: String, stripLists: Bool
     /// A speaker turn longer than this many tokens is prefilled line by line (a monologue would otherwise hold the
     /// prefill back until its speaker changes).

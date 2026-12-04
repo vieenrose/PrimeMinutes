@@ -4,9 +4,12 @@ import Dispatch
 /// The session a one-pass lane drives (Prime6, v6): a `ReaderLlm` that can also decode with the card's whole sampler
 /// profile (repeat penalty, DRY, the min-length end-of-turn ban) and forget its KV cache outright.
 protocol OnePassLlm: ReaderLlm {
-    /// Decode the reply to the sequence so far with `sampler`; the end-of-turn tokens (the template's stop ids) are
-    /// banned until the reply holds `minChars` characters (0 = no ban). The reply's tokens join the sequence.
-    func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, minChars: Int, onToken: (String) -> Void) -> String
+    /// Decode the reply to the sequence so far with `sampler` (Android `ReaderLlm.generateWith`); `ban` = token ids that
+    /// cannot be drawn during this call (the min-length rounds ban the end-of-turn ids, then `##`); `seed` overrides the
+    /// card's. The reply's tokens join the sequence.
+    func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, ban: Set<Int>, seed: Int, onToken: (String) -> Void) -> String
+    /// Whether the last `generateProfiled` ended on an end-of-turn id (the min-length rounds only extend a stopped reply).
+    var lastStop: Bool { get }
     /// Forget the sequence AND the engine's cache: the next append prefills from position 0. A one-pass session never
     /// rewrites positions it already fed (sliding-window graphs, `mfa_set_append_only`), so a new part starts here.
     func hardReset()
@@ -155,133 +158,173 @@ final class OnePassLane: LineReader {
     /// The part's tail, then its reply with the min-length rule; kept raw for `finish`.
     private func closePart(last: Bool) throws {
         try feed(tailToks, "tail")
-        let minChars = op.minReplyChars(partChars: partChars)
+        let minChars = op.minReplyChars(partChars: partLines.map { $0.render() }.joined(separator: "\n").count)
         let k = replies.count + 1, t0 = clock()
         events(.state(.reading, window: k, ctxTokens: llm.seqLength, ctxMax: op.context))
-        let raw = llm.generateProfiled(maxTokens: op.maxTokens, sampler: card.sampler, minChars: minChars) { events(.turnToken(window: k, piece: $0)) }
+        let raw = generatePart(minChars: minChars) { events(.turnToken(window: k, piece: $0)) }
         events(.turnDone(window: k, reply: raw, kept: 0, ms: Int((clock() - t0) / 1_000_000)))
         replies.append((raw, partLines))
         partLines = []; partChars = 0
         if last { llm.hardReset() }
     }
 
+    /// One part's reply with the ML07G minimum-length rule (Android `OnePassLane.generatePart`, integration note §12 Q8,
+    /// onepass_summary.py): the reply as the model ends it; while it stopped below `minChars` body characters (anchors
+    /// and plan excluded), up to `minRounds` rounds of (1) a continuation with the end-of-turn ids banned for
+    /// max(48, 1.1 × the missing characters) tokens, `##` banned too once every plan item has its section, (2) a
+    /// 300-token continuation without the ban. The meta guard cuts an appended self-note and ends the reply.
+    private func generatePart(minChars: Int, onToken: (String) -> Void) -> String {
+        let end = card.template.end, seed0 = card.sampler.seed
+        func before(_ t: String) -> String { t.components(separatedBy: end)[0] }
+        var raw = before(llm.generateProfiled(maxTokens: op.maxTokens, sampler: card.sampler, ban: [], seed: seed0, onToken: onToken))
+        var stopped = llm.lastStop
+        if !stopped || minChars <= 0 || Self.bodyChars(raw) >= minChars { return raw }
+        for it in 0..<op.minRounds {
+            if !stopped || Self.bodyChars(raw) >= minChars { break }
+            var cut = false
+            for ban in [true, false] {
+                let full = Self.sectionCount(raw) >= Self.planItems(raw)
+                let ids = (ban ? op.banUntilMin : []).union(full ? op.banSectionAfterPlan : [])
+                let n = ban ? max(48, Int(1.1 * Double(minChars - Self.bodyChars(raw)))) : 300
+                let new = before(llm.generateProfiled(maxTokens: n, sampler: card.sampler, ban: ids, seed: seed0 + 1000 * it + (ban ? 1 : 0), onToken: onToken))
+                let (kept, hit) = Self.metaGuard(new, op.metaGuard)
+                if hit { raw = Self.dropDividers(raw + kept); stopped = true; cut = true; break }
+                raw += new
+                stopped = !ban && llm.lastStop
+            }
+            if cut { break }
+        }
+        return raw
+    }
+
     // MARK: title
 
+    /// One title call (distill/v5_title.py): the card's title prompt over the minutes' outline (`- 標題：首句` lines),
+    /// temperature 0, the title grammar applied after the fact (`titleOf`).
     private func title(_ minutes: String) -> String? {
+        let outline = Self.titleOutline(minutes)
+        guard !outline.isEmpty else { return nil }
         llm.hardReset()
-        let toks = llm.tokenize(card.template.userFirst, special: true) + llm.tokenize(card.title.render(minutes), special: false) + llm.tokenize(card.template.p2, special: true)
-        guard llm.append(toks) >= 0 else { return nil }
-        let raw = llm.generateContinue(maxTokens: card.title.maxTokens, stop: card.template.end, temp: card.sampler.temp) { _ in }
+        let prompt = card.title.prompt.replacingOccurrences(of: "{outline}", with: outline).replacingOccurrences(of: "{notes}", with: outline)
+        let toks = llm.tokenize(card.template.userFirst, special: true) + llm.tokenize(prompt, special: false) + llm.tokenize(card.template.p2, special: true)
+        guard toks.count + card.title.maxTokens + 8 <= op.context, llm.append(toks) >= 0 else { return nil }
+        let raw = llm.generateContinue(maxTokens: card.title.maxTokens, stop: card.template.end, temp: 0) { _ in }
         llm.hardReset()
-        return Self.cleanTitle(raw, card: card)
+        return Self.titleOf(raw.components(separatedBy: card.template.end)[0].trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    static func cleanTitle(_ raw: String, card: ModelCard) -> String? {
-        let first = raw.components(separatedBy: card.template.end)[0].split(whereSeparator: \.isNewline)
-            .map(String.init).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        let junk = CharacterSet(charactersIn: "「」\"*# ")
-        guard var t = first?.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: junk) else { return nil }
-        if let label = card.title.label, find(label, t) { t = replace(label, t, "").trimmingCharacters(in: junk) }
-        let cut = ReaderSummarizer.cutTitle(t)
-        return cut.isEmpty ? nil : cut
-    }
-
-    // MARK: post-processing (pure)
+    // MARK: post-processing (pure, Android `OnePass`)
 
     struct Section: Equatable { var title: String; var body: String }
 
-    /// The parts' replies as one set of minutes: each reply cleaned (`clean`), the topics of every part in order, then
-    /// the decisions and the actions of every part, `merge6` over the topics, list markers out of the topics.
-    static func compose(_ parts: [(raw: String, lines: [Line])], card op: OnePassCard) -> String {
-        var topics: [Section] = [], decided: [String] = [], actions: [String] = []
-        for p in parts {
-            let text = clean(p.raw, known: p.lines.map { ReaderProtocol.formatTs($0.startS) }, card: op)
-            for s in sections(text) {
-                let t = s.title.trimmingCharacters(in: .whitespaces)
-                if t == op.decided { decided += items(s.body) } else if t == op.actions { actions += items(s.body) } else { topics.append(s) }
-            }
-        }
-        topics = merge6(topics, max: op.maxTopics, join: op.mergeJoin)
-        if op.stripLists { topics = topics.map { Section(title: $0.title, body: stripLists($0.body)) } }
-        var out: [String] = []
-        for s in topics where !s.body.isEmpty || !s.title.isEmpty {
-            out.append((s.title.isEmpty ? "" : "## \(s.title)\n\n") + s.body)
-        }
-        let none = "- 無"
-        if !decided.isEmpty || !actions.isEmpty || !topics.isEmpty {
-            out.append("## \(op.decided)\n\n" + (decided.isEmpty ? none : decided.joined(separator: "\n")))
-            out.append("## \(op.actions)\n\n" + (actions.isEmpty ? none : actions.joined(separator: "\n")))
-        }
-        return topics.isEmpty && decided.isEmpty && actions.isEmpty ? "" : out.joined(separator: "\n\n")
-    }
+    private static let planRx = rx(#"^\s*(# ?計畫[：:][^\n]*)\n+"#)
+    private static let anchorRx = rx(#"\s*\[[\d:, ]+\]"#)
 
-    /// One reply made safe to show: the end-of-turn and what follows it out, the plan line out (`split_plan`), cut at the
-    /// first self-note (a `metaGuard` line, or prose after the actions' list: what a model writes once the ban kept it
-    /// going past its natural end), `[m:ss]` repaired against the part's line times (`ReaderProtocol.repairTimestamps`).
-    static func clean(_ raw: String, known: [String], card op: OnePassCard, turnEnd: String = "<turn|>") -> String {
-        var text = raw.components(separatedBy: turnEnd)[0]
+    /// Upstream `split_plan`: the plan line (`# 計畫：…`) and the summary without it.
+    static func splitPlan(_ text: String) -> (plan: String?, body: String) {
         let ns = text as NSString
-        if let m = op.plan.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) { text = ns.substring(from: m.range.location + m.range.length) }
-        var kept: [String] = [], inActions = false, actionItems = 0
-        for l in text.components(separatedBy: "\n") {
-            let s = l.trimmingCharacters(in: .whitespaces)
-            if s.hasPrefix("## ") {
-                if inActions && actionItems > 0 { break }   // a new section after the last one: the model kept going
-                inActions = s.dropFirst(3).trimmingCharacters(in: .whitespaces) == op.actions
-            } else if inActions && !s.isEmpty {
-                if isListItem(s) { actionItems += 1 } else if actionItems > 0 { break }
-            }
-            if let g = op.metaGuard, !s.hasPrefix("##"), find(g, s) { break }
-            kept.append(l)
-        }
-        let repaired = ReaderProtocol.repairTimestamps(kept.joined(separator: "\n"), known: known)
-        return repaired.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let m = planRx.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return (nil, text) }
+        return (ns.substring(with: m.range(at: 1)), ns.substring(from: m.range.location + m.range.length).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    /// Upstream `nch`: the reply's characters without the plan line and without `[m:ss]` anchors.
+    static func bodyChars(_ text: String) -> Int { replace(anchorRx, splitPlan(text).body, "").count }
+    /// Plan items (`；` + 1), or 6 without a plan line.
+    static func planItems(_ text: String) -> Int { splitPlan(text).plan.map { $0.filter { $0 == "；" }.count + 1 } ?? 6 }
+    static func sectionCount(_ text: String) -> Int {
+        splitPlan(text).body.components(separatedBy: "\n").filter { $0.hasPrefix("##") && $0.dropFirst(2).first?.isWhitespace == true }.count
+    }
+    /// Upstream meta guard on a continuation: on a match, `new` up to the last newline before it (nothing when none).
+    static func metaGuard(_ new: String, _ guardRx: NSRegularExpression?) -> (String, Bool) {
+        let ns = new as NSString
+        guard let g = guardRx, let m = g.firstMatch(in: new, range: NSRange(location: 0, length: ns.length)) else { return (new, false) }
+        let head = ns.substring(to: m.range.location)
+        guard let nl = head.range(of: "\n", options: .backwards) else { return ("", true) }
+        return (String(head[..<nl.upperBound]).replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression), true)
+    }
+    /// Trailing markdown dividers left by a meta cut (`---`, `***`, `___`).
+    static func dropDividers(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?:\n\s*(?:-{3,}|\*{3,}|_{3,})\s*)+$"#, with: "", options: .regularExpression)
     }
 
-    /// `## ` sections in order; text before the first header is an untitled section.
-    static func sections(_ text: String) -> [Section] {
-        var out: [Section] = [], cur: Section? = nil, lead: [String] = []
-        func close() { if var c = cur { c.body = c.body.trimmingCharacters(in: .whitespacesAndNewlines); out.append(c) } }
+    /// The parts' replies as minutes: each part cleaned (`cleanPart`: plan out, anchors repaired, merge6, lists out),
+    /// then joined in order with a blank line (`v5_budget_merge merge`).
+    static func compose(_ parts: [(raw: String, lines: [Line])], card op: OnePassCard, turnEnd: String = "<turn|>") -> String {
+        parts.map { cleanPart($0.raw, known: $0.lines.map { ReaderProtocol.formatTs($0.startS) }, card: op, turnEnd: turnEnd).minutes }
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A part's reply made into minutes: cut at end-of-turn, plan line removed, timestamps checked against the part's
+    /// line times (`ReaderProtocol.repairTimestamps`), merge6, list markers out.
+    static func cleanPart(_ raw: String, known: [String], card op: OnePassCard, turnEnd: String = "<turn|>") -> (plan: String?, minutes: String) {
+        let (plan, body) = splitPlan(raw.components(separatedBy: turnEnd)[0].trimmingCharacters(in: .whitespacesAndNewlines))
+        var t = ReaderProtocol.repairTimestamps(body, known: known)
+            .replacingOccurrences(of: #"[ \t]+([。，、；：！？.,;:!?])"#, with: "$1", options: .regularExpression)
+        t = merge(t, maxTopics: op.maxTopics, join: op.mergeJoin)
+        if op.stripLists { t = stripLists(t) }
+        let lines = t.components(separatedBy: "\n").map { $0.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression) }
+        return (plan, lines.joined(separator: "\n").replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// The text before the first `## ` heading and the sections (Android `OnePass.sections`).
+    static func sections(_ text: String) -> (pre: String, sections: [Section]) {
+        var pre = "", out: [Section] = [], head: String? = nil, body = ""
+        func close() { if let h = head { out.append(Section(title: h, body: body.trimmingCharacters(in: .whitespacesAndNewlines))) }; body = "" }
         for l in text.components(separatedBy: "\n") {
-            let s = l.trimmingCharacters(in: .whitespaces)
-            if s.hasPrefix("## ") {
-                close(); cur = Section(title: String(s.dropFirst(3)).trimmingCharacters(in: .whitespaces), body: "")
-            } else if cur != nil { cur!.body += l + "\n" } else { lead.append(l) }
+            if l.hasPrefix("## ") { close(); head = String(l.dropFirst(3)).trimmingCharacters(in: .whitespaces) }
+            else if head == nil { pre += l + "\n" } else { body += l + "\n" }
         }
         close()
-        let pre = lead.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return pre.isEmpty ? out : [Section(title: "", body: pre)] + out
+        return (pre.trimmingCharacters(in: .whitespacesAndNewlines), out)
     }
 
-    private static let listMarker = rx(#"^\s*(?:[-*•・]|\d{1,2}[.)、])\s+"#)
-    static func isListItem(_ s: String) -> Bool { find(listMarker, s) }
-    /// A decisions / actions section's items, "- 無" (none) left out.
-    static func items(_ body: String) -> [String] {
-        body.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { s in
-            guard !s.isEmpty else { return false }
-            let bare = replace(listMarker, s, "").trimmingCharacters(in: CharacterSet(charactersIn: " 。."))
-            return bare != "無" && bare != "无" && !bare.isEmpty
-        }.map { isListItem($0) ? $0 : "- " + $0 }
+    private static let listMarker = rx(#"^\s*(?:[-*•‧·]|\d{1,2}[.、)）]|[（(]\d{1,2}[)）])\s+"#)
+    /// List markers removed (the item's text stays, as a sentence of its section).
+    static func stripLists(_ text: String) -> String {
+        text.components(separatedBy: "\n").map { replace(listMarker, $0, "") }.joined(separator: "\n")
     }
 
-    /// List markers taken out of a topic's paragraphs (the topics are prose; lists only in decisions / actions).
-    static func stripLists(_ body: String) -> String {
-        body.components(separatedBy: "\n").map { replace(listMarker, $0, "") }.joined(separator: "\n")
-    }
+    /// merge6's section length: characters without whitespace and without `[m:ss]` anchors (§12 Q9).
+    static func len(_ s: Section) -> Int { replace(anchorRx, s.body, "").filter { !$0.isWhitespace }.count }
 
-    /// `merge6` (Android `OnePass.merge`): while there are more than `max` topics, the adjacent pair with the shortest
-    /// bodies together (characters; the earliest pair on a tie) becomes one topic: titles joined with `join`, bodies one
-    /// after the other. Sentences are never edited.
+    /// merge6 (§12 Q9) on a part: while there are more than `maxTopics` sections, the adjacent pair with the smallest
+    /// combined `len` (the earliest pair on a tie) becomes one section titled `A；B` (`join`), paragraphs in order.
+    static func merge(_ text: String, maxTopics: Int = 6, join: String = "；") -> String {
+        let (pre, s0) = sections(text)
+        let secs = merge6(s0, max: maxTopics, join: join)
+        let body = secs.map { "## \($0.title)" + ($0.body.isEmpty ? "" : "\n\n\($0.body)") }.joined(separator: "\n\n")
+        return [pre, body].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
     static func merge6(_ topics: [Section], max: Int, join: String) -> [Section] {
         var t = topics
         while t.count > Swift.max(1, max) {
             var best = 0
-            for k in 1..<(t.count - 1) where t[k].body.count + t[k + 1].body.count < t[best].body.count + t[best + 1].body.count { best = k }
+            for k in 1..<(t.count - 1) where len(t[k]) + len(t[k + 1]) < len(t[best]) + len(t[best + 1]) { best = k }
             let a = t[best], b = t[best + 1]
-            t[best] = Section(title: [a.title, b.title].filter { !$0.isEmpty }.joined(separator: join),
-                              body: [a.body, b.body].filter { !$0.isEmpty }.joined(separator: "\n"))
+            t[best] = Section(title: a.title + join + b.title, body: [a.body, b.body].filter { !$0.isEmpty }.joined(separator: "\n\n"))
             t.remove(at: best + 1)
         }
         return t
+    }
+
+    /// `v5_title.outline`: `- 標題：首句` per `##` section (決定 / 待辦 skipped), anchors out, first sentence.
+    static func titleOutline(_ minutes: String) -> String {
+        let r = try! NSRegularExpression(pattern: #"^##\s*(.+)\n+([^\n]*)"#, options: [.anchorsMatchLines])
+        let ns = minutes as NSString
+        return r.matches(in: minutes, range: NSRange(location: 0, length: ns.length)).compactMap { m -> String? in
+            let t = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("決定") || t.hasPrefix("待辦") { return nil }
+            let first = ns.substring(with: m.range(at: 2)).replacingOccurrences(of: #"\[[\d:]+\]"#, with: "", options: .regularExpression)
+            return "- \(t)：" + first.components(separatedBy: "。")[0].trimmingCharacters(in: .whitespaces)
+        }.joined(separator: "\n")
+    }
+
+    /// The title grammar `root ::= [^\n#\[\]「」"]{4,36}` applied after the fact: the reply up to its first excluded
+    /// character, at most 36 characters, nil under 4.
+    static func titleOf(_ reply: String) -> String? {
+        let t = String(String(reply.prefix { !"\n#[]「」\"".contains($0) }).prefix(36)).trimmingCharacters(in: .whitespaces)
+        return t.count >= 4 ? t : nil
     }
 }

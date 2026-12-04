@@ -7,16 +7,23 @@ enum StopFlag { nonisolated(unsafe) static var on = false }
 
 /// Tokens = unicode scalars; records every append and reset; replies with a canned part summary.
 final class FakeOnePass: OnePassLlm {
-    var seq: [Int] = [], appends: [[Int]] = [], resets = 0, generated: [(minChars: Int, prompt: String)] = []
-    var reply: (Int) -> String = { _ in "# 計畫：A（0:00–0:10）\n\n## A\n\n內容 [0:00]。\n\n## 決定\n\n- 無\n\n## 待辦\n\n- 無" }
+    var seq: [Int] = [], appends: [[Int]] = [], resets = 0, generated: [(ban: Set<Int>, prompt: String, maxTokens: Int)] = []
+    var stops: (Int) -> Bool = { _ in true }
+    var lastStop = true
+    var title = ""
+    var reply: (Int) -> String = { _ in "# 計畫：A（0:00–0:10）\n\n## A\n\n內容 [0:00]。" }
     func tokenize(_ text: String, special: Bool) -> [Int] { text.unicodeScalars.map { Int($0.value) } }
     func append(_ tokens: [Int]) -> Int { appends.append(tokens); seq += tokens; return seq.count }
-    func generateContinue(maxTokens: Int, stop: String, temp: Float, onToken: (String) -> Void) -> String { "標題：測試會議" + stop }
+    func generateContinue(maxTokens: Int, stop: String, temp: Float, onToken: (String) -> Void) -> String {
+        title = String(String.UnicodeScalarView(seq.compactMap(Unicode.Scalar.init(_:))))
+        return "測試會議的總標題\n多餘" + stop
+    }
     var seqLength: Int { seq.count }
     func reset() { seq.removeAll() }
     func hardReset() { seq.removeAll(); resets += 1 }
-    func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, minChars: Int, onToken: (String) -> Void) -> String {
-        generated.append((minChars, String(String.UnicodeScalarView(seq.compactMap(Unicode.Scalar.init(_:))))))
+    func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, ban: Set<Int>, seed: Int, onToken: (String) -> Void) -> String {
+        generated.append((ban, String(String.UnicodeScalarView(seq.compactMap(Unicode.Scalar.init(_:)))), maxTokens))
+        lastStop = stops(generated.count)
         return reply(generated.count)
     }
 }
@@ -31,13 +38,17 @@ final class FakeOnePass: OnePassLlm {
         check(v2.mode == .reader && v2.onePass == nil && v2.reader.maxNotes == 12, "v2 stays a reader card")
         check(v2.sampler.repeatPenalty == 1 && v2.sampler.dryMultiplier == 0 && !v2.sampler.extended, "v2 sampler unchanged")
         let s = prime.sampler
-        check(s.temp == 0.2 && s.repeatPenalty == 1.05 && s.repeatLastN == 256 && s.dryMultiplier == 0.8 && s.dryBase == 1.75
+        check(s.temp == 0.7 && s.minP == 0.05 && s.softcap == 30 && s.chain && s.seed == 1 && s.historyPromptTail == 1024
+              && s.dryBreakers == ["\n", ":", "\"", "*"] && s.repeatPenalty == 1.05 && s.repeatLastN == 256 && s.dryMultiplier == 0.8 && s.dryBase == 1.75
               && s.dryAllowedLength == 2 && s.dryLastN == 512 && s.extended, "prime6 sampler profile")
         let op = prime.onePass!
         check(op.context == 32768 && prime.budget.ctxBudget == 32768 && prime.askContext == 4096 && v2.askContext == 4096, "32k summarizer, Ask capped at 4k")
         check(op.head.hasSuffix("逐字稿：\n") && op.tail.isEmpty && op.head.contains("# 計畫"), "prompt head/tail around {transcript}")
         check(op.minReplyChars(partChars: 10_000) == 700 && op.minReplyChars(partChars: 100_000) == 1500, "min length rule")
-        check(op.lengthRange(seconds: 0) == "700 至 900" && op.lengthRange(seconds: 3600) == "1200 至 1400" && op.lengthRange(seconds: 36000) == "2100 至 2300", "rd_len")
+        check(op.maxTokens == 3000 && op.headroom == 256 && op.minRounds == 3 && op.banUntilMin == [1, 106] && op.banSectionAfterPlan == [1408, 11722]
+              && op.mergeJoin == "；" && op.maxTopics == 6 && op.metaGuard != nil, "published one-pass contract")
+        check(!op.prompt.contains("{len}") && op.prompt.contains("全文約 1500 至 1900 字") && !op.prompt.contains("## 決定"), "published prompt: fixed length, no decisions/actions")
+        check(prime.template.stopIds == [1, 106] && prime.title.prompt.contains("{outline}") && prime.title.maxTokens == 64, "stops and title contract")
         func parses(_ j: String) -> Bool { (try? ModelCard.parse(Data(j.utf8))) != nil }
         let base = #"{"schema":1,"name":"x","template":{"bos":"<bos>","bos_id":2,"system":"s","user":"u","model":"m","end":"e","sep":"\n","stop_ids":[1]},"sampler":{"top_k":1,"top_p":1,"temp":0,"logit_bias":{"5":"-inf","7":1.5}},"title":{"prompt":"{notes}","max_tokens":8,"label":"^標題[:：]"},"ask":{"answer_tokens":1,"no_excerpts":"","system":{}}"#
         check(parses(base + #","mode":"one_pass","one_pass":{"prompt":"a{transcript}b","max_tokens":100}}"#), "minimal one_pass card")
@@ -50,7 +61,7 @@ final class FakeOnePass: OnePassLlm {
         }
 
         // Lane: append-only, watermark, cut at the last speaker change
-        let small = try! ModelCard.parse(Data((base + #","mode":"one_pass","one_pass":{"prompt":"H{transcript}T","max_tokens":10,"context":200,"slack_tokens":10,"pending_max_tokens":1000}}"#).utf8))
+        let small = try! ModelCard.parse(Data((base + #","mode":"one_pass","one_pass":{"prompt":"H{transcript}T","max_tokens":10,"context":200,"slack_tokens":10,"pending_max_tokens":1000,"min_chars":0}}"#).utf8))
         let llm = FakeOnePass()
         let lane = OnePassLane(llm: llm, card: small)
         try! lane.start()
@@ -73,29 +84,52 @@ final class FakeOnePass: OnePassLlm {
         // the cut part ends at a whole turn: its last line's speaker differs from the next part's first
         let r = try! lane.finish()
         check(r.parts == llm.generated.count && r.parts >= 2, "every part generated, finish closes the last one")
-        check(r.title == "測試會議", "one title call, label stripped: \(String(describing: r.title))")
-        check(!r.minutes.contains("計畫") && r.minutes.contains("## 決定") && r.minutes.contains("## 待辦"), "plan out, decisions/actions kept")
+        check(r.title == "測試會議的總標題", "one title call, title grammar: \(String(describing: r.title))")
+        check(llm.title.contains("- A：內容"), "title prompt reads the outline: \(llm.title.suffix(30).debugDescription)")
+        check(!r.minutes.contains("計畫") && !r.minutes.contains("## 決定"), "plan out, no decisions/actions added")
         let firstLines = lane.replies.map { $0.lines }
         for k in 1..<firstLines.count where !firstLines[k].isEmpty && !firstLines[k - 1].isEmpty {
             check(firstLines[k - 1].last!.speaker != firstLines[k].first!.speaker, "part \(k) starts at a speaker change")
         }
         check(firstLines.flatMap { $0 }.count == 15, "every fresh line in exactly one part")
 
-        // Post-processing
-        let raw = "# 計畫：甲（0:00–1:00）；乙（1:00–2:00）\n\n## 甲\n\n- 第一句 [0:01]。\n\n## 乙\n\n第二句 [1:59]。\n\n## 決定\n\n- 通過預算 [1:00]。\n\n## 待辦\n\n- 無\n\n（註：以上為摘要）\n多餘"
-        let c = OnePassLane.clean(raw, known: ["0:01", "1:00", "2:00"], card: op)
-        check(!c.contains("計畫") && !c.contains("註") && !c.contains("多餘"), "plan and self-note cut")
-        check(c.contains("[2:00]") && !c.contains("[1:59]"), "timestamps snapped to line times")
-        let m = OnePassLane.compose([(raw, [L(1, "S1", "a"), L(60, "S2", "b"), L(120, "S1", "c")])], card: op)
-        check(m.contains("## 甲\n\n第一句"), "list marker stripped in topics")
-        check(m.contains("## 決定\n\n- 通過預算 [1:00]。") && m.contains("## 待辦\n\n- 無"), "decisions kept, empty actions = 無")
+        // Post-processing (Android OnePass)
+        let raw = "# 計畫：甲（0:00–1:00）；乙（1:00–2:00）\n\n## 甲\n\n- 第一句 [0:01]。\n\n## 乙\n\n第二句 [1:59]。"
+        let cp = OnePassLane.cleanPart(raw, known: ["0:01", "1:00", "2:00"], card: op)
+        check(cp.plan == "# 計畫：甲（0:00–1:00）；乙（1:00–2:00）" && !cp.minutes.contains("計畫"), "plan split out")
+        check(cp.minutes.contains("[2:00]") && !cp.minutes.contains("[1:59]"), "timestamps snapped to line times")
+        check(cp.minutes.contains("## 甲\n\n第一句"), "list marker stripped")
+        check(OnePassLane.bodyChars(raw) == OnePassLane.splitPlan(raw).body.count - " [0:01]".count - " [1:59]".count, "nch: no plan, no anchors")
+        check(OnePassLane.planItems(raw) == 2 && OnePassLane.sectionCount(raw) == 2 && OnePassLane.planItems("x") == 6, "plan items / sections")
+        let g = OnePassLane.metaGuard("續寫一句 [1:00]。\n（備註：字數已符合要求）", op.metaGuard)
+        check(g.1 && g.0 == "續寫一句 [1:00]。", "meta guard keeps up to the line before: \(g.0.debugDescription)")
+        check(OnePassLane.metaGuard("（備註）", op.metaGuard) == ("", true) && OnePassLane.metaGuard("正常 [1:00]。", op.metaGuard) == ("正常 [1:00]。", false), "meta guard edges")
+        check(OnePassLane.dropDividers("a\n---\n") == "a", "dividers dropped")
+        let m = OnePassLane.compose([(raw, [L(1, "S1", "a"), L(60, "S2", "b"), L(120, "S1", "c")]), ("## 丙\n\n第三句 [3:00]。", [L(180, "S1", "d")])], card: op)
+        check(m.hasPrefix("## 甲") && m.hasSuffix("## 丙\n\n第三句 [3:00]。") && m.contains("[2:00]。\n\n## 丙"), "parts joined with a blank line: \(m.debugDescription)")
         typealias S = OnePassLane.Section
-        let topics = (0..<8).map { S(title: "T\($0)", body: String(repeating: "字", count: [9, 3, 4, 8, 7, 2, 2, 9][$0])) }
-        let merged = OnePassLane.merge6(topics, max: 6, join: "、")
+        let topics = (0..<8).map { S(title: "T\($0)", body: String(repeating: "字", count: [9, 3, 4, 8, 7, 2, 2, 9][$0]) + " [0:0\($0)]") }
+        let merged = OnePassLane.merge6(topics, max: 6, join: "；")
         check(merged.count == 6, "merge6 to six topics")
-        check(merged.map(\.title) == ["T0", "T1、T2", "T3", "T4", "T5、T6", "T7"], "adjacent shortest pairs merged: \(merged.map(\.title))")
-        check(merged.map { $0.body.replacingOccurrences(of: "\n", with: "") }.joined() == topics.map(\.body).joined(), "sentences untouched, in order")
-        check(OnePassLane.merge6(Array(topics.prefix(3)), max: 6, join: "、") == Array(topics.prefix(3)), "<= 6 topics unchanged")
+        check(merged.map(\.title) == ["T0", "T1；T2", "T3", "T4", "T5；T6", "T7"], "adjacent smallest pairs merged: \(merged.map(\.title))")
+        check(merged[1].body == topics[1].body + "\n\n" + topics[2].body, "paragraphs kept in order")
+        check(OnePassLane.merge6(Array(topics.prefix(3)), max: 6, join: "；") == Array(topics.prefix(3)), "<= 6 topics unchanged")
+        check(OnePassLane.len(S(title: "", body: "a b\nc [1:00]")) == 3, "merge length: no whitespace, no anchors")
+        check(OnePassLane.titleOutline("## 甲\n\n第一句 [0:01]。第二句。\n\n## 決定\n\n- x") == "- 甲：第一句", "title outline")
+        check(OnePassLane.titleOf("「標題」") == nil && OnePassLane.titleOf("一二三四五#x") == "一二三四五" && OnePassLane.titleOf(String(repeating: "長", count: 50))?.count == 36, "title grammar")
+
+        // Min-length rounds (ML07G): a short stopped reply gets a banned continuation, then a free one
+        let ml = FakeOnePass()
+        ml.reply = { k in k == 1 ? "# 計畫：A（0:00–0:10）\n\n## A\n\n短 [0:00]。" : (k == 2 ? "長" + String(repeating: "字", count: 30) : "完。") }
+        let mcard = try! ModelCard.parse(Data((base + #","mode":"one_pass","one_pass":{"prompt":"H{transcript}T","max_tokens":10,"context":4000,"slack_tokens":10,"min_chars":20,"min_fraction":1.0,"min_rounds":2}}"#).utf8))
+        let mlane = OnePassLane(llm: ml, card: mcard)
+        try! mlane.start()
+        try! mlane.offer(L(0, "S1", String(repeating: "說", count: 40)))
+        let mr = try! mlane.finish()
+        check(ml.generated.count == 3 && ml.generated[1].ban == [1, 106, 1408, 11722] && ml.generated[2].ban == [1408, 11722] && ml.generated[2].maxTokens == 300,
+              "ban round then free round: \(ml.generated.map { ($0.ban, $0.maxTokens) })")
+        check(ml.generated[1].maxTokens == max(48, Int(1.1 * Double(20 - OnePassLane.bodyChars("# 計畫：A（0:00–0:10）\n\n## A\n\n短 [0:00]。")))), "ban round length")
+        check(mr.minutes.contains("短 [0:00]。長") && mr.minutes.hasSuffix("完。"), "continuations appended: \(mr.minutes.debugDescription)")
 
         // Gates
         let smallCard = ModelCard.load("prime6-2gb-v6")
