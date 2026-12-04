@@ -5,6 +5,8 @@
 //   - token -> embedder -> embeddings, token -> per-layer embedder -> PLE;
 //   - prefill_128: positions start.., causal bool mask, param_tensor = [start, start+n, start+n];
 //   - the int8 KV caches are inputs AND outputs of both signatures, one buffer each, in place;
+//     so are the per-token KV scales of the v6 exports (§11; is_state below), which also take the
+//     cache length from the magic number;
 //   - the last prompt token is fed by the first decode step.
 #include "mfa_engine.h"
 
@@ -77,6 +79,15 @@ struct Mapping {
     }
     ~Mapping() { if (p != MAP_FAILED) munmap(p, n); }
 };
+
+// Cache state shared by prefill and decode, in place: the int8 KV caches, and the per-token scales
+// of the v6 exports (§11: `k_scale` / `v_scale` (1, KV, C) f32 per layer). The scale names are the
+// maintainer's export contract (TODO confirm): any input whose name starts with kv_scale_ or
+// contains k_scale / v_scale counts.
+bool is_scale(const char* name) {
+    return !strncmp(name, "kv_scale_", 9) || strstr(name, "k_scale") || strstr(name, "v_scale");
+}
+bool is_state(const char* name) { return !strncmp(name, "kv_cache_", 9) || is_scale(name); }
 
 // backend: 0 CPU (XNNPACK, the default and the only one the weight cache serves), 1 GPU, 2 NPU.
 // NPU keeps the CPU as the fallback for ops it cannot take. GPU runs the GPU variant of the reader
@@ -180,7 +191,7 @@ struct Model {
     }
 
     LiteRtTensorBuffer buffer(LiteRtSignature sig, LiteRtParamIndex si, LiteRtParamIndex ti, bool in, const char* name) {
-        const bool is_kv = shared && !strncmp(name, "kv_cache_", 9);
+        const bool is_kv = shared && is_state(name);
         // GPU: one cache per layer, made from the output requirements (only they offer a GPU
         // buffer type) and left unbound as an input; a host-memory cache round trip corrupts it.
         if (is_kv && gpu && in) return nullptr;
@@ -296,7 +307,7 @@ struct Engine::Impl {
     size_t hid = 0, ple_n = 0, C = 0, vocab = 0;
     std::vector<float> e, pl, logits;
     std::vector<int> fed;   // tokens whose keys and values are in the cache, by position
-    std::vector<std::pair<float, int>> cand;
+    bool per_token = false;   // the graph has per-token KV scale state
     std::vector<Range> tables;   // the embedder tables' clean pages, dropped every 8 lookups
     int n_embed = 0;
 
@@ -357,22 +368,6 @@ struct Engine::Impl {
         unlock(dc->out[dL]);
         return logits.data();
     }
-
-    int sample(const float* L, float temp, int top_k, float top_p, std::mt19937& rng) {
-        if (temp <= 0.f || top_k == 1) return (int)(std::max_element(L, L + vocab) - L);
-        const int k = std::min<int>(top_k > 0 ? top_k : 64, (int)vocab);
-        cand.resize(vocab);
-        for (size_t i = 0; i < vocab; ++i) cand[i] = {L[i], (int)i};
-        std::partial_sort(cand.begin(), cand.begin() + k, cand.end(), [](auto& a, auto& b) { return a.first > b.first; });
-        double sum = 0; std::vector<double> p(k);
-        for (int i = 0; i < k; ++i) sum += p[i] = exp((cand[i].first - cand[0].first) / temp);
-        int keep = k; double acc = 0;
-        for (int i = 0; i < k; ++i) { acc += p[i] / sum; if (acc >= top_p) { keep = i + 1; break; } }
-        double tot = 0; for (int i = 0; i < keep; ++i) tot += p[i];
-        double r = std::uniform_real_distribution<double>(0, tot)(rng);
-        for (int i = 0; i < keep; ++i) { r -= p[i]; if (r <= 0) return cand[i].second; }
-        return cand[keep - 1].second;
-    }
 };
 
 Engine::Engine(const std::string& dir, const std::string& main, int ctx, int threads, const std::string& cache,
@@ -422,6 +417,7 @@ Engine::Engine(const std::string& dir, const std::string& main, int ctx, int thr
     m.dL = m.dc->out_idx("logits");
     if (m.dE < 0 || m.dP < 0 || m.dPos < 0 || m.dM < 0 || m.dPar < 0 || m.dL < 0) fail("decode signature names not found");
     m.vocab = bytes_of(m.dc->out[m.dL]) / 4;
+    for (auto& kv : m.kv) if (is_scale(kv.first.c_str())) m.per_token = true;
     m.e.resize(m.hid); m.pl.resize(m.ple_n);
     if (backend == 1) m.logits.resize(m.vocab);
 }
@@ -429,6 +425,17 @@ Engine::Engine(const std::string& dir, const std::string& main, int ctx, int thr
 Engine::~Engine() = default;
 
 int Engine::context() const { return (int)impl_->C; }
+
+bool Engine::per_token_kv() const { return impl_->per_token; }
+
+void Engine::reset() {
+    Impl& m = *impl_;
+    m.fed.clear();
+    for (auto& kv : m.kv) {
+        if (!is_scale(kv.first.c_str())) continue;
+        void* p = lockw(kv.second); memset(p, 0, bytes_of(kv.second)); unlock(kv.second);
+    }
+}
 
 int Engine::agree(const std::vector<int>& ids, const std::vector<int>& forced) {
     Impl& m = *impl_;
@@ -447,12 +454,21 @@ int Engine::agree(const std::vector<int>& ids, const std::vector<int>& forced) {
 
 std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, float temp, int top_k, float top_p,
                                   unsigned seed, const std::function<bool(int)>& on_token, Stats* stats) {
+    SamplerParams p;
+    p.temp = temp; p.top_k = top_k; p.top_p = top_p; p.seed = seed;
+    return generate(ids, max_new, p, on_token, stats);
+}
+
+std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, const SamplerParams& params,
+                                  const std::function<bool(int)>& on_token, Stats* stats) {
     Impl& m = *impl_;
     cancel_ = false;
+    ban_ = !params.ban_ids.empty();
     const int n = (int)ids.size();
     if (n < 1 || n >= (int)m.C) fail("prompt of " + std::to_string(n) + " tokens, cache " + std::to_string(m.C));
-    int reuse = 0;
-    while (reuse < (int)m.fed.size() && reuse < n - 1 && m.fed[reuse] == ids[reuse]) ++reuse;
+    bool rewound = false;
+    const int reuse = plan_reuse(m.fed, ids, swa_guard_, &rewound);
+    if (rewound) m.fed.clear();
     // A prefill-only request (max_new = 0) caches the whole prompt; otherwise the last token is
     // fed by the first decode step.
     const int upto = max_new > 0 ? n - 1 : n;
@@ -465,12 +481,13 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, floa
     const char* reason = "length";
     if (!prefilled) reason = "cancel";
     if (max_new > 0 && prefilled) {
-        std::mt19937 rng(seed);
+        Sampler sampler(params);
         int tok = ids.back(), pos = n - 1;
         for (int g = 0; g < max_new; ++g, ++pos) {
             if (pos >= (int)m.C) { reason = "ctx"; break; }
             if (cancel_) { reason = "cancel"; break; }
-            tok = m.sample(m.step(tok, pos), temp, top_k, top_p, rng);
+            tok = sampler.sample(m.step(tok, pos), m.vocab, ban_);
+            sampler.accept(tok);
             out.push_back(tok);
             if (std::find(stops_.begin(), stops_.end(), tok) != stops_.end()) { reason = "stop"; break; }
             if (on_token && !on_token(tok)) { reason = "cancel"; break; }
@@ -478,7 +495,7 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, floa
     }
     if (stats) {
         stats->prefilled = std::max(0, upto - reuse); stats->reused = reuse; stats->generated = (int)out.size();
-        stats->prefill_s = prefill_s; stats->decode_s = now_s() - t1; stats->reason = reason;
+        stats->prefill_s = prefill_s; stats->decode_s = now_s() - t1; stats->reason = reason; stats->rewound = rewound;
     }
     return out;
 }

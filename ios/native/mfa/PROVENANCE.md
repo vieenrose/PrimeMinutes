@@ -14,3 +14,10 @@ The mobile meeting reader's engine (voxsumdroid-integration.md §13, meeting-sum
 
 ## iOS copy (ios/native/mfa)
 Same sources as the Android `cpp/mfa/`, except `i8_attn.cc`: its five `#pragma omp parallel for` loops became `par_static` / `par_dynamic` (OpenMP when present, libdispatch on Apple, which has no OpenMP). `mfa_c.{h,cpp}` is the C surface the Swift side calls (twin of `mfa_jni.cpp`).
+
+## v6 (Prime6) port, 2026-12-04
+`sampler.{h,cc}` and `i8_attn_core.h` are the Android `cpp/mfa` files unchanged (commit a1b83a9b on prime6-v6-android:
+full sampler, per-token int8 KV, SWA reuse guard). `i8_attn.cc` is that commit's file with the five OpenMP loops again as
+`par_static` / `par_dynamic`; `mfa_engine.{h,cc}` carry the same changes without Android's `pin_upper_cores`.
+`mfa_c.{h,cpp}` add `mfa_generate_ex` / `mfa_set_ban` / `mfa_set_swa_guard` / `mfa_reset` / `mfa_per_token_kv`, the twins
+of the JNI's `nativeGenerateEx` / `nativeSetBan` / `nativeSetSwaGuard` / `nativeReset` / `nativePerTokenKv`.
