@@ -81,3 +81,22 @@ Commit order (each one builds and passes `testDebugUnitTest`):
    (`v5_title.py`), meta-cut rule, DRY breakers, whether penalties see the prompt (`lt_server.py`).
 3. Phones under 5 GiB: no summary, or a server/opt-in path?
 4. Ask on Prime6 (above).
+
+## 6. Prime6-3.5GB published (HF @33c54830, engine @280605e5, docs c55b41b4)
+
+- Registry entry and card now hold the published values: the six files with their sizes and SHA-256 hashes from
+  manifest.json; summary_prompt.txt and title_prompt.txt byte for byte (the hashes are checked in OnePassCardTest);
+  sampler_profile.json (T 0.7, top-k 40, top-p 0.95, min-p 0.05, softcap 30, seed 1, 1024 prompt-tail history,
+  repeat 1.05/256, DRY 0.8/1.75/2/512, breakers \n : " *); stops {1, 106}; the ML07G min-length rule (3 rounds, ban
+  [106,1], [1408,11722] once all plan items have a section); the meta guard regex; merge6 with "；" titles.
+  Prime6-2GB keeps placeholders and is not offered.
+- Engine: the maintainer's mfa_engine (split cache, voxsum.split_attn, per-token int8 KV write) is built in-tree;
+  we do not use their prebuilt .so. The softcap and sampler chain live in our sampler.cc, mirroring lt_server.
+- iOS must follow: drop the {len} length rule and the 決定/待辦 split (the published prompt has neither), use stops
+  {1,106} and T 0.7, adopt the split engine, and use the same merge6 ("；" join, length without whitespace or anchors).
+
+### Release gate
+
+ReaderRegressionGate (Check A and Check B, checklist §4) must run **inside the app on a physical phone** before any
+release that offers Prime6. Host tests, the emulator and unit tests do not count. Also measure peak RSS against the
+maintainer's 3.12 GB (VmHWM, 3,600-token prompt) to confirm the 7 GiB gate.
