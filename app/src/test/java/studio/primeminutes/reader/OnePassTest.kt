@@ -191,4 +191,38 @@ class OnePassTest {
         assertEquals(setOf(1408, 11722), llm.bans[2])
         assertEquals("## 甲\n\n短 [0:00]。\n多寫一些內容 [0:10]。\n再補一句 [0:20]。", res.minutes)
     }
+
+    /** The exact bytes iOS `OnePassLane` feeds: `<bos><|turn>user\n` + head ({len} from the meeting's duration,
+     *  banker's rounding) + `[m:ss] Sx: text\n` per line (h:mm:ss past an hour) + tail ({len} from 0) +
+     *  `<turn|>\n<|turn>model\n`; then the title prompt in its own fresh cache. */
+    @Test fun promptAssemblyMatchesIos() = runBlocking {
+        val utts = listOf(u(0, 0.4, 4.0, 0, "大家好"), u(1, 5.9, 9.0, 0, "開始吧"), u(2, 3723.2, 3725.0, 1, "好的"))
+        val llm = Llm { "## 開場\n\n大家好 [0:00]。" }
+        val c = card(partTokens = 0).let { it.copy(onePass = it.onePass!!.copy(prompt = "讀{len}:\n{transcript}\n寫{len}")) }
+        val lane = OnePassLane(llm, c, 32768, {}, expectedSeconds = 1800, executor = Executors.newSingleThreadExecutor())
+        lane.start(); lane.feedAll(utts)
+        val res = lane.finish(utts, withTitle = true)
+        lane.close()
+        // 1800 s: 800 + 250 = 1050 -> 1000 (half to even); the tail's {len} is the meeting's start: same here.
+        assertEquals("<bos><|turn>user\n讀900 至 1100:\n[0:00] S1: 大家好\n[0:05] S1: 開始吧\n[1:02:03] S2: 好的\n\n寫900 至 1100<turn|>\n<|turn>model\n",
+            llm.prompts[0])
+        // Head, then one append per speaker turn, then the tail: append-only.
+        assertEquals(listOf("<bos><|turn>user\n讀900 至 1100:\n", "[0:00] S1: 大家好\n[0:05] S1: 開始吧\n", "[1:02:03] S2: 好的\n", "\n寫900 至 1100<turn|>\n<|turn>model\n"),
+            llm.appends.take(4))
+        assertEquals(c.title.prompt.replace("{outline}", "- 開場：大家好").replace("{notes}", "- 開場：大家好").let { "<bos><|turn>user\n$it<turn|>\n<|turn>model\n" },
+            llm.prompts[1])
+        assertEquals(1, res.parts)
+    }
+
+    /** A turn longer than `pending_max_tokens` is prefilled before its speaker changes (iOS). */
+    @Test fun longTurnIsFlushedAtPendingMax() = runBlocking {
+        val utts = (0 until 4).map { i -> u(i, i * 10.0, i * 10.0 + 9, 0, "第%02d句".format(i)) }   // 15 tokens each
+        val llm = Llm { "## 甲\n\n內容 [0:00]。" }
+        val c = card(partTokens = 0).let { it.copy(onePass = it.onePass!!.copy(pendingMaxTokens = 20)) }
+        val lane = OnePassLane(llm, c, 32768, {}, executor = Executors.newSingleThreadExecutor())
+        lane.start(); lane.feedAll(utts)
+        lane.finish(utts, withTitle = false)
+        lane.close()
+        assertEquals(listOf("[0:00] S1: 第00句\n[0:10] S1: 第01句\n", "[0:20] S1: 第02句\n[0:30] S1: 第03句\n"), llm.appends.subList(1, 3))
+    }
 }

@@ -15,9 +15,10 @@ import java.util.concurrent.Executors
  * Live, the transcript is prefilled while the meeting runs, strictly append-only: [feed] takes only
  * the utterances behind the stabilized watermark ([OnePass.Watermark]), renders them as
  * `[m:ss] Sx: text` lines and appends them (prefill only) on the lane's low-priority thread, one
- * speaker turn at a time — the current turn is held back until the speaker changes, so a part can
- * always end at the last speaker change ([OnePass.planParts] rule). When the next turn would not fit
- * the part's budget, the part is closed: prompt tail, one generation (EOS banned until the reply is
+ * speaker turn at a time — the current turn is held back until the speaker changes (or exceeds
+ * `pending_max_tokens`, then it is prefilled line by line), so a part ends at the last speaker change.
+ * The prompt assembly and the cuts are a line-for-line port of iOS `OnePassLane.swift` (same tokens
+ * fed in the same order). When the held turn would not fit [partLimit], the part is closed: prompt tail, one generation (EOS banned until the reply is
  * min(1500 chars, 7 % of the part) long, then a meta-line guard), timestamps repaired against the
  * part's lines, the cache reset, and the next part starts with the prompt head. [finish] flushes the
  * final transcript's tail, closes the last part, merges the parts (merge6, lists stripped) and
@@ -47,22 +48,27 @@ class OnePassLane(
     private val watermark = OnePass.Watermark(provisionalSec)
     private var failure: Throwable? = null
 
-    // --- lane-thread state ---
-    /** Meeting time where the next part starts (for its `{len}`). */
-    private var partStartS = 0
+    // --- lane-thread state (the prompt assembly and part cuts mirror iOS `OnePassLane.swift` exactly) ---
     private fun len(fromS: Int) = op.lengthRange(expectedSeconds?.let { maxOf(0, it - fromS) } ?: op.liveAssumedS)
-    private fun headTokens(fromS: Int): IntArray =
-        llm.tokenize(llm.template.userFirst, true) + llm.tokenize(op.head.replace("{len}", len(fromS)), false)
-    private val tailTokens: IntArray by lazy { llm.tokenize(op.tail.replace("{len}", len(0)), false) + llm.tokenize(llm.template.p2, true) }
-    /** Transcript tokens a part may hold. */
-    val budget: Int by lazy {
-        if (op.partTokens > 0) op.partTokens else ctx - headTokens(0).size - tailTokens.size - op.maxTokens - op.slackTokens
+    /** Tail + generation prompt, built once at [start] with `{len}` from the meeting's start (as iOS). */
+    private var tailTokens = IntArray(0)
+    /** Tokens of the current part's head (its `{len}` is fixed for the whole part). */
+    private var headLen = 0
+    /** Tokens a part may hold (head + transcript) before its tail and reply: context − reply − slack − tail,
+     *  and at most the head plus the card's `part_tokens` of transcript when it sets one (iOS `partLimit`). */
+    val partLimit: Int get() {
+        val room = ctx - op.maxTokens - op.slackTokens - tailTokens.size
+        return if (op.partTokens > 0) minOf(room, headLen + op.partTokens) else room
     }
-    private val committed = ArrayList<Line>()
-    private var committedTokens = 0
-    private val run = ArrayList<Pair<Line, IntArray>>()
-    private var runTokens = 0
-    private var open = false
+    /** Start time of the newest line taken: a line starting more than [REVISION_WINDOW_S] before it is dropped. */
+    private var watermarkS = Int.MIN_VALUE / 2
+    var dropped = 0
+        private set
+    /** The current speaker turn, not prefilled yet, and its tokens. */
+    private val pending = ArrayList<Pair<Line, IntArray>>()
+    /** Lines prefilled into the current part. */
+    private val cur = ArrayList<Line>()
+    private var started = false
     private val parts = ArrayList<String>()
     private val raws = ArrayList<String>()
 
@@ -79,7 +85,11 @@ class OnePassLane(
     }
 
     /** Start the first part: the prompt head is prefilled right away. */
-    fun start() = post { openPart() }
+    fun start() = post {
+        tailTokens = llm.tokenize(op.tail.replace("{len}", len(0)), false) + llm.tokenize(llm.template.p2, true)
+        started = true
+        openPart(0)
+    }
 
     /** A live snapshot: the utterances that became final since the last call are prefilled. */
     fun feed(snapshot: TranscriptEvent.UtteranceSnapshot) = offer(watermark.advance(snapshot))
@@ -109,9 +119,9 @@ class OnePassLane(
         offer(watermark.flush(final))
         return withContext(dispatcher) {
             failure?.let { throw it }
-            if (!open) openPart()
-            if (run.isNotEmpty()) commitRun()
-            if (committed.isNotEmpty()) closePart(reopen = false)
+            check(started) { "one-pass: start() first" }
+            flush()
+            if (cur.isNotEmpty()) closePart(last = true)
             failure?.let { throw it }
             val minutes = OnePass.mergeParts(parts).ifBlank { null }
             events(AgentEvent.State(AgentState.SUMMARIZING, window = parts.size))
@@ -122,57 +132,71 @@ class OnePassLane(
 
     // --- on the lane thread ------------------------------------------------------------------
 
-    private fun openPart() {
+    /** A fresh cache with the prompt head (its `{len}` is fixed for the whole part: the cached prefix stays valid). */
+    private fun openPart(fromS: Int) {
         llm.resetCache()
-        check(llm.append(headTokens(partStartS)) >= 0) { "one-pass: prompt head refused" }
-        open = true
+        val head = llm.tokenize(llm.template.userFirst, true) + llm.tokenize(op.head.replace("{len}", len(fromS)), false)
+        feed(head, "head")
+        headLen = head.size
+        cur.clear()
         events(AgentEvent.State(AgentState.LISTENING, window = parts.size + 1, ctxTokens = llm.seqLength(), ctxMax = ctx))
     }
 
-    /** One line, in transcript order: the [OnePass.planParts] rule, applied incrementally. */
+    /** One line, in transcript order (iOS `offer`): held until its speaker's turn ends. */
     private fun onLine(line: Line) {
-        if (!open) openPart()
-        val toks = llm.tokenize(line.render() + "\n", false)
-        if (run.isNotEmpty() && run.last().first.speaker != line.speaker) commitRun()
-        if (committedTokens + runTokens + toks.size > budget && (committed.isNotEmpty() || run.isNotEmpty())) {
-            if (committed.isNotEmpty()) {
-                closePart(reopen = true)                        // cut at the last speaker change
-                if (run.isNotEmpty() && runTokens + toks.size > budget) { commitRun(); closePart(reopen = true) }
-            } else {
-                commitRun(); closePart(reopen = true)          // a monologue longer than a part
-            }
+        check(started) { "one-pass: start() first" }
+        // A line starting more than the provisional window before the newest one taken is settled content offered
+        // again: never fed twice. Overlapping speakers may start a little out of order, hence the window.
+        if (line.startS + REVISION_WINDOW_S < watermarkS) { dropped++; return }
+        watermarkS = maxOf(watermarkS, line.startS)
+        if (pending.isNotEmpty() && pending.last().first.speaker != line.speaker) flush()   // the previous turn is over
+        pending += line to llm.tokenize(line.render() + "\n", false)
+        if (pending.sumOf { it.second.size } > op.pendingMaxTokens) flush()
+    }
+
+    /** Prefill the held turn, closing the part first when it does not fit (cut at the last speaker change). */
+    private fun flush() {
+        if (pending.isEmpty()) return
+        val turn = pending.toList(); pending.clear()
+        val n = turn.sumOf { it.second.size }
+        if (llm.seqLength() + n > partLimit && cur.isNotEmpty()) { closePart(last = false); openPart(turn[0].first.startS) }
+        if (llm.seqLength() + n <= partLimit) {
+            take(turn.map { it.first }, turn.flatMap { it.second.asIterable() }.toIntArray())
+            return
         }
-        run += line to toks
-        runTokens += toks.size
+        // One turn longer than a whole part: line by line, a part ending between two lines of the same speaker.
+        for ((l, t) in turn) {
+            if (llm.seqLength() + t.size > partLimit && cur.isNotEmpty()) { closePart(last = false); openPart(l.startS) }
+            take(listOf(l), t.copyOf(minOf(t.size, maxOf(0, partLimit - llm.seqLength()))))
+        }
     }
 
-    /** Prefill the held speaker turn (append-only). */
-    private fun commitRun() {
-        if (run.isEmpty()) return
-        val toks = run.flatMap { it.second.asIterable() }.toIntArray()
+    private fun take(lines: List<Line>, toks: IntArray) {
+        feed(toks, "segment")
+        cur += lines
+    }
+
+    private fun feed(toks: IntArray, what: String) {
+        if (toks.isEmpty()) return
         val t0 = System.nanoTime()
-        check(llm.append(toks) >= 0) { "one-pass: prefill refused at ${llm.seqLength()} tokens" }
-        committed += run.map { it.first }
-        committedTokens += runTokens
-        run.clear(); runTokens = 0
-        events(AgentEvent.Fed(parts.size + 1, "segment", toks.size, (System.nanoTime() - t0) / 1_000_000, llm.seqLength()))
+        check(llm.append(toks) >= 0) { "one-pass prefill failed ($what, ${llm.seqLength()} + ${toks.size} tokens)" }
+        events(AgentEvent.Fed(parts.size + 1, what, toks.size, (System.nanoTime() - t0) / 1_000_000, llm.seqLength()))
     }
 
-    private fun closePart(reopen: Boolean) {
+    /** The part's tail, then its reply with the min-length rule, cleaned. */
+    private fun closePart(last: Boolean) {
+        feed(tailTokens, "tail")
         events(AgentEvent.State(AgentState.READING, window = parts.size + 1, ctxTokens = llm.seqLength(), ctxMax = ctx))
-        check(llm.append(tailTokens) >= 0) { "one-pass: prompt tail refused" }
-        val chars = committed.joinToString("\n") { it.render() }.length
+        val chars = cur.joinToString("\n") { it.render() }.length
         val raw = generatePart(op.minReplyChars(chars))
         raws += raw
-        val known = committed.map { ReaderProtocol.formatTs(it.startS) }.toSet()
+        val known = cur.map { ReaderProtocol.formatTs(it.startS) }.toSet()
         val (plan, minutes) = OnePass.cleanPart(raw, known, llm.template.end, op.maxTopics, op.mergeJoin, op.stripLists)
         plan?.let(plans::add)
         minutes.takeIf { it.isNotBlank() }?.let(parts::add)
-        partLines += committed.toList()
-        partStartS = (run.firstOrNull()?.first ?: committed.lastOrNull())?.startS ?: partStartS
-        committed.clear(); committedTokens = 0
-        open = false
-        if (reopen) openPart()
+        partLines += cur.toList()
+        cur.clear()
+        if (last) llm.resetCache()
     }
 
     /** The plan lines of the parts (kept apart from the minutes, diagnostics). */
@@ -219,7 +243,13 @@ class OnePassLane(
         val toks = llm.tokenize(llm.template.userFirst, true) + llm.tokenize(prompt, false) + llm.tokenize(llm.template.p2, true)
         if (toks.size + card.title.maxTokens + 8 > ctx || llm.append(toks) < 0) return null
         val raw = llm.generateContinue(card.title.maxTokens, llm.template.end, 0f) {}
+        llm.resetCache()
         return OnePass.titleOf(raw.substringBefore(llm.template.end).trim())
+    }
+
+    companion object {
+        /** The streaming engine's provisional live edge (s): lines inside it may still be revised (iOS `revisionWindowS`). */
+        const val REVISION_WINDOW_S = 10
     }
 
     override fun close() { executor.shutdownNow() }

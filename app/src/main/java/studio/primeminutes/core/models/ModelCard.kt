@@ -71,6 +71,9 @@ data class ModelCard(
          *  of the part's meeting time, rounded to 100, capped at lenCap, written "l-100 至 l+100". Live,
          *  the meeting's length is unknown: [liveAssumedS] stands in (iOS does the same). */
         val lenBase: Int = 800, val lenPerHour: Int = 500, val lenCap: Int = 2200, val liveAssumedS: Int = 3600,
+        /** A speaker turn longer than this many tokens is prefilled line by line (a monologue would otherwise
+         *  hold the prefill back until its speaker changes; iOS `pendingMaxTokens`). */
+        val pendingMaxTokens: Int = 2048,
     ) {
         init { require(prompt.contains(TRANSCRIPT)) { "one-pass prompt has no $TRANSCRIPT slot" } }
         /** The prompt before / after the transcript: the head is prefilled first, the tail at the end. */
@@ -249,6 +252,7 @@ data class ModelCard(
                         banSectionAfterPlan = o.optJSONArray("ban_section_ids_after_plan")?.let { a -> (0 until a.length()).map { a.getInt(it) }.toSet() } ?: setOf(1408, 11722),
                         lenBase = o.optInt("len_base", 800), lenPerHour = o.optInt("len_per_hour", 500),
                         lenCap = o.optInt("len_cap", 2200), liveAssumedS = o.optInt("live_assumed_s", 3600),
+                        pendingMaxTokens = o.optInt("pending_max_tokens", 2048),
                     )
                 },
             )

@@ -34,7 +34,7 @@ import java.io.File
  *  not. Validated 2026-11-04 on a Galaxy A53 (7.2 GiB) with 2.9 GB of hot ballast (~4.3 GiB left):
  *  a 6 min import ran live to the end (app ~1.25 GB PSS, no kill, guard clean). */
 private const val LIVE_READER_MIN_RAM = 4L * 1024 * 1024 * 1024
-/** The SWA window of the v6 graphs for the engine's append-only guard (PLACEHOLDER until the export confirms it). */
+/** The SWA window of the v6 (Prime6) graphs for the engine's append-only guard: 512, the Prime6 SWA ring (as iOS). */
 private const val ONE_PASS_SWA_WINDOW = 512
 /** How often a live reading picks up the newest transcript snapshot. */
 private const val LIVE_FEED_MS = 400L
@@ -283,7 +283,7 @@ internal class ReaderWorker(private val host: Host) {
             weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, main = main.path, stopIds = spec.template.stopIds,
         )
         // One pass (v6, 32k, sliding-window graph): the lane only appends; the guard turns any backward edit into a
-        // full re-prefill instead of a corrupt SWA ring (window 512: PLACEHOLDER, to confirm with the export; iOS same).
+        // full re-prefill instead of a corrupt SWA ring (512 = the Prime6 SWA ring, as iOS ReaderFactory).
         if (spec.isOnePass) engine.setSwaGuard(ONE_PASS_SWA_WINDOW)
         val tok = studio.primeminutes.core.llm.SpTokenizer.load(File(dir, spec.tokenizerFile).path)
         val session = studio.primeminutes.core.llm.MfaSession(engine, tok, spec.sampler.topK, spec.sampler.topP, template = spec.template)
@@ -379,7 +379,10 @@ internal class ReaderWorker(private val host: Host) {
     private suspend fun readOnePass(task: ReadTask, model: ReaderModel, emit: (AgentEvent) -> Unit): SummaryResult {
         task.resumedNotes = false
         val lane = studio.primeminutes.core.reader.OnePassLane(model.llm, model.card, model.ctx, emit,
-            expectedSeconds = task.text?.lines()?.mapNotNull(ReaderProtocol::parseLine)?.lastOrNull()?.startS)
+            // {len} as iOS: live = unknown (live_assumed_s); a finished recording / file = its duration.
+            expectedSeconds = if (!task.final.isCompleted) null else task.entry?.durationSec?.takeIf { it > 0 }
+                ?: task.final.getCompleted().lastOrNull()?.endSec?.toInt()
+                ?: task.text?.lines()?.mapNotNull(ReaderProtocol::parseLine)?.lastOrNull()?.startS)
         try {
             lane.start()
             val fin: List<TranscriptEvent.Utterance>
