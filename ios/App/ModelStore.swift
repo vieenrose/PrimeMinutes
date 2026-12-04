@@ -123,24 +123,35 @@ struct ReaderModel {
         return m
     }()
     /// Prime6-3.5GB (Nemotron-3.5-Bolt-E4B D2_S12), the first v6 model: a one-pass 32k summarizer (card `prime6-3.5gb-v6`,
-    /// mode one_pass), not a note reader. Mobile layout as the Gemma-4 graphs (tokenizer, two embedders, fused
-    /// prefill/decode graph), exported by the maintainer (meeting-summarizer `~/.cache/prime6_mobile`, softcap baked in).
+    /// mode one_pass), not a note reader. Split-cache layout: tokenizer, two quantized embedders, main graph +
+    /// reduced-vocab .ids and auxiliary.tflite (RoPE, masks, cache update); KV quantized per token by the engine.
     ///
-    /// PLACEHOLDER ARTIFACTS: repo, revision, file names, sizes and sha256 are not published yet — `pinned` stays false
-    /// (never offered, downloaded or loaded) until `prime6Artifacts` holds the exported values. Do not fill in guesses.
+    /// Artifacts pinned from the published release; `pinned` stays false until the iOS engine loads the split layout.
     static let prime6Id = "prime6-3.5gb"
     static let prime6Artifacts = Prime6Artifacts(
-        repo: "Luigi/Prime6-3.5GB-LiteRT",          // PLACEHOLDER repo slug
-        rev: "",                                      // PLACEHOLDER pinned HF commit
-        dir: "mobile/mfa",                            // PLACEHOLDER folder in the repo
-        tokenizer: (0, nil), embedder: (0, nil), perLayerEmbedder: (0, nil), main: (0, nil))   // PLACEHOLDER (bytes, sha256)
+        repo: "Luigi/Prime6-3.5GB-meeting-summarizer-zh-LiteRT", rev: "33c5483035b754c3b7f8548462ff4244b6aeaf72", dir: "",
+        files: [   // from the maintainer's release manifest (reports/v6_release_manifest.md), split-cache layout
+            ("tokenizer.spiece", 4_689_013, "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),
+            ("embedder_quantized.tflite", 348_137_600, "ea2311b93a48e405e1fc1f130bfb48f86cc86af11816339da7e7d0271dc33f64"),
+            ("per_layer_embedder_quantized.tflite", 1_421_880_640, "22d61d92b9f8dd2e7a2340130bdf06390bc6d477d79205b284fa1d4cee521ccd"),
+            ("prime6_3p5gb_main.tflite", 2_661_100_416, "8f3576ea4683a767769feb666bef322e1754b13b2a2ac2dec2f2b07e4f186b51"),
+            ("prime6_3p5gb_main.tflite.ids", 126_944, "44e862a85803c46681396f9646f4aa0a6a6602347eb178f5407522a429ac281e"),
+            ("auxiliary.tflite", 2_792_660, "a38e79f2ccf8ce4bea6488192e83ac51ef03f3b30c7d7d8b3ad1346bb26f20c2"),
+        ],
+        // The split-cache graph needs the maintainer's engine (aux graph, named KV binding, .ids scatter); the in-tree
+        // ios/native/mfa runs only the fused mobile layout. Stays false (never offered) until that engine is ported.
+        engineReady: false)
     struct Prime6Artifacts {
         let repo: String, rev: String, dir: String
-        let tokenizer: (Int64, String?), embedder: (Int64, String?), perLayerEmbedder: (Int64, String?), main: (Int64, String?)
-        /// Every artifact has a revision, a size and a sha256.
-        var complete: Bool {
-            !rev.isEmpty && [tokenizer, embedder, perLayerEmbedder, main].allSatisfy { $0.0 > 0 && ($0.1?.count ?? 0) == 64 }
+        let files: [(String, Int64, String?)]
+        var engineReady = true
+        /// Every artifact has a revision, a size and a sha256, and the iOS engine can load the layout.
+        var complete: Bool { engineReady && !rev.isEmpty && !files.isEmpty && files.allSatisfy { $0.1 > 0 && ($0.2?.count ?? 0) == 64 } }
+        var modelFiles: [ModelFile] {
+            files.map { ModelFile(name: $0.0, remote: dir.isEmpty ? $0.0 : dir + "/" + $0.0, size: $0.1, sha256: $0.2) }
         }
+        /// The graph the engine loads as the main model (the largest .tflite).
+        var main: String { files.filter { $0.0.hasSuffix(".tflite") }.max { $0.1 < $1.1 }?.0 ?? "prefill_decode_fused.tflite" }
     }
     /// Prime6 on the 8 GB class of iPhone only (a 6 GB 14 Pro Max reports 5637 MB; 8 GB phones about 7.5 GiB). Estimated, NOT
     /// measured: host RSS of the split graph is 3.39-3.41 GB; the int8 KV cache at 32k adds ~0.8 GB (24 layers x 2 x 2 KV
@@ -152,13 +163,7 @@ struct ReaderModel {
     static let prime6MinPhysical: UInt64 = 7 << 30, prime6MinAvailable: UInt64 = 4_500_000_000
     static let prime6: ReaderModel = {
         let a = prime6Artifacts
-        func f(_ name: String, _ v: (Int64, String?)) -> ModelFile { ModelFile(name: name, remote: a.dir + "/" + name, size: v.0, sha256: v.1) }
-        var m = ReaderModel(id: prime6Id, repo: a.repo, rev: a.rev, files: [
-            f("Section1_SP_Tokenizer.spiece", a.tokenizer),
-            f("Section2_TFLiteModel_tf_lite_embedder.tflite", a.embedder),
-            f("Section3_TFLiteModel_tf_lite_per_layer_embedder.tflite", a.perLayerEmbedder),
-            f("prefill_decode_fused.tflite", a.main),
-        ])
+        var m = ReaderModel(id: prime6Id, repo: a.repo, rev: a.rev, files: a.modelFiles)
         m.card = .load("prime6-3.5gb-v6")
         m.generation = "v6"; m.pinned = a.complete
         m.minPhysicalBytes = prime6MinPhysical; m.minAvailableBytes = prime6MinAvailable; m.fallback = prime6SmallId
@@ -181,17 +186,11 @@ struct ReaderModel {
         repo: "Luigi/Prime6-2GB-LiteRT",               // PLACEHOLDER repo slug
         rev: "",                                       // PLACEHOLDER pinned HF commit
         dir: "mobile/mfa",                             // PLACEHOLDER folder in the repo
-        tokenizer: (0, nil), embedder: (0, nil), perLayerEmbedder: (0, nil), main: (0, nil))   // PLACEHOLDER (bytes, sha256)
+        files: [])                                     // PLACEHOLDER (name, bytes, sha256) list, from its release manifest
     static let prime6SmallMinAvailable: UInt64 = 1_500_000_000, prime6SmallLiveMinPhysical: UInt64 = 5 << 30
     static let prime6Small: ReaderModel = {
         let a = prime6SmallArtifacts
-        func f(_ name: String, _ v: (Int64, String?)) -> ModelFile { ModelFile(name: name, remote: a.dir + "/" + name, size: v.0, sha256: v.1) }
-        var m = ReaderModel(id: prime6SmallId, repo: a.repo, rev: a.rev, files: [
-            f("Section1_SP_Tokenizer.spiece", a.tokenizer),
-            f("Section2_TFLiteModel_tf_lite_embedder.tflite", a.embedder),
-            f("Section3_TFLiteModel_tf_lite_per_layer_embedder.tflite", a.perLayerEmbedder),
-            f("prefill_decode_fused.tflite", a.main),
-        ])
+        var m = ReaderModel(id: prime6SmallId, repo: a.repo, rev: a.rev, files: a.modelFiles)
         m.card = .load("prime6-2gb-v6")
         m.generation = "v6"; m.pinned = a.complete
         m.minPhysicalBytes = ReaderGate.readAfterTranscriptionBelow; m.maxPhysicalBytes = prime6MinPhysical
