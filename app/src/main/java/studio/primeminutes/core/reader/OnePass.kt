@@ -75,14 +75,36 @@ object OnePass {
         return out
     }
 
-    /** The reply cut at the first line [metaCut] matches (a self-note written once the model could not
-     *  stop), else unchanged. */
-    fun cutMeta(text: String, metaCut: Regex?): String {
-        if (metaCut == null) return text
-        val lines = text.lines()
-        val at = lines.indexOfFirst { metaCut.containsMatchIn(it) }
-        return if (at < 0) text else lines.take(at).joinToString("\n").trimEnd()
+    /** Upstream `split_plan`: the plan line (`# 計畫：…`) and the summary without it. */
+    private val PLAN = Regex("""^\s*(# ?計畫[：:][^\n]*)\n+""")
+    fun splitPlan(text: String): Pair<String?, String> {
+        val m = PLAN.find(text) ?: return null to text
+        return m.groupValues[1] to text.substring(m.range.last + 1).trim()
     }
+
+    private val ANCHOR = Regex("""\s*\[[\d:, ]+\]""")
+
+    /** Upstream `nch`: the reply's characters without the plan line and without `[m:ss]` anchors. */
+    fun bodyChars(text: String): Int = ANCHOR.replace(splitPlan(text).second, "").length
+
+    /** The number of plan items (`；` + 1), or 6 without a plan line: once the reply has that many `##`
+     *  sections, a continuation may not open a new one. */
+    fun planItems(text: String): Int = splitPlan(text).first?.let { it.count { c -> c == '；' } + 1 } ?: 6
+
+    fun sectionCount(text: String): Int = Regex("""^##\s""", RegexOption.MULTILINE).findAll(splitPlan(text).second).count()
+
+    /**
+     * Upstream meta guard (onepass_summary.py, RD_MIN_META) on the text a min-length continuation appended:
+     * on a match, keep [new] up to the last newline before it (nothing when there is none) and report the cut.
+     */
+    fun metaGuard(new: String, guard: Regex?): Pair<String, Boolean> {
+        val m = guard?.find(new) ?: return new to false
+        val nl = new.lastIndexOf('\n', m.range.first - 1)
+        return (if (nl >= 0) new.substring(0, nl + 1).trimEnd() else "") to true
+    }
+
+    /** Trailing markdown dividers left by a meta cut (`---`, `***`, `___`). */
+    fun dropDividers(text: String): String = Regex("""(?:\n\s*(?:-{3,}|\*{3,}|_{3,})\s*)+$""").replace(text.trimEnd(), "")
 
     private val LIST = Regex("""^\s*(?:[-*•‧·]|\d{1,2}[.、)）]|[（(]\d{1,2}[)）])\s+""")
 
@@ -92,7 +114,7 @@ object OnePass {
     /** One `## ` section: its heading (without `## `) and body lines. */
     data class Section(val heading: String, val body: String)
 
-    /** [text] as the part before the first `## ` heading (plan line, maybe empty) and its sections. */
+    /** [text] as the part before the first `## ` heading (maybe empty) and its sections. */
     fun sections(text: String): Pair<String, List<Section>> {
         val pre = StringBuilder()
         val out = ArrayList<Section>()
@@ -108,45 +130,56 @@ object OnePass {
         return pre.toString().trim() to out
     }
 
+    /** merge6's section length: characters without whitespace and without `[m:ss]` anchors (§12 Q9). */
+    private fun len(s: Section) = ANCHOR.replace(s.body, "").count { !it.isWhitespace() }
+
     /**
-     * merge6: while there are more than [maxTopics] `##` sections, the adjacent pair with the shortest
-     * bodies (in characters, the earliest pair on a tie) becomes one section: both headings joined
-     * with "、", bodies one after the other. Sentences are never edited. Text before the first heading
-     * stays in front.
+     * merge6 (integration note §12 Q9), per part: while there are more than [maxTopics] `##` sections, the
+     * adjacent pair with the smallest combined length ([len]; the earliest pair on a tie) becomes one section
+     * titled `A；B` ([join]), paragraphs kept in order, no sentence changed. Text before the first heading stays.
      */
-    // TODO(maintainer: merge6 contract): iOS (OnePassLane.compose) differs and the two must converge once
-    // upstream merge6 is known: iOS takes the "## 決定" / "## 待辦" sections out of the topics before merging (items of
-    // every part pooled, "- 無" when empty), merges only the topics with a card-set join (merge_join "、"), drops
-    // the "# 計畫：" plan line (card `plan` regex) and strips lists from topics only. Android merges every "##"
-    // section (決定/待辦 included, so one can be merged into a topic), keeps the plan line and strips all lists.
-    fun merge(text: String, maxTopics: Int = 6): String {
+    fun merge(text: String, maxTopics: Int = 6, join: String = "；"): String {
         val (pre, secs0) = sections(text)
         val secs = secs0.toMutableList()
         while (secs.size > maxTopics && secs.size >= 2) {
             var best = 0
-            for (k in 1 until secs.size - 1) if (secs[k].body.length + secs[k + 1].body.length < secs[best].body.length + secs[best + 1].body.length) best = k
+            for (k in 1 until secs.size - 1) if (len(secs[k]) + len(secs[k + 1]) < len(secs[best]) + len(secs[best + 1])) best = k
             val a = secs[best]; val b = secs[best + 1]
-            secs[best] = Section("${a.heading}、${b.heading}", listOf(a.body, b.body).filter { it.isNotEmpty() }.joinToString("\n"))
+            secs[best] = Section("${a.heading}$join${b.heading}", listOf(a.body, b.body).filter { it.isNotEmpty() }.joinToString("\n\n"))
             secs.removeAt(best + 1)
         }
-        val body = secs.joinToString("\n\n") { s -> "## ${s.heading}" + if (s.body.isEmpty()) "" else "\n${s.body}" }
+        val body = secs.joinToString("\n\n") { s -> "## ${s.heading}" + if (s.body.isEmpty()) "" else "\n\n${s.body}" }
         return listOf(pre, body).filter { it.isNotEmpty() }.joinToString("\n\n")
     }
 
     /**
-     * A part's reply made into minutes: cut at end-of-turn and at a meta line, timestamps checked
-     * against the part's line times ([ReaderProtocol.repairTimestamps]), lists stripped.
+     * A part's reply made into minutes: cut at end-of-turn, plan line removed (kept apart for the title),
+     * timestamps checked against the part's line times ([ReaderProtocol.repairTimestamps]), merge6, lists
+     * stripped. Returns (plan, minutes).
      */
-    fun cleanPart(raw: String, known: Collection<String>, turnEnd: String, metaCut: Regex?, stripLists: Boolean): String {
-        var t = raw.substringBefore(turnEnd)
-        t = cutMeta(t, metaCut)
-        t = ReaderProtocol.repairTimestamps(t, known)
-            .replace(Regex("""[ \t]+([。，、；：！？.,;:!?])"""), "$1")
+    fun cleanPart(raw: String, known: Collection<String>, turnEnd: String, maxTopics: Int, join: String, stripLists: Boolean): Pair<String?, String> {
+        val (plan, body) = splitPlan(raw.substringBefore(turnEnd).trim())
+        var t = ReaderProtocol.repairTimestamps(body, known).replace(Regex("""[ \t]+([。，、；：！？.,;:!?])"""), "$1")
+        t = merge(t, maxTopics, join)
         if (stripLists) t = stripLists(t)
-        return t.lines().joinToString("\n") { it.trimEnd() }.replace(Regex("""\n{3,}"""), "\n\n").trim()
+        return plan to t.lines().joinToString("\n") { it.trimEnd() }.replace(Regex("""\n{3,}"""), "\n\n").trim()
     }
 
-    /** The parts' minutes as one summary: joined in order, then [merge]d to [maxTopics] sections. */
-    fun mergeParts(parts: List<String>, maxTopics: Int): String =
-        merge(parts.filter { it.isNotBlank() }.joinToString("\n\n"), maxTopics).trim()
+    /** The parts' minutes as one summary: joined in order with a blank line (`v5_budget_merge merge`). */
+    fun mergeParts(parts: List<String>): String = parts.filter { it.isNotBlank() }.joinToString("\n\n").trim()
+
+    /** `v5_title.outline`: `- 標題：首句` per `##` section (決定 / 待辦 skipped), anchors out, first sentence. */
+    fun titleOutline(minutes: String): String =
+        Regex("""^##\s*(.+)\n+([^\n]*)""", RegexOption.MULTILINE).findAll(minutes).mapNotNull { m ->
+            val t = m.groupValues[1].trim()
+            if (t.startsWith("決定") || t.startsWith("待辦")) null
+            else "- $t：" + m.groupValues[2].replace(Regex("""\[[\d:]+\]"""), "").split("。")[0].trim()
+        }.joinToString("\n")
+
+    /** The title grammar `root ::= [^\n#\[\]「」"]{4,36}` applied after the fact: the reply up to its first
+     *  excluded character, at most 36 characters, null under 4. */
+    fun titleOf(reply: String): String? {
+        val t = reply.takeWhile { it !in "\n#[]「」\"" }.take(36).trim()
+        return t.takeIf { it.length >= 4 }
+    }
 }

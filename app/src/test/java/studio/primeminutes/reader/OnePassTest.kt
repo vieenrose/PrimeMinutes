@@ -53,26 +53,38 @@ class OnePassTest {
     }
 
     @Test fun merge6MergesAdjacentShortestAndKeepsSentences() {
-        val text = (1..8).joinToString("\n\n") { k -> "## 主題$k\n" + "句子$k。".repeat(if (k == 4 || k == 5) 1 else 5) }
-        val out = OnePass.merge("計畫：八個主題\n\n$text", 6)
-        val (pre, secs) = OnePass.sections(out)
-        assertEquals("計畫：八個主題", pre)
+        val text = (1..8).joinToString("\n\n") { k -> "## 主題$k\n\n" + "句子$k [1:0$k]。".repeat(if (k == 4 || k == 5) 1 else 5) }
+        val out = OnePass.merge(text, 6)
+        val (_, secs) = OnePass.sections(out)
         assertEquals(6, secs.size)
-        // 4+5 (shortest pair) merged first, then the shortest adjacent pair of what is left.
-        assertTrue(secs.any { "主題4、主題5" in it.heading })
-        // every sentence still there, in order
+        // 4+5 (shortest pair, anchors and spaces not counted) merged first, titled A；B
+        assertTrue(secs.any { "主題4；主題5" in it.heading })
         val all = secs.joinToString("") { it.body }.replace("\n", "")
-        assertEquals((1..8).joinToString("") { k -> "句子$k。".repeat(if (k == 4 || k == 5) 1 else 5) }, all)
-        // six or fewer: unchanged
-        val six = (1..6).joinToString("\n\n") { "## T$it\n句。" }
+        assertEquals((1..8).joinToString("") { k -> "句子$k [1:0$k]。".repeat(if (k == 4 || k == 5) 1 else 5) }, all)
+        val six = (1..6).joinToString("\n\n") { "## T$it\n\n句。" }
         assertEquals(six, OnePass.merge(six, 6))
     }
 
-    @Test fun partCleanupCutsMetaRepairsTimesAndStripsLists() {
-        val raw = "## 預算\n- 預算定為三萬 [1:02]。\n1. 下週再議 [9:59]。\n（注：以上摘要僅根據逐字稿）\n多餘<turn|>"
-        val meta = LlmRegistry.byId(LlmRegistry.PRIME6_ID).card.onePass!!.metaCut
-        val out = OnePass.cleanPart(raw, listOf("1:02", "2:00"), "<turn|>", meta, stripLists = true)
-        assertEquals("## 預算\n預算定為三萬 [1:02]。\n下週再議。", out)
+    @Test fun planBodyCharsMetaGuardAndTitleOutline() {
+        val raw = "# 計畫：預算（0:10–1:00）；人事（2:00–3:00）\n\n## 預算\n\n預算定為三萬 [0:10]。下週再議。\n\n## 人事\n\n小王加入 [2:00]。"
+        val (plan, body) = OnePass.splitPlan(raw)
+        assertEquals("# 計畫：預算（0:10–1:00）；人事（2:00–3:00）", plan)
+        assertEquals(2, OnePass.planItems(raw)); assertEquals(2, OnePass.sectionCount(raw))
+        assertEquals(body.replace(" [0:10]", "").replace(" [2:00]", "").length, OnePass.bodyChars(raw))
+        assertEquals("- 預算：預算定為三萬\n- 人事：小王加入", OnePass.titleOutline(body))
+        // meta guard on appended text: cut at the last newline before the match, nothing when there is none
+        assertEquals("又說了一句 [0:30]。" to true, OnePass.metaGuard("又說了一句 [0:30]。\n（備註：字數 1500）", Regex("備註|字數")))
+        assertEquals("" to true, OnePass.metaGuard("以上符合要求", Regex("符合要求")))
+        assertEquals("正文" to false, OnePass.metaGuard("正文", Regex("備註")))
+        assertEquals("會議重點與後續安排", OnePass.titleOf("會議重點與後續安排\n多的"))
+        assertEquals(null, OnePass.titleOf("「短"))
+    }
+
+    @Test fun partCleanupDropsPlanRepairsTimesAndStripsLists() {
+        val raw = "# 計畫：預算（1:02–9:59）\n\n## 預算\n\n- 預算定為三萬 [1:02]。\n1. 下週再議 [9:59]。<turn|>多餘"
+        val (plan, out) = OnePass.cleanPart(raw, listOf("1:02", "2:00"), "<turn|>", 6, "；", stripLists = true)
+        assertEquals("# 計畫：預算（1:02–9:59）", plan)
+        assertEquals("## 預算\n\n預算定為三萬 [1:02]。\n下週再議。", out)
     }
 
     /** A fake model: a token per character; records prefill calls and generation prompts. */
@@ -81,7 +93,9 @@ class OnePassTest {
         val seq = StringBuilder()
         val appends = ArrayList<String>()
         val prompts = ArrayList<String>()
-        val minChars = ArrayList<Int>()
+        val bans = ArrayList<Set<Int>>()
+        var stops = ArrayDeque<Boolean>()
+        override var lastStop = true
         var resets = 0
         private val pending = HashMap<Int, String>()
         private var nextId = 0
@@ -99,8 +113,9 @@ class OnePassTest {
         override fun generateContinue(maxTokens: Int, stop: String, temp: Float, onToken: (String) -> Unit): String {
             prompts += seq.toString(); return replies(prompts.size) + stop
         }
-        override fun generateWith(maxTokens: Int, stop: String, sampler: SamplerProfile, minChars: Int, onToken: (String) -> Unit): String {
-            this.minChars += minChars; return generateContinue(maxTokens, stop, sampler.temp, onToken)
+        override fun generateWith(maxTokens: Int, stop: String, sampler: SamplerProfile, ban: Set<Int>, seed: Int, onToken: (String) -> Unit): String {
+            bans += ban; lastStop = stops.removeFirstOrNull() ?: true
+            prompts += seq.toString(); val r = replies(prompts.size); seq.append(r); return r + stop
         }
         override fun seqLength(): Int = seq.length
         override fun reset() { seq.clear() }
@@ -115,7 +130,7 @@ class OnePassTest {
     @Test fun liveFeedIsAppendOnlyAndPartsMatchThePlanner() = runBlocking {
         // 12 utterances, speakers change every 3; each rendered line is 18 characters (= tokens here).
         val utts = (0 until 12).map { i -> u(i, i * 10.0, i * 10.0 + 9, (i / 3) % 2, "第%02d句".format(i)) }
-        val llm = Llm { k -> "## 第${k}部分\n內容 [${k - 1}:00]。" }
+        val llm = Llm { k -> "## 第${k}部分\n\n" + "內容寫得夠長 [${k - 1}:00]。".repeat(30) }
         val lane = OnePassLane(llm, card(partTokens = 100), 32768, {}, provisionalSec = 0.0, executor = Executors.newSingleThreadExecutor())
         lane.start()
         // Live snapshots growing one utterance at a time, each one stable up to the previous.
@@ -135,14 +150,15 @@ class OnePassTest {
         }
         assertEquals(parts, res.parts)
         assertEquals(parts + 1, llm.prompts.size)                      // + one title call
-        assertTrue(llm.minChars.all { it in 1..1500 })                    // min length: 7 % of each part
+        assertTrue(llm.bans.all { it.isEmpty() })                       // stopped replies long enough: no rounds
         assertTrue(res.minutes!!.startsWith("## 第1部分"))
-        assertTrue(res.title!!.isNotBlank())
+        assertTrue(llm.prompts.last().contains("- 第1部分：內容寫得夠長"))   // the title reads the outline
+        assertEquals(null, res.title)                                    // "## …" breaks the title grammar: no title
     }
 
     @Test fun batchModeIsTheSamePath() = runBlocking {
         val utts = (0 until 9).map { i -> u(i, i * 10.0, i * 10.0 + 9, i % 2) }
-        val llm = Llm { k -> "## 主題$k\n說了第${k}件事 [0:00]。" }
+        val llm = Llm { k -> "## 主題$k\n\n說了第${k}件事 [0:00]。" }
         val lane = OnePassLane(llm, card(partTokens = 0), 32768, {}, executor = Executors.newSingleThreadExecutor())
         lane.start()
         lane.feedAll(utts)
@@ -150,7 +166,29 @@ class OnePassTest {
         lane.close()
         assertEquals(1, res.parts)                                         // 32k: one part
         assertEquals(9, lane.partLines.single().size)
-        assertEquals("## 主題1\n說了第1件事 [0:00]。", res.minutes)
+        // 9 short lines: min length 7 % of ~150 chars = 10, already reached
+        assertEquals("## 主題1\n\n說了第1件事 [0:00]。", res.minutes)
         assertEquals(null, res.title)
+    }
+
+    /** ML07G: a reply that stops short is continued with <turn|>/<eos> banned, then without; ## banned once
+     *  every plan item has its section; the meta guard ends it. */
+    @Test fun minLengthRoundsBanEndThenSectionsAndStopOnMeta() = runBlocking {
+        val utts = (0 until 40).map { i -> u(i, i * 10.0, i * 10.0 + 9, i % 2, "這是一句相當長的發言內容第${i}句".repeat(3)) }
+        val replies = ArrayDeque(listOf(
+            "# 計畫：甲（0:00–1:00）\n\n## 甲\n\n短 [0:00]。",          // stops far below the minimum
+            "\n多寫一些內容 [0:10]。",                                      // round 1, banned
+            "\n再補一句 [0:20]。\n（備註：字數已達要求）",                   // round 1, unbanned: meta guard cuts and ends
+        ))
+        val llm = Llm { replies.removeFirstOrNull() ?: "不該再呼叫" }
+        val lane = OnePassLane(llm, card(partTokens = 0), 32768, {}, executor = Executors.newSingleThreadExecutor())
+        lane.start(); lane.feedAll(utts)
+        val res = lane.finish(utts, withTitle = false)
+        lane.close()
+        assertEquals(3, llm.bans.size)
+        assertEquals(emptySet<Int>(), llm.bans[0])
+        assertEquals(setOf(1, 106, 1408, 11722), llm.bans[1])   // 1 section = 1 plan item: ## banned too
+        assertEquals(setOf(1408, 11722), llm.bans[2])
+        assertEquals("## 甲\n\n短 [0:00]。\n多寫一些內容 [0:10]。\n再補一句 [0:20]。", res.minutes)
     }
 }

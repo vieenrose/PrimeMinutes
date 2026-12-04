@@ -113,7 +113,7 @@ class OnePassLane(
             if (run.isNotEmpty()) commitRun()
             if (committed.isNotEmpty()) closePart(reopen = false)
             failure?.let { throw it }
-            val minutes = OnePass.mergeParts(parts, op.maxTopics).ifBlank { null }
+            val minutes = OnePass.mergeParts(parts).ifBlank { null }
             events(AgentEvent.State(AgentState.SUMMARIZING, window = parts.size))
             val title = if (withTitle && minutes != null) title(minutes) else null
             Result(minutes, title, parts.size)
@@ -161,11 +161,13 @@ class OnePassLane(
     private fun closePart(reopen: Boolean) {
         events(AgentEvent.State(AgentState.READING, window = parts.size + 1, ctxTokens = llm.seqLength(), ctxMax = ctx))
         check(llm.append(tailTokens) >= 0) { "one-pass: prompt tail refused" }
-        val chars = committed.sumOf { it.render().length + 1 }
-        val raw = llm.generateWith(op.maxTokens, llm.template.end, card.sampler, op.minReplyChars(chars)) {}
+        val chars = committed.joinToString("\n") { it.render() }.length
+        val raw = generatePart(op.minReplyChars(chars))
         raws += raw
         val known = committed.map { ReaderProtocol.formatTs(it.startS) }.toSet()
-        OnePass.cleanPart(raw, known, llm.template.end, op.metaCut, op.stripLists).takeIf { it.isNotBlank() }?.let(parts::add)
+        val (plan, minutes) = OnePass.cleanPart(raw, known, llm.template.end, op.maxTopics, op.mergeJoin, op.stripLists)
+        plan?.let(plans::add)
+        minutes.takeIf { it.isNotBlank() }?.let(parts::add)
         partLines += committed.toList()
         partStartS = (run.firstOrNull()?.first ?: committed.lastOrNull())?.startS ?: partStartS
         committed.clear(); committedTokens = 0
@@ -173,22 +175,51 @@ class OnePassLane(
         if (reopen) openPart()
     }
 
-    /** One fresh conversation over the merged minutes (the card's title prompt, `{notes}` = minutes). */
-    private fun title(minutes: String): String? {
-        llm.resetCache()
-        var text = minutes
-        var toks: IntArray
-        while (true) {
-            toks = llm.tokenize(llm.template.userFirst, true) + llm.tokenize(card.title.render(text), false) + llm.tokenize(llm.template.p2, true)
-            if (toks.size + card.title.maxTokens + 8 <= ctx || text.length <= 400) break
-            text = text.take(text.length * 3 / 4)
+    /** The plan lines of the parts (kept apart from the minutes, diagnostics). */
+    val plans = ArrayList<String>()
+
+    /**
+     * One part's reply with the ML07G minimum-length rule (integration note §12 Q8, onepass_summary.py):
+     * the reply as the model ends it; while it stopped below [minChars] body characters (anchors and plan
+     * excluded), up to [ModelCard.OnePassCard.minRounds] rounds of (1) a continuation with the end-of-turn ids
+     * banned for max(48, 1.1 x the missing characters) tokens, `##` banned too once every plan item has its
+     * section, (2) a 300-token continuation without the ban. The meta guard cuts an appended self-note and
+     * ends the reply.
+     */
+    private fun generatePart(minChars: Int): String {
+        val end = llm.template.end
+        val seed0 = card.sampler.seed
+        var raw = llm.generateWith(op.maxTokens, end, card.sampler, emptySet(), seed0) {}.substringBefore(end)
+        var stopped = llm.lastStop
+        if (!stopped || minChars <= 0 || OnePass.bodyChars(raw) >= minChars) return raw
+        for (it in 0 until op.minRounds) {
+            if (!stopped || OnePass.bodyChars(raw) >= minChars) break
+            var cut = false
+            for (ban in listOf(true, false)) {
+                val full = OnePass.sectionCount(raw) >= OnePass.planItems(raw)
+                val ids = (if (ban) op.banUntilMin else emptySet()) + (if (full) op.banSectionAfterPlan else emptySet())
+                val n = if (ban) maxOf(48, (1.1 * (minChars - OnePass.bodyChars(raw))).toInt()) else 300
+                val new = llm.generateWith(n, end, card.sampler, ids, seed0 + 1000 * it + (if (ban) 1 else 0)) {}.substringBefore(end)
+                val (kept, hit) = OnePass.metaGuard(new, op.metaCut)
+                if (hit) { raw = OnePass.dropDividers(raw + kept); stopped = true; cut = true; break }
+                raw += new
+                stopped = !ban && llm.lastStop
+            }
+            if (cut) break
         }
-        if (llm.append(toks) < 0) return null
-        val raw = llm.generateContinue(card.title.maxTokens, llm.template.end, card.sampler.temp) {}
-        return raw.substringBefore(llm.template.end).lines().firstOrNull { it.isNotBlank() }
-            ?.trim()?.trim('「', '」', '"', '*', '#', ' ')
-            ?.let { t -> card.title.label?.let { t.replace(it, "") } ?: t }
-            ?.trim('「', '」', '"', '*', '#', ' ')?.let(ReaderLane::cutTitle)?.ifBlank { null }
+        return raw
+    }
+
+    /** One title call (distill/v5_title.py): the card's title prompt over the minutes' outline (`- 標題：首句`
+     *  lines), temperature 0, the title grammar applied after the fact ([OnePass.titleOf]). */
+    private fun title(minutes: String): String? {
+        val outline = OnePass.titleOutline(minutes).ifBlank { return null }
+        llm.resetCache()
+        val prompt = card.title.prompt.replace("{outline}", outline).replace("{notes}", outline)
+        val toks = llm.tokenize(llm.template.userFirst, true) + llm.tokenize(prompt, false) + llm.tokenize(llm.template.p2, true)
+        if (toks.size + card.title.maxTokens + 8 > ctx || llm.append(toks) < 0) return null
+        val raw = llm.generateContinue(card.title.maxTokens, llm.template.end, 0f) {}
+        return OnePass.titleOf(raw.substringBefore(llm.template.end).trim())
     }
 
     override fun close() { executor.shutdownNow() }
