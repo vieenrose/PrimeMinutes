@@ -16,6 +16,10 @@ enum ReaderGate {
 
     /// The phone's RAM class allows the model to be offered (iOS reports a little less than the marketed size).
     static func offered(physical: UInt64, minPhysical: UInt64) -> Bool { physical >= minPhysical }
+    /// The same with an upper bound (`maxPhysical` 0 = none): the smaller v6 model only where the larger one is not offered.
+    static func offered(physical: UInt64, minPhysical: UInt64, maxPhysical: UInt64) -> Bool {
+        physical >= minPhysical && (maxPhysical == 0 || physical < maxPhysical)
+    }
 
     /// The model to load for this run: `chosen` when the memory the app may still use (`os_proc_available_memory`)
     /// is enough for it, else `fallback` when it is installed; with no fallback installed the chosen model still

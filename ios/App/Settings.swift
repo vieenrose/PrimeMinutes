@@ -148,7 +148,7 @@ enum Storage {
         /// Android prettyModelName: the reader's chip name, the speech pair's model names, caches as "(compile cache)".
         var label: String {
             if let r = name.range(of: ".xnnpack_cache") { return L("storage_compile_cache", String(name[..<r.lowerBound])) }
-            switch name { case "nemo": return "X-ASR + Nemotron-3"; case "E2B": return L("reader_model_e2b"); case "E4B": return L("reader_model_e4b_v1"); case ReaderModel.prime6Id: return L("reader_model_prime6"); case ReaderModel.e4bV2Id: return L("reader_model_e4b"); case ReaderModel.embedId: return "EmbeddingGemma 2 270M"; default: return name }
+            switch name { case "nemo": return "X-ASR + Nemotron-3"; case "E2B": return L("reader_model_e2b"); case "E4B": return L("reader_model_e4b_v1"); case ReaderModel.prime6Id: return L("reader_model_prime6"); case ReaderModel.prime6SmallId: return L("reader_model_prime6_small"); case ReaderModel.e4bV2Id: return L("reader_model_e4b"); case ReaderModel.embedId: return "EmbeddingGemma 2 270M"; default: return name }
         }
         /// The XNNPACK weight cache inside a reader folder (rebuilt on next load when deleted with it).
         var cacheBytes: Int64 { (try? FileManager.default.attributesOfItem(atPath: url.appendingPathComponent(ModelStore.weightCache).path)[.size] as? Int64) ?? 0 }

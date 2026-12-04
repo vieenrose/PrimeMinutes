@@ -20,6 +20,8 @@ struct ReaderModel {
     var replacedBy: String? = nil
     /// RAM a phone must report (`physicalMemory`) for the model to be offered; 0 = every phone.
     var minPhysicalBytes: UInt64 = 0
+    /// Offered only below this much RAM (0 = no upper bound): the smaller v6 model where the larger one does not fit.
+    var maxPhysicalBytes: UInt64 = 0
     /// Memory the app must still be allowed (`os_proc_available_memory`) when the model loads, else `fallback`
     /// reads that run (ReaderGate.forLoad); 0 = no check.
     var minAvailableBytes: UInt64 = 0
@@ -159,17 +161,50 @@ struct ReaderModel {
         ])
         m.card = .load("prime6-3.5gb-v6")
         m.generation = "v6"; m.pinned = a.complete
-        m.minPhysicalBytes = prime6MinPhysical; m.minAvailableBytes = prime6MinAvailable; m.fallback = e4bV2Id
+        m.minPhysicalBytes = prime6MinPhysical; m.minAvailableBytes = prime6MinAvailable; m.fallback = prime6SmallId
         m.liveMinPhysicalBytes = prime6MinPhysical
         return m
     }()
+    /// Prime6-2GB, the second v6 model (card `prime6-2gb-v6`: same one-pass contract as Prime6-3.5GB until told otherwise),
+    /// for the phones under Prime6-3.5GB's gate. PLACEHOLDER ARTIFACTS, unpinned like `prime6Artifacts`.
+    ///
+    /// Gates (estimated, NEEDS DEVICE VALIDATION): offered from the 4 GB class (`ReaderGate.readAfterTranscriptionBelow`,
+    /// 3.2e9 — the iPhones supported today) up to Prime6-3.5GB's 7 GiB. Memory: ~2 GB of weights (mmap'd, mostly clean
+    /// pages iOS can drop), plus a 32k int8 KV cache whose size depends on the 2GB export's layers/KV heads (~0.4-0.8 GB
+    /// dirty if it keeps E4B-like attention) and ~0.25 GB scratch. A 4 GB iPhone leaves the app ~1.9 GB beside ASR +
+    /// diarizer (iPhone 13, E2B live): too tight for 32k live, so below 5 GiB it summarizes after the transcription
+    /// (`liveMinPhysicalBytes`); a 6 GB phone (~3.3 GB available) runs it live. maxCtx stays 32768 (the card's): a part is
+    /// cut at that size. The engine allocates the whole cache at load (length = context), so if the 4 GB device test
+    /// fails, the first lever is a smaller `context` in this card (16384, more parts), not the gate.
+    static let prime6SmallId = "prime6-2gb"
+    static let prime6SmallArtifacts = Prime6Artifacts(
+        repo: "Luigi/Prime6-2GB-LiteRT",               // PLACEHOLDER repo slug
+        rev: "",                                       // PLACEHOLDER pinned HF commit
+        dir: "mobile/mfa",                             // PLACEHOLDER folder in the repo
+        tokenizer: (0, nil), embedder: (0, nil), perLayerEmbedder: (0, nil), main: (0, nil))   // PLACEHOLDER (bytes, sha256)
+    static let prime6SmallMinAvailable: UInt64 = 1_500_000_000, prime6SmallLiveMinPhysical: UInt64 = 5 << 30
+    static let prime6Small: ReaderModel = {
+        let a = prime6SmallArtifacts
+        func f(_ name: String, _ v: (Int64, String?)) -> ModelFile { ModelFile(name: name, remote: a.dir + "/" + name, size: v.0, sha256: v.1) }
+        var m = ReaderModel(id: prime6SmallId, repo: a.repo, rev: a.rev, files: [
+            f("Section1_SP_Tokenizer.spiece", a.tokenizer),
+            f("Section2_TFLiteModel_tf_lite_embedder.tflite", a.embedder),
+            f("Section3_TFLiteModel_tf_lite_per_layer_embedder.tflite", a.perLayerEmbedder),
+            f("prefill_decode_fused.tflite", a.main),
+        ])
+        m.card = .load("prime6-2gb-v6")
+        m.generation = "v6"; m.pinned = a.complete
+        m.minPhysicalBytes = ReaderGate.readAfterTranscriptionBelow; m.maxPhysicalBytes = prime6MinPhysical
+        m.minAvailableBytes = prime6SmallMinAvailable; m.liveMinPhysicalBytes = prime6SmallLiveMinPhysical
+        return m
+    }()
     /// Every notes model the app knows (offered or being migrated away from).
-    static let readers: [ReaderModel] = [.e2b, .e4b, .e4bV2, .prime6]
+    static let readers: [ReaderModel] = [.e2b, .e4b, .e4bV2, .prime6, .prime6Small]
     /// The Settings choices, in order (a replaced model is not one): (choice id, model it stands for).
-    static let choices: [(id: String, model: ReaderModel)] = [("E2B", .e2b), ("E4B", .e4bV2), (prime6Id, .prime6)]
-    /// The choices this phone may pick: pinned, and its RAM class allows them (ReaderGate.offered).
+    static let choices: [(id: String, model: ReaderModel)] = [("E2B", .e2b), ("E4B", .e4bV2), (prime6Id, .prime6), (prime6SmallId, .prime6Small)]
+    /// The choices this phone may pick: pinned, and its RAM class allows them (ReaderGate.offered, under any upper bound).
     static func offered(physical: UInt64) -> [(id: String, model: ReaderModel)] {
-        choices.filter { $0.model.pinned && ReaderGate.offered(physical: physical, minPhysical: $0.model.minPhysicalBytes) }
+        choices.filter { $0.model.pinned && ReaderGate.offered(physical: physical, minPhysical: $0.model.minPhysicalBytes, maxPhysical: $0.model.maxPhysicalBytes) }
     }
     static var replacements: [String: String] { Dictionary(uniqueKeysWithValues: readers.compactMap { m in m.replacedBy.map { (m.id, $0) } }) }
     static func byId(_ id: String) -> ReaderModel { readers.first { $0.id == id } ?? .e2b }

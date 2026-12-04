@@ -87,7 +87,7 @@ struct SettingsView: View {
                     .id("readerModel")
                 } header: { Text(L("settings_reader_model")) } footer: {
                     Text(L("reader_model_hint", SizeFormat.bytes(ReaderModel.e2b.totalBytes), SizeFormat.bytes(ReaderModel.e4bV2.totalBytes)) + (Prefs.e4bAllowed ? "" : "\n" + L("reader_model_e4b_ram"))
-                         + (Prefs.readerChoices.contains { $0.id == ReaderModel.prime6Id } ? "\n" + L("reader_model_prime6_hint") : ""))
+                         + (Prefs.readerChoices.contains { $0.model.generation == "v6" } ? "\n" + L("reader_model_prime6_hint") : ""))
                 }
                 Section { Toggle(L("settings_hw_monitor"), isOn: $hwMonitor) } footer: { Text(L("settings_hw_monitor_hint")) }
                 Section {
@@ -164,6 +164,7 @@ enum ReaderChoiceLabel {
         switch m.id {
         case "E2B": return L("reader_model_e2b")
         case ReaderModel.prime6Id: return L("reader_model_prime6")
+        case ReaderModel.prime6SmallId: return L("reader_model_prime6_small")
         default: return L("reader_model_e4b")
         }
     }

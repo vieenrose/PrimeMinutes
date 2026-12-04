@@ -167,7 +167,8 @@
 "reader_model_e4b_ram" = "E4B needs a phone with 6 GB of RAM or more.";
 "reader_model_hint" = "Mobile models run on a faster engine with a shorter memory. E2B: %1$@ download, about 1.3 GB RAM. E4B: %2$@, about 3 GB RAM, fewer mistakes.";
 "reader_model_prime6" = "Prime6 3.5 GB";
-"reader_model_prime6_hint" = "Prime6 (v6) reads the whole meeting at once and writes the minutes by topic, with no AI notes. It needs a phone with 8 GB of RAM.";
+"reader_model_prime6_small" = "Prime6 2 GB";
+"reader_model_prime6_hint" = "Prime6 (v6) reads the whole meeting at once and writes the minutes by topic, with no AI notes. The 3.5 GB model needs a phone with 8 GB of RAM; smaller phones get the 2 GB model.";
 "model_kind_asr" = "Transcription model";
 "model_kind_llm" = "AI notes model";
 "model_kind_other" = "Other";

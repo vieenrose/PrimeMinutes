@@ -98,6 +98,14 @@ final class FakeOnePass: OnePassLlm {
         check(OnePassLane.merge6(Array(topics.prefix(3)), max: 6, join: "、") == Array(topics.prefix(3)), "<= 6 topics unchanged")
 
         // Gates
+        let smallCard = ModelCard.load("prime6-2gb-v6")
+        check(smallCard.mode == .onePass && smallCard.sampler == prime.sampler && smallCard.onePass!.prompt == op.prompt && smallCard.onePass!.context == 32768, "Prime6-2GB card: same contract")
+        let sevenG: UInt64 = 7 << 30
+        check(ReaderGate.offered(physical: 3_900_000_000, minPhysical: 3_200_000_000, maxPhysical: sevenG), "2GB offered on a 4 GB phone")
+        check(ReaderGate.offered(physical: 5_910_814_720, minPhysical: 3_200_000_000, maxPhysical: sevenG), "2GB offered on a 6 GB phone")
+        check(!ReaderGate.offered(physical: 8_000_000_000, minPhysical: 3_200_000_000, maxPhysical: sevenG), "2GB not offered where 3.5GB is")
+        check(!ReaderGate.offered(physical: 2_990_000_000, minPhysical: 3_200_000_000, maxPhysical: sevenG), "2GB not offered on 3 GB phones")
+        check(ReaderGate.readsAfterTranscription(physical: 3_900_000_000, liveMinPhysical: 5 << 30), "2GB on 4 GB: after transcription")
         check(ReaderChoiceGate.resolve("prime6-3.5gb", offered: ["E2B", "E4B"]) == "E2B", "unoffered choice falls back to E2B")
         check(ReaderChoiceGate.resolve("E4B", offered: ["E2B", "E4B"]) == "E4B", "offered choice kept")
         check(ReaderGate.readsAfterTranscription(physical: 6_000_000_000, liveMinPhysical: 7 << 30), "6 GB phone: Prime6 after transcription")
