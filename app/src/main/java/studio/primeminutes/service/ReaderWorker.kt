@@ -96,6 +96,8 @@ internal class ReaderWorker(private val host: Host) {
         val system: String,
         /** Its card: protocol, budgets, sampler and prompts (ReaderLane). */
         val card: studio.primeminutes.core.models.ModelCard,
+        /** The context the graph was loaded with (tokens): a one-pass lane plans its parts in it. */
+        val ctx: Int,
         private val cancelFn: () -> Unit,
         private val resumeFn: () -> Unit,
         private val closeFn: () -> Unit,
@@ -269,7 +271,8 @@ internal class ReaderWorker(private val host: Host) {
         val spec = models.readerSpec(TranscriptionConfig.Holder.config.llmModelId)
         ensureLlm(spec, models)
         val dir = models.llmDir(spec)
-        val system = File(dir, spec.systemPromptFile).readText()
+        // A one-pass card carries its prompt; a reader's system prompt ships next to the weights.
+        val system = if (spec.systemPromptFile.isEmpty()) "" else File(dir, spec.systemPromptFile).readText()
         // The mobile graphs on the forked LiteRT engine (integration note §13): CPU only, 4k,
         // the XNNPACK weight cache built on the first load next to the weights.
         val main = File(dir, spec.mainFile)
@@ -280,7 +283,7 @@ internal class ReaderWorker(private val host: Host) {
         val tok = studio.primeminutes.core.llm.SpTokenizer.load(File(dir, spec.tokenizerFile).path)
         val session = studio.primeminutes.core.llm.MfaSession(engine, tok, spec.sampler.topK, spec.sampler.topP, template = spec.template)
         return ReaderModel(
-            spec.id, session, system, spec.card,
+            spec.id, session, system, spec.card, engine.context,
             cancelFn = session::cancel, resumeFn = session::resume, closeFn = { engine.close(); tok.close() },
         )
     }
@@ -320,6 +323,7 @@ internal class ReaderWorker(private val host: Host) {
         val emit: (AgentEvent) -> Unit = { ev ->
             TranscriptionService.events.tryEmit(gen to TranscriptEvent.Agent(if (conv == null) ev else ev.mapText(conv::convert)))
         }
+        if (model.card.mode == studio.primeminutes.core.models.ModelCard.Mode.ONE_PASS) return readOnePass(task, model, emit)
         val lane = ReaderLane(model.llm, model.system, model.card, emit)
         if (task.text == null) {
             // Checkpoint the notes after every window; a saved one lets an interrupted reading (Stop,
@@ -356,6 +360,51 @@ internal class ReaderWorker(private val host: Host) {
             // No speech (silence, fillers, noise tags): no AI notes are written for it (SpeechCheck).
             if (!studio.primeminutes.core.library.SpeechCheck.hasSpeech(fin.map { it.text })) return SummaryResult(null, null)
             return finishLane(lane, fin, task)
+        } finally {
+            lane.close()
+        }
+    }
+
+    /**
+     * A one-pass (v6) model's reading: the transcript is prefilled append-only as it becomes final
+     * (live), parts are summarized at their budget and at the end, then merged and titled
+     * ([studio.primeminutes.core.reader.OnePassLane]). Minutes only: no notes, no actions, no checkpoint
+     * (an interrupted one-pass reading starts again).
+     */
+    private suspend fun readOnePass(task: ReadTask, model: ReaderModel, emit: (AgentEvent) -> Unit): SummaryResult {
+        task.resumedNotes = false
+        val lane = studio.primeminutes.core.reader.OnePassLane(model.llm, model.card, model.ctx, emit)
+        try {
+            lane.start()
+            val fin: List<TranscriptEvent.Utterance>
+            if (task.text != null) {
+                lane.feedText(task.text)
+                fin = emptyList()
+            } else {
+                while (!task.final.isCompleted) {
+                    if (task.aborted || task.preempted) throw CancellationException("reading stopped")
+                    task.latest?.let(lane::feed)
+                    delay(LIVE_FEED_MS)
+                }
+                task.latest?.let(lane::feed)
+                fin = task.final.await()
+                if (task.aborted || task.preempted) throw CancellationException("reading stopped")
+                if (!studio.primeminutes.core.library.SpeechCheck.hasSpeech(fin.map { it.text })) return SummaryResult(null, null)
+            }
+            host.updateNotification(ctx.getString(R.string.svc_summarizing))
+            host.emitEvent(TranscriptEvent.Status(ctx.getString(R.string.svc_summarizing)))
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            val res = lane.finish(fin, task.withTitle)
+            Log.i("primeminutes-reader", "one-pass: ${res.parts} part(s), ${android.os.SystemClock.elapsedRealtime() - t0} ms after the end")
+            if (task.aborted || task.preempted) throw CancellationException("reading stopped")
+            val conv: (String) -> String = { task.converter?.convert(it) ?: it }
+            val minutes = res.minutes?.let(conv) ?: ctx.getString(R.string.summary_no_notes)
+            host.emitEvent(TranscriptEvent.SummaryComplete(minutes))
+            host.emitEvent(TranscriptEvent.ActionItemsComplete("-"))
+            val title = res.title?.let(conv)
+            title?.let { host.emitEvent(TranscriptEvent.Title(it)) }
+            TranscriptionService.events.emit(task.gen to TranscriptEvent.Agent(AgentEvent.State(AgentState.DONE)))
+            return SummaryResult(title, minutes, notes = null, actions = null)
         } finally {
             lane.close()
         }
@@ -453,7 +502,10 @@ internal class ReaderWorker(private val host: Host) {
     fun liveReaderCapable(): Boolean {
         val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         val mi = android.app.ActivityManager.MemoryInfo().also(am::getMemoryInfo)
-        return mi.totalMem >= LIVE_READER_MIN_RAM && studio.primeminutes.core.hw.HwInfo.liveCapable()
+        // A one-pass model holds a 32k cache beside the speech engine: its own gate (LlmRegistry.PRIME6_MIN_RAM).
+        val spec = runCatching { ModelManager(ctx).readerSpec(TranscriptionConfig.Holder.config.llmModelId) }.getOrNull()
+        val gate = maxOf(LIVE_READER_MIN_RAM, if (spec?.isOnePass == true) spec.minRam else 0L)
+        return mi.totalMem >= gate && studio.primeminutes.core.hw.HwInfo.liveCapable()
     }
 
     /** The current run's live reading task: queued now, fed as the transcript grows. */
