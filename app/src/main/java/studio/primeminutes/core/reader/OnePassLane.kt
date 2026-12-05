@@ -159,21 +159,34 @@ class OnePassLane(
         if (pending.isEmpty()) return
         val turn = pending.toList(); pending.clear()
         val n = turn.sumOf { it.second.size }
-        if (llm.seqLength() + n > partLimit && cur.isNotEmpty()) { closePart(last = false); openPart(turn[0].first.startS) }
-        if (llm.seqLength() + n <= partLimit) {
+        if (used() + n > partLimit && cur.isNotEmpty()) { closePart(last = false); openPart(turn[0].first.startS) }
+        if (used() + n <= partLimit) {
             take(turn.map { it.first }, turn.flatMap { it.second.asIterable() }.toIntArray())
             return
         }
         // One turn longer than a whole part: line by line, a part ending between two lines of the same speaker.
         for ((l, t) in turn) {
-            if (llm.seqLength() + t.size > partLimit && cur.isNotEmpty()) { closePart(last = false); openPart(l.startS) }
-            take(listOf(l), t.copyOf(minOf(t.size, maxOf(0, partLimit - llm.seqLength()))))
+            if (used() + t.size > partLimit && cur.isNotEmpty()) { closePart(last = false); openPart(l.startS) }
+            take(listOf(l), t.copyOf(minOf(t.size, maxOf(0, partLimit - used()))))
         }
     }
 
+    /** Settled tokens not prefilled yet: appended once they reach [ModelCard.OnePass.feedSliceTokens]. */
+    private val slice = ArrayList<Int>()
+
+    /** Tokens in the part so far, prefilled or held in [slice]. */
+    private fun used() = llm.seqLength() + slice.size
+
     private fun take(lines: List<Line>, toks: IntArray) {
-        feed(toks, "segment")
+        toks.forEach(slice::add)
         cur += lines
+        if (slice.size >= op.feedSliceTokens) feedSlice()
+    }
+
+    private fun feedSlice() {
+        if (slice.isEmpty()) return
+        val t = slice.toIntArray(); slice.clear()
+        feed(t, "segment")
     }
 
     private fun feed(toks: IntArray, what: String) {
@@ -185,6 +198,7 @@ class OnePassLane(
 
     /** The part's tail, then its reply with the min-length rule, cleaned. */
     private fun closePart(last: Boolean) {
+        feedSlice()
         feed(tailTokens, "tail")
         events(AgentEvent.State(AgentState.READING, window = parts.size + 1, ctxTokens = llm.seqLength(), ctxMax = ctx))
         val chars = cur.joinToString("\n") { it.render() }.length

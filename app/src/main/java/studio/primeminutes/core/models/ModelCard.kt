@@ -74,6 +74,9 @@ data class ModelCard(
         /** A speaker turn longer than this many tokens is prefilled line by line (a monologue would otherwise
          *  hold the prefill back until its speaker changes; iOS `pendingMaxTokens`). */
         val pendingMaxTokens: Int = 2048,
+        /** Live prefill granularity (tokens): settled turns are appended in slices of at least this many (the
+         *  graph's prefill chunk), never one short turn at a time; the rest goes in at the part's close. */
+        val feedSliceTokens: Int = 512,
     ) {
         init { require(prompt.contains(TRANSCRIPT)) { "one-pass prompt has no $TRANSCRIPT slot" } }
         /** The prompt before / after the transcript: the head is prefilled first, the tail at the end. */
@@ -253,6 +256,7 @@ data class ModelCard(
                         lenBase = o.optInt("len_base", 800), lenPerHour = o.optInt("len_per_hour", 500),
                         lenCap = o.optInt("len_cap", 2200), liveAssumedS = o.optInt("live_assumed_s", 3600),
                         pendingMaxTokens = o.optInt("pending_max_tokens", 2048),
+                        feedSliceTokens = o.optInt("feed_slice_tokens", 512),
                     )
                 },
             )

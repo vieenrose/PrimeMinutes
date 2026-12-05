@@ -124,7 +124,7 @@ class OnePassTest {
 
     private fun card(partTokens: Int): ModelCard {
         val c = LlmRegistry.byId(LlmRegistry.PRIME6_ID).card
-        return c.copy(onePass = c.onePass!!.copy(prompt = "讀:\n{transcript}\n寫", partTokens = partTokens, maxTokens = 100))
+        return c.copy(onePass = c.onePass!!.copy(prompt = "讀:\n{transcript}\n寫", partTokens = partTokens, maxTokens = 100, feedSliceTokens = 1))   // per-turn appends: these tests check turn boundaries
     }
 
     @Test fun liveFeedIsAppendOnlyAndPartsMatchThePlanner() = runBlocking {
@@ -224,5 +224,20 @@ class OnePassTest {
         lane.finish(utts, withTitle = false)
         lane.close()
         assertEquals(listOf("[0:00] S1: 第00句\n[0:10] S1: 第01句\n", "[0:20] S1: 第02句\n[0:30] S1: 第03句\n"), llm.appends.subList(1, 3))
+    }
+
+    /** Live prefill in slices (owner decision 2026-12-05, `feed_slice_tokens`): settled turns are held until a
+     *  slice is full, so short turns never run the prefill graph one at a time; the rest goes in at the close. */
+    @Test fun turnsArePrefilledInSlices() = runBlocking {
+        val utts = (0 until 6).map { i -> u(i, i * 10.0, i * 10.0 + 9, i % 2, "第%02d句".format(i)) }   // a turn per line
+        val llm = Llm { "## 甲\n\n內容 [0:00]。" }
+        val c = card(partTokens = 0).let { it.copy(onePass = it.onePass!!.copy(feedSliceTokens = 30)) }
+        val lane = OnePassLane(llm, c, 32768, {}, executor = Executors.newSingleThreadExecutor())
+        lane.start(); lane.feedAll(utts)
+        lane.finish(utts, withTitle = false)
+        lane.close()
+        val segs = llm.appends.drop(1).takeWhile { it.startsWith("[") }
+        assertEquals((0 until 6).joinToString("") { i -> "[0:%02d] S%d: 第%02d句\n".format(i * 10, i % 2 + 1, i) }, segs.joinToString(""))
+        assert(segs.size < 6) { segs }
     }
 }
