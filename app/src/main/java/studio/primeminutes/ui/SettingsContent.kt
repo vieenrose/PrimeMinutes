@@ -416,9 +416,8 @@ private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (S
     val current = LlmRegistry.current(selected).id
     // v6: only the models this phone may pick (LlmRegistry.v6For); the v4 readers stay until the migration
     // (docs/design/prime6-migration.md) removes them.
-    // §13: the v6 models replace every earlier summarizer; the Gemma readers are no longer offered (Gemma stays
-    // as Ask's model, §12 Q10). Below every v6 gate the phone keeps its current choice (one chip).
-    val options = LlmRegistry.pickable(totalMem).ifEmpty { listOf(LlmRegistry.current(selected)) }
+    // §13: the v6 models replace every earlier summarizer: one chip, the model this phone's RAM gets.
+    val options = LlmRegistry.pickable(totalMem)
         .mapNotNull { spec -> readerModelLabel(spec.id)?.let { spec to it } }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEach { (spec, labelRes) ->

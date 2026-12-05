@@ -56,26 +56,37 @@ class OnePassCardTest {
             .forEach { assertEquals(prime6.files.getValue(it), small.files.getValue(it)) }
     }
 
-    /** §13: the v6 models replace every earlier summarizer in the picker; a v4 choice maps by RAM; Ask stays on Gemma (§12 Q10). */
-    @Test fun pickerMigrationAndAsk() {
+    /** §13: Prime6-2GB shares the embedders, aux model and tokenizer with Prime6-3.5GB (same size and SHA-256): an
+     *  installed one lends them to the other (copied and verified, not downloaded again); the main graph is its own. */
+    @Test fun sharedFilesReused() {
+        val small = LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID)
+        val dirOf = { s: LlmSpec -> java.io.File("/nonexistent/${s.dirName}") }
+        for (rel in listOf("auxiliary.tflite", "embedder_quantized.tflite", "per_layer_embedder_quantized.tflite", "tokenizer.spiece")) {
+            assertTrue(LlmRegistry.ALL.filter { it.id != small.id }.any { o -> o.files.values.any { it == small.files.getValue(rel) } })
+        }
+        assertNull(ModelManager.reuseSource(small, "prime6_2gb_main.tflite", LlmRegistry.ALL, dirOf) { true })
+        // Separate XNNPACK weight caches: each model's cache sits in its own folder.
+        assertTrue(small.dirName != prime6.dirName)
+    }
+
+    /** §13: only the two v6 models; a retired Gemma choice maps by RAM (3.5GB from 7 GiB, 2GB everywhere else). */
+    @Test fun pickerAndMigration() {
         val gib = 1024L * 1024 * 1024
         val n8 = 7 * gib + gib / 3; val n6 = 5 * gib + gib / 2; val n4 = 3 * gib + gib / 2
+        assertEquals(LlmRegistry.V6_IDS.toSet(), LlmRegistry.ALL.map { it.id }.toSet())
+        assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.DEFAULT_ID)
         assertEquals(listOf(LlmRegistry.PRIME6_ID), LlmRegistry.pickable(n8).map { it.id })
         assertEquals(listOf(LlmRegistry.PRIME6_2GB_ID), LlmRegistry.pickable(n6).map { it.id })
-        assertTrue(LlmRegistry.pickable(n4).isEmpty())
-        for (v4 in listOf(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.E4B_MOBILE_ID, LlmRegistry.E4B_MOBILE_V2_ID)) {
-            assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(v4, n8))
-            assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(v4, n6))
+        assertEquals(listOf(LlmRegistry.PRIME6_2GB_ID), LlmRegistry.pickable(n4).map { it.id })
+        for (old in LlmRegistry.RETIRED_NAMES.keys) {
+            assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(old, n8))
+            assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(old, n6))
+            assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(old, 0L))
         }
         assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_ID, n6))
         assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_ID, n8))
-        assertEquals(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.readerChoice(LlmRegistry.E2B_MOBILE_ID, n4))
-        assertEquals(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.readerChoice(LlmRegistry.E2B_MOBILE_ID, 0L))   // RAM unknown
-        // Ask on Gemma: E4B mobile-v2 when installed on an 8 GB phone, else E2B; a v4 reader is its own Ask model.
-        assertEquals(LlmRegistry.E4B_MOBILE_V2_ID, LlmRegistry.askSpec(LlmRegistry.PRIME6_ID, n8) { true }.id)
-        assertEquals(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.askSpec(LlmRegistry.PRIME6_ID, n8) { false }.id)
-        assertEquals(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.askSpec(LlmRegistry.PRIME6_2GB_ID, n6) { true }.id)
-        assertEquals(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.askSpec(LlmRegistry.E2B_MOBILE_ID, n4) { true }.id)
+        assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_2GB_ID, n8))   // a choice that fits stays
+        assertEquals(4096, LlmRegistry.byId(LlmRegistry.PRIME6_ID).auxCtx)   // Ask runs at 4k
     }
 
     private fun sha(t: String) = java.security.MessageDigest.getInstance("SHA-256").digest(t.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -92,8 +103,7 @@ class OnePassCardTest {
 
     @Test fun ramGates() {
         val gib = 1024L * 1024 * 1024
-        assertTrue(LlmRegistry.fitsRam(LlmRegistry.byId(LlmRegistry.E2B_MOBILE_ID), 3 * gib))
-        assertFalse(LlmRegistry.fitsRam(LlmRegistry.byId(LlmRegistry.E4B_MOBILE_V2_ID), 5 * gib))
+        assertTrue(LlmRegistry.fitsRam(LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID), 3 * gib))   // 2GB: every phone
         assertFalse(LlmRegistry.fitsRam(prime6, 5 * gib + gib / 2))         // a 6 GB phone
         assertTrue(LlmRegistry.fitsRam(prime6, 7 * gib + gib / 3))          // an 8 GB phone
     }
@@ -167,7 +177,7 @@ class OnePassCardTest {
         val gib = 1024L * 1024 * 1024
         assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.v6For(7 * gib + gib / 3))    // 8 GB phone
         assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.v6For(5 * gib + gib / 2)) // 6 GB phone
-        assertNull(LlmRegistry.v6For(3 * gib + gib / 2))                               // 4 GB phone
+        assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.v6For(3 * gib + gib / 2))  // 4 GB phone: 2GB too
         val small = LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID)
         assertEquals("v6", small.generation)
         assertEquals(32768, small.maxCtx)

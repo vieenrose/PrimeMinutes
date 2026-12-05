@@ -47,7 +47,7 @@ object AskEngine {
     /** Tokens of excerpts per question: what 8 fused passages used to fill on the median (quality eval
      *  2026-10, "Ask after fixes"); routing makes them count, a larger budget only slowed the prefill. */
     private const val PASSAGE_TOKENS = 800
-    private const val NOTE_BONUS = 0.05f      // notes are denser than raw chunks: prefer them at equal score
+    private const val NOTE_BONUS = 0.05f      // a passage of a person the question names, at equal score
     private const val RRF_K = 60f
     /** The tokens of an excerpt's header line (`[[k]] title · m:ss`) and spacing. */
     private const val HEADER_TOKENS = 24
@@ -149,8 +149,8 @@ object AskEngine {
 
     /**
      * Reciprocal-rank fusion of the dense and keyword passages (meeting summaries left out), one
-     * score per passage: 1/(k+rank) in each list it appears in. A note outranks a chunk at equal
-     * cosine in the dense list ([NOTE_BONUS]); the keyword list keeps the BM25 order.
+     * score per passage: 1/(k+rank) in each list it appears in. No note bonus (v6 writes no notes);
+     * a named speaker's passage gets [NOTE_BONUS] in the dense list; the keyword list keeps the BM25 order.
      */
     fun fuse(
         dense: List<LibrarySearch.Hit>, keyword: List<LibrarySearch.Hit>, k: Float = RRF_K,
@@ -163,8 +163,7 @@ object AskEngine {
         fun add(hits: List<LibrarySearch.Hit>, bonus: Boolean) {
             hits.flatMap { h -> h.passages.filter { it.kind != SessionIndex.Kind.MEETING }.map { h.entry to it } }
                 .sortedByDescending { (e, p) ->
-                    p.score + (if (bonus && p.kind == SessionIndex.Kind.NOTE) NOTE_BONUS else 0f) +
-                        (if (bonus && p.kind == SessionIndex.Kind.CHUNK && speaks(e.id, p.speakerId)) NOTE_BONUS else 0f)
+                    p.score + (if (bonus && p.kind == SessionIndex.Kind.CHUNK && speaks(e.id, p.speakerId)) NOTE_BONUS else 0f)
                 }
                 .forEachIndexed { rank, (e, p) ->
                     val key = Key(e.id, p.kind, p.uttIndex)
@@ -283,14 +282,10 @@ object AskEngine {
     fun available(context: Context): Boolean =
         EmbedHost.ready(context) && ModelManager(context).llmReady(askSpec(context))
 
-    /** The model Ask runs on: the Gemma meeting agent even when the summarizer is a v6 model (§12 Q10). */
-    fun askSpec(context: Context): studio.primeminutes.core.models.LlmSpec {
-        val mm = ModelManager(context)
-        val choice = studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId
-        val reader = LlmRegistry.current(choice)
-        if (reader.generation != "v6") return mm.readerSpec(choice)
-        return LlmRegistry.askSpec(choice, studio.primeminutes.core.config.ConfigStore.totalMem(context), mm::llmReady)
-    }
+    /** The model Ask runs on: the summarizer (Prime6, zero-shot, at its 4k aux context), behind the Ask flag
+     *  (TranscriptionConfig.askEnabled, off by default for v6). */
+    fun askSpec(context: Context): studio.primeminutes.core.models.LlmSpec =
+        ModelManager(context).readerSpec(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)
 
     fun busy(): Boolean = studio.primeminutes.service.RunRegistry.busy
 
@@ -359,7 +354,8 @@ object AskEngine {
                     val t0 = System.nanoTime()
                     var tFirst = 0L
                     var cut = false
-                    s.generateContinue(card.ask.answerTokens, "", card.sampler.temp) { piece ->
+                    // Prime6's vocabulary has no `[[` / `]]` tokens: `[` breaks DRY sequences so the [[k]] tags can repeat.
+                    s.generateWith(card.ask.answerTokens, "", card.sampler.copy(dryBreakers = card.sampler.dryBreakers + "[")) { piece ->
                         if (busy()) { cut = true; s.cancel() }   // a job started: the pipeline wins
                         if (tFirst == 0L) { tFirst = System.nanoTime(); _phase.value = Phase.Answering }
                         sb.append(piece); publish(expandTags(sb.toString(), pool), done = false)
@@ -567,8 +563,7 @@ object AskEngine {
     }
 
     /** The card of the model loaded for Ask (else the chosen one). */
-    private fun card() = LlmRegistry.byId(modelId ?: LlmRegistry.current(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)
-        .let { if (it.generation == "v6") LlmRegistry.E2B_MOBILE_ID else it.id }).card
+    private fun card() = LlmRegistry.byId(modelId ?: LlmRegistry.current(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId).id).card
 
     private fun tokenizer(app: Context): SpTokenizer {
         tok?.let { return it }

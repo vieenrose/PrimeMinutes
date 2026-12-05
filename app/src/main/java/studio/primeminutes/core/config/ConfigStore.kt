@@ -43,7 +43,7 @@ object ConfigStore {
             showActionItems = p.getBoolean("showActionItems", d.showActionItems),
             // A new key: "askEnabled" was saved false by every settings change while Ask was an
             // off-by-default experiment, so it says nothing about what the user wants now.
-            askEnabled = p.getBoolean("askOn", d.askEnabled),
+            askEnabled = p.getBoolean("askOnV6", d.askEnabled),
         )
     }
 
@@ -56,7 +56,7 @@ object ConfigStore {
             putString("llmModelId", c.llmModelId)
             putString("summaryScript", c.summaryScript)
             putBoolean("showActionItems", c.showActionItems)
-            putBoolean("askOn", c.askEnabled)
+            putBoolean("askOnV6", c.askEnabled)
             // Settings of retired engines (hotwords, VAD, speaker-count hint, precise diarization, ASR
             // hardware) — nothing reads them any more.
             RETIRED_KEYS.forEach(::remove)

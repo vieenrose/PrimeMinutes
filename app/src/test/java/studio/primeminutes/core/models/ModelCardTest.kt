@@ -9,19 +9,7 @@ class ModelCardTest {
     private val card = ModelCard.DEFAULT
 
     @Test fun everyShippedModelHasACard() {
-        LlmRegistry.ALL.filterNot { it.isOnePass }.forEach { assert(it.card.name.startsWith("gemma4-meeting-agent-zh")) { it.id } }
-        assertEquals("gemma4-meeting-agent-zh-v2", LlmRegistry.byId(LlmRegistry.E4B_MOBILE_V2_ID).card.name)
-    }
-
-    /** Since 2026-10-19 the mobile-v2 card has mobile-v1's values (prose budget 1600, 12 notes per window,
-     *  segmented prose for long journals: docs/model-eval-mobile-v2.md §10, §11); only its name differs. */
-    @Test fun mobileV2CardIsTheV1Card() {
-        val v2 = LlmRegistry.byId(LlmRegistry.E4B_MOBILE_V2_ID).card
-        assertEquals(12, v2.reader.maxNotes)
-        assertEquals(12, card.reader.maxNotes)
-        assertEquals(1600, v2.prose.maxTokens)
-        assertEquals(1600, v2.forLanguage("en").prose.maxTokens)
-        assertEquals(card.copy(name = v2.name).toString(), v2.toString())
+        LlmRegistry.ALL.forEach { assert(it.isOnePass && it.card.name.startsWith("prime6-")) { it.id } }
     }
 
     /** Every shipped model: one prose reply of 1600 tokens up to a 2000-token journal, then parts of about

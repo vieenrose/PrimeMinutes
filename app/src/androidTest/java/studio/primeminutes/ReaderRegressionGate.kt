@@ -87,6 +87,7 @@ class ReaderRegressionGate {
                 if (it.isNull("speaker")) null else it.getInt("speaker"))
         }
 
+        if (spec.isOnePass) return@runBlocking onePass(name, label, ref, utts, spec, mm)
         val dir = mm.llmDir(spec)
         val engine = MfaEngine.load(File(dir, spec.mainFile).parentFile!!.path, ctx = spec.maxCtx, threads = 4,
             weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, stopIds = spec.template.stopIds)
@@ -160,6 +161,64 @@ class ReaderRegressionGate {
         assertTrue("$name: protocol leaked into the output: $leaks", leaks.isEmpty())
         if (lang != null) assertTrue("$name: notes in $notesLang, summary in $proseLang, meeting in $lang", notesLang == lang && proseLang == lang)
     }
+
+    /**
+     * A one-pass (v6) model through the app's own lane ([OnePassLane], as ReaderWorker.readOnePass, file mode):
+     * Check A = the key-fact recall threshold on the meeting (checklist §4), plus title, minutes, no protocol leak.
+     * Reports prefill / decode tok/s from the engine counters and VmHWM.
+     */
+    private suspend fun onePass(name: String, label: String, ref: JSONObject, utts: List<TranscriptEvent.Utterance>,
+                                spec: studio.primeminutes.core.models.LlmSpec, mm: ModelManager) {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val threads = InstrumentationRegistry.getArguments().getString("threads")?.toIntOrNull() ?: 4
+        val dir = mm.llmDir(spec)
+        val main = File(dir, spec.mainFile)
+        val l0 = System.nanoTime()
+        val engine = MfaEngine.load(main.parentFile!!.path, ctx = spec.maxCtx, threads = threads,
+            weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, main = main.path, stopIds = spec.template.stopIds)
+        val loadSecs = (System.nanoTime() - l0) / 1e9
+        engine.setSwaGuard(512)
+        val tok = SpTokenizer.load(File(dir, spec.tokenizerFile).path)
+        val probe = Probe(MfaSession(engine, tok, spec.sampler.topK, spec.sampler.topP, template = spec.template), engine)
+        val t0 = System.nanoTime()
+        val res = try {
+            studio.primeminutes.core.reader.OnePassLane(probe, spec.card, engine.context, {},
+                expectedSeconds = utts.lastOrNull()?.endSec?.toInt()).use { lane ->
+                lane.start()
+                lane.finish(utts, withTitle = true)
+            }
+        } finally { engine.close(); tok.close() }
+        val secs = (System.nanoTime() - t0) / 1e9
+        val minutes = res.minutes.orEmpty(); val title = res.title
+        val zhTw = OpenCcConverter.get(ctx, ChineseScript.TRADITIONAL)
+        val hay = zhTw.convert(minutes + "\n" + title.orEmpty()).lowercase()
+            .replace(Regex("""(?<=\d)[ ,](?=\d)"""), "").replace(Regex("""(?<=\d) (?=\D)|(?<=\D) (?=\d)"""), "")
+        val facts = ref.getJSONArray("facts").let { a -> List(a.length()) { a.getJSONObject(it) } }
+        val missed = facts.filterNot { f ->
+            val groups = f.getJSONArray("all")
+            (0 until groups.length()).all { g -> groups.getJSONArray(g).let { alts -> (0 until alts.length()).any { hay.contains(alts.getString(it).lowercase()) } } }
+        }.map { it.getString("id") }
+        val recall = if (facts.isEmpty()) Double.NaN else 1.0 - missed.size.toDouble() / facts.size
+        val vmHwmKb = File("/proc/self/status").readLines().firstOrNull { it.startsWith("VmHWM") }?.filter(Char::isDigit)?.toLongOrNull() ?: 0L
+        var pt = 0; var ps = 0.0; var gt = 0; var gs = 0.0
+        for (i in 0 until probe.turns.length()) probe.turns.getJSONObject(i).let {
+            pt += it.getInt("prefill_tok"); ps += it.getDouble("prefill_s"); gt += it.getInt("gen"); gs += it.getDouble("decode_s")
+        }
+        val leaks = listOf("<|", "<turn|>", "# 計畫", "[[").filter { minutes.contains(it) || title.orEmpty().contains(it) }
+        val report = JSONObject().put("meeting", name).put("model", spec.id).put("threads", threads).put("load_s", loadSecs.toInt())
+            .put("seconds", secs.toInt()).put("recall", if (recall.isNaN()) JSONObject.NULL else recall).put("missed", JSONArray(missed))
+            .put("title", title).put("parts", res.parts).put("minutes_chars", minutes.length).put("leaks", JSONArray(leaks))
+            .put("prefill_tok", pt).put("prefill_tok_s", if (ps > 0) pt / ps else 0.0).put("gen_tok", gt).put("decode_tok_s", if (gs > 0) gt / gs else 0.0)
+            .put("vm_hwm_mb", vmHwmKb / 1024).put("turns", probe.turns).put("minutes", minutes)
+        File(ctx.filesDir, "reader_gate").apply { mkdirs() }.resolve("$label-${spec.id}-onepass.json").writeText(report.toString(1))
+        android.util.Log.i("ReaderGate", "$label ${spec.id} one-pass: recall %.2f (missed %s), title \"%s\", %d part(s), %d chars, load %ds, %ds, prefill %d tok %.1f tok/s, decode %d tok %.2f tok/s, leaks %s, VmHWM %d MB"
+            .format(recall, missed, title, res.parts, minutes.length, loadSecs.toInt(), secs.toInt(), pt, if (ps > 0) pt / ps else 0.0, gt, if (gs > 0) gt / gs else 0.0, leaks, vmHwmKb / 1024))
+        val threshold = ref.optDouble("threshold", 0.75)
+        if (facts.isNotEmpty()) assertTrue("$name: recall %.2f < %.2f, missed $missed".format(recall, threshold), recall >= threshold)
+        assertTrue("$name: no title", !title.isNullOrBlank())
+        assertTrue("$name: no minutes", minutes.isNotBlank())
+        assertTrue("$name: protocol leaked into the output: $leaks", leaks.isEmpty())
+    }
 }
 
 /**
@@ -180,6 +239,18 @@ private class Probe(private val s: MfaSession, private val e: MfaEngine) : Reade
     override fun generateContinue(maxTokens: Int, stop: String, temp: Float, onToken: (String) -> Unit): String {
         val prompt = s.seqLength()
         val out = s.generateContinue(maxTokens, stop, temp, onToken)
+        val st = e.lastStats
+        turns.put(JSONObject().put("prompt", prompt).put("prefill_tok", preTok + (st?.prefilled ?: 0))
+            .put("prefill_s", "%.2f".format(java.util.Locale.ROOT, preSec + (st?.prefillSec ?: 0.0)).toDouble())
+            .put("gen", st?.generated ?: 0).put("decode_s", "%.2f".format(java.util.Locale.ROOT, st?.decodeSec ?: 0.0).toDouble()))
+        preTok = 0; preSec = 0.0
+        return out
+    }
+
+    override fun generateWith(maxTokens: Int, stop: String, sampler: studio.primeminutes.core.models.SamplerProfile, ban: Set<Int>,
+                              seed: Int, onToken: (String) -> Unit): String {
+        val prompt = s.seqLength()
+        val out = s.generateWith(maxTokens, stop, sampler, ban, seed, onToken)
         val st = e.lastStats
         turns.put(JSONObject().put("prompt", prompt).put("prefill_tok", preTok + (st?.prefilled ?: 0))
             .put("prefill_s", "%.2f".format(java.util.Locale.ROOT, preSec + (st?.prefillSec ?: 0.0)).toDouble())

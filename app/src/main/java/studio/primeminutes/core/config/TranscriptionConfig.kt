@@ -30,7 +30,8 @@ data class TranscriptionConfig(
     /** Ask — a question over the whole library, answered by the reader model from the passages the
      *  search ranks highest (plan §6). On by default: the Ask button shows once the AI notes model is
      *  downloaded (it was an Experimental toggle, off, that few found). */
-    val askEnabled: Boolean = true,
+    /** Ask on the v6 summarizer, zero-shot: off by default (owner decision 2026-12-05). */
+    val askEnabled: Boolean = false,
 
     // --- Summarization ---
     // The actually-used summary model. MUST track LlmRegistry.DEFAULT_ID — hardcoding it here (it was

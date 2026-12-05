@@ -682,7 +682,9 @@ class ModelManager(context: Context) {
         )
 
         /** Earlier meeting-agent versions (v3 root GGUF, v5), replaced by v11; reclaimed after v11 verifies. */
-        private val RETIRED_LLM_DIRS = listOf("gemma4-meeting-agent-gguf", "gemma4-meeting-agent", "gemma4-meeting-agent-v5-gguf", "gemma4-meeting-agent-v11-gguf")
+        private val RETIRED_LLM_DIRS = listOf("gemma4-meeting-agent-gguf", "gemma4-meeting-agent", "gemma4-meeting-agent-v5-gguf", "gemma4-meeting-agent-v11-gguf",
+            // The Gemma meeting agents, retired by the v6 summarizers (integration note §13).
+            "gemma4-meeting-agent-e2b-mobile-v1", "gemma4-meeting-agent-e4b-mobile", "gemma4-meeting-agent-e4b-mobile-v2")
 
         /** Retired by the nemo switch; reclaimed only after the new models verify. */
         private val LITERT_RETIRED = setOf(
