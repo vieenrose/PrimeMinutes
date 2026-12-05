@@ -211,8 +211,9 @@ class ReaderRegressionGate {
                 if (stopMin != null) {
                     lane.feedAll(all.dropLast(1))
                     var last = -1; var still = 0
-                    while (still < 20) { kotlinx.coroutines.delay(1000); val n = probe.seqLength(); if (n == last) still++ else { still = 0; last = n } }
-                    livePrefillSecs = (System.nanoTime() - t0) / 1e9 - 20
+                    // Idle = no slice landed for 150 s (a 512-token slice takes ~30-55 s on the reference phones).
+                    while (still < 150) { kotlinx.coroutines.delay(1000); val n = probe.seqLength(); if (n == last) still++ else { still = 0; last = n } }
+                    livePrefillSecs = (System.nanoTime() - t0) / 1e9 - 150
                     val s0 = System.nanoTime()
                     lane.finish(all, withTitle = true).also { stopSecs = (System.nanoTime() - s0) / 1e9 }
                 } else lane.finish(all, withTitle = true)
