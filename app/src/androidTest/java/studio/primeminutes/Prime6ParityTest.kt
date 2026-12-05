@@ -71,7 +71,10 @@ class Prime6ParityTest {
         fun hwm() = File("/proc/self/status").readLines().first { it.startsWith("VmHWM") }.filter(Char::isDigit).toLong() / 1024
         fun rss() = File("/proc/self/status").readLines().first { it.startsWith("VmRSS") }.filter(Char::isDigit).toLong() / 1024
         val pcm = readWav16kMono(ins.context.assets.open("two-speaker.wav"))
-        val asr = studio.primeminutes.core.asr.NemoStreamEngine(mm.asrEngineFiles(ms)!!.host, threads = 2)
+        val f = mm.asrEngineFiles(ms)!!
+        // As the app: the LiteRT host engine (the only backend of this ggml-free build).
+        val asr = studio.primeminutes.core.asr.NemoStreamEngine(f.host, threads = 2, backend = "litert_host", xasrTflite = f.litert.xasr,
+            diarTflite = f.litert.diar, diarPreF32 = f.litert.preEncode, tokenOffsetMs = f.tokenOffsetMs)
         val dir = mm.llmDir(spec)
         val main = File(dir, spec.mainFile)
         val tok = SpTokenizer.load(File(dir, spec.tokenizerFile).path)
