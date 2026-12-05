@@ -132,6 +132,32 @@ object LlmRegistry {
         else -> null
     }
 
+    /**
+     * The summarizer a saved choice [id] stands for on a phone with [totalMem] bytes (integration note §13: the
+     * v6 models replace every earlier summarizer). A v4 reader choice (E2B, E4B) or a v6 model the phone cannot
+     * hold maps to [v6For]; below every v6 gate the choice is kept as it is (E2B; open question, see
+     * docs/design/prime6-migration.md §5.3).
+     */
+    fun readerChoice(id: String, totalMem: Long): String {
+        val want = v6For(totalMem) ?: return current(id).id
+        return if (current(id).id in V6_IDS && fitsRam(byId(current(id).id), totalMem)) current(id).id else want
+    }
+
+    /**
+     * The model Ask runs on when [readerId] is the summarizer: integration note §12 Q10 keeps the Gemma meeting
+     * agent for Ask (Prime6 was neither trained nor evaluated on RAG). A v4 reader is its own Ask model; with a
+     * v6 summarizer, Ask uses an installed E4B mobile-v2 on a phone that fits it ([installed]), else E2B.
+     */
+    fun askSpec(readerId: String, totalMem: Long, installed: (LlmSpec) -> Boolean): LlmSpec {
+        val reader = current(readerId)
+        if (reader.generation != "v6") return reader
+        val e4b = byId(E4B_MOBILE_V2_ID)
+        return if (fitsRam(e4b, totalMem) && installed(e4b)) e4b else byId(E2B_MOBILE_ID)
+    }
+
+    /** The v6 summarizers Settings lists on a phone with [totalMem] bytes: the one [v6For] picks. */
+    fun pickable(totalMem: Long): List<LlmSpec> = listOfNotNull(v6For(totalMem)?.let(::byId))
+
     val ALL: List<LlmSpec> = listOf(
         // The mobile graphs (integration note §12, §13): Google's Gemma-4 mobile weights carrying our
         // fine-tune, run by the forked LiteRT engine on the CPU at 4k (cpp/mfa). The same system
@@ -277,35 +303,31 @@ object LlmRegistry {
     )
 
     /**
-     * Prime6-2GB: NOT published yet (v6_release_manifest.md: evaluation, judgement and KL check pending). Every
-     * artifact field is a PLACEHOLDER; [LlmSpec.pendingArtifacts] keeps it out of [OFFERED] and of every download.
-     * The layout below assumes it ships like Prime6-3.5GB (TODO: the maintainer's manifest).
+     * Prime6-2GB, as published (HF `Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT` @ c740721f, `manifest.json`;
+     * integration note §13): same layout, signatures, embedders, prompts, sampler and engine as Prime6-3.5GB
+     * (the auxiliary model, both embedders and the tokenizer are byte-identical to it); only the main graph
+     * and its `.ids` differ.
      */
-    private fun prime6Small(): LlmSpec {
-        val repo = "Luigi/TODO-Prime6-2GB-meeting-summarizer-zh-LiteRT"   // TODO: HF repo
-        val rev = "TODO-revision-commit-sha"                              // TODO: pinned commit
-        return LlmSpec(
-            id = PRIME6_2GB_ID, displayName = "Prime6-2GB one-pass summarizer (v6)", shortName = "Prime6-2GB",
-            dirName = "prime6-2gb-litert",
-            revision = "https://huggingface.co/$repo/resolve/$rev",
-            files = mapOf(
-                "auxiliary.tflite" to (0L to TODO_SHA),                          // TODO
-                "embedder_quantized.tflite" to (0L to TODO_SHA),                 // TODO
-                "per_layer_embedder_quantized.tflite" to (0L to TODO_SHA),       // TODO
-                "prime6_2gb_main.tflite" to (0L to TODO_SHA),                    // TODO: name
-                "prime6_2gb_main.tflite.ids" to (0L to TODO_SHA),                // TODO
-                "tokenizer.spiece" to (4_689_013L to "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),   // Gemma-4's (§12 Q2), to confirm
-            ),
-            mainFile = "prime6_2gb_main.tflite",
-            tokenizerFile = "tokenizer.spiece",
-            maxCtx = 32768,
-            systemPromptFile = "",
-            card = ModelCard.load("prime6-2gb-v6"),
-            minRam = PRIME6_2GB_MIN_RAM,
-            generation = "v6",
-            pendingArtifacts = true,
-        )
-    }
+    private fun prime6Small(): LlmSpec = LlmSpec(
+        id = PRIME6_2GB_ID, displayName = "Prime6-2GB one-pass summarizer (v6)", shortName = "Prime6-2GB",
+        dirName = "prime6-2gb-litert",
+        revision = "https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/resolve/c740721fddc6dfc27e44af031b9f7e4c3ab9f11e",
+        files = mapOf(
+            "auxiliary.tflite" to (2_792_660L to "a38e79f2ccf8ce4bea6488192e83ac51ef03f3b30c7d7d8b3ad1346bb26f20c2"),
+            "embedder_quantized.tflite" to (348_137_600L to "ea2311b93a48e405e1fc1f130bfb48f86cc86af11816339da7e7d0271dc33f64"),
+            "per_layer_embedder_quantized.tflite" to (1_421_880_640L to "22d61d92b9f8dd2e7a2340130bdf06390bc6d477d79205b284fa1d4cee521ccd"),
+            "prime6_2gb_main.tflite" to (1_649_148_428L to "11fe237a62835233398ae481b8d57a34e1268bb92548e76099a0b7bdbd182072"),
+            "prime6_2gb_main.tflite.ids" to (126_944L to "e8c6a7998b85b5224a38760459ef9cb23edab64297df9fdbb0803c28e0c5b340"),
+            "tokenizer.spiece" to (4_689_013L to "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),
+        ),
+        mainFile = "prime6_2gb_main.tflite",
+        tokenizerFile = "tokenizer.spiece",
+        maxCtx = 32768,
+        systemPromptFile = "",
+        card = ModelCard.load("prime6-2gb-v6"),
+        minRam = PRIME6_2GB_MIN_RAM,
+        generation = "v6",
+    )
 
     /** embedder, per-layer embedder and the fused graph, in that order; plus the shared tokenizer. */
     private fun mobile(

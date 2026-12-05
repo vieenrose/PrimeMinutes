@@ -10,6 +10,13 @@ import android.content.Context
 object ConfigStore {
     private const val PREFS = "primeminutes_config"
 
+    /** ActivityManager totalMem, 0 when unknown (JVM tests): then no RAM-based model mapping applies. */
+    fun totalMem(context: Context): Long = runCatching {
+        val mi = android.app.ActivityManager.MemoryInfo()
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
+        mi.totalMem
+    }.getOrDefault(0L)
+
     fun load(context: Context): TranscriptionConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val d = TranscriptionConfig()
@@ -26,9 +33,12 @@ object ConfigStore {
             asrLatencyMs = studio.primeminutes.core.models.AsrRegistry.byLatency(p.getInt("asrLatencyMs", d.asrLatencyMs)).latencyMs,
             // Provenance of new sessions: the chosen recognizer (a stand-in may run until it is installed).
             asrModelId = studio.primeminutes.core.models.AsrRegistry.byLatency(p.getInt("asrLatencyMs", d.asrLatencyMs)).modelId,
-            // A replaced model's choice reads as its successor (E4B mobile-v1 -> mobile-v2); until the
-            // successor is installed the reader keeps running the old one (LlmRegistry.runnable).
-            llmModelId = studio.primeminutes.core.models.LlmRegistry.current(p.getString("llmModelId", d.llmModelId) ?: d.llmModelId).id,
+            // A replaced model's choice reads as its successor (E4B mobile-v1 -> mobile-v2), and a v4 reader
+            // choice as the v6 summarizer this phone's RAM gets (LlmRegistry.readerChoice; §13: v6 replaces
+            // every earlier summarizer). Until it is installed the reader keeps running an installed model it
+            // replaced (LlmRegistry.runnable).
+            llmModelId = studio.primeminutes.core.models.LlmRegistry.readerChoice(
+                p.getString("llmModelId", d.llmModelId) ?: d.llmModelId, totalMem(context)),
             summaryScript = summaryScript,
             showActionItems = p.getBoolean("showActionItems", d.showActionItems),
             // A new key: "askEnabled" was saved false by every settings change while Ask was an

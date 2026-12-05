@@ -37,29 +37,55 @@ class OnePassCardTest {
         assertTrue(op.maxTokens < prime6.maxCtx)
     }
 
-    /** Prime6-3.5GB is published (manifest.json @ 33c54830): offered, runnable, real sizes and hashes. Prime6-2GB is
-     *  not: listed, never offered, run or downloaded. */
-    @Test fun publishedAndPendingArtifacts() {
-        assertFalse(prime6.pendingArtifacts)
-        assertTrue(LlmRegistry.OFFERED.any { it.id == prime6.id })
-        assertEquals(prime6.id, LlmRegistry.runnable(prime6.id) { true }.id)
+    /** Both v6 models are published (manifest.json @ 33c54830 and @ c740721f): offered, runnable, real sizes and hashes. */
+    @Test fun publishedArtifacts() {
+        val small = LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID)
+        for (m in listOf(prime6, small)) {
+            assertFalse(m.pendingArtifacts)
+            assertTrue(LlmRegistry.OFFERED.any { it.id == m.id })
+            assertEquals(m.id, LlmRegistry.runnable(m.id) { true }.id)
+            assertTrue(m.files.values.all { it.first > 0 && Regex("[0-9a-f]{64}").matches(it.second) })
+            assertTrue("${m.mainFile}.ids" in m.files && "auxiliary.tflite" in m.files)
+        }
         assertTrue(prime6.revision.endsWith("/Luigi/Prime6-3.5GB-meeting-summarizer-zh-LiteRT/resolve/33c5483035b754c3b7f8548462ff4244b6aeaf72"))
         assertEquals(2_661_100_416L to "8f3576ea4683a767769feb666bef322e1754b13b2a2ac2dec2f2b07e4f186b51", prime6.files.getValue("prime6_3p5gb_main.tflite"))
-        assertTrue(prime6.files.values.all { it.first > 0 && Regex("[0-9a-f]{64}").matches(it.second) })
-        assertTrue("${prime6.mainFile}.ids" in prime6.files && "auxiliary.tflite" in prime6.files)
-        val small = LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID)
-        assertTrue(small.pendingArtifacts)
-        assertFalse(LlmRegistry.OFFERED.any { it.id == small.id })
-        assertEquals(LlmRegistry.DEFAULT_ID, LlmRegistry.runnable(small.id) { true }.id)
-        assertEquals(4, LlmRegistry.LISTED.size)
+        assertTrue(small.revision.endsWith("/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/resolve/c740721fddc6dfc27e44af031b9f7e4c3ab9f11e"))
+        assertEquals(1_649_148_428L to "11fe237a62835233398ae481b8d57a34e1268bb92548e76099a0b7bdbd182072", small.files.getValue("prime6_2gb_main.tflite"))
+        // §13: same embedders, aux and tokenizer as the 3.5GB model.
+        listOf("auxiliary.tflite", "embedder_quantized.tflite", "per_layer_embedder_quantized.tflite", "tokenizer.spiece")
+            .forEach { assertEquals(prime6.files.getValue(it), small.files.getValue(it)) }
+    }
+
+    /** §13: the v6 models replace every earlier summarizer in the picker; a v4 choice maps by RAM; Ask stays on Gemma (§12 Q10). */
+    @Test fun pickerMigrationAndAsk() {
+        val gib = 1024L * 1024 * 1024
+        val n8 = 7 * gib + gib / 3; val n6 = 5 * gib + gib / 2; val n4 = 3 * gib + gib / 2
+        assertEquals(listOf(LlmRegistry.PRIME6_ID), LlmRegistry.pickable(n8).map { it.id })
+        assertEquals(listOf(LlmRegistry.PRIME6_2GB_ID), LlmRegistry.pickable(n6).map { it.id })
+        assertTrue(LlmRegistry.pickable(n4).isEmpty())
+        for (v4 in listOf(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.E4B_MOBILE_ID, LlmRegistry.E4B_MOBILE_V2_ID)) {
+            assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(v4, n8))
+            assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(v4, n6))
+        }
+        assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_ID, n6))
+        assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_ID, n8))
+        assertEquals(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.readerChoice(LlmRegistry.E2B_MOBILE_ID, n4))
+        assertEquals(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.readerChoice(LlmRegistry.E2B_MOBILE_ID, 0L))   // RAM unknown
+        // Ask on Gemma: E4B mobile-v2 when installed on an 8 GB phone, else E2B; a v4 reader is its own Ask model.
+        assertEquals(LlmRegistry.E4B_MOBILE_V2_ID, LlmRegistry.askSpec(LlmRegistry.PRIME6_ID, n8) { true }.id)
+        assertEquals(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.askSpec(LlmRegistry.PRIME6_ID, n8) { false }.id)
+        assertEquals(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.askSpec(LlmRegistry.PRIME6_2GB_ID, n6) { true }.id)
+        assertEquals(LlmRegistry.E2B_MOBILE_ID, LlmRegistry.askSpec(LlmRegistry.E2B_MOBILE_ID, n4) { true }.id)
     }
 
     private fun sha(t: String) = java.security.MessageDigest.getInstance("SHA-256").digest(t.toByteArray()).joinToString("") { "%02x".format(it) }
 
     /** The card's prompts are the published files byte for byte (the prompts folder, sha256 from manifest.json). */
     @Test fun promptsAreThePublishedFiles() {
-        assertEquals("deaef7358a517c839246c9121062b37dc9319b0764e79800f3a4fcdc77b483c2", sha(prime6.card.onePass!!.prompt.replace("{transcript}", "{tx}")))
-        assertEquals("5c6c9463945e8f2365e33f30b83beaa8a7ffe9c16756f8abe36d10d9a1faa1c3", sha(prime6.card.title.prompt))
+        for (m in listOf(prime6, LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID))) {   // same files in both repos (§13)
+            assertEquals("deaef7358a517c839246c9121062b37dc9319b0764e79800f3a4fcdc77b483c2", sha(m.card.onePass!!.prompt.replace("{transcript}", "{tx}")))
+            assertEquals("5c6c9463945e8f2365e33f30b83beaa8a7ffe9c16756f8abe36d10d9a1faa1c3", sha(m.card.title.prompt))
+        }
         assertTrue(prime6.card.onePass!!.prompt.contains("全文約 1500 至 1900 字"))
         assertEquals(64, prime6.card.title.maxTokens)
     }

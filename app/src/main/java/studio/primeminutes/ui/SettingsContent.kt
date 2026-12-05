@@ -412,12 +412,13 @@ private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (S
         (context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
         mi.totalMem
     }
-    val bigRam = totalMem >= LlmRegistry.E4B_MIN_RAM
     // A replaced model's choice shows as its successor (E4B mobile-v1 -> mobile-v2): only those are listed.
     val current = LlmRegistry.current(selected).id
     // v6: only the models this phone may pick (LlmRegistry.v6For); the v4 readers stay until the migration
     // (docs/design/prime6-migration.md) removes them.
-    val options = LlmRegistry.LISTED.filter { it.id !in LlmRegistry.V6_IDS || it.id == LlmRegistry.v6For(totalMem) }
+    // §13: the v6 models replace every earlier summarizer; the Gemma readers are no longer offered (Gemma stays
+    // as Ask's model, §12 Q10). Below every v6 gate the phone keeps its current choice (one chip).
+    val options = LlmRegistry.pickable(totalMem).ifEmpty { listOf(LlmRegistry.current(selected)) }
         .mapNotNull { spec -> readerModelLabel(spec.id)?.let { spec to it } }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEach { (spec, labelRes) ->
@@ -436,13 +437,7 @@ private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (S
         }
     }
     Text(
-        stringResource(
-            R.string.reader_model_hint,
-            SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.E2B_MOBILE_ID).totalBytes),
-            SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.E4B_MOBILE_V2_ID).totalBytes),
-        ) + (if (bigRam) "" else "\n" + stringResource(R.string.reader_model_e4b_ram)) +
-            "\n" + stringResource(R.string.reader_model_prime6_hint, if (totalMem >= LlmRegistry.PRIME6_MIN_RAM) LlmRegistry.PRIME6_MIN_RAM_GB else LlmRegistry.PRIME6_2GB_MIN_RAM_GB) +
-            (if (LlmRegistry.byId(LlmRegistry.PRIME6_ID).pendingArtifacts) " " + stringResource(R.string.reader_model_prime6_pending) else ""),
+        stringResource(R.string.reader_model_prime6_hint, if (totalMem >= LlmRegistry.PRIME6_MIN_RAM) LlmRegistry.PRIME6_MIN_RAM_GB else LlmRegistry.PRIME6_2GB_MIN_RAM_GB),
         style = MaterialTheme.typography.bodySmall,
         color = pal.Slate400,
     )

@@ -281,8 +281,16 @@ object AskEngine {
 
     /** The loaded-model holder: the embedder of the search index must be present. */
     fun available(context: Context): Boolean =
-        EmbedHost.ready(context) && ModelManager(context).let { it.llmReady(it.readerSpec(
-            studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)) }
+        EmbedHost.ready(context) && ModelManager(context).llmReady(askSpec(context))
+
+    /** The model Ask runs on: the Gemma meeting agent even when the summarizer is a v6 model (§12 Q10). */
+    fun askSpec(context: Context): studio.primeminutes.core.models.LlmSpec {
+        val mm = ModelManager(context)
+        val choice = studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId
+        val reader = LlmRegistry.current(choice)
+        if (reader.generation != "v6") return mm.readerSpec(choice)
+        return LlmRegistry.askSpec(choice, studio.primeminutes.core.config.ConfigStore.totalMem(context), mm::llmReady)
+    }
 
     fun busy(): Boolean = studio.primeminutes.service.RunRegistry.busy
 
@@ -559,21 +567,22 @@ object AskEngine {
     }
 
     /** The card of the model loaded for Ask (else the chosen one). */
-    private fun card() = LlmRegistry.byId(modelId ?: LlmRegistry.current(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId).id).card
+    private fun card() = LlmRegistry.byId(modelId ?: LlmRegistry.current(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)
+        .let { if (it.generation == "v6") LlmRegistry.E2B_MOBILE_ID else it.id }).card
 
     private fun tokenizer(app: Context): SpTokenizer {
         tok?.let { return it }
-        val spec = ModelManager(app).readerSpec(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)
+        val spec = askSpec(app)
         return SpTokenizer.load(ModelManager(app).llmTokenizer(spec).path).also { tok = it }
     }
 
     /** Loads the reader model (CPU, the XNNPACK weight cache the reader built). */
     private fun open(app: Context): MfaSession {
-        val spec = ModelManager(app).readerSpec(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)
+        val spec = askSpec(app)
         session?.takeIf { modelId == spec.id }?.let { return it }
         close()
         val mm = ModelManager(app)
-        check(mm.llmReady(spec)) { "reader model not downloaded" }
+        check(mm.llmReady(spec)) { "Ask model not downloaded" }
         val dir = mm.llmDir(spec)
         val t0 = System.nanoTime()
         // The engine wants the directory of the fused graph (mobile-v1/mfa), the cache sits at the spec root.
