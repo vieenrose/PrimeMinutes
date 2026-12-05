@@ -100,3 +100,19 @@ Commit order (each one builds and passes `testDebugUnitTest`):
 ReaderRegressionGate (Check A and Check B, checklist §4) must run **inside the app on a physical phone** before any
 release that offers Prime6. Host tests, the emulator and unit tests do not count. Also measure peak RSS against the
 maintainer's 3.12 GB (VmHWM, 3,600-token prompt) to confirm the 7 GiB gate.
+
+## 7. Done on Android (2026-12-05, branch prime6-v6-android)
+
+- Registry: only Prime6-3.5GB (totalMem >= 7 GiB) and Prime6-2GB (default on every other phone, no lower gate).
+  Gemma ids are `RETIRED_NAMES` (provenance only); a saved Gemma choice maps by RAM; their three folders are in
+  `RETIRED_LLM_DIRS`. Prime6-2GB @c740721f: aux, both embedders and the tokenizer are byte-identical to 3.5GB
+  (~1.77 GB): `ModelManager.reuseSource` copies them from an installed 3.5GB instead of downloading (one model is
+  installed per phone in practice: 2GB download ~3.4 GB, 3.5GB ~4.4 GB). Each model has its own folder, hence its
+  own XNNPACK weight cache (`<dirName>/weights.xnnpack_cache`): never shared.
+- Engine: HF Prime6-mfa-engine `0218b137` src/ is byte-identical to the in-tree base `280605e5`; nothing to port.
+- Live prefill in `feed_slice_tokens` (512) slices; the tail + turn suffix only at Stop.
+- zh-CN: OpenCC s2t on the transcript before the model; the minutes go back to the user's script after merge6.
+- Ask: on the summarizer, zero-shot at 4k, off by default (`askOnV6`); `[` added to Ask's DRY breakers; no note
+  bonus in retrieval.
+- Not done yet: removal of the v4 reader protocol and the notes UI (§3 steps 4-7); SWA snapshots for the title.
+- Known issues: #10 (summary quality) improved, not closed; #11 English meetings (the v6 prompt is zh-TW).

@@ -87,6 +87,11 @@ supported RAM class for the model, E4B only on 8 GB phones):
 
 ## 7. Rollout
 
+> **Overridden for the Prime6 release (owner decision 2026-12-05).** Prime6 is an intermediate model (Prime8
+> next): the Gemma readers are removed in the same release (no side-by-side id, their folders are in
+> `RETIRED_LLM_DIRS`), and §4's paired comparison is replaced by absolute gate results on move and weiya
+> (the old model is not installable next to the new one). The checklist below applies again from Prime8.
+
 - [ ] Ship the candidate under a **new registry id**; keep the old id in `LlmRegistry.ALL` / iOS
       `ReaderModel` so it stays selectable in Settings → AI notes model, and do not delete its files on
       update (`reclaimRetiredLlm` deletes only the folders listed in `RETIRED_LLM_DIRS`).
