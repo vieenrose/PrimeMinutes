@@ -60,7 +60,7 @@ class Prime6ParityTest {
      * ~1,500-token prompt and decodes 64 tokens. Logs VmHWM (peak RSS) of the process, and the reader-only VmHWM
      * is the gate run's. Run it in a fresh process (one class per instrumentation).
      */
-    @Test fun coResident() = kotlinx.coroutines.runBlocking {
+    @Test fun coResident(): Unit = kotlinx.coroutines.runBlocking {
         val ins = InstrumentationRegistry.getInstrumentation()
         val ctx = ins.targetContext
         val spec = LlmRegistry.byId(InstrumentationRegistry.getArguments().getString("llm") ?: LlmRegistry.PRIME6_ID)
