@@ -383,20 +383,25 @@ internal class ReaderWorker(private val host: Host) {
             expectedSeconds = if (!task.final.isCompleted) null else task.entry?.durationSec?.takeIf { it > 0 }
                 ?: task.final.getCompleted().lastOrNull()?.endSec?.toInt()
                 ?: task.text?.lines()?.mapNotNull(ReaderProtocol::parseLine)?.lastOrNull()?.startS)
+        // The v6 prompt and training data are Traditional Chinese: a Simplified (zh-CN) transcript is converted
+        // before the model (OpenCC s2t); the minutes go back to the user's script after merge6 + the meta guard
+        // (task.converter, below).
+        val s2t = studio.primeminutes.core.text.OpenCcConverter.get(ctx, studio.primeminutes.core.text.ChineseScript.TRADITIONAL)
+        fun trad(u: List<TranscriptEvent.Utterance>) = u.map { it.copy(text = s2t.convert(it.text)) }
         try {
             lane.start()
             val fin: List<TranscriptEvent.Utterance>
             if (task.text != null) {
-                lane.feedText(task.text)
+                lane.feedText(s2t.convert(task.text))
                 fin = emptyList()
             } else {
                 while (!task.final.isCompleted) {
                     if (task.aborted || task.preempted) throw CancellationException("reading stopped")
-                    task.latest?.let(lane::feed)
+                    task.latest?.let { lane.feed(it.copy(utterances = trad(it.utterances))) }
                     delay(LIVE_FEED_MS)
                 }
-                task.latest?.let(lane::feed)
-                fin = task.final.await()
+                task.latest?.let { lane.feed(it.copy(utterances = trad(it.utterances))) }
+                fin = trad(task.final.await())
                 if (task.aborted || task.preempted) throw CancellationException("reading stopped")
                 if (!studio.primeminutes.core.library.SpeechCheck.hasSpeech(fin.map { it.text })) return SummaryResult(null, null)
             }

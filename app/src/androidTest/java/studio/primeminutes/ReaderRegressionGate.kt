@@ -162,6 +162,24 @@ class ReaderRegressionGate {
         if (lang != null) assertTrue("$name: notes in $notesLang, summary in $proseLang, meeting in $lang", notesLang == lang && proseLang == lang)
     }
 
+    /** A long zh meeting of about [minutes] minutes: the gate's move and weiya transcripts, one after the other,
+     *  repeated with shifted times (a stand-in for a real long meeting: Stop latency only, no facts). */
+    private fun longMeeting(minutes: Int): List<TranscriptEvent.Utterance> {
+        val ins = InstrumentationRegistry.getInstrumentation()
+        val src = listOf("move", "weiya").map { n ->
+            JSONObject(ins.context.assets.open("reader_gate/$n.json").bufferedReader().readText()).getJSONArray("utterances").let { a ->
+                List(a.length()) { i -> a.getJSONObject(i) }.map { TranscriptEvent.Utterance(0, it.getString("text"), it.getDouble("start"), it.getDouble("end"),
+                    if (it.isNull("speaker")) null else it.getInt("speaker")) } }
+        }
+        val out = ArrayList<TranscriptEvent.Utterance>(); var off = 0.0; var k = 0
+        while (off < minutes * 60.0) {
+            val m = src[k++ % 2]
+            m.forEach { u -> out += u.copy(index = out.size, startSec = u.startSec + off, endSec = u.endSec + off) }
+            off += m.last().endSec + 2.0
+        }
+        return out.filter { it.startSec < minutes * 60.0 }
+    }
+
     /**
      * A one-pass (v6) model through the app's own lane ([OnePassLane], as ReaderWorker.readOnePass, file mode):
      * Check A = the key-fact recall threshold on the meeting (checklist §4), plus title, minutes, no protocol leak.
@@ -180,15 +198,36 @@ class ReaderRegressionGate {
         engine.setSwaGuard(512)
         val tok = SpTokenizer.load(File(dir, spec.tokenizerFile).path)
         val probe = Probe(MfaSession(engine, tok, spec.sampler.topK, spec.sampler.topP, template = spec.template), engine)
+        // -e stop_min N: Stop latency. The meeting is fed live (all but the last line, append-only) and prefilled
+        // first; then the clock runs from Stop (finish: last line + turn suffix, generation, merge, title).
+        val stopMin = InstrumentationRegistry.getArguments().getString("stop_min")?.toIntOrNull()
+        val all = if (stopMin == null) utts else longMeeting(stopMin)
+        var stopSecs = -1.0; var livePrefillSecs = -1.0
         val t0 = System.nanoTime()
         val res = try {
             studio.primeminutes.core.reader.OnePassLane(probe, spec.card, engine.context, {},
-                expectedSeconds = utts.lastOrNull()?.endSec?.toInt()).use { lane ->
+                expectedSeconds = all.lastOrNull()?.endSec?.toInt()).use { lane ->
                 lane.start()
-                lane.finish(utts, withTitle = true)
+                if (stopMin != null) {
+                    lane.feedAll(all.dropLast(1))
+                    var last = -1; var still = 0
+                    while (still < 20) { kotlinx.coroutines.delay(1000); val n = probe.seqLength(); if (n == last) still++ else { still = 0; last = n } }
+                    livePrefillSecs = (System.nanoTime() - t0) / 1e9 - 20
+                    val s0 = System.nanoTime()
+                    lane.finish(all, withTitle = true).also { stopSecs = (System.nanoTime() - s0) / 1e9 }
+                } else lane.finish(all, withTitle = true)
             }
         } finally { engine.close(); tok.close() }
+        if (stopMin != null) android.util.Log.i("ReaderGate", "STOP ${spec.id} ${stopMin} min (${all.size} lines, ${all.sumOf { it.text.length }} chars): live prefill %.0f s, Stop -> summary+title %.0f s, %d part(s)"
+            .format(livePrefillSecs, stopSecs, res.parts))
         val secs = (System.nanoTime() - t0) / 1e9
+        if (stopMin != null) {
+            File(ctx.filesDir, "reader_gate").apply { mkdirs() }.resolve("stop-${stopMin}min-${spec.id}.json").writeText(JSONObject()
+                .put("model", spec.id).put("minutes", stopMin).put("chars", all.sumOf { it.text.length }).put("live_prefill_s", livePrefillSecs.toInt())
+                .put("stop_s", stopSecs.toInt()).put("parts", res.parts).put("turns", probe.turns)
+                .put("vm_hwm_mb", (File("/proc/self/status").readLines().first { it.startsWith("VmHWM") }.filter(Char::isDigit).toLong() / 1024)).toString(1))
+            return
+        }
         val minutes = res.minutes.orEmpty(); val title = res.title
         val zhTw = OpenCcConverter.get(ctx, ChineseScript.TRADITIONAL)
         val hay = zhTw.convert(minutes + "\n" + title.orEmpty()).lowercase()
