@@ -42,6 +42,9 @@ data class LlmSpec(
     val replacedBy: String? = null,
     /** Total RAM (ActivityManager totalMem) from which Settings offers this model; 0 = every phone. */
     val minRam: Long = 0L,
+    /** Total RAM from which this model reads live, beside the speech engine; below it the summary is written after
+     *  transcription (serialized). 0 = the app's generic live gate only. */
+    val liveMinRam: Long = 0L,
     /** Model generation shown next to its name (`v4` note readers, `v6` one-pass summarizers). */
     val generation: String = "v4",
     /** True while [files] / [revision] are placeholders waiting for the maintainer's export: such a
@@ -248,6 +251,7 @@ object LlmRegistry {
         systemPromptFile = "",
         card = ModelCard.load("prime6-3.5gb-v6"),
         minRam = PRIME6_MIN_RAM,
+        liveMinRam = PRIME6_MIN_RAM,
         generation = "v6",
     )
 
@@ -274,6 +278,10 @@ object LlmRegistry {
         maxCtx = 32768,
         systemPromptFile = "",
         card = ModelCard.load("prime6-2gb-v6"),
+        // Measured 2026-12-05: reader VmHWM 2.44 GB (A53, 32k one-pass, 90-min meeting) + ~0.33 GB for the live speech
+        // engine (Note10+ co-resident run: 4.11 GB with the 3.5GB reader at 3.79 GB). A 6 GB phone holds ~2.8 GB;
+        // a 4 GB phone (~3.6 GiB) would be at the low-memory killer's edge: it summarizes after transcription.
+        liveMinRam = PRIME6_2GB_MIN_RAM,
         generation = "v6",
     )
 

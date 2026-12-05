@@ -516,9 +516,9 @@ internal class ReaderWorker(private val host: Host) {
     fun liveReaderCapable(): Boolean {
         val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         val mi = android.app.ActivityManager.MemoryInfo().also(am::getMemoryInfo)
-        // A one-pass model holds a 32k cache beside the speech engine: its own gate (LlmRegistry.PRIME6_MIN_RAM).
+        // A one-pass model holds a 32k cache beside the speech engine: its own live gate (LlmSpec.liveMinRam).
         val spec = runCatching { ModelManager(ctx).readerSpec(TranscriptionConfig.Holder.config.llmModelId) }.getOrNull()
-        val gate = maxOf(LIVE_READER_MIN_RAM, if (spec?.isOnePass == true) spec.minRam else 0L)
+        val gate = maxOf(LIVE_READER_MIN_RAM, spec?.liveMinRam ?: 0L)
         return mi.totalMem >= gate && studio.primeminutes.core.hw.HwInfo.liveCapable()
     }
 
