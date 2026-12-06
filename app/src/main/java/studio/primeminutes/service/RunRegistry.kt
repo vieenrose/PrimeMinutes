@@ -241,9 +241,8 @@ object RunRegistry {
                 val a = e.event
                 if (a is AgentEvent.State && a.state == AgentState.STARTING) log.removeAll { it is TranscriptEvent.Agent }
                 val prev = (last as? TranscriptEvent.Agent)?.event
-                if (a is AgentEvent.TurnToken && prev is AgentEvent.TurnToken && prev.window == a.window) {
-                    log[log.lastIndex] = TranscriptEvent.Agent(prev.copy(piece = prev.piece + a.piece)); return
-                }
+                // Prefills only move the context gauge: the newest one stands for a run of them.
+                if (a is AgentEvent.Fed && prev is AgentEvent.Fed) { log[log.lastIndex] = e; return }
             }
             else -> Unit
         }

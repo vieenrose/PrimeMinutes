@@ -505,7 +505,7 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
         if (p.asrComplete) {
             SessionLibrary.savePendingTranscript(e, p.utterances, p.fingerprint)
             // The notes of a reading stopped midway stay: the queue's reader continues from them.
-            SessionLibrary.clearProgress(e, keepNotes = true)
+            SessionLibrary.clearProgress(e)
             enqueueAndStart(listOf(e.id))
         } else {
             TranscriptionService.resumeRequested = true
@@ -588,7 +588,6 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
         val utts0 = s0.utterances
         val title0 = s0.title; val summary0 = s0.summary; val actions0 = s0.actionItems
         val names0 = s0.speakerNames
-        val notes0 = agent.notes.toList()
         viewModelScope.launch {
             val cc = withContext(Dispatchers.IO) { OpenCcConverter.get(ctx, newScript) }
             // The transcript uses the CONSERVATIVE s2t (no phrase-level TW localisation) so an in-place
@@ -604,14 +603,10 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
             val newActions = actions0?.takeIf { !transcriptOnly }?.let { withContext(Dispatchers.Default) { cc.convert(it) } } ?: actions0
             val newNames = if (transcriptOnly) names0 else
                 withContext(Dispatchers.Default) { names0.mapValues { (_, n) -> n.copy(name = cc.convert(n.name)) } }
-            // AI notes are generated text too (the reader writes in the summary's script).
-            val newNotes = if (transcriptOnly) notes0 else
-                withContext(Dispatchers.Default) { notes0.map { it.copy(text = cc.convert(it.text)) } }
             if (seq != scriptSeq || gen != now.sessionGen || edit0 != now.editSeq) return@launch   // superseded / changed / edited
             val changed = newUtts != utts0 || newTitle != title0 || newSummary != summary0 ||
-                newActions != actions0 || newNames != names0 || newNotes != notes0
+                newActions != actions0 || newNames != names0
             update { SessionReducer.scriptConverted(it, newUtts, newTitle, newSummary, newActions, newNames, changed) }
-            if (newNotes != notes0 && agent.notes.size == newNotes.size) for (i in newNotes.indices) agent.notes[i] = newNotes[i]
         }
     }
 
@@ -692,11 +687,7 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
             SessionEffect.ShowPaused -> ui?.showPaused()
             is SessionEffect.CarryPlayhead -> ui?.carryPlayhead(e.uri)
             is SessionEffect.AgentReset -> { agent.reset(); e.whole?.let { agent.wholeTranscript = it } }
-            is SessionEffect.AgentRestore -> {
-                agent.restore(e.journal)
-                // The saved reading's guardrail counts, for the panel's DEV line.
-                now.libraryDir?.let { d -> viewModelScope.launch { agent.guard = withContext(Dispatchers.IO) { SessionLibrary.loadReaderGuard(d) } } }
-            }
+            is SessionEffect.AgentRestore -> agent.restore(e.journal)
             is SessionEffect.AgentApply -> agent.apply(e.event)
             is SessionEffect.QueueAgentReset -> { queueAgent.reset(); queueAgent.wholeTranscript = e.whole }
             is SessionEffect.QueueAgentApply -> queueAgent.apply(e.event)

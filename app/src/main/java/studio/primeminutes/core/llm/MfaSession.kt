@@ -1,7 +1,6 @@
 package studio.primeminutes.core.llm
 
 import studio.primeminutes.core.models.ChatTemplate
-import studio.primeminutes.core.models.ModelCard
 import studio.primeminutes.core.reader.ReaderLlm
 
 /**
@@ -17,7 +16,7 @@ class MfaSession(
     private val topK: Int = 40,
     private val topP: Float = 0.95f,
     private val seed: Int = 0,
-    override val template: ChatTemplate = ModelCard.DEFAULT.template,
+    override val template: ChatTemplate = studio.primeminutes.core.models.LlmRegistry.ALL.first().template,
 ) : ReaderLlm {
 
     private val seq = ArrayList<Int>()
@@ -108,6 +107,8 @@ class MfaSession(
         lastStop = stopped || out.lastOrNull()?.let { it in template.stopIds } == true
         return text
     }
+
+    override fun idsContaining(chars: String): Set<Int> = tok.idsContaining(chars).toSet()
 
     override var lastStop: Boolean = false
         private set

@@ -40,7 +40,6 @@ object ConfigStore {
             llmModelId = studio.primeminutes.core.models.LlmRegistry.readerChoice(
                 p.getString("llmModelId", d.llmModelId) ?: d.llmModelId, totalMem(context)),
             summaryScript = summaryScript,
-            showActionItems = p.getBoolean("showActionItems", d.showActionItems),
             // A new key: "askEnabled" was saved false by every settings change while Ask was an
             // off-by-default experiment, so it says nothing about what the user wants now.
             askEnabled = p.getBoolean("askOnV6", d.askEnabled),
@@ -55,7 +54,6 @@ object ConfigStore {
             putInt("asrLatencyMs", c.asrLatencyMs)
             putString("llmModelId", c.llmModelId)
             putString("summaryScript", c.summaryScript)
-            putBoolean("showActionItems", c.showActionItems)
             putBoolean("askOnV6", c.askEnabled)
             // Settings of retired engines (hotwords, VAD, speaker-count hint, precise diarization, ASR
             // hardware) — nothing reads them any more.

@@ -22,10 +22,7 @@ import studio.primeminutes.core.models.LlmSpec
 import studio.primeminutes.core.models.ModelManager
 import studio.primeminutes.core.reader.AgentEvent
 import studio.primeminutes.core.reader.AgentState
-import studio.primeminutes.core.reader.ReaderCheckpoint
-import studio.primeminutes.core.reader.ReaderLane
 import studio.primeminutes.core.reader.ReaderProtocol
-import studio.primeminutes.core.reader.mapText
 import studio.primeminutes.core.text.OpenCcConverter
 import java.io.File
 
@@ -49,12 +46,12 @@ internal fun stopAbortsRead(gen: Int, hasEntry: Boolean, queueStop: Boolean): Bo
     !hasEntry || (queueStop && gen == TranscriptionService.QUEUE_GEN)
 
 /**
- * The AI notes worker (core/reader), split out of [TranscriptionService]: ONE reader for every
+ * The summary worker (core/reader), split out of [TranscriptionService]: ONE summarizer for every
  * meeting, in order.
  *
  * The reader is not bound to a run. Meetings to read (a live recording, a queued talk, an import,
- * a re-summarize) are tasks in one ordered queue; the worker reads ONE meeting to the end — notes,
- * summary, title, library save — before moving to the next, and only an abort cuts it short. A new
+ * a re-summarize) are tasks in one ordered queue; the worker reads ONE meeting to the end — summary,
+ * title, library save — before moving to the next, and only an abort cuts it short. A new
  * recording therefore no longer kills the previous meeting's reading: "Next talk" / "Stop & save"
  * hand their final transcript over and the worker finishes it while the next talk is recorded,
  * then catches up on that one with the model still loaded. Below the live-RAM gate the worker
@@ -86,17 +83,14 @@ internal class ReaderWorker(private val host: Host) {
 
     /** What the summary phase produced — captured so the recording pipeline can auto-save the
      *  finished session into the library ([SessionLibrary.attachResults]). */
-    data class SummaryResult(
-        val title: String?, val summary: String?, val notes: String? = null, val actions: String? = null,
-    )
+    data class SummaryResult(val title: String?, val summary: String?)
 
     /** The loaded model, shared by every task's lane (one lane at a time). */
     private class ReaderModel(
         /** The LlmRegistry id it was loaded for: a changed setting must not keep reading with it. */
         val specId: String,
         val llm: studio.primeminutes.core.reader.ReaderLlm,
-        val system: String,
-        /** Its card: protocol, budgets, sampler and prompts (ReaderLane). */
+        /** Its card: protocol, sampler and prompts. */
         val card: studio.primeminutes.core.models.ModelCard,
         /** The context the graph was loaded with (tokens): a one-pass lane plans its parts in it. */
         val ctx: Int,
@@ -121,26 +115,8 @@ internal class ReaderWorker(private val host: Host) {
         val text: String? = null,
     ) {
         @Volatile var latest: TranscriptEvent.UtteranceSnapshot? = null
-        /** The reader's last whole-window state; persisted as it moves once an entry is known. */
-        @Volatile var latestCp: ReaderCheckpoint? = null
-        /** Live resume: the entry whose saved notes seed the reader, over [seedUtts] (the transcript so far). */
-        @Volatile var notesEntry: SessionLibrary.Entry? = null
-        @Volatile var seedUtts: List<TranscriptEvent.Utterance>? = null
-        @Volatile var resumedNotes = false
-        private val cpLock = Any()
-
-        /** Record a window's checkpoint; written to the entry's sidecar once there is one. */
-        fun checkpoint(cp: ReaderCheckpoint, llmModelId: String) = synchronized(cpLock) {
-            latestCp = cp
-            (notesEntry ?: entry)?.let { SessionLibrary.saveNotes(it, llmModelId, cp) }
-        }
-
-        /** The live capture just got its library entry: windows already read are persisted now,
-         *  not only at the next one (a kill right after Stop must not lose them). */
-        fun attachEntry(e: SessionLibrary.Entry) = synchronized(cpLock) {
-            entry = e
-            latestCp?.let { SessionLibrary.saveNotes(e, readerModelId(), it) }
-        }
+        /** The live capture just got its library entry. */
+        fun attachEntry(e: SessionLibrary.Entry) { entry = e }
         val final = CompletableDeferred<List<TranscriptEvent.Utterance>>()
         val result = CompletableDeferred<SummaryResult>()
         @Volatile var aborted = false
@@ -195,7 +171,7 @@ internal class ReaderWorker(private val host: Host) {
     }
 
     /** Stop on the queue drain: its reading is cut short and the item stays queued (paused) with
-     *  its transcript, so Resume reads it again (from the saved notes) without redoing ASR. */
+     *  its transcript, so Resume reads it again without redoing ASR. */
     fun abortQueueRead() {
         synchronized(readLock) { readTasks.filter { stopAbortsRead(it.gen, it.entry != null, queueStop = true) } }.forEach(::abortRead)
     }
@@ -234,7 +210,7 @@ internal class ReaderWorker(private val host: Host) {
                 }
                 if (!claimed) continue
                 RunRegistry.readerReading(task.gen)
-                val res = runCatching { withContext(RunGen(task.gen)) { readOne(task) } }
+                val res = runCatching { withContext(RunGen(task.gen)) { readOnce(task) } }
                 readCurrent = null; RunRegistry.readerReading(null)
                 if (task.preempted && !task.aborted) { task.preempted = false; continue }   // read again later
                 // Save BEFORE leaving the task list: while it is listed the worker counts as busy, so
@@ -273,8 +249,6 @@ internal class ReaderWorker(private val host: Host) {
         val spec = models.readerSpec(TranscriptionConfig.Holder.config.llmModelId)
         ensureLlm(spec, models)
         val dir = models.llmDir(spec)
-        // A one-pass card carries its prompt; a reader's system prompt ships next to the weights.
-        val system = if (spec.systemPromptFile.isEmpty()) "" else File(dir, spec.systemPromptFile).readText()
         // The mobile graphs on the forked LiteRT engine (integration note §13): CPU only, 4k,
         // the XNNPACK weight cache built on the first load next to the weights.
         val main = File(dir, spec.mainFile)
@@ -284,34 +258,19 @@ internal class ReaderWorker(private val host: Host) {
         )
         // One pass (v6, 32k, sliding-window graph): the lane only appends; the guard turns any backward edit into a
         // full re-prefill instead of a corrupt SWA ring (512 = the Prime6 SWA ring, as iOS ReaderFactory).
-        if (spec.isOnePass) engine.setSwaGuard(ONE_PASS_SWA_WINDOW)
+        engine.setSwaGuard(ONE_PASS_SWA_WINDOW)
+        // SWA ring snapshots (card): the title call forks from the minutes' cache instead of a full re-prefill.
+        spec.card.onePass?.swaSnapshots?.takeIf { it > 0 }?.let(engine::setSwaSnapshots)
         val tok = studio.primeminutes.core.llm.SpTokenizer.load(File(dir, spec.tokenizerFile).path)
         val session = studio.primeminutes.core.llm.MfaSession(engine, tok, spec.sampler.topK, spec.sampler.topP, template = spec.template)
         return ReaderModel(
-            spec.id, session, system, spec.card, engine.context,
+            spec.id, session, spec.card, engine.context,
             cancelFn = session::cancel, resumeFn = session::resume, closeFn = { engine.close(); tok.close() },
         )
     }
 
     /** Read one meeting to the end (runs under the task's RunGen, so its events reach its session). */
     fun readerModelId() = ModelManager(ctx).readerSpec(TranscriptionConfig.Holder.config.llmModelId).id
-
-    /** A reading that continued from saved notes and failed is redone from the start: a bad
-     *  checkpoint must never cost the summary. */
-    private suspend fun readOne(task: ReadTask): SummaryResult {
-        try {
-            return readOnce(task)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!task.resumedNotes) throw e
-            Log.w("primeminutes-reader", "resumed reading failed, reading from the start", e)
-            task.resumedNotes = false
-            (task.notesEntry ?: task.entry)?.let(SessionLibrary::clearNotes)
-            task.seedUtts = null
-            return readOnce(task)
-        }
-    }
 
     private suspend fun readOnce(task: ReadTask): SummaryResult {
         val gen = task.gen
@@ -323,61 +282,17 @@ internal class ReaderWorker(private val host: Host) {
         Log.i("primeminutes-reader", "reader model: wanted=$wanted loaded=${readModel?.specId}")
         val model = readModel ?: loadReaderModel().also { readModel = it }
         model.resume()
-        // The notes are model-written Chinese: they follow the same script as the summary.
-        val conv = host.outputConverter(TranscriptionConfig.Holder.config)
-        val emit: (AgentEvent) -> Unit = { ev ->
-            TranscriptionService.events.tryEmit(gen to TranscriptEvent.Agent(if (conv == null) ev else ev.mapText(conv::convert)))
-        }
-        if (model.card.mode == studio.primeminutes.core.models.ModelCard.Mode.ONE_PASS) return readOnePass(task, model, emit)
-        val lane = ReaderLane(model.llm, model.system, model.card, emit)
-        if (task.text == null) {
-            // Checkpoint the notes after every window; a saved one lets an interrupted reading (Stop,
-            // crash, kill) continue instead of reading the whole transcript again.
-            lane.onCheckpoint { cp ->
-                task.checkpoint(cp, wanted)
-            }
-        }
-        val saved = if (task.text == null) (task.notesEntry ?: task.entry)?.let { SessionLibrary.loadNotes(it, wanted) } else null
-        val base = task.seedUtts ?: task.latest?.utterances
-        var resumed = false
-        if (saved != null && base != null) {
-            Log.i("primeminutes-reader", "resume reader: window=${saved.window} notes=${saved.journal.size} lines=${saved.offered}")
-            resumed = lane.resume(saved, base)
-            if (!resumed) Log.w("primeminutes-reader", "saved notes do not match the transcript: reading from the start")
-        }
-        task.resumedNotes = resumed
-        if (!resumed) lane.start()
-        try {
-            if (task.text != null) {
-                lane.feedText(task.text)
-                return finishLane(lane, emptyList(), task)
-            }
-            // Live: keep up with the recording until its talk ends (conflated: only the newest
-            // snapshot matters, feeding resumes from the stable index).
-            while (!task.final.isCompleted) {
-                if (task.aborted || task.preempted) throw CancellationException("reading stopped")
-                task.latest?.let(lane::feed)
-                delay(LIVE_FEED_MS)
-            }
-            task.latest?.let(lane::feed)
-            val fin = task.final.await()
-            if (task.aborted || task.preempted) throw CancellationException("reading stopped")
-            // No speech (silence, fillers, noise tags): no AI notes are written for it (SpeechCheck).
-            if (!studio.primeminutes.core.library.SpeechCheck.hasSpeech(fin.map { it.text })) return SummaryResult(null, null)
-            return finishLane(lane, fin, task)
-        } finally {
-            lane.close()
-        }
+        val emit: (AgentEvent) -> Unit = { ev -> TranscriptionService.events.tryEmit(gen to TranscriptEvent.Agent(ev)) }
+        return readOnePass(task, model, emit)
     }
 
     /**
      * A one-pass (v6) model's reading: the transcript is prefilled append-only as it becomes final
      * (live), parts are summarized at their budget and at the end, then merged and titled
-     * ([studio.primeminutes.core.reader.OnePassLane]). Minutes only: no notes, no actions, no checkpoint
-     * (an interrupted one-pass reading starts again).
+     * ([studio.primeminutes.core.reader.OnePassLane]). Minutes only, no checkpoint (an interrupted reading
+     * starts again).
      */
     private suspend fun readOnePass(task: ReadTask, model: ReaderModel, emit: (AgentEvent) -> Unit): SummaryResult {
-        task.resumedNotes = false
         val lane = studio.primeminutes.core.reader.OnePassLane(model.llm, model.card, model.ctx, emit,
             // {len} as iOS: live = unknown (live_assumed_s); a finished recording / file = its duration.
             expectedSeconds = if (!task.final.isCompleted) null else task.entry?.durationSec?.takeIf { it > 0 }
@@ -414,44 +329,13 @@ internal class ReaderWorker(private val host: Host) {
             val conv: (String) -> String = { task.converter?.convert(it) ?: it }
             val minutes = res.minutes?.let(conv) ?: ctx.getString(R.string.summary_no_notes)
             host.emitEvent(TranscriptEvent.SummaryComplete(minutes))
-            host.emitEvent(TranscriptEvent.ActionItemsComplete("-"))
             val title = res.title?.let(conv)
             title?.let { host.emitEvent(TranscriptEvent.Title(it)) }
             TranscriptionService.events.emit(task.gen to TranscriptEvent.Agent(AgentEvent.State(AgentState.DONE)))
-            return SummaryResult(title, minutes, notes = null, actions = null)
+            return SummaryResult(title, minutes)
         } finally {
             lane.close()
         }
-    }
-
-    /** Final transcript -> reader finish -> summary prose, action items, title (converted), emitted and returned. */
-    private suspend fun finishLane(lane: ReaderLane, final: List<TranscriptEvent.Utterance>, task: ReadTask): SummaryResult {
-        host.updateNotification(ctx.getString(R.string.svc_summarizing))
-        host.emitEvent(TranscriptEvent.Status(ctx.getString(R.string.svc_summarizing)))
-        val res = lane.finish(final)
-        if (task.aborted || task.preempted) throw CancellationException("reading stopped")
-        // Model guardrail: this reading's off-protocol counts, kept with the meeting (DEV diagnostics).
-        (task.entry ?: task.notesEntry)?.let { SessionLibrary.saveReaderGuard(it.dir, res.guard, TranscriptionConfig.Holder.config.llmModelId) }
-        val conv: (String) -> String = { task.converter?.convert(it) ?: it }
-        // The summary is prose written from the notes; the grouped minutes are the fallback.
-        val proseT0 = android.os.SystemClock.elapsedRealtime()
-        val prose = runCatching { lane.prose(res.journal) }
-            .onFailure { Log.w("primeminutes-reader", "prose summary failed; using minutes", it) }.getOrNull()
-        Log.i("primeminutes-reader", "prose: ${res.journal.size} notes, ${lane.lastProseParts} part(s), ${android.os.SystemClock.elapsedRealtime() - proseT0} ms")
-        // No notes at all (a short or off-topic recording): one plain line, not five empty sections.
-        val minutes = if (res.journal.isEmpty()) ctx.getString(R.string.summary_no_notes) else conv(prose ?: res.minutes)
-        val actions = conv(res.actions.joinToString("\n") { "- ${it.text.trimEnd('。')} [${it.ts}]" }.ifEmpty { "-" })
-        host.emitEvent(TranscriptEvent.SummaryComplete(minutes))
-        host.emitEvent(TranscriptEvent.ActionItemsComplete(actions))
-        val title = if (task.withTitle) runCatching { lane.title(res.journal) }.getOrNull()?.let(conv) else null
-        // Stopped while the summary or title was written: the cancelled calls returned empty — nothing is saved.
-        if (task.aborted || task.preempted) throw CancellationException("reading stopped")
-        title?.let { host.emitEvent(TranscriptEvent.Title(it)) }
-        TranscriptionService.events.emit(task.gen to TranscriptEvent.Agent(AgentEvent.State(AgentState.DONE, notes = res.journal.size)))   // the task's gen, like the lane's own agent events
-        // The AI notes themselves are saved with the meeting (one journal line each), so reopening
-        // it shows them again with their tap-to-check times; they used to be dropped here.
-        val notes = res.journal.takeIf { it.isNotEmpty() }?.joinToString("\n") { conv(ReaderProtocol.render(it)) }
-        return SummaryResult(title, minutes, notes, actions)
     }
 
     /** A task read to the end: save it into its library entry (when it has one). */
@@ -470,7 +354,7 @@ internal class ReaderWorker(private val host: Host) {
         if (SessionLibrary.byId(ctx, entry.id) == null) { ProcessingQueue.remove(ctx, entry.id); return }   // deleted meanwhile
         val cfg = TranscriptionConfig.Holder.config
         val updated = SessionLibrary.attachResults(
-            ctx, entry, fin, emptyMap(), r.summary, r.actions, r.title, r.notes,
+            ctx, entry, fin, emptyMap(), r.summary, null, r.title, null,
             cfg.asrModelId, cfg.asrBackend, readModel?.specId ?: readerModelId(),
         )
         if (updated == null) {
@@ -510,8 +394,7 @@ internal class ReaderWorker(private val host: Host) {
     /**
      * Live mode: ASR + diarization and the reader run at the same time, so the minutes are ready
      * about a minute after the meeting ends (integration note §2). It holds both models resident,
-     * so it needs the RAM: below ~5 GB the reader runs after transcription instead (same protocol,
-     * faster than real time since nothing waits for speech).
+     * so it needs the RAM (the model's own live gate): below it the summary is written after transcription.
      */
     fun liveReaderCapable(): Boolean {
         val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
@@ -587,11 +470,10 @@ internal class ReaderWorker(private val host: Host) {
     }
 
     /** Re-summarize an existing transcript (no re-decode / re-ASR). Keeps the existing title unless
-     *  asked — a re-run shouldn't churn a title the user likes. The reader produces the
-     *  summary, title and action items in the same pass. */
+     *  asked — a re-run shouldn't churn a title the user likes. */
     suspend fun runSummarizeOnly(transcript: String, withTitle: Boolean = false): SummaryResult {
         val cfg = TranscriptionConfig.Holder.config
-        if (transcript.isBlank()) { host.emitEvent(TranscriptEvent.ActionItemsComplete("-")); return SummaryResult(null, null) }
+        if (transcript.isBlank()) return SummaryResult(null, null)
         val task = ReadTask(currentGen(), host.outputConverter(cfg), withTitle, text = transcript)
         task.final.complete(emptyList())
         return awaitRead(submitRead(task))

@@ -58,7 +58,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import studio.primeminutes.core.llm.MeetingNotes
 import studio.primeminutes.data.speakerColorOn
 import studio.primeminutes.ui.renderMarkdown
 import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
@@ -109,7 +108,7 @@ internal fun TintTag(text: String, color: Color, modifier: Modifier = Modifier) 
 
 /** One line for the AI reader: a dot, what it did (or is doing), and 看過程 to open the Agent panel. */
 @Composable
-internal fun AgentStatusLine(running: Boolean, noteCount: Int, onOpen: (() -> Unit)?) {
+internal fun AgentStatusLine(running: Boolean, onOpen: (() -> Unit)?) {
     val pal = LocalPrimeMinutesPalette.current
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)) {
         Box(Modifier.size(7.dp).clip(CircleShape).background(if (running) PrimeMinutesPalette.Warning else PrimeMinutesPalette.Success))
@@ -117,7 +116,6 @@ internal fun AgentStatusLine(running: Boolean, noteCount: Int, onOpen: (() -> Un
         Text(
             when {
                 running -> stringResource(R.string.agent_status_reading)
-                noteCount > 0 -> stringResource(R.string.agent_status_done, noteCount)
                 else -> stringResource(R.string.agent_status_summary_done)
             },
             style = TypeRole.meta(), color = pal.Slate400, modifier = Modifier.weight(1f),
@@ -147,100 +145,6 @@ internal fun SummaryProse(summary: String, onSeek: ((Int) -> Unit)?) {
             )
         }
         Text(stringResource(R.string.summary_ai_caution), style = TypeRole.meta(), color = pal.Ink3)
-    }
-}
-
-/** One group of the Notes tab: its heading, its colour, its lines (raw, anchors included). */
-internal data class NoteGroup(val label: String, val color: Color, val lines: List<String>, val check: Boolean = false)
-
-private val FIRST_ANCHOR = Regex("""\[(\d+):(\d{2})(?::(\d{2}))?(?:\s*[,，、;；][^\]]*)?]""")
-
-/** The groups of [n] (plus the action items of the older format), empty ones left out. */
-@Composable
-internal fun noteGroups(n: MeetingNotes?, actionItems: String?): List<NoteGroup> {
-    val dark = LocalPrimeMinutesPalette.current.isDark
-    fun c(light: Long, darkC: Long) = Color(if (dark) darkC else light)
-    val actions = n?.actions?.takeIf { it.isNotEmpty() }
-        ?: actionItems?.lines()?.map { it.trim().removePrefix("-").removePrefix("*").trim() }?.filter { it.isNotEmpty() && it != "-" }.orEmpty()
-    return listOfNotNull(
-        NoteGroup(stringResource(R.string.notes_decisions), c(0xFF2E9156, 0xFF7FD3A2), n?.decisions.orEmpty()),
-        NoteGroup(stringResource(R.string.card_action_items), c(0xFF2F6FDE, 0xFF8DB4FF), actions),
-        NoteGroup(stringResource(R.string.notes_open), c(0xFF8A5A12, 0xFFE0A84A), n?.open.orEmpty()),
-        NoteGroup(stringResource(R.string.notes_topics), c(0xFF8A5CD0, 0xFFC4A8F5), n?.topics.orEmpty()),
-    ).plus(n?.extra.orEmpty().map { (k, v) -> NoteGroup(k, c(0xFFB03A8A, 0xFFF08CCB), v) })
-        .filter { it.lines.isNotEmpty() }
-}
-
-/** The live reader's kept notes grouped by type (決議, 待辦, 提議, 未決, 數字, other), each line "text [ts]". */
-@Composable
-internal fun agentNoteGroups(notes: List<studio.primeminutes.core.reader.Note>): List<NoteGroup> {
-    val dark = LocalPrimeMinutesPalette.current.isDark
-    fun c(light: Long, darkC: Long) = Color(if (dark) darkC else light)
-    val colors = mapOf(
-        "DECISION" to c(0xFF2E9156, 0xFF7FD3A2), "ACTION" to c(0xFF2F6FDE, 0xFF8DB4FF), "PROPOSAL" to c(0xFF8A5CD0, 0xFFC4A8F5),
-        "OPEN-ISSUE" to c(0xFF8A5A12, 0xFFE0A84A), "NUMBER" to c(0xFFB03A8A, 0xFFF08CCB),
-    )
-    val order = listOf("DECISION", "ACTION", "PROPOSAL", "OPEN-ISSUE", "NUMBER")
-    val by = notes.groupBy { studio.primeminutes.ui.fullTag(it.tag?.takeIf { t -> t != "-" } ?: "") }
-    val other = stringResource(R.string.tab_notes_plain)
-    return (order + by.keys.filter { it !in order }.sorted()).mapNotNull { k ->
-        val l = by[k]?.sortedBy { studio.primeminutes.core.reader.ReaderProtocol.parseTs(it.ts) ?: 0 } ?: return@mapNotNull null
-        NoteGroup(if (k.isEmpty()) other else studio.primeminutes.ui.tagLabel(k), colors[k] ?: LocalPrimeMinutesPalette.current.Slate400,
-            l.map { "${it.text} [${it.ts}]" }, check = k in setOf("DECISION", "ACTION", "NUMBER"))
-    }
-}
-
-/** The Notes tab: grouped by type, one line each, the time on the left plays from there. */
-@Composable
-internal fun NotesTab(groups: List<NoteGroup>, onSeek: ((Int) -> Unit)?) {
-    val pal = LocalPrimeMinutesPalette.current
-    val refs = studio.primeminutes.ui.LocalSpeakerRefs.current
-    if (groups.isEmpty()) {
-        Text(stringResource(R.string.notes_empty), color = pal.Slate400, modifier = Modifier.padding(top = Spacing.xxl))
-        return
-    }
-    Column(Modifier.fillMaxWidth()) {
-        groups.forEach { g ->
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = Spacing.lg, bottom = Spacing.xs)) {
-                TintTag(g.label, g.color, Modifier.semantics { heading() })
-                Spacer(Modifier.width(Spacing.sm))
-                Text("${g.lines.size}", style = TypeRole.meta(), color = pal.Ink3)
-            }
-            g.lines.forEachIndexed { i, raw ->
-                val m = FIRST_ANCHOR.find(raw)
-                val secs = m?.groupValues?.let { v ->
-                    if (v[3].isNotEmpty()) v[1].toInt() * 3600 + v[2].toInt() * 60 + v[3].toInt() else v[1].toInt() * 60 + v[2].toInt()
-                }
-                val label = m?.value?.removePrefix("[")?.substringBefore(']')?.split(Regex("""\s*[,，、;；]\s*"""))?.first()
-                val text = if (m != null && m.range.first > raw.length / 2) raw.removeRange(m.range).trim() else raw
-                if (i > 0) androidx.compose.material3.HorizontalDivider(color = pal.Hairline)
-                Row(Modifier.fillMaxWidth().padding(vertical = Spacing.sm), verticalAlignment = Alignment.Top) {
-                    val playFrom = label?.let { stringResource(R.string.cd_play_from, it) }
-                    Box(
-                        Modifier.widthIn(min = 52.dp).heightIn(min = 32.dp)
-                            .then(if (secs != null && onSeek != null) Modifier.clip(RoundedCornerShape(6.dp))
-                                .clickable(role = Role.Button) { onSeek(secs * 1000) }
-                                .semantics { contentDescription = playFrom ?: "" } else Modifier),
-                        contentAlignment = Alignment.TopStart,
-                    ) {
-                        Text(label ?: "", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
-                            color = if (onSeek != null) pal.Sky else pal.Slate400, modifier = Modifier.padding(top = 3.dp))
-                    }
-                    Text(
-                        renderMarkdown(refs(text), anchorColor = if (onSeek != null) pal.Sky else null, onSeek = onSeek),
-                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = MaterialTheme.typography.bodyMedium.fontSize * 1.6f),
-                        color = pal.Slate200, modifier = Modifier.weight(1f),
-                    )
-                    // 核對 only on the error-prone types (decisions, actions, figures): plays the cited moment.
-                    if (g.check && secs != null && onSeek != null) Text(
-                        stringResource(R.string.notes_check), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-                        color = pal.WarningText,
-                        modifier = Modifier.padding(start = Spacing.sm).clip(CircleShape).background(pal.WarningTint)
-                            .clickable(role = Role.Button) { onSeek(secs * 1000) }.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-            }
-        }
     }
 }
 

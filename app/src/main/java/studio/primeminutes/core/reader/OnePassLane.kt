@@ -8,8 +8,8 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * The one-pass summarization LANE (v6 models, `card.mode == one_pass`, integration note §12), beside
- * [ReaderLane]: the model reads the transcript of a part (up to its 32k context) in ONE user turn and
+ * The one-pass summarization LANE (v6 models, `card.mode == one_pass`, integration note §12)
+ * the model reads the transcript of a part (up to its 32k context) in ONE user turn and
  * writes that part's minutes in one reply.
  *
  * Live, the transcript is prefilled while the meeting runs, strictly append-only: [feed] takes only
@@ -104,7 +104,7 @@ class OnePassLane(
     }
 
     private fun offer(utts: List<TranscriptEvent.Utterance>) {
-        val lines = utts.mapNotNull { ReaderLane.toLine(it) }
+        val lines = utts.mapNotNull { ReaderProtocol.toLine(it) }
         if (lines.isNotEmpty()) post { lines.forEach(::onLine) }
     }
 
@@ -249,21 +249,27 @@ class OnePassLane(
     }
 
     /** One title call (distill/v5_title.py): the card's title prompt over the minutes' outline (`- 標題：首句`
-     *  lines), temperature 0, the title grammar applied after the fact ([OnePass.titleOf]). */
+     *  lines), temperature 0, the title grammar from the card: tokens holding an excluded character banned
+     *  while sampling, the reply cut to the card's length ([ModelCard.TitleCard.clean]). */
     private fun title(minutes: String): String? {
         val outline = OnePass.titleOutline(minutes).ifBlank { return null }
         llm.resetCache()
-        val prompt = card.title.prompt.replace("{outline}", outline).replace("{notes}", outline)
+        val tc = card.title
+        val prompt = tc.prompt.replace("{outline}", outline).replace("{notes}", outline)
         val toks = llm.tokenize(llm.template.userFirst, true) + llm.tokenize(prompt, false) + llm.tokenize(llm.template.p2, true)
-        if (toks.size + card.title.maxTokens + 8 > ctx || llm.append(toks) < 0) return null
-        val raw = llm.generateContinue(card.title.maxTokens, llm.template.end, 0f) {}
+        if (toks.size + tc.maxTokens + 8 > ctx || llm.append(toks) < 0) return null
+        val ban = if (tc.excludeChars.isEmpty()) emptySet() else llm.idsContaining(tc.excludeChars) - llm.template.stopIds
+        val raw = if (ban.isEmpty()) llm.generateContinue(tc.maxTokens, llm.template.end, 0f) {}
+            else llm.generateWith(tc.maxTokens, llm.template.end, GREEDY, ban) {}
         llm.resetCache()
-        return OnePass.titleOf(raw.substringBefore(llm.template.end).trim())
+        return tc.clean(raw.substringBefore(llm.template.end))
     }
 
     companion object {
         /** The streaming engine's provisional live edge (s): lines inside it may still be revised (iOS `revisionWindowS`). */
         const val REVISION_WINDOW_S = 10
+        /** The title call's sampler: greedy, no penalties (upstream T 0). */
+        private val GREEDY = studio.primeminutes.core.models.SamplerProfile(topK = 1, topP = 1f, temp = 0f)
     }
 
     override fun close() { executor.shutdownNow() }

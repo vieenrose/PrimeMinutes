@@ -76,8 +76,6 @@ class OnePassTest {
         assertEquals("又說了一句 [0:30]。" to true, OnePass.metaGuard("又說了一句 [0:30]。\n（備註：字數 1500）", Regex("備註|字數")))
         assertEquals("" to true, OnePass.metaGuard("以上符合要求", Regex("符合要求")))
         assertEquals("正文" to false, OnePass.metaGuard("正文", Regex("備註")))
-        assertEquals("會議重點與後續安排", OnePass.titleOf("會議重點與後續安排\n多的"))
-        assertEquals(null, OnePass.titleOf("「短"))
     }
 
     @Test fun partCleanupDropsPlanRepairsTimesAndStripsLists() {
@@ -89,7 +87,7 @@ class OnePassTest {
 
     /** A fake model: a token per character; records prefill calls and generation prompts. */
     private class Llm(private val replies: (Int) -> String) : ReaderLlm {
-        override val template: ChatTemplate = ModelCard.DEFAULT.template
+        override val template: ChatTemplate = studio.primeminutes.core.models.LlmRegistry.ALL.first().template
         val seq = StringBuilder()
         val appends = ArrayList<String>()
         val prompts = ArrayList<String>()
@@ -137,7 +135,7 @@ class OnePassTest {
         for (n in 1..12) lane.feed(UtteranceSnapshot(utts.take(n), stable = n - 1))
         val res = lane.finish(utts, withTitle = true)
         lane.close()
-        val lines = utts.map { studio.primeminutes.core.reader.ReaderLane.toLine(it)!! }
+        val lines = utts.map { studio.primeminutes.core.reader.ReaderProtocol.toLine(it)!! }
         val want = OnePass.planParts(lines, lines.map { it.render().length + 1 }, 100)
         assertEquals(want.map { r -> lines.slice(r) }, lane.partLines)
         assertTrue(lane.partLines.size >= 2)
@@ -153,7 +151,8 @@ class OnePassTest {
         assertTrue(llm.bans.all { it.isEmpty() })                       // stopped replies long enough: no rounds
         assertTrue(res.minutes!!.startsWith("## 第1部分"))
         assertTrue(llm.prompts.last().contains("- 第1部分：內容寫得夠長"))   // the title reads the outline
-        assertEquals(null, res.title)                                    // "## …" breaks the title grammar: no title
+        // The title grammar from the card: excluded characters (`#`) stripped, first line, at most 36 characters.
+        assertEquals("第3部分", res.title)
     }
 
     @Test fun batchModeIsTheSamePath() = runBlocking {

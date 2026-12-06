@@ -63,8 +63,8 @@ class InFlightImportTest {
     @Test fun stopBanksTheCheckpointNextToTheAudio() {
         state.begin(growing(3), 0)
         val keep = listOf(TranscriptEvent.Utterance(0, "hello", 0.0, 1.0, 0))
-        state.checkpoint = InFlightImport.Checkpoint(SessionLibrary.Progress("fp", keep, 1.0, false, "")) { null }
-        state.bankOnStop { error("no notes: the model id is not asked for") }
+        state.checkpoint = InFlightImport.Checkpoint(SessionLibrary.Progress("fp", keep, 1.0, false, ""))
+        state.bankOnStop()
         val e = SessionLibrary.list(ctx).single()
         val p = SessionLibrary.loadProgress(e)!!
         assertEquals(keep, p.utterances)

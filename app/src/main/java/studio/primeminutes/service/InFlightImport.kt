@@ -4,7 +4,6 @@ import android.util.Log
 import studio.primeminutes.core.audio.WavIo
 import studio.primeminutes.core.audio.patchWavHeader
 import studio.primeminutes.core.library.SessionLibrary
-import studio.primeminutes.core.reader.ReaderCheckpoint
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -28,8 +27,8 @@ internal class InFlightImport(
     /** Move the finalized WAV into a new library entry ([SessionLibrary.promoteRecording]). */
     private val promote: (wav: File, durationSec: Int) -> SessionLibrary.Entry?,
 ) {
-    /** The in-flight import's resume checkpoint: frozen prefix + the reader's notes so far. */
-    class Checkpoint(val progress: SessionLibrary.Progress, val notes: () -> ReaderCheckpoint?)
+    /** The in-flight import's resume checkpoint: the frozen transcript prefix. */
+    class Checkpoint(val progress: SessionLibrary.Progress)
 
     /** The decoded work WAV of the import currently in flight, or null. */
     var wav: File? = null
@@ -140,13 +139,12 @@ internal class InFlightImport(
      * service is still alive. The decoded WAV is already on disk and its writer is flushed by
      * AudioDecoder's `use`, so what is saved is every second transcribed so far.
      */
-    @Synchronized fun bankOnStop(readerModelId: () -> String) {
+    @Synchronized fun bankOnStop() {
         // A new import's audio is promoted into a new entry; a run over an existing entry has one.
         val e = save("stop") ?: owner
         val c = checkpoint
         if (e != null && c != null) {
             SessionLibrary.saveProgress(e, c.progress)
-            c.notes()?.let { SessionLibrary.saveNotes(e, readerModelId(), it) }
             Log.i(STOP_TAG, "banked ${e.id}: ${c.progress.utterances.size} lines to ${c.progress.asrDoneSec.toInt()} s")
         }
         // Once: a repeated Stop (the notification's, the screen's) finds nothing left to bank.

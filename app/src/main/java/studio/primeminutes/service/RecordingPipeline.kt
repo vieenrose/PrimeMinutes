@@ -215,7 +215,6 @@ internal class RecordingPipeline(
                     val keep = utterances.take(frozenCount)
                     if (keep.isNotEmpty()) SessionLibrary.saveProgress(saved, SessionLibrary.Progress(
                         host.transcriptFingerprint(cfg), keep, keep.last().endSec, false, ""))
-                    live.latestCp?.let { SessionLibrary.saveNotes(saved, host.reader.readerModelId(), it) }
                 }
             }
         }

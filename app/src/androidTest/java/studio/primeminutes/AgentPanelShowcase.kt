@@ -23,8 +23,6 @@ import org.junit.runner.RunWith
 import studio.primeminutes.core.config.ThemeMode
 import studio.primeminutes.core.reader.AgentEvent
 import studio.primeminutes.core.reader.AgentState
-import studio.primeminutes.core.reader.DropReason
-import studio.primeminutes.core.reader.Note
 import studio.primeminutes.ui.AgentPanel
 import studio.primeminutes.ui.AgentUiState
 import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
@@ -69,42 +67,21 @@ class AgentPanelShowcase {
             rule.runOnIdle { agent.apply(e) }
             if (pauseMs > 0) Thread.sleep(pauseMs)
         }
-        val notes = listOf(
-            listOf(Note(1, 1, "0:07", "OPEN-ISSUE", "物業推卸監控責任，住戶要求後續調查"),
-                Note(2, 1, "0:41", "DECISION", "建議有車庫的住戶優先停在車庫內"),
-                Note(3, 1, "1:51", "ACTION", "物業調查保安是否失職")),
-            listOf(Note(4, 2, "4:38", "ACTION", "住戶提供車輛在小區受損的證據與保險材料"),
-                Note(5, 2, "5:14", "ACTION", "物業調閱監控記錄並向保險公司報備")),
-            listOf(Note(6, 3, "5:40", "NUMBER", "處理時限為四到五天"),
-                Note(7, 3, "9:12", "ACTION", "物業協調外包公司加快水電維修")),
-        )
-        val replies = listOf(
-            "NOTE [0:07] (OPEN-ISSUE) 物業推卸監控責任…\nNOTE [0:41] (DECISION) 建議有車庫的住戶…\nNOTE [1:51] (ACTION) 物業調查保安…",
-            "NOTE [4:38] (ACTION) 住戶提供車輛受損證據…\nNOTE [5:14] (ACTION) 物業調閱監控記錄…",
-            "NOTE [5:40] (NUMBER) 處理時限為四到五天\nNOTE [9:12] (ACTION) 物業協調外包公司…",
-        )
         emit(AgentEvent.State(AgentState.STARTING), 1500)
-        emit(AgentEvent.Fed(0, "prefix", 431, 2100, 431))
-        var ctx = 431
-        for (w in 1..3) {
-            emit(AgentEvent.State(AgentState.LISTENING, window = w, ctxTokens = ctx, notes = (w - 1) * 2))
+        var ctx = 0
+        for (w in 1..2) {
+            emit(AgentEvent.State(AgentState.LISTENING, window = w, ctxTokens = ctx, ctxMax = 32768))
             repeat(8) {
-                ctx += 245
-                emit(AgentEvent.Fed(w, "segment", 245, 900, ctx), 700)
+                ctx += 512
+                emit(AgentEvent.Fed(w, "segment", 512, 900, ctx), 700)
             }
-            emit(AgentEvent.State(AgentState.READING, window = w, ctxTokens = ctx), 300)
-            replies[w - 1].chunked(6).forEach { emit(AgentEvent.TurnToken(w, it), 120) }
-            notes[w - 1].forEach { emit(AgentEvent.NoteKept(it), 250) }
-            if (w == 2) emit(AgentEvent.NoteDropped(w, "NOTE [3:02] (ACTION) 物業幫忙找肇事車輛", DropReason.DUPLICATE))
-            emit(AgentEvent.TurnDone(w, replies[w - 1], notes[w - 1].size, 31_000L + w * 4_000L), 400)
+            // Hold the live state for screenshots (first part only).
+            if (w == 1) Thread.sleep((args.getString("holdLiveMs") ?: "20000").toLong())
+            emit(AgentEvent.State(AgentState.READING, window = w, ctxTokens = ctx, ctxMax = 32768), 3000)
+            ctx = 0
         }
-        emit(AgentEvent.State(AgentState.LISTENING, window = 4, ctxTokens = ctx, notes = 7))
-        repeat(4) { ctx += 245; emit(AgentEvent.Fed(4, "segment", 245, 900, ctx), 700) }
-        // Hold the live state for screenshots, then finish.
-        Thread.sleep((args.getString("holdLiveMs") ?: "20000").toLong())
-        emit(AgentEvent.State(AgentState.READING, window = 4, ctxTokens = ctx), 300)
-        emit(AgentEvent.TurnDone(4, "", 0, 18_000L))
-        emit(AgentEvent.State(AgentState.DONE, ctxTokens = ctx, notes = 7))
+        emit(AgentEvent.State(AgentState.SUMMARIZING, window = 2), 1500)
+        emit(AgentEvent.State(AgentState.DONE))
         Thread.sleep((args.getString("holdDoneMs") ?: "20000").toLong())
     }
 }

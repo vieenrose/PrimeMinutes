@@ -531,57 +531,16 @@ object SessionLibrary {
 
     private const val NOTES = "pending_notes.json"
 
-    /** The reader's checkpoint (journal + how many transcript lines it covers), atomic. */
-    /** The reader's off-protocol counts of the meeting's last reading (model guardrail, DEV
-     *  diagnostics): a sidecar next to the meta, rewritten by each reading. */
-    const val READER_GUARD = "reader_guard.json"
-
-    fun saveReaderGuard(dir: File, g: studio.primeminutes.core.reader.ReaderGuard, llmModelId: String) {
-        runCatching { File(dir, READER_GUARD).writeTextAtomic(g.toJson().put("model", llmModelId).put("at", System.currentTimeMillis()).toString()) }
-            .onFailure { Log.w(TAG, "could not save the reader guard counts", it) }
-    }
-
-    fun loadReaderGuard(dir: File): studio.primeminutes.core.reader.ReaderGuard? =
-        runCatching { studio.primeminutes.core.reader.ReaderGuard.fromJson(JSONObject(File(dir, READER_GUARD).readText())) }.getOrNull()
-
-    fun saveNotes(entry: Entry, llmModelId: String, cp: studio.primeminutes.core.reader.ReaderCheckpoint) {
-        runCatching {
-            val arr = org.json.JSONArray()
-            cp.journal.forEach { arr.put(JSONObject().put("id", it.id).put("window", it.window).put("ts", it.ts).put("tag", it.tag ?: JSONObject.NULL).put("text", it.text)) }
-            val o = JSONObject().put("llm", llmModelId).put("window", cp.window).put("offered", cp.offered).put("digest", cp.digest).put("journal", arr)
-            val tmp = File(entry.dir, "$NOTES.tmp")
-            tmp.writeText(o.toString())
-            if (!tmp.renameTo(File(entry.dir, NOTES))) { File(entry.dir, NOTES).delete(); tmp.renameTo(File(entry.dir, NOTES)) }
-        }.onFailure { Log.w(TAG, "could not persist notes for ${entry.id}", it) }
-    }
-
-    /** The reader checkpoint written with [llmModelId] (another model's notes are not reused). */
-    fun loadNotes(entry: Entry, llmModelId: String): studio.primeminutes.core.reader.ReaderCheckpoint? {
-        val f = File(entry.dir, NOTES)
-        if (!f.exists()) return null
-        return runCatching {
-            val o = JSONObject(f.readText())
-            if (o.optString("llm") != llmModelId) return@runCatching null
-            val a = o.getJSONArray("journal")
-            val journal = List(a.length()) { i ->
-                val n = a.getJSONObject(i)
-                studio.primeminutes.core.reader.Note(n.getInt("id"), n.getInt("window"), n.getString("ts"), if (n.isNull("tag")) null else n.getString("tag"), n.getString("text"))
-            }
-            studio.primeminutes.core.reader.ReaderCheckpoint(journal, o.getInt("window"), o.getInt("offered"), o.optLong("digest", 0L))
-        }.onFailure { Log.w(TAG, "corrupt notes in ${entry.id}", it) }.getOrNull()
-    }
-
+    /** The retired v4 reader's notes checkpoint: no longer written; [clearNotes] removes a leftover one. */
     fun clearNotes(entry: Entry) {
         runCatching { File(entry.dir, NOTES).delete() }
     }
 
     fun hasProgress(entry: Entry): Boolean = File(entry.dir, PROGRESS).exists()
 
-    /** [keepNotes]: the transcript moves on (Resume hands it to the queue) but the reading continues
-     *  from the notes read so far. */
-    fun clearProgress(entry: Entry, keepNotes: Boolean = false) {
+    fun clearProgress(entry: Entry) {
         runCatching { File(entry.dir, PROGRESS).delete() }
-        if (!keepNotes) clearNotes(entry)
+        clearNotes(entry)
     }
 
     fun clearPendingTranscript(entry: Entry) {

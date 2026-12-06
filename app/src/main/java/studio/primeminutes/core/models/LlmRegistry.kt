@@ -31,11 +31,9 @@ data class LlmSpec(
     val shortName: String = "",
     /** The context the graph is loaded with, in tokens (the mobile graphs run at 4k). */
     val maxCtx: Int,
-    /** The reader's system prompt, shipped next to the weights (they must stay paired). */
-    val systemPromptFile: String = "",
-    /** How to drive these weights (model_cards/<name>.json): chat template, sampler, budgets,
-     *  the reader protocol and the title/prose/Ask prompts. */
-    val card: ModelCard = ModelCard.DEFAULT,
+    /** How to drive these weights (model_cards/<name>.json): chat template, sampler, the one-pass
+     *  protocol and the title / Ask prompts. */
+    val card: ModelCard,
     /** The model that replaces this one, or null. A replaced model is not offered any more; it stays
      *  listed so a phone that has it keeps reading with it until its successor is installed (then its
      *  files are deleted), and so meetings and notes it wrote keep their provenance. */
@@ -248,7 +246,6 @@ object LlmRegistry {
         mainFile = "prime6_3p5gb_main.tflite",
         tokenizerFile = "tokenizer.spiece",
         maxCtx = 32768,
-        systemPromptFile = "",
         card = ModelCard.load("prime6-3.5gb-v6"),
         minRam = PRIME6_MIN_RAM,
         liveMinRam = PRIME6_MIN_RAM,
@@ -276,7 +273,6 @@ object LlmRegistry {
         mainFile = "prime6_2gb_main.tflite",
         tokenizerFile = "tokenizer.spiece",
         maxCtx = 32768,
-        systemPromptFile = "",
         card = ModelCard.load("prime6-2gb-v6"),
         // Measured 2026-12-05: reader VmHWM 2.44 GB (A53, 32k one-pass, 90-min meeting) + ~0.33 GB for the live speech
         // engine (Note10+ co-resident run: 4.11 GB with the 3.5GB reader at 3.79 GB). A 6 GB phone holds ~2.8 GB;

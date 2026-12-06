@@ -95,7 +95,7 @@ class ImportPipelineTest {
         val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(wav).toString()) }
         withTimeout(20_000) { while (p.inFlight.checkpoint == null || host.of<TranscriptEvent.UtteranceSnapshot>().size < 3) delay(10) }
         // ACTION_STOP: bank first (the run may never unwind), then cancel and wait.
-        p.inFlight.bankOnStop { "model" }
+        p.inFlight.bankOnStop()
         val entry = SessionLibrary.list(ctx).single()
         val banked = SessionLibrary.loadProgress(entry)
         assertNotNull(banked)
@@ -126,7 +126,7 @@ class ImportPipelineTest {
         val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(src).toString()) }
         withTimeout(20_000) { while (p.inFlight.checkpoint == null || host.of<TranscriptEvent.UtteranceSnapshot>().size < 4) delay(10) }
         assertFalse("still decoding", p.inFlight.decoded)
-        p.inFlight.bankOnStop { "model" }
+        p.inFlight.bankOnStop()
         run.cancelAndJoin()
         val stopped = SessionLibrary.list(ctx).single()
         assertTrue("only a prefix was decoded", InFlightImport.bankedSeconds(stopped.wavFile, 0) in 1..10)
@@ -196,7 +196,7 @@ class ImportPipelineTest {
         val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(SessionLibrary.importSource(item)!!).toString()) }
         withTimeout(20_000) { while (p.inFlight.checkpoint == null || host.of<TranscriptEvent.UtteranceSnapshot>().size < 4) delay(10) }
         assertFalse("still decoding", p.inFlight.decoded)
-        p.inFlight.bankOnStop { "model" }
+        p.inFlight.bankOnStop()
         run.cancelAndJoin()
         val stopped = SessionLibrary.list(ctx).single()
         assertEquals(item.id, stopped.id)
@@ -224,7 +224,7 @@ class ImportPipelineTest {
         val p = ImportPipeline(host)
         val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(importCopy(4.0)).toString()) }
         withTimeout(20_000) { while (!p.inFlight.decoded || p.inFlight.checkpoint == null) delay(10) }
-        p.inFlight.bankOnStop { "model" }
+        p.inFlight.bankOnStop()
         run.cancelAndJoin()
         val e = SessionLibrary.list(ctx).single()
         assertEquals(4, e.durationSec)
@@ -244,8 +244,8 @@ class ImportPipelineTest {
         val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(importCopy(60.0)).toString()) }
         withTimeout(20_000) { while (p.inFlight.checkpoint == null || host.of<TranscriptEvent.UtteranceSnapshot>().size < 3) delay(10) }
         assertFalse("the decoder is still at work", p.inFlight.decoded)
-        p.inFlight.bankOnStop { "model" }
-        p.inFlight.bankOnStop { "model" }   // the notification's Stop right after the screen's
+        p.inFlight.bankOnStop()
+        p.inFlight.bankOnStop()   // the notification's Stop right after the screen's
         run.cancel()
         assertNotNull("the run unwinds (its finally runs) instead of hanging in the decoder's send",
             withTimeoutOrNull(10_000) { runCatching { run.await() }; true })
@@ -267,7 +267,7 @@ class ImportPipelineTest {
         val p = ImportPipeline(host)
         val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(importCopy(30.0)).toString()) }
         withTimeout(20_000) { while (p.inFlight.checkpoint == null || host.of<TranscriptEvent.UtteranceSnapshot>().size < 3) delay(10) }
-        p.inFlight.bankOnStop { "model" }
+        p.inFlight.bankOnStop()
         run.cancel(); withTimeout(10_000) { runCatching { run.await() } }
         val e = SessionLibrary.list(ctx).single()
         val first = SessionLibrary.loadProgress(e)!!
@@ -277,7 +277,7 @@ class ImportPipelineTest {
         withTimeout(20_000) {
             while ((p.inFlight.checkpoint?.progress?.asrDoneSec ?: 0.0) < first.asrDoneSec + 3) delay(10)
         }
-        p.inFlight.bankOnStop { "model" }   // banked by the stop handler itself, whatever the run does next
+        p.inFlight.bankOnStop()   // banked by the stop handler itself, whatever the run does next
         val banked = SessionLibrary.loadProgress(e)!!
         assertTrue("the Resume's own lines are banked (${banked.asrDoneSec} > ${first.asrDoneSec})", banked.asrDoneSec > first.asrDoneSec + 2)
         assertEquals("the lines saved before stay as they were", first.utterances, banked.utterances.take(first.utterances.size))
@@ -286,18 +286,16 @@ class ImportPipelineTest {
         assertTrue(SessionLibrary.loadProgress(e)!!.asrDoneSec >= banked.asrDoneSec)
     }
 
-    /** Stop while the notes are being read: the complete transcript stays complete, the reading's notes go to the entry. */
+    /** Stop while the summary is being written: the complete transcript stays complete. */
     @Test fun aStopWhileReadingKeepsTheCompleteTranscript() = runBlocking {
         val host = FakePipelineHost(ctx, scope, durationSec = 3.0)
         val p = ImportPipeline(host)
         val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(workWav(3.0)).toString()) }
-        val task = withTimeout(20_000) {
+        withTimeout(20_000) {
             while (host.reader.readTasks.firstOrNull()?.final?.isCompleted != true) delay(20)
-            host.reader.readTasks.single()
         }
         val e = SessionLibrary.list(ctx).single()
-        assertEquals("the reading's windows are kept with the entry", e.id, task.notesEntry?.id)
-        p.inFlight.bankOnStop { "model" }
+        p.inFlight.bankOnStop()
         assertTrue("not overwritten by the ASR phase's last checkpoint", SessionLibrary.loadProgress(e)!!.asrComplete)
         run.cancel(); withTimeout(10_000) { runCatching { run.await() } }
         assertTrue(SessionLibrary.loadProgress(e)!!.asrComplete)

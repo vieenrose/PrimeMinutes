@@ -12,14 +12,6 @@ import studio.primeminutes.core.llm.NativeSampler
 class OnePassCardTest {
     private val prime6 = LlmRegistry.byId(LlmRegistry.PRIME6_ID)
 
-    @Test fun readerCardsStayReaderMode() {
-        LlmRegistry.ALL.filter { it.id !in LlmRegistry.V6_IDS }.forEach {
-            assertEquals(it.id, ModelCard.Mode.READER, it.card.mode)
-            assertNull(it.card.onePass)
-            assertFalse(it.card.sampler.extended)   // mobile-v1/v2 sample exactly as before
-        }
-    }
-
     @Test fun prime6IsAOnePassV6ModelAt32k() {
         assertEquals("prime6-3.5gb", prime6.id)
         assertEquals("v6", prime6.generation)
@@ -149,8 +141,8 @@ class OnePassCardTest {
         assertEquals(listOf(3, 9), n.biasIds.toList())
         assertEquals(listOf(Float.NEGATIVE_INFINITY, -1f), n.biasValues.toList())
         assertEquals(listOf(1, 50, 106), n.banIds.toList())
-        // The mobile cards: nothing extended.
-        val d = NativeSampler.of(ModelCard.DEFAULT.sampler, 0.2f, 0, emptySet()) { IntArray(1) }
+        // A plain profile: nothing extended.
+        val d = NativeSampler.of(SamplerProfile(40, 0.95f, 0.2f), 0.2f, 0, emptySet()) { IntArray(1) }
         assertEquals(listOf(0.2f, 0.95f, 1f, 0f, 1.75f, 0f, 0f), d.f.toList())
         assertEquals(0, d.breakers.size)
         assertEquals(0, d.banIds.size)
@@ -167,11 +159,9 @@ class OnePassCardTest {
         assertEquals(ModelCard.Mode.ONE_PASS, c.mode)
         assertEquals("head ", c.onePass!!.head)
         assertEquals(" tail", c.onePass!!.tail)
-        assertEquals(ModelCard.DEFAULT.budget, c.budget)     // the unused sections: the default card's
-        assertEquals(ModelCard.DEFAULT.reader.stop, c.reader.stop)
         assertEquals(70, c.onePass!!.minReplyChars(1000))   // 7 % of a short part
         assertEquals(1500, c.onePass!!.minReplyChars(100_000))
-        // A reader card without its sections still fails.
+        // A card without the one_pass mode (a retired reader card) is refused.
         val bad = text.replace("\"mode\":\"one_pass\",", "")
         assertTrue(runCatching { ModelCard.parse(bad) }.isFailure)
     }

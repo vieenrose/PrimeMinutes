@@ -129,10 +129,10 @@ class RunRegistryTest {
         assertEquals(listOf(TranscriptEvent.Partial("", reset = true), TranscriptEvent.Partial("Summary")), log.filterIsInstance<TranscriptEvent.Partial>())
         RunRegistry.fold(log, TranscriptEvent.SummaryComplete("Summary."))
         assertTrue(log.none { it is TranscriptEvent.Partial })
-        // The AI notes trace: streamed tokens join, a new reading starts it over.
-        RunRegistry.fold(log, TranscriptEvent.Agent(AgentEvent.TurnToken(1, "a")))
-        RunRegistry.fold(log, TranscriptEvent.Agent(AgentEvent.TurnToken(1, "b")))
-        assertEquals(TranscriptEvent.Agent(AgentEvent.TurnToken(1, "ab")), log.last())
+        // The reading trace: a run of prefills keeps only the newest, a new reading starts it over.
+        RunRegistry.fold(log, TranscriptEvent.Agent(AgentEvent.Fed(1, "segment", 512, 10, 600)))
+        RunRegistry.fold(log, TranscriptEvent.Agent(AgentEvent.Fed(1, "segment", 512, 10, 1112)))
+        assertEquals(TranscriptEvent.Agent(AgentEvent.Fed(1, "segment", 512, 10, 1112)), log.last())
         RunRegistry.fold(log, TranscriptEvent.Agent(AgentEvent.State(AgentState.STARTING)))
         assertEquals(1, log.count { it is TranscriptEvent.Agent })
     }

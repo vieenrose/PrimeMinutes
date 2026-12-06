@@ -151,7 +151,6 @@ fun SettingsContent(
             RowGroup(stringResource(R.string.settings_recording)) {
                 NavRow(stringResource(R.string.settings_speaker_delay), stringResource(R.string.settings_seconds, config.speakerDelaySec), "settings-row-recording") { page = "recording" }
                 SwitchRow(stringResource(R.string.settings_ask), config.askEnabled, enabled) { onChange(config.copy(askEnabled = it)) }
-                SwitchRow(stringResource(R.string.settings_show_actions), config.showActionItems, enabled) { onChange(config.copy(showActionItems = it)) }
                 var bgOn by remember { mutableStateOf(studio.primeminutes.online.BackgroundCheck.enabled(ctx)) }
                 SwitchRow(stringResource(R.string.bg_check_title), bgOn, enabled) { bgOn = it; studio.primeminutes.online.BackgroundCheck.setEnabled(ctx, it) }
                 var hwOn by remember { mutableStateOf(studio.primeminutes.core.config.ThemeStore.loadHwMonitor(ctx)) }
@@ -258,17 +257,6 @@ fun SettingsContent(
         if (page == "inference") Section(stringResource(R.string.settings_inference)) {
             InferencePanel(enabled)
             if (BuildConfig.DEBUG) AiBenchmark(enabled)   // its 60 s clip ships in debug builds only
-        }
-
-        if (page == "recording") Section(stringResource(R.string.settings_experimental)) {
-        SwitchRow(stringResource(R.string.settings_show_actions), config.showActionItems, enabled) {
-            onChange(config.copy(showActionItems = it))
-        }
-        Text(
-            stringResource(R.string.settings_show_actions_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = pal.Slate400,
-        )
         }
 
         if (page == "recording") Section(stringResource(R.string.sub_source)) {
@@ -436,7 +424,8 @@ private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (S
         }
     }
     Text(
-        stringResource(R.string.reader_model_prime6_hint, if (totalMem >= LlmRegistry.PRIME6_MIN_RAM) LlmRegistry.PRIME6_MIN_RAM_GB else LlmRegistry.PRIME6_2GB_MIN_RAM_GB),
+        // The 2GB model has no RAM gate; the 3.5GB one is offered from its registry gate (PRIME6_MIN_RAM, an "8 GB" phone).
+        stringResource(R.string.reader_model_prime6_hint, LlmRegistry.PRIME6_MIN_RAM_GB),
         style = MaterialTheme.typography.bodySmall,
         color = pal.Slate400,
     )

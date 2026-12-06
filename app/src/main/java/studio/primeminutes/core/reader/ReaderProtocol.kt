@@ -3,13 +3,11 @@ package studio.primeminutes.core.reader
 import java.util.TreeMap
 
 /**
- * The meeting reader's protocol, ported from github.com/vieenrose/meeting-summarizer
- * (`eval/phone_live.py`, `eval/realtime_agent.py` harness v3, `summarizer/ingest.py`): the transcript
- * lines and journal notes as the model reads them. A port, not a design choice.
+ * Transcript lines as the summarizer reads them (`[m:ss] S1: text`), ported from
+ * github.com/vieenrose/meeting-summarizer `summarizer/ingest.py`, and the timestamp repair of
+ * model-written `[m:ss]` citations.
  */
 object ReaderProtocol {
-    // The model-specific part (headers, reply grammar, caps, minutes) is the model card's: ReaderCard.
-
     /** ingest.format_ts: `M:SS` under an hour, `H:MM:SS` from an hour on. */
     fun formatTs(seconds: Int): String {
         val h = seconds / 3600
@@ -101,16 +99,13 @@ object ReaderProtocol {
     fun cleanText(text: String): String =
         WS.replace(FILLER.replace(NON_SPEECH_TAG.replace(text, ""), ""), " ").trim()
 
-    /** realtime_agent.similar: character-bigram Jaccard. */
-    fun similar(a: String, b: String): Double {
-        fun bg(t: String): Set<String> = (0 until t.length - 1).map { t.substring(it, it + 2) }.toSet()
-        val x = bg(a)
-        val y = bg(b)
-        return (x intersect y).size.toDouble() / maxOf(1, (x union y).size)
+    /** An utterance as the model reads it (ingest.segments_to_lines): cleaned text, `S{n}`
+     *  speaker labels (the engine's own numbering), whole seconds. Null when nothing is left. */
+    fun toLine(u: studio.primeminutes.core.events.TranscriptEvent.Utterance): Line? {
+        val text = cleanText(u.text)
+        if (text.isEmpty()) return null
+        return Line(kotlin.math.floor(u.startSec).toInt(), u.speaker?.let { "S${it + 1}" }, text)
     }
-
-    /** realtime_agent.render: a journal note as the model reads it back. */
-    fun render(n: Note): String = "#${n.id} [${n.ts}] " + (n.tag?.let { "($it) " } ?: "") + n.text
 }
 
 /** One transcript line as the model reads it (ingest.Line). [speaker] is "S1", "S2", … or null. */
@@ -118,19 +113,5 @@ data class Line(val startS: Int, val speaker: String?, val text: String) {
     fun render(): String = "[${ReaderProtocol.formatTs(startS)}] " + (speaker?.let { "$it: " } ?: "") + text
 }
 
-/** A journal entry. [tag] is DECISION / ACTION / NUMBER / OPEN-ISSUE / "-" or null. */
+/** A note of the retired v4 reader (old meetings' saved journals; Ask's note provenance). */
 data class Note(val id: Int, val window: Int, val ts: String, val tag: String?, val text: String)
-
-/**
- * Window size, context budget and the journal budget on restart, from the model card. [STANDARD]
- * is the upstream 8k protocol (§4, the parity golden). The shipped card holds the LiteRT mobile
- * graphs' 4k protocol (§12.3): a 1,500-token window and a 1,200-token compacted journal — with 4k
- * of context the restart check fires before every window, so each window is read from a fresh
- * prompt (system, compacted journal, window), exactly the per-window protocol.
- */
-data class ReaderBudget(val windowTokens: Int, val ctxBudget: Int, val restartBudget: Int) {
-    companion object {
-        /** phone_live.py: realtime_agent.WINDOW_TOKENS, the 8k context (note §4.4), the compacted journal on restart. */
-        val STANDARD = ReaderBudget(windowTokens = 2000, ctxBudget = 8192, restartBudget = 2500)
-    }
-}

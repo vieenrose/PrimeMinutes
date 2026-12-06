@@ -25,8 +25,6 @@ data class TranscriptionConfig(
     /** Speech recognizer chunk (AsrRegistry): 160 / 480 / 960 / 1920 ms. Longer = more accurate words, shown later.
      *  Affects the saved transcript too (a recording or an import is transcribed with the variant installed then). */
     val asrLatencyMs: Int = studio.primeminutes.core.models.AsrRegistry.DEFAULT_MS,
-    /** Experimental: show the model's action items under the summary (off by default — not reliable enough). */
-    val showActionItems: Boolean = false,
     /** Ask — a question over the whole library, answered by the reader model from the passages the
      *  search ranks highest (plan §6). On by default: the Ask button shows once the AI notes model is
      *  downloaded (it was an Experimental toggle, off, that few found). */

@@ -245,10 +245,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
         }
 
         // Live mode: the reader loads now and reads the transcript while it is being recognized.
-        val live = if (summarizeAfter) host.reader.startLiveReader().also { t ->
-            // Resumed capture: the reader continues from its saved notes over the transcript so far.
-            if (resume != null) { t.notesEntry = existing; t.seedUtts = prior }
-        } else null
+        val live = if (summarizeAfter) host.reader.startLiveReader() else null
         try {
         val engine = try {
             host.createEngine(models)
@@ -283,7 +280,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
                             if (summarizeAfter && foreground && frozenCount > 0) {
                                 val keep = utterances.take(frozenCount)
                                 val progress = SessionLibrary.Progress(host.transcriptFingerprint(cfg), keep, keep.last().endSec, false, "")
-                                inFlight.checkpoint = InFlightImport.Checkpoint(progress) { live?.latestCp }
+                                inFlight.checkpoint = InFlightImport.Checkpoint(progress)
                                 // Once a minute of audio, on disk too: a kill does not run the stop handler.
                                 if (recoverableCopy != null && progress.asrDoneSec - progressSavedSec >= 60) {
                                     ImportRecovery.saveProgress(ctx, recoverableCopy, progress)
@@ -331,11 +328,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
                         if (keep.isNotEmpty()) {
                             SessionLibrary.saveProgress(e, SessionLibrary.Progress(
                                 host.transcriptFingerprint(cfg), keep, keep.last().endSec, asrFinished, ""))
-                            live?.latestCp?.let { SessionLibrary.saveNotes(e, host.reader.readerModelId(), it) }
                         }
-                        // The reading goes on after the ASR phase: each of its windows is kept with the
-                        // entry from now on, so a Stop while it reads keeps the notes read so far.
-                        live?.let { t -> if (t.notesEntry == null) t.notesEntry = e }
                     }
                 }
                 // Stopped before the end, the audio was banked by the stop handler: the screen follows
@@ -413,8 +406,8 @@ internal class ImportPipeline(private val host: PipelineHost) {
                         result.first.map { studio.primeminutes.core.people.SpeakerCarryOver.Turn(it.startSec, it.endSec, it.speaker) })
                 }
                 val updated = SessionLibrary.attachResults(
-                    ctx, libEntry, utts, names, result.second.summary, result.second.actions,
-                    result.second.title, result.second.notes, cfg.asrModelId, cfg.asrBackend, cfg.llmModelId,
+                    ctx, libEntry, utts, names, result.second.summary, null,
+                    result.second.title, null, cfg.asrModelId, cfg.asrBackend, cfg.llmModelId,
                 )
                 Log.i(STOP_TAG, "runPipeline attach -> ${updated?.id ?: "NULL (buildSession failed)"}")
                 if (updated != null) {

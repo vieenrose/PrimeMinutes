@@ -40,7 +40,7 @@ import studio.primeminutes.core.models.LlmRegistry
 import studio.primeminutes.core.models.ModelCard
 import studio.primeminutes.core.models.ModelManager
 import studio.primeminutes.core.reader.AgentEvent
-import studio.primeminutes.core.reader.ReaderLane
+import studio.primeminutes.core.reader.OnePassLane
 import studio.primeminutes.core.reader.ReaderProtocol
 import studio.primeminutes.core.session.PrimeMinutesSession
 import studio.primeminutes.data.SpeakerName
@@ -60,11 +60,8 @@ import java.nio.ByteOrder
  *  - asr:    16 kHz mono float PCM -> GainNormalizer -> 4096-sample blocks -> SilenceSkipper ->
  *            NemoStreamEngine (litert_host, the shipped ggml-free engine) -> final snapshot, times
  *            mapped back to the source, as ImportPipeline does.
- *  - reader: a transcript -> ReaderLane with the model's card -> prose, actions, title, notes, as
- *            ReaderWorker.finishLane does (the ReaderRegressionGate approach: the whole transcript
- *            at once, not the live reading during the import).
- *  - prose:  the prose summary (and title) again from a reader output's journal ("reader" json per
- *            item), with the cfg "card" (prompt or budget experiments without reading again).
+ *  - reader: a transcript -> OnePassLane with the model's card -> minutes and title, as
+ *            ReaderWorker.readOnePass does (the whole transcript at once, not the live reading).
  *  - ask:    the meetings seeded into a Robolectric library (session.m4a with the embedded session,
  *            indexed by LibraryIndexer with the app's embedder), then AskEngine.ask over the whole
  *            library, one fresh conversation per question.
@@ -84,7 +81,6 @@ class QualityEvalHarness {
         when (mode) {
             "asr" -> asr()
             "reader" -> reader()
-            "prose" -> proseOnly()
             "ask" -> ask()
             "retrieve" -> retrieveOnly()
             "engines" -> engines()
@@ -202,90 +198,23 @@ class QualityEvalHarness {
                 for (item in todo) {
                     val name = item.getString("name")
                     val utts = utterances(File(item.getString("utts"))).let { u -> if (limitSec > 0) u.filter { it.startSec < limitSec } else u }
-                    val drops = HashMap<String, Int>()
                     val t0 = System.nanoTime()
                     val session = MfaSession(engine, tok, spec.sampler.topK, spec.sampler.topP, template = spec.template)
-                    var tFinish = 0.0; var tProse = 0.0
-                    var language: String? = null; var proseRaw: String? = null
-                    val (res, prose, title) = ReaderLane(session, File(dir, spec.systemPromptFile).readText(), card) { ev ->
-                        if (ev is AgentEvent.NoteDropped) synchronized(drops) { drops.merge(ev.reason.name, 1, Int::plus) }
-                    }.use { lane ->
+                    // ReaderWorker.readOnePass's path, the whole transcript at once (no script conversion).
+                    val res = OnePassLane(session, card, engine.context, {}, expectedSeconds = utts.lastOrNull()?.endSec?.toInt()).use { lane ->
                         lane.start()
-                        val r = lane.finish(utts)
-                        tFinish = (System.nanoTime() - t0) / 1e9
-                        val p = runCatching { lane.prose(r.journal) }.getOrNull()
-                        tProse = (System.nanoTime() - t0) / 1e9
-                        language = lane.language; proseRaw = lane.lastProseRaw
-                        Triple(r, p, runCatching { lane.title(r.journal) }.getOrNull())
+                        lane.finish(utts, withTitle = true)
                     }
                     val secs = (System.nanoTime() - t0) / 1e9
-                    // ReaderWorker.finishLane's outputs (no script conversion: the converter is the user's setting).
-                    val minutes = prose ?: res.minutes
-                    val actions = res.actions.joinToString("\n") { "- ${it.text.trimEnd('。')} [${it.ts}]" }.ifEmpty { "-" }
-                    val notes = res.journal.joinToString("\n") { ReaderProtocol.render(it) }
+                    val minutes = res.minutes.orEmpty()
                     File(out, "$name.reader.${spec.id}.json").writeText(JSONObject().put("meeting", name).put("model", spec.id)
-                        .put("threads", threads).put("load_sec", loadSec).put("seconds", secs).put("finish_sec", tFinish).put("prose_sec", tProse)
+                        .put("threads", threads).put("load_sec", loadSec).put("seconds", secs).put("parts", res.parts)
                         .put("utterances", utts.size).put("chars", utts.sumOf { it.text.length })
-                        .put("notes_count", res.journal.size).put("actions_count", res.actions.size).put("dropped", JSONObject(drops as Map<*, *>))
-                        .put("title", title).put("summary", minutes).put("prose_ok", prose != null).put("minutes_raw", res.minutes)
-                        .put("actions", actions).put("notes", notes)
-                        .put("language", language ?: JSONObject.NULL).put("card", card.name).put("limit_sec", limitSec)
-                        .put("prose_raw", proseRaw ?: JSONObject.NULL)
-                        .put("tags_raw", JSONArray(TS_ANY.findAll(proseRaw.orEmpty()).map { it.value }.toList()))
-                        .put("tags_bad_raw", JSONArray(TS_ANY.findAll(proseRaw.orEmpty()).map { it.value }.filter { !WELL_FORMED.matches(it) || it.substring(1, it.length - 1) !in res.journal.map { n -> n.ts } }.toList()))
-                        .put("tags_bad_out", JSONArray(TS_ANY.findAll(minutes).map { it.value }.filter { !WELL_FORMED.matches(it) || it.substring(1, it.length - 1) !in res.journal.map { n -> n.ts } }.toList()))
-                        .put("hay_hans", hans.convert(listOf(title.orEmpty(), minutes, actions, notes).joinToString("\n"))).toString(1))
+                        .put("title", res.title).put("summary", minutes).put("card", card.name).put("limit_sec", limitSec)
+                        .put("tags_bad_out", JSONArray(TS_ANY.findAll(minutes).map { it.value }.filter { !WELL_FORMED.matches(it) }.toList()))
+                        .put("hay_hans", hans.convert(listOf(res.title.orEmpty(), minutes).joinToString("\n"))).toString(1))
                 }
             } finally { engine.close(); tok.close() }
-    }
-
-    /** A rendered journal line (ReaderProtocol.render: `#id [ts] (TAG) text`). */
-    private val NOTE_LINE = Regex("""^#(\d+) \[([^\]]+)\] (?:\(([^)\s]+)\) )?(.*)$""")
-
-    private fun proseOnly() = runBlocking {
-        val models = File(cfg.getString("models_dir"))
-        val threads = cfg.optInt("threads", 4)
-        val spec = LlmRegistry.byId(cfg.getJSONArray("llm").getString(0))
-        val card = cfg.optString("card").ifEmpty { null }?.let { ModelCard.parse(File(it).readText()) } ?: spec.card
-        val tag = cfg.optString("tag", "prose")
-        val dir = File(models, spec.dirName)
-        val todo = items().filter { !File(out, "${it.getString("name")}.$tag.json").exists() }
-        if (todo.isEmpty()) return@runBlocking
-        val engine = MfaEngine.load(File(dir, spec.mainFile).parentFile!!.path, ctx = spec.maxCtx, threads = threads,
-            weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, stopIds = spec.template.stopIds)
-        val tok = SpTokenizer.load(File(dir, spec.tokenizerFile).path)
-        try {
-            for (item in todo) {
-                val name = item.getString("name")
-                val r = JSONObject(File(item.getString("reader")).readText())
-                val journal = r.getString("notes").lines().mapNotNull { NOTE_LINE.find(it) }.map { m ->
-                    val (id, ts, t, text) = m.destructured
-                    studio.primeminutes.core.reader.Note(id.toInt(), 0, ts, t.ifEmpty { null }, text)
-                }
-                val lang = r.optString("language").ifEmpty { null }
-                val session = MfaSession(engine, tok, spec.sampler.topK, spec.sampler.topP, template = spec.template)
-                val t0 = System.nanoTime()
-                var raw: String? = null; var parts = 0; var raws = emptyList<String>()
-                val (prose, title) = ReaderLane(session, File(dir, spec.systemPromptFile).readText(), card) {}.use { lane ->
-                    val p = runCatching { lane.prose(journal, lang) }.getOrNull()
-                    raw = lane.lastProseRaw; parts = lane.lastProseParts; raws = lane.lastProseRaws
-                    p to (if (cfg.optBoolean("title", false)) runCatching { lane.title(journal, lang) }.getOrNull() else null)
-                }
-                val secs = (System.nanoTime() - t0) / 1e9
-                val ts = journal.map { it.ts }
-                File(out, "$name.$tag.json").writeText(JSONObject().put("meeting", name).put("model", spec.id).put("threads", threads)
-                    .put("reader", item.getString("reader")).put("language", lang ?: JSONObject.NULL).put("card", card.name)
-                    .put("notes_count", journal.size).put("parts", parts).put("prose_sec", secs)
-                    .put("journal_tokens", journal.sumOf { tok.encode(studio.primeminutes.core.reader.ReaderProtocol.render(it) + "\n").size })
-                    .put("summary", prose ?: JSONObject.NULL).put("title", title ?: r.opt("title"))
-                    .put("prose_raw", raw ?: JSONObject.NULL)
-                    .put("raw_tokens", JSONArray(raws.map { tok.encode(it).size })).put("max_tokens", card.forLanguage(lang).prose.maxTokens)
-                    .put("raw_chars", JSONArray(raws.map { it.length }))
-                    .put("tags_raw", JSONArray(TS_ANY.findAll(raw.orEmpty()).map { it.value }.toList()))
-                    .put("tags_bad_raw", JSONArray(TS_ANY.findAll(raw.orEmpty()).map { it.value }.filter { !WELL_FORMED.matches(it) || it.substring(1, it.length - 1) !in ts }.toList()))
-                    .put("hay_hans", hans.convert(prose.orEmpty())).toString(1))
-            }
-        } finally { engine.close(); tok.close() }
     }
 
     /** Any bracket of digits and separators (a timestamp tag, well-formed or not), and a well-formed one. */

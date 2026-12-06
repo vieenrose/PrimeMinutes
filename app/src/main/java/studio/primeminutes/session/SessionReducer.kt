@@ -742,11 +742,6 @@ object SessionReducer {
             }
             // Queue events were already folded into the queue's panel (the view shows that one).
             is TranscriptEvent.Agent -> if (gen != TranscriptionService.QUEUE_GEN) emit(SessionEffect.AgentApply(e.event))
-            is TranscriptEvent.ActionItemsComplete -> {
-                s = s.copy(actionItems = e.text.ifBlank { "-" }, status = str(R.string.status_done), running = false)
-                if (s.libraryDir != null && !s.watchingQueue) s = s.copy(sessionDirty = true)
-            }
-            is TranscriptEvent.NotesComplete -> s = s.copy(meetingNotes = e.notes)
             is TranscriptEvent.Failed -> {
                 val msg = str(R.string.status_error, e.error)
                 // pendingNextTalk: the capture wasn't saved → don't roll into a new recording.

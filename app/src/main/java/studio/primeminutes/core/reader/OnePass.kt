@@ -175,11 +175,4 @@ object OnePass {
             if (t.startsWith("決定") || t.startsWith("待辦")) null
             else "- $t：" + m.groupValues[2].replace(Regex("""\[[\d:]+\]"""), "").split("。")[0].trim()
         }.joinToString("\n")
-
-    /** The title grammar `root ::= [^\n#\[\]「」"]{4,36}` applied after the fact: the reply up to its first
-     *  excluded character, at most 36 characters, null under 4. */
-    fun titleOf(reply: String): String? {
-        val t = reply.takeWhile { it !in "\n#[]「」\"" }.take(36).trim()
-        return t.takeIf { it.length >= 4 }
-    }
 }

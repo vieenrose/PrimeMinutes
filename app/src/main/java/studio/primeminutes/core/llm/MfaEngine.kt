@@ -74,6 +74,10 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
      *  cache behind its frontier is then prefilled again from 0 instead of corrupting it. */
     fun setSwaGuard(window: Int) { lock.readLock().withLock { if (handle != 0L) nativeSetSwaGuard(handle, window) } }
 
+    /** SWA ring snapshots the split graph keeps for prefix forks (the title call after the minutes), clamped
+     *  0..16 natively; overrides the `MFA_SWA_SNAPS` environment fallback. From the model card. */
+    fun setSwaSnapshots(n: Int) { lock.readLock().withLock { if (handle != 0L) nativeSetSwaSnapshots(handle, n.coerceIn(0, 16)) } }
+
     /** Forget the cache (the next request prefills from 0) and zero the per-token KV scales. */
     fun reset() { lock.readLock().withLock { if (handle != 0L) MfaCompute.run { nativeReset(handle) } } }
 
@@ -113,7 +117,7 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
          */
         fun load(dir: String, ctx: Int, threads: Int, weightCache: String, backend: Int = 0,
                  main: String = "$dir/prefill_decode_fused.tflite",
-                 stopIds: Set<Int> = studio.primeminutes.core.models.ModelCard.DEFAULT.template.stopIds): MfaEngine =
+                 stopIds: Set<Int> = studio.primeminutes.core.models.LlmRegistry.ALL.first().template.stopIds): MfaEngine =
             MfaEngine(nativeLoad(dir, main, ctx, threads, weightCache, backend)).also {
                 nativeSetStops(it.handle, stopIds.toIntArray())
             }
@@ -129,6 +133,7 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
         ): IntArray
         @JvmStatic private external fun nativeSetBan(h: Long, on: Boolean)
         @JvmStatic private external fun nativeSetSwaGuard(h: Long, window: Int)
+        @JvmStatic private external fun nativeSetSwaSnapshots(h: Long, n: Int)
         @JvmStatic private external fun nativeReset(h: Long)
         @JvmStatic private external fun nativePerTokenKv(h: Long): Boolean
         @JvmStatic private external fun nativeAgree(h: Long, ids: IntArray, forced: IntArray): Int

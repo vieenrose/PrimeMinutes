@@ -8,7 +8,10 @@ package studio.primeminutes.core.reader
  */
 interface ReaderLlm {
     /** The model's chat template: every turn the reader writes is framed by its pieces. */
-    val template: studio.primeminutes.core.models.ChatTemplate get() = studio.primeminutes.core.models.ModelCard.DEFAULT.template
+    val template: studio.primeminutes.core.models.ChatTemplate
+
+    /** Ids of the tokens whose piece contains any of [chars] (to ban them, e.g. the title grammar); empty when unknown. */
+    fun idsContaining(chars: String): Set<Int> = emptySet()
 
     /** Token ids of [text] without BOS; [special] parses template pieces (`<|turn>` …). */
     fun tokenize(text: String, special: Boolean): IntArray

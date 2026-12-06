@@ -61,7 +61,7 @@ class SettingsContentTest {
     // While a run is going the sheet is read-only (there is no engine picker any more).
     @Test fun disabledStateDisablesTheSettings() {
         host(enabled = false)
-        compose.onNodeWithText(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.getString(studio.primeminutes.R.string.settings_show_actions)).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.getString(studio.primeminutes.R.string.settings_ask)).performScrollTo().assertIsNotEnabled()
     }
 
     @Test fun aboutSectionShowsTheAppVersion() {
