@@ -161,9 +161,9 @@ class OnePassCardTest {
         assertEquals(" tail", c.onePass!!.tail)
         assertEquals(70, c.onePass!!.minReplyChars(1000))   // 7 % of a short part
         assertEquals(1500, c.onePass!!.minReplyChars(100_000))
-        // A card without the one_pass mode (a retired reader card) is refused.
-        val bad = text.replace("\"mode\":\"one_pass\",", "")
-        assertTrue(runCatching { ModelCard.parse(bad) }.isFailure)
+        // A card without a mode is a v4 reader card, read for Ask only; an unknown mode is refused.
+        assertEquals(ModelCard.Mode.READER, ModelCard.parse(text.replace("\"mode\":\"one_pass\",", "")).mode)
+        assertTrue(runCatching { ModelCard.parse(text.replace("one_pass\",", "notes\",")) }.isFailure)
     }
 
     @Test fun twoV6ModelsPickedByRam() {

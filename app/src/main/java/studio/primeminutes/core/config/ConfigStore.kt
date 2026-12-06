@@ -42,7 +42,8 @@ object ConfigStore {
             summaryScript = summaryScript,
             // A new key: "askEnabled" was saved false by every settings change while Ask was an
             // off-by-default experiment, so it says nothing about what the user wants now.
-            askEnabled = p.getBoolean("askOnV6", d.askEnabled),
+            askEnabled = p.getBoolean("askOn", d.askEnabled),
+            askOnV6 = p.getBoolean("askOnV6", d.askOnV6),
         )
     }
 
@@ -54,7 +55,8 @@ object ConfigStore {
             putInt("asrLatencyMs", c.asrLatencyMs)
             putString("llmModelId", c.llmModelId)
             putString("summaryScript", c.summaryScript)
-            putBoolean("askOnV6", c.askEnabled)
+            putBoolean("askOn", c.askEnabled)
+            putBoolean("askOnV6", c.askOnV6)
             // Settings of retired engines (hotwords, VAD, speaker-count hint, precise diarization, ASR
             // hardware) — nothing reads them any more.
             RETIRED_KEYS.forEach(::remove)

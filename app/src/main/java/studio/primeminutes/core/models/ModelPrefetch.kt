@@ -1,5 +1,6 @@
 package studio.primeminutes.core.models
 
+import kotlinx.coroutines.sync.withLock
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -100,7 +101,10 @@ object ModelPrefetch {
         if (cancelledThisRun) return
         scope.launch {
             val p = pending(app)
-            if (!DownloadPlan.mayPrefetch(consent(app), unmetered(app), p)) return@launch
+            if (!DownloadPlan.mayPrefetch(consent(app), unmetered(app), p)) {
+                maybeFetchAsk(app)
+                return@launch
+            }
             start(app, p)
         }
     }
@@ -138,6 +142,7 @@ object ModelPrefetch {
                             agg.end("llm")
                         }
                         Log.i(TAG, "prefetch done")
+                        maybeFetchAsk(app)
                         break
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
@@ -163,6 +168,25 @@ object ModelPrefetch {
             }
         }
     }
+
+    /** Ask keeps the Gemma meeting agent (owner decision 2026-12-06): fetch it in the background only when Ask is on,
+     *  on Wi-Fi only (or any network if the user allowed it), once the summarizer is in. Not part of [pending]: a
+     *  recording never waits for it. Nothing to fetch when Ask runs on the summarizer (`askOnV6`). */
+    private suspend fun maybeFetchAsk(app: Context) {
+        val cfg = ConfigStore.load(app)
+        if (cancelledThisRun || !cfg.askEnabled || cfg.askOnV6) return
+        val c = consent(app)
+        if (!(c == DownloadPlan.Consent.ANY_NETWORK || c == DownloadPlan.Consent.WIFI_ONLY && unmetered(app))) return
+        val ask = studio.primeminutes.core.ask.AskEngine.askSpec(app)
+        val mm = ModelManager(app)
+        if (mm.llmReady(ask) || !mm.llmReady(mm.readerSpec(cfg.llmModelId))) return
+        askMutex.withLock {
+            if (mm.llmReady(ask)) return
+            Log.i(TAG, "fetching the Ask model ${ask.id}")
+            runCatching { mm.ensureLlmModel(ask) { } }.onFailure { Log.w(TAG, "Ask model fetch: ${it.message}") }
+        }
+    }
+    private val askMutex = kotlinx.coroutines.sync.Mutex()
 
     /** Cancel button: stops the prefetch (the file being fetched starts over next time). */
     @Synchronized fun cancel() {

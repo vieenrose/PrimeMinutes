@@ -29,7 +29,10 @@ data class TranscriptionConfig(
      *  search ranks highest (plan §6). On by default: the Ask button shows once the AI notes model is
      *  downloaded (it was an Experimental toggle, off, that few found). */
     /** Ask on the v6 summarizer, zero-shot: off by default (owner decision 2026-12-05). */
-    val askEnabled: Boolean = false,
+    /** Ask (owner decision 2026-12-06): on by default, on the Gemma meeting agent (LlmRegistry.askSpec). */
+    val askEnabled: Boolean = true,
+    /** Ask on the v6 summarizer (Prime6) instead of Gemma, zero-shot: off by default, no UI (dev flag). */
+    val askOnV6: Boolean = false,
 
     // --- Summarization ---
     // The actually-used summary model. MUST track LlmRegistry.DEFAULT_ID — hardcoding it here (it was

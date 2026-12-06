@@ -6,14 +6,15 @@
   The whole meeting is summarized in one pass, by topic, with a time anchor on every sentence: summaries cover
   more of the meeting and read better.
 - The meeting is read while you record; after Stop only the end of the meeting and the writing remain.
-- The earlier AI notes models (Gemma E2B / E4B) are removed and their files deleted after the update;
-  the new model downloads once (about 3.4 GB, or 4.4 GB on 8 GB phones).
+- The earlier AI notes models no longer write summaries; the new model downloads once (about 3.4 GB, or
+  4.4 GB on 8 GB phones). The older Gemma E4B mobile-v1 files are deleted after the update.
 - Simplified Chinese meetings are summarized through Traditional Chinese and shown back in Simplified.
 - AI notes are gone: the typed notes (decisions, actions, figures), the Notes tab, the Check buttons and the
   action items. A meeting now has a summary and a title; meetings saved with notes still open (their notes are
   kept in the file but not shown).
 - Titles are short again (at most 36 characters).
-- Ask is off by default in this version.
+- Ask keeps its Gemma model (E4B mobile-v2 on 8 GB phones that have it, else E2B) until the next model
+  generation; it is downloaded in the background only while Ask is on.
 
 ## Known issues
 

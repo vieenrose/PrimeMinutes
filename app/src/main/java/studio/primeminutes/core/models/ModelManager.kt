@@ -344,7 +344,7 @@ class ModelManager(context: Context) {
         val n = name.lowercase()
         return when {
             n == NEMO_DIR -> ModelKind.ASR
-            LlmRegistry.ALL.any { it.dirName == n } -> ModelKind.LLM
+            (LlmRegistry.ALL + LlmRegistry.ASK_MODELS).any { it.dirName == n } -> ModelKind.LLM
             EmbedRegistry.ALL.any { it.dirName == n } -> ModelKind.EMBED
             // MOSS-TD is an ASR model that happens to ship as a .gguf — classify it before the
             // generic gguf→LLM rule below, or Settings lists it as a summary model.
@@ -683,8 +683,9 @@ class ModelManager(context: Context) {
 
         /** Earlier meeting-agent versions (v3 root GGUF, v5), replaced by v11; reclaimed after v11 verifies. */
         private val RETIRED_LLM_DIRS = listOf("gemma4-meeting-agent-gguf", "gemma4-meeting-agent", "gemma4-meeting-agent-v5-gguf", "gemma4-meeting-agent-v11-gguf",
-            // The Gemma meeting agents, retired by the v6 summarizers (integration note §13).
-            "gemma4-meeting-agent-e2b-mobile-v1", "gemma4-meeting-agent-e4b-mobile", "gemma4-meeting-agent-e4b-mobile-v2")
+            // E4B mobile-v1, replaced by mobile-v2. E2B mobile-v1 and E4B mobile-v2 are Ask's models (LlmRegistry.ASK_MODELS):
+            // kept (owner decision 2026-12-06: Ask keeps Gemma until Prime8).
+            "gemma4-meeting-agent-e4b-mobile")
 
         /** Retired by the nemo switch; reclaimed only after the new models verify. */
         private val LITERT_RETIRED = setOf(

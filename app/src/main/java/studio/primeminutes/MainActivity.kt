@@ -1380,7 +1380,7 @@ private fun TranscribeScreen(
     val meetingEntry by produceState<SessionLibrary.Entry?>(null, s.libraryDir, s.recentsVersion) {
         value = s.libraryDir?.let { d -> withContext(Dispatchers.IO) { SessionLibrary.byId(context, d.name) } }
     }
-    val askMeetingAvailable = s.config.askEnabled && readerReady && meetingEntry != null && utterances.isNotEmpty()
+    val askMeetingAvailable = s.config.askEnabled && askModelReady && meetingEntry != null && utterances.isNotEmpty()
     fun pickResult(r: studio.primeminutes.core.embed.MeetingSearch.Result) {
         resultsOpen = false
         searchMatches.indexOf(r.line).takeIf { it >= 0 }?.let { matchPos = it }

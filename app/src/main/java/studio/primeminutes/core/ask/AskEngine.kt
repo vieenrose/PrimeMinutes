@@ -282,10 +282,11 @@ object AskEngine {
     fun available(context: Context): Boolean =
         EmbedHost.ready(context) && ModelManager(context).llmReady(askSpec(context))
 
-    /** The model Ask runs on: the summarizer (Prime6, zero-shot, at its 4k aux context), behind the Ask flag
-     *  (TranscriptionConfig.askEnabled, off by default for v6). */
-    fun askSpec(context: Context): studio.primeminutes.core.models.LlmSpec =
-        ModelManager(context).readerSpec(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)
+    /** The model Ask runs on ([LlmRegistry.askSpec]): the Gemma meeting agent, or Prime6 behind the `askOnV6` flag. */
+    fun askSpec(context: Context): studio.primeminutes.core.models.LlmSpec {
+        val c = studio.primeminutes.core.config.TranscriptionConfig.Holder.config
+        return LlmRegistry.askSpec(c.llmModelId, studio.primeminutes.core.config.ConfigStore.totalMem(context), c.askOnV6, ModelManager(context)::llmReady)
+    }
 
     fun busy(): Boolean = studio.primeminutes.service.RunRegistry.busy
 
@@ -578,7 +579,9 @@ object AskEngine {
     }
 
     /** The card of the model loaded for Ask (else the chosen one). */
-    private fun card() = LlmRegistry.byId(modelId ?: LlmRegistry.current(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId).id).card
+    private fun card() = modelId?.let(LlmRegistry::anyById)?.card ?: studio.primeminutes.core.config.TranscriptionConfig.Holder.config.let { c ->
+        LlmRegistry.askSpec(c.llmModelId, 0L, c.askOnV6) { false }.card
+    }
 
     private fun tokenizer(app: Context): SpTokenizer {
         tok?.let { return it }

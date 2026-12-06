@@ -112,7 +112,15 @@ maintainer's 3.12 GB (VmHWM, 3,600-token prompt) to confirm the 7 GiB gate.
 - Engine: HF Prime6-mfa-engine `0218b137` src/ is byte-identical to the in-tree base `280605e5`; nothing to port.
 - Live prefill in `feed_slice_tokens` (512) slices; the tail + turn suffix only at Stop.
 - zh-CN: OpenCC s2t on the transcript before the model; the minutes go back to the user's script after merge6.
-- Ask: on the summarizer, zero-shot at 4k, off by default (`askOnV6`); `[` added to Ask's DRY breakers; no note
+- Ask (owner decision 2026-12-06, supersedes the line below): Ask keeps the Gemma meeting agent until Prime8 —
+  E4B mobile-v2 on phones from `E4B_MIN_RAM` that have it installed, else E2B mobile-v1 (`LlmRegistry.askSpec`,
+  `ASK_MODELS`: outside `ALL`, never offered as summarizer; cards `gemma4-meeting-agent-zh{,-v2}.json` restored
+  byte-identical, mode `reader` read for template/sampler/Ask only). Ask is on by default (key `askOn`); the
+  Gemma model is fetched in the background only when Ask is on (`ModelPrefetch.maybeFetchAsk`). Their folders are
+  no longer in `RETIRED_LLM_DIRS` (E4B mobile-v1 stays retired). Ask on Prime6 stays behind `askOnV6` (off, no UI).
+  Ask is still refused while a recording / transcription / summary runs (`RunRegistry.busy`): never co-resident
+  with a Prime6 summary.
+- (superseded) Ask: on the summarizer, zero-shot at 4k, off by default (`askOnV6`); `[` added to Ask's DRY breakers; no note
   bonus in retrieval.
 - Known issues: #10 (summary quality) improved, not closed; #11 English meetings (the v6 prompt is zh-TW).
 
