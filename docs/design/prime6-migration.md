@@ -1,6 +1,6 @@
 # Prime6 migration: v6 one-pass summarizers replace the v4 readers (Android)
 
-Status: plan, 2026-12-04. Owner decision: the next Prime Minutes version ships two v6 models and nothing
+Status: plan 2026-12-04; Android steps 1-7 done 2026-12-06 (§7, §8). Owner decision: the next Prime Minutes version ships two v6 models and nothing
 else as summarizer: **Prime6-3.5GB** (8 GB phones) and **Prime6-2GB** (smaller phones), chosen by RAM.
 The maintainer publishes both on HF with a manifest (sizes, SHA-256, revision) and the custom LiteRT
 engine. Until then `LlmRegistry` holds TODO placeholders (`pendingArtifacts = true`) and the v4 readers
@@ -114,5 +114,27 @@ maintainer's 3.12 GB (VmHWM, 3,600-token prompt) to confirm the 7 GiB gate.
 - zh-CN: OpenCC s2t on the transcript before the model; the minutes go back to the user's script after merge6.
 - Ask: on the summarizer, zero-shot at 4k, off by default (`askOnV6`); `[` added to Ask's DRY breakers; no note
   bonus in retrieval.
-- Not done yet: removal of the v4 reader protocol and the notes UI (§3 steps 4-7); SWA snapshots for the title.
 - Known issues: #10 (summary quality) improved, not closed; #11 English meetings (the v6 prompt is zh-TW).
+
+## 8. Done on Android (2026-12-06, branch prime6-v6-android)
+
+- §3 steps 4-7: the v4 reader is removed — `MeetingReader`, `ReaderLane`, `ReaderCard`, `ReaderGuard`, the notes
+  checkpoint / resume and the guard sidecar, `ReaderParityTest` + goldens + `tools/reader-parity`, the reader-only
+  tests, both Gemma cards and `ModelCard.DEFAULT`. `ReaderProtocol` keeps what one-pass uses (`formatTs`,
+  `parseTs`, `parseLine`, `cleanText`, `repairTimestamps`, `toLine`, `Line`) and the `Note` type (Ask's
+  provenance of old meetings). Cards are one_pass only (schema 1, no `budget` / `reader` / `prose` / languages).
+- UI: no Notes tab, no 核對, no action items (card, setting, events). The Agent panel shows the reading state only
+  (loading, reading part k, writing part k, summary, done) and the context fill. Old meetings open as before; a
+  saved v4 journal is kept unchanged in the file (written back on save) but not shown. Old meetings' saved action
+  items still go into shared documents. Ask is unchanged (owner decision pending).
+- Title grammar from the card (`title.max_chars` 36, `min_chars` 4, `exclude_chars` `\n#[]「」"`, both cards):
+  tokens holding an excluded character are banned while the greedy title is sampled, then the reply is cut to its
+  first line and 36 characters (`ModelCard.TitleCard.clean`).
+- SWA snapshots: `one_pass.swa_snapshots` = 4 on both cards → `MfaEngine.setSwaSnapshots` (JNI, clamped 0..16,
+  overrides `MFA_SWA_SNAPS`), set by `ReaderWorker` at load. Note: the title call starts from a reset cache
+  (`resetCache` drops the snapshots), so the snapshots only pay off once the title forks from the minutes' prefix;
+  measure on device before relying on it.
+- Settings: the Prime6 hint says 2GB runs on every supported phone, 3.5GB from `PRIME6_MIN_RAM_GB` (8 GB phones).
+- Device validation still needed (Note10+, A53): ReaderRegressionGate Check A/B, a live recording end to end
+  (panel states, title length, no notes UI), an old meeting with notes opening and re-saving, the release
+  (minified) build launching and summarizing, peak RSS with snapshots on.

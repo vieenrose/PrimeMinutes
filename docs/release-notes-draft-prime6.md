@@ -9,12 +9,17 @@
 - The earlier AI notes models (Gemma E2B / E4B) are removed and their files deleted after the update;
   the new model downloads once (about 3.4 GB, or 4.4 GB on 8 GB phones).
 - Simplified Chinese meetings are summarized through Traditional Chinese and shown back in Simplified.
+- AI notes are gone: the typed notes (decisions, actions, figures), the Notes tab, the Check buttons and the
+  action items. A meeting now has a summary and a title; meetings saved with notes still open (their notes are
+  kept in the file but not shown).
+- Titles are short again (at most 36 characters).
 - Ask is off by default in this version.
 
 ## Known issues
 
-- #10: summary quality is better but the issue is not fully resolved; it stays open.
-- #11: English meetings get a summary of lower quality (the model is tuned for Chinese meetings).
+- #10 (open): summary quality is better but the issue is not fully resolved.
+- #11 (open): English meetings get a summary of lower quality; the model and its prompt are tuned for
+  Chinese meetings.
 
 ## Install
 
