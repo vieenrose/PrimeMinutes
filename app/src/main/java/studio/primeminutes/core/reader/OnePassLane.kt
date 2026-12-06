@@ -249,27 +249,16 @@ class OnePassLane(
     }
 
     /** One title call (distill/v5_title.py): the card's title prompt over the minutes' outline (`- 標題：首句`
-     *  lines), temperature 0, the title grammar from the card: tokens holding an excluded character banned
-     *  while sampling, the reply cut to the card's length ([ModelCard.TitleCard.clean]). */
+     *  lines) or, for a card titling from the transcript, over every line read; temperature 0, the title grammar
+     *  from the card ([BriefWriter.titleCall]). */
     private fun title(minutes: String): String? {
-        val outline = OnePass.titleOutline(minutes).ifBlank { return null }
-        llm.resetCache()
-        val tc = card.title
-        val prompt = tc.prompt.replace("{outline}", outline).replace("{notes}", outline)
-        val toks = llm.tokenize(llm.template.userFirst, true) + llm.tokenize(prompt, false) + llm.tokenize(llm.template.p2, true)
-        if (toks.size + tc.maxTokens + 8 > ctx || llm.append(toks) < 0) return null
-        val ban = if (tc.excludeChars.isEmpty()) emptySet() else llm.idsContaining(tc.excludeChars) - llm.template.stopIds
-        val raw = if (ban.isEmpty()) llm.generateContinue(tc.maxTokens, llm.template.end, 0f) {}
-            else llm.generateWith(tc.maxTokens, llm.template.end, GREEDY, ban) {}
-        llm.resetCache()
-        return tc.clean(raw.substringBefore(llm.template.end))
+        val transcript = if (card.title.source == ModelCard.TitleCard.Source.TRANSCRIPT) partLines.flatten().joinToString("\n") { it.render() } else null
+        return BriefWriter.titleCall(llm, card, ctx, transcript, OnePass.titleOutline(minutes))
     }
 
     companion object {
         /** The streaming engine's provisional live edge (s): lines inside it may still be revised (iOS `revisionWindowS`). */
         const val REVISION_WINDOW_S = 10
-        /** The title call's sampler: greedy, no penalties (upstream T 0). */
-        private val GREEDY = studio.primeminutes.core.models.SamplerProfile(topK = 1, topP = 1f, temp = 0f)
     }
 
     override fun close() { executor.shutdownNow() }

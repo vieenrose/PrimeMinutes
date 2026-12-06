@@ -870,6 +870,7 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
     Impl& m = *impl_;
     cancel_ = false;
     ban_ = !params.ban_ids.empty();
+    boost_ = 0.f;
     m.swa_guard = swa_guard_;
     const int n = (int)ids.size();
     if (n < 1 || n >= (int)m.C) fail("prompt of " + std::to_string(n) + " tokens, cache " + std::to_string(m.C));
@@ -888,6 +889,7 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
     if (!prefilled) reason = "cancel";
     if (max_new > 0 && prefilled) {
         SamplerParams p = params;
+        if (p.boost_ids.empty()) p.boost_ids = stops_;
         // History: the prompt's tail (history_prompt_tail tokens; the caller's seed wins) + the reply.
         if (p.history_seed.empty() && p.history_prompt_tail > 0)
             p.history_seed.assign(ids.end() - std::min<int>(n, p.history_prompt_tail), ids.end());
@@ -896,7 +898,7 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
         for (int g = 0; g < max_new; ++g, ++pos) {
             if (pos >= (int)m.C) { reason = "ctx"; break; }
             if (cancel_) { reason = "cancel"; break; }
-            tok = sampler.sample(m.step(tok, pos), m.vocab, ban_);
+            tok = sampler.sample(m.step(tok, pos), m.vocab, ban_, boost_.load());
             out.push_back(tok);
             if (std::find(stops_.begin(), stops_.end(), tok) != stops_.end()) { reason = "stop"; break; }
             sampler.accept(tok);

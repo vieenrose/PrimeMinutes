@@ -86,6 +86,23 @@ class MfaSession(
     ): String {
         lastStop = false
         if (!sampler.extended && ban.isEmpty()) return generateContinue(maxTokens, stop, sampler.temp, onToken)
+        return generateExt(maxTokens, stop, sampler, ban, seed, null, onToken)
+    }
+
+    /** [generateWith] with a [guard] steering the stop ids' bias per step (MfaEngine.setEosBoost) and able to end
+     *  the reply; the returned text is [GenerationGuard.finish]ed (the cache keeps every generated token). */
+    override fun generateGuarded(
+        maxTokens: Int, stop: String, sampler: studio.primeminutes.core.models.SamplerProfile, guard: studio.primeminutes.core.reader.GenerationGuard,
+        seed: Int, onToken: (String) -> Unit,
+    ): String {
+        lastStop = false
+        return guard.finish(generateExt(maxTokens, stop, sampler, emptySet(), seed, guard, onToken).let { if (stop.isEmpty()) it else it.substringBefore(stop) })
+    }
+
+    private fun generateExt(
+        maxTokens: Int, stop: String, sampler: studio.primeminutes.core.models.SamplerProfile, ban: Set<Int>, seed: Int,
+        guard: studio.primeminutes.core.reader.GenerationGuard?, onToken: (String) -> Unit,
+    ): String {
         val gen = ArrayList<Int>()
         var shown = ""
         var stopped = false
@@ -97,7 +114,9 @@ class MfaSession(
             val text = tok.decode(gen.toIntArray())
             val stable = text.trimEnd('\uFFFD')
             if (stable.length > shown.length && stable.startsWith(shown)) { onToken(stable.substring(shown.length)); shown = stable }
-            if (stop.isNotEmpty() && text.contains(stop)) { stopped = true; false } else true
+            if (stop.isNotEmpty() && text.contains(stop)) { stopped = true; false }
+            else if (guard != null) guard.step(stable).let { st -> engine.setEosBoost(st.eosBoost); !st.stop }
+            else true
         }
         val kept = gen.filter { it !in template.stopIds }
         var text = tok.decode(kept.toIntArray())

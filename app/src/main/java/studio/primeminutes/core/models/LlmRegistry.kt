@@ -132,6 +132,9 @@ object LlmRegistry {
     /** Prime6-2GB: the smaller v6 one-pass summarizer, for phones under the [PRIME6_MIN_RAM] gate. */
     const val PRIME6_2GB_ID = "prime6-2gb"
     val V6_IDS = listOf(PRIME6_ID, PRIME6_2GB_ID)
+    /** Prime8 day4e (brief mode, SUMMARY_BRIEF_500): a SCAFFOLD entry, never offered nor downloaded
+     *  ([LlmSpec.pendingArtifacts]) until its weights are on HF (docs/design/prime8-scaffold.md). */
+    const val PRIME8_ID = "prime8-d4e"
 
     /** The v6 model a phone with [totalMem] bytes runs: Prime6-3.5GB from [PRIME6_MIN_RAM], else Prime6-2GB
      *  (owner decision 2026-12-05: 2GB is the default on every smaller phone). */
@@ -147,8 +150,8 @@ object LlmRegistry {
      */
     fun readerChoice(id: String, totalMem: Long): String {
         val known = ALL.firstOrNull { it.id == id }
-        if (totalMem <= 0L) return known?.id ?: DEFAULT_ID
-        return if (known != null && fitsRam(known, totalMem)) known.id else v6For(totalMem)
+        if (totalMem <= 0L) return known?.takeUnless { it.pendingArtifacts }?.id ?: DEFAULT_ID
+        return if (known != null && !known.pendingArtifacts && fitsRam(known, totalMem)) known.id else v6For(totalMem)
     }
 
     /** The v6 summarizers Settings lists on a phone with [totalMem] bytes: the one [v6For] picks. */
@@ -157,6 +160,7 @@ object LlmRegistry {
     val ALL: List<LlmSpec> = listOf(
         prime6Large(),
         prime6Small(),
+        prime8(),
     )
 
     /** The models Settings offers: the ones nothing replaces and whose artifacts are final. */
@@ -279,6 +283,37 @@ object LlmRegistry {
         // a 4 GB phone (~3.6 GiB) would be at the low-memory killer's edge: it summarizes after transcription.
         liveMinRam = PRIME6_2GB_MIN_RAM,
         generation = "v6",
+    )
+
+    /**
+     * Prime8 day4e (maintainer answers 2026-12-06; meeting-summarizer PR #6): frozen, NOT on HF. Same split-graph
+     * family as Prime6 (C 32768, SWA 512, prefill_128/512/1024 + decode signatures — re-check at publication), no
+     * `.wcache`. Known: main graph 2,661,121,280 B (sha256 starts 35a131e2), `.ids` K=31735 (126,944 B). The
+     * revision, the hashes and the shared files (auxiliary, embedders, tokenizer: assumed Prime6's, unverified) are
+     * placeholders; [LlmSpec.pendingArtifacts] keeps it out of Settings, downloads and [runnable].
+     */
+    private fun prime8(): LlmSpec = LlmSpec(
+        id = PRIME8_ID, displayName = "Prime8 brief summarizer (v8)", shortName = "Prime8",
+        dirName = "prime8-d4e-litert",
+        revision = "TODO-hf-revision-from-maintainer-publication",
+        files = mapOf(
+            // TODO: real sha256 (only the prefix 35a131e2 is known).
+            "model_split_lm_v8_d4e.tflite" to (2_661_121_280L to TODO_SHA),
+            "model_split_lm_v8_d4e.tflite.ids" to (126_944L to TODO_SHA),
+            // TODO: confirm the shared files and their hashes in the Prime8 manifest.
+            "auxiliary.tflite" to (2_792_660L to TODO_SHA),
+            "embedder_quantized.tflite" to (348_137_600L to TODO_SHA),
+            "per_layer_embedder_quantized.tflite" to (1_421_880_640L to TODO_SHA),
+            "tokenizer.spiece" to (4_689_013L to TODO_SHA),
+        ),
+        mainFile = "model_split_lm_v8_d4e.tflite",
+        tokenizerFile = "tokenizer.spiece",
+        maxCtx = 32768,
+        card = ModelCard.load("prime8-d4e"),
+        minRam = PRIME6_MIN_RAM,
+        liveMinRam = PRIME6_MIN_RAM,
+        generation = "v8",
+        pendingArtifacts = true,
     )
 
     fun byId(id: String): LlmSpec =

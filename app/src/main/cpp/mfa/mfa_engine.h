@@ -46,6 +46,9 @@ public:
     std::vector<int> generate(const std::vector<int>& ids, int max_new, const SamplerParams& params,
                               const std::function<bool(int)>& on_token, Stats* stats);
     void set_ban_active(bool on) { ban_ = on; }
+    // PM: the per-step EOS boost of the running generate (pluggable app-side guard, e.g. the brief guard);
+    // added to the stop ids' logits from the next step on. Reset to 0 by every generate().
+    void set_eos_boost(float b) { boost_ = b; }
     // PM: a mask-layout graph whose sliding-window layers are a ring of `window` positions (the split
     // graph's ring is found at load and always guarded). 0: off.
     void set_swa_guard(int window) { swa_guard_ = window; }
@@ -81,6 +84,7 @@ private:
     std::unique_ptr<Impl> impl_;
     std::atomic<bool> cancel_{false};
     std::atomic<bool> ban_{false};   // PM
+    std::atomic<float> boost_{0.f};  // PM
     int swa_guard_ = 0;              // PM
     std::vector<int> stops_{106, 1, 50};
 };

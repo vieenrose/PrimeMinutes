@@ -181,6 +181,9 @@ JNIEXPORT void JNICALL
 Java_studio_primeminutes_core_llm_MfaEngine_nativeSetBan(JNIEnv*, jclass, jlong h, jboolean on) { if (h) engine(h)->set_ban_active(on == JNI_TRUE); }
 
 JNIEXPORT void JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeSetEosBoost(JNIEnv*, jclass, jlong h, jfloat b) { if (h) engine(h)->set_eos_boost(b); }
+
+JNIEXPORT void JNICALL
 Java_studio_primeminutes_core_llm_MfaEngine_nativeSetSwaGuard(JNIEnv*, jclass, jlong h, jint window) { if (h) engine(h)->set_swa_guard(window); }
 
 JNIEXPORT void JNICALL

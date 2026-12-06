@@ -11,7 +11,7 @@ namespace mfa {
 
 Sampler::Sampler(const SamplerParams& p) : p_(p), hist_(p.history_seed), rng_(p.seed) {}
 
-void Sampler::process(float* L, size_t vocab, bool ban_active) const {
+void Sampler::process(float* L, size_t vocab, bool ban_active, float boost) const {
     const float NEG = -std::numeric_limits<float>::infinity();
     if (p_.softcap > 0.f)   // lt_server.step: every logit, -inf -> -softcap
         for (size_t i = 0; i < vocab; ++i) L[i] = p_.softcap * std::tanh(L[i] / p_.softcap);
@@ -20,6 +20,9 @@ void Sampler::process(float* L, size_t vocab, bool ban_active) const {
     if (ban_active)
         for (int id : p_.ban_ids)
             if (id >= 0 && (size_t)id < vocab) L[id] = NEG;
+    if (boost != 0.f)
+        for (int id : p_.boost_ids)
+            if (id >= 0 && (size_t)id < vocab && L[id] != NEG) L[id] += boost;
 
     const int n = (int)hist_.size();
     // Repeat penalty: once per distinct token of the window (llama.cpp penalties sampler).
@@ -103,11 +106,12 @@ int draw_chain(const float* L, size_t vocab, float temp, int top_k, float top_p,
     return cand[n - 1].second;
 }
 
-int Sampler::sample(const float* L, size_t vocab, bool ban_active) {
-    if (!p_.processes())   // the mobile-v2 cards: no copy, the original path
+int Sampler::sample(const float* L, size_t vocab, bool ban_active, float boost) {
+    if (boost != 0.f && p_.boost_ids.empty()) boost = 0.f;
+    if (!p_.processes() && boost == 0.f)   // the mobile-v2 cards: no copy, the original path
         return draw(L, vocab, p_.temp, p_.top_k, p_.top_p, rng_, cand_);
     work_.assign(L, L + vocab);
-    process(work_.data(), vocab, ban_active);
+    process(work_.data(), vocab, ban_active, boost);
     if (p_.chain) return draw_chain(work_.data(), vocab, p_.temp, p_.top_k, p_.top_p, p_.min_p, rng_, cand_);
     return draw(work_.data(), vocab, p_.temp, p_.top_k, p_.top_p, rng_, cand_);
 }

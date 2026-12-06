@@ -65,7 +65,7 @@ class OnePassCardTest {
     @Test fun pickerAndMigration() {
         val gib = 1024L * 1024 * 1024
         val n8 = 7 * gib + gib / 3; val n6 = 5 * gib + gib / 2; val n4 = 3 * gib + gib / 2
-        assertEquals(LlmRegistry.V6_IDS.toSet(), LlmRegistry.ALL.map { it.id }.toSet())
+        assertEquals(LlmRegistry.V6_IDS.toSet(), LlmRegistry.OFFERED.map { it.id }.toSet())
         assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.DEFAULT_ID)
         assertEquals(listOf(LlmRegistry.PRIME6_ID), LlmRegistry.pickable(n8).map { it.id })
         assertEquals(listOf(LlmRegistry.PRIME6_2GB_ID), LlmRegistry.pickable(n6).map { it.id })

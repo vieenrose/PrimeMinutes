@@ -7,12 +7,12 @@ import org.junit.Test
 
 class ModelCardTest {
     @Test fun everyShippedModelHasACard() {
-        LlmRegistry.ALL.forEach { assert(it.isOnePass && it.card.name.startsWith("prime6-")) { it.id } }
+        LlmRegistry.OFFERED.forEach { assert(it.isOnePass && it.card.name.startsWith("prime6-")) { it.id } }
     }
 
     /** Static acceptance check: every shipped card's calls fit the context and its turns can end. */
     @Test fun callsFitTheContextAndTurnsCanStop() {
-        LlmRegistry.ALL.forEach { spec ->
+        LlmRegistry.OFFERED.forEach { spec ->
             val c = spec.card
             assert(c.title.maxTokens < spec.maxCtx && c.ask.answerTokens < spec.auxCtx && c.onePass!!.maxTokens < spec.maxCtx)
             assert(c.template.stopIds.isNotEmpty()) { "${spec.id}: no stop id, a turn would run to its token cap" }
@@ -21,7 +21,7 @@ class ModelCardTest {
 
     /** The title grammar `[^\n#\[\]「」"]{4,36}` from the card, the same on both Prime6 cards. */
     @Test fun titleGrammarFromTheCard() {
-        val cards = LlmRegistry.ALL.map { it.card }
+        val cards = LlmRegistry.OFFERED.map { it.card }
         cards.forEach { c ->
             assertEquals(c.name, 36, c.title.maxChars)
             assertEquals(c.name, 4, c.title.minChars)
@@ -44,7 +44,7 @@ class ModelCardTest {
 
     /** Both Prime6 cards ask the engine for the same number of SWA snapshots (the title fork). */
     @Test fun swaSnapshotsFromTheCard() {
-        LlmRegistry.ALL.forEach { assertEquals(it.id, 4, it.card.onePass!!.swaSnapshots) }
+        LlmRegistry.OFFERED.forEach { assertEquals(it.id, 4, it.card.onePass!!.swaSnapshots) }
         val base = """{"schema":1,"name":"t","mode":"one_pass",
             "template":{"bos":"<bos>","bos_id":2,"system":"S","user":"U","model":"M","end":"E","sep":"\n","stop_ids":[1]},
             "sampler":{"top_k":1,"top_p":1,"temp":0},

@@ -9,8 +9,13 @@ import org.json.JSONObject
  * sampler, the one-pass protocol ([onePass]), the title call and Ask's prompts. New weights with
  * another template or protocol need a new card, not new code.
  *
- * [mode]: only [Mode.ONE_PASS] (a v6 summarizer that writes the minutes of a whole part of the meeting
- * in one reply). The v4 note-taking reader ("reader" cards) was removed.
+ * [mode]: [Mode.ONE_PASS] (a v6 summarizer that writes the minutes of a whole part of the meeting
+ * in one reply) or [Mode.BRIEF] (Prime8 SUMMARY_BRIEF_500: the whole transcript in, a short brief out, see
+ * [BriefCard]). The v4 note-taking reader ("reader" cards) was removed.
+ *
+ * [systemHeader]: an optional text put before every task prompt the app builds from this card (brief, title,
+ * Ask's system prompt) — Prime8's non-conversational header. [enableThinking] is read and always forced false
+ * (no thinking mode is supported).
  */
 data class ModelCard(
     val name: String,
@@ -21,8 +26,41 @@ data class ModelCard(
     val mode: Mode = Mode.ONE_PASS,
     /** The one-pass protocol. */
     val onePass: OnePassCard? = null,
+    /** The brief protocol ([Mode.BRIEF]). */
+    val brief: BriefCard? = null,
+    val systemHeader: String? = null,
 ) {
-    enum class Mode { ONE_PASS }
+    enum class Mode { ONE_PASS, BRIEF }
+
+    /** Always false: a card asking for thinking is read without it (Prime8 locks enable_thinking=false). */
+    val enableThinking: Boolean get() = false
+
+    /** [prompt] with the card's [systemHeader] first (unchanged without one). */
+    fun withHeader(prompt: String): String = systemHeader?.let { it + prompt } ?: prompt
+
+    /**
+     * The brief protocol (Prime8 SUMMARY_BRIEF_500): [prompt] holds the whole transcript (`{transcript}`, rendered
+     * lines `[m:ss] S1: text`) in one user turn; the reply is a brief of at most [maxChars] characters with a few
+     * `[mm:ss]` anchors, at most [maxTokens] tokens, drawn with [sampler] (null: the card's) and steered by
+     * [guard] (null: no guard). Only this call uses the guard.
+     */
+    data class BriefCard(
+        val prompt: String,
+        val maxTokens: Int,
+        val maxChars: Int = 500,
+        val sampler: SamplerProfile? = null,
+        val guard: BriefGuardCard? = null,
+    ) {
+        init { require(prompt.contains(OnePassCard.TRANSCRIPT)) { "brief prompt has no ${OnePassCard.TRANSCRIPT} slot" } }
+    }
+
+    /** The brief guard's settings (maintainer BriefGuardConfig; see [studio.primeminutes.core.reader.BriefGuard]). */
+    data class BriefGuardCard(
+        val rampStart: Int = 446, val rampEnd: Int = 488,
+        val eosBoostStart: Float = 1.5f, val eosBoostEnd: Float = 24f,
+        val hardCapChars: Int = 500, val maxTimestamps: Int = 6,
+        val sentenceEnds: String = "。！？!?",
+    )
 
     /**
      * A one-pass summarizer's protocol (v6, integration note §12): the transcript of a part (rendered
@@ -91,7 +129,13 @@ data class ModelCard(
     data class TitleCard(
         val prompt: String, val maxTokens: Int, val label: Regex? = null,
         val maxChars: Int = 36, val minChars: Int = 4, val excludeChars: String = "\n#[]「」\"",
+        /** What fills the prompt: [Source.OUTLINE] (`{outline}`, the minutes' `- 標題：首句` lines, Prime6) or
+         *  [Source.TRANSCRIPT] (`{transcript}`, the whole rendered transcript, Prime8). */
+        val source: Source = Source.OUTLINE,
+        /** A string that ends the title reply besides the template's end (Prime8: `\n`); null: none. */
+        val stop: String? = null,
     ) {
+        enum class Source { OUTLINE, TRANSCRIPT }
         /** The reply as a title: label off, excluded characters removed, first line, at most [maxChars]; null under [minChars]. */
         fun clean(reply: String): String? {
             var t = reply.trim().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
@@ -106,9 +150,37 @@ data class ModelCard(
      *  prompt's (the system prompt stays the interface language's: the conversation's cached prefix). */
     /** [speakerLine]: how a transcript excerpt's utterance reads with its speaker (`{speaker}` the name the meeting
      *  shows — the user's name, else the interface's "Speaker N" —, `{text}` the words); null: excerpts as indexed. */
+    /** Optional fields (absent: today's Ask, unchanged): [maxExcerpts] / [excerptTokens] (K and the excerpt
+     *  budget; null: the app's), [questionBefore] (a template with `{question}` put before the excerpts, Prime8's
+     *  query sandwich), [questionAfter] (the question's template after them, default `{question}`), [order]
+     *  (`rank`, or `inverted_u`: R1 first, R2 last, ...), [citation] (the tag an excerpt carries, `{k}` its number;
+     *  default `[[{k}]]`) and [citationPattern] (the regex finding the model's tags, group 1 = k), [abstentions]
+     *  (phrases an answer uses to say the excerpts do not answer), [sampler] (null: the card's). */
     data class AskCard(val answerTokens: Int, val noExcerpts: String, val system: Map<String, String>, val answerIn: Map<String, String> = emptyMap(),
-                       val speakerLine: String? = null) {
+                       val speakerLine: String? = null,
+                       val maxExcerpts: Int? = null, val excerptTokens: Int? = null,
+                       val questionBefore: String? = null, val questionAfter: String = "{question}",
+                       val order: Order = Order.RANK,
+                       val citation: String = DEFAULT_CITATION, val citationPattern: Regex = DEFAULT_CITATION_PATTERN,
+                       val abstentions: List<String> = emptyList(),
+                       val sampler: SamplerProfile? = null) {
+        enum class Order { RANK, INVERTED_U }
         fun system(lang: String): String = system.getValue(lang)
+        /** An excerpt's tag. */
+        fun tag(k: Int): String = citation.replace("{k}", k.toString())
+        fun before(question: String): String? = questionBefore?.replace("{question}", question)
+        fun after(question: String): String = questionAfter.replace("{question}", question)
+        /** [xs] (in rank order) in the order the prompt lists them. */
+        fun <T> ordered(xs: List<T>): List<T> = when (order) {
+            Order.RANK -> xs
+            // [R1, R2, R3, R4, R5, R6] -> [R1, R3, R5, R6, R4, R2]
+            Order.INVERTED_U -> xs.filterIndexed { i, _ -> i % 2 == 0 } + xs.filterIndexed { i, _ -> i % 2 == 1 }.reversed()
+        }
+        fun abstains(answer: String): Boolean = abstentions.any { answer.contains(it) }
+        companion object {
+            const val DEFAULT_CITATION = "[[{k}]]"
+            val DEFAULT_CITATION_PATTERN = Regex("""\[{1,2}(\d{1,3})]{1,2}""")
+        }
         /** One utterance of an excerpt as the model reads it ([speakerLine]); a line with no speaker stays bare. */
         fun line(speaker: String?, text: String): String =
             if (speakerLine == null || speaker.isNullOrBlank()) text else speakerLine.replace("{speaker}", speaker).replace("{text}", text)
@@ -124,7 +196,8 @@ data class ModelCard(
             check(j.getInt("schema") == SCHEMA) { "model card schema ${j.getInt("schema")}, expected $SCHEMA" }
             val mode = when (val m = j.optString("mode", "")) {
                 "one_pass" -> Mode.ONE_PASS
-                else -> error("model card mode '$m' (only one_pass is supported)")
+                "brief" -> Mode.BRIEF
+                else -> error("model card mode '$m' (one_pass or brief)")
             }
             val t = j.getJSONObject("template")
             val s = j.getJSONObject("sampler")
@@ -143,12 +216,46 @@ data class ModelCard(
                     ti.getString("prompt"), ti.getInt("max_tokens"), ti.optString("label").ifEmpty { null }?.let(::Regex),
                     maxChars = ti.optInt("max_chars", 36), minChars = ti.optInt("min_chars", 4),
                     excludeChars = if (ti.has("exclude_chars")) ti.getString("exclude_chars") else "\n#[]「」\"",
+                    source = when (val src = ti.optString("source", "outline")) {
+                        "outline" -> TitleCard.Source.OUTLINE
+                        "transcript" -> TitleCard.Source.TRANSCRIPT
+                        else -> error("title source '$src'")
+                    },
+                    stop = ti.optString("stop").ifEmpty { null },
                 ),
                 ask = AskCard(a.getInt("answer_tokens"), a.getString("no_excerpts"), sys.keys().asSequence().associateWith { sys.getString(it) },
                     a.optJSONObject("answer_in")?.let { ai -> ai.keys().asSequence().associateWith { ai.getString(it) } } ?: emptyMap(),
-                    speakerLine = a.optString("speaker_line").ifEmpty { null }),
+                    speakerLine = a.optString("speaker_line").ifEmpty { null },
+                    maxExcerpts = if (a.has("max_excerpts")) a.getInt("max_excerpts") else null,
+                    excerptTokens = if (a.has("excerpt_tokens")) a.getInt("excerpt_tokens") else null,
+                    questionBefore = a.optString("question_before").ifEmpty { null },
+                    questionAfter = a.optString("question_after").ifEmpty { "{question}" },
+                    order = when (val o = a.optString("order", "rank")) {
+                        "rank" -> AskCard.Order.RANK
+                        "inverted_u" -> AskCard.Order.INVERTED_U
+                        else -> error("ask order '$o'")
+                    },
+                    citation = a.optString("citation").ifEmpty { AskCard.DEFAULT_CITATION },
+                    citationPattern = a.optString("citation_pattern").ifEmpty { null }?.let(::Regex) ?: AskCard.DEFAULT_CITATION_PATTERN,
+                    abstentions = a.optJSONArray("abstentions")?.let { x -> (0 until x.length()).map { x.getString(it) } } ?: emptyList(),
+                    sampler = a.optJSONObject("sampler")?.let(SamplerProfile::parse)),
                 mode = mode,
-                onePass = j.getJSONObject("one_pass").let { o ->
+                systemHeader = j.optString("system_header").ifEmpty { null },
+                brief = j.optJSONObject("brief")?.let { b ->
+                    BriefCard(
+                        prompt = b.getString("prompt"), maxTokens = b.getInt("max_tokens"), maxChars = b.optInt("max_chars", 500),
+                        sampler = b.optJSONObject("sampler")?.let(SamplerProfile::parse),
+                        guard = b.optJSONObject("guard")?.let { g ->
+                            BriefGuardCard(
+                                rampStart = g.optInt("ramp_start", 446), rampEnd = g.optInt("ramp_end", 488),
+                                eosBoostStart = g.optDouble("eos_boost_start", 1.5).toFloat(), eosBoostEnd = g.optDouble("eos_boost_end", 24.0).toFloat(),
+                                hardCapChars = g.optInt("hard_cap_chars", 500), maxTimestamps = g.optInt("max_timestamps", 6),
+                                sentenceEnds = g.optString("sentence_ends").ifEmpty { "。！？!?" },
+                            )
+                        },
+                    )
+                },
+                onePass = j.optJSONObject("one_pass")?.let { o ->
                     OnePassCard(
                         prompt = o.getString("prompt"), maxTokens = o.getInt("max_tokens"),
                         partTokens = o.optInt("part_tokens", 0), slackTokens = o.optInt("slack_tokens", 64),
@@ -166,7 +273,10 @@ data class ModelCard(
                         swaSnapshots = o.optInt("swa_snapshots", 0).coerceIn(0, 16),
                     )
                 },
-            )
+            ).also { c ->
+                check(c.mode != Mode.ONE_PASS || c.onePass != null) { "one_pass card without a one_pass section" }
+                check(c.mode != Mode.BRIEF || c.brief != null) { "brief card without a brief section" }
+            }
         }
 
         private fun resource(name: String): String =

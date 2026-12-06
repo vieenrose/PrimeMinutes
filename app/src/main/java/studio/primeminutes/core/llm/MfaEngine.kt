@@ -70,6 +70,10 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
     /** Lift (false) or set the EOS ban of the running [generate]; callable from its token callback. */
     fun setBan(on: Boolean) { lock.readLock().withLock { if (handle != 0L) nativeSetBan(handle, on) } }
 
+    /** The per-step EOS boost of the running [generate] (added to the stop ids' logits from the next step; a
+     *  pluggable app-side guard such as [studio.primeminutes.core.reader.BriefGuard]); reset to 0 by every generate. */
+    fun setEosBoost(b: Float) { lock.readLock().withLock { if (handle != 0L) nativeSetEosBoost(handle, b) } }
+
     /** > 0: the graph's sliding-window layers are a ring of this many positions; a request editing the
      *  cache behind its frontier is then prefilled again from 0 instead of corrupting it. */
     fun setSwaGuard(window: Int) { lock.readLock().withLock { if (handle != 0L) nativeSetSwaGuard(handle, window) } }
@@ -132,6 +136,7 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
             biasVals: FloatArray?, ban: IntArray?, historySeed: IntArray?, cb: TokenCallback?, stats: DoubleArray,
         ): IntArray
         @JvmStatic private external fun nativeSetBan(h: Long, on: Boolean)
+        @JvmStatic private external fun nativeSetEosBoost(h: Long, b: Float)
         @JvmStatic private external fun nativeSetSwaGuard(h: Long, window: Int)
         @JvmStatic private external fun nativeSetSwaSnapshots(h: Long, n: Int)
         @JvmStatic private external fun nativeReset(h: Long)

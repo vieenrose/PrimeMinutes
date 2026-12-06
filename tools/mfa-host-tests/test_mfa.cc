@@ -133,6 +133,27 @@ static void test_sampler_basics() {
     CHECK(sb.sample(L.data(), vocab, false) == top, "ban off");
 }
 
+// The pluggable EOS boost (brief guard): 0 leaves the draw untouched, a boost moves the argmax to the
+// boosted id, a banned id stays banned, and processing adds exactly the boost.
+static void test_eos_boost() {
+    const int vocab = 64;
+    auto L = logits_of(vocab, 1);
+    const int top = (int)(std::max_element(L.begin(), L.end()) - L.begin());
+    const int eos = (top + 7) % vocab;
+    mfa::SamplerParams p; p.temp = 0.f; p.boost_ids = {eos};
+    mfa::Sampler s(p);
+    CHECK(s.sample(L.data(), vocab, false, 0.f) == top, "boost 0 = plain");
+    CHECK(s.sample(L.data(), vocab, false, 1000.f) == eos, "boost moves argmax to eos");
+    std::vector<float> w(L); s.process(w.data(), vocab, false, 1.5f);
+    CHECK(std::fabs(w[eos] - (L[eos] + 1.5f)) < 1e-5f && w[top] == L[top], "boost adds exactly");
+    mfa::SamplerParams b = p; b.ban_ids = {eos};
+    mfa::Sampler sb(b);
+    CHECK(sb.sample(L.data(), vocab, true, 1000.f) != eos, "banned id never boosted");
+    mfa::SamplerParams n; n.temp = 0.f;   // no boost ids: the boost is ignored
+    mfa::Sampler sn(n);
+    CHECK(sn.sample(L.data(), vocab, false, 1000.f) == top, "no boost ids");
+}
+
 // ---- SWA prefix reuse ----------------------------------------------------------------------------
 
 static std::vector<int> seq(int n, int base = 0) { std::vector<int> v(n); for (int i = 0; i < n; ++i) v[i] = base + i; return v; }
@@ -175,6 +196,7 @@ static void test_swa_snaps_clamp() {
 int main(int argc, char** argv) {
     test_kv_write();
     test_sampler_basics();
+    test_eos_boost();
     test_reuse();
     test_swa_snaps_clamp();
     if (argc > 1) dump_sampler_cases(argv[1]);

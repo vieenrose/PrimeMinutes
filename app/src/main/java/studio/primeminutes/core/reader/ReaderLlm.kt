@@ -32,6 +32,16 @@ interface ReaderLlm {
     fun generateWith(maxTokens: Int, stop: String, sampler: studio.primeminutes.core.models.SamplerProfile, ban: Set<Int> = emptySet(),
                      seed: Int = sampler.seed, onToken: (String) -> Unit): String = generateContinue(maxTokens, stop, sampler.temp, onToken)
 
+    /**
+     * [generateWith] steered by [guard] (an app-side, per-call sampler hook: the brief guard's EOS boost and caps).
+     * An engine without a per-step EOS bias only applies [GenerationGuard.finish] (fakes, tests).
+     */
+    fun generateGuarded(maxTokens: Int, stop: String, sampler: studio.primeminutes.core.models.SamplerProfile, guard: GenerationGuard,
+                        seed: Int = sampler.seed, onToken: (String) -> Unit): String {
+        val raw = generateWith(maxTokens, stop, sampler, emptySet(), seed, onToken)
+        return guard.finish(if (stop.isEmpty()) raw else raw.substringBefore(stop))
+    }
+
     /** Whether the last [generateWith] ended on an end-of-turn id (the min-length rounds only extend a stopped reply). */
     val lastStop: Boolean get() = true
 

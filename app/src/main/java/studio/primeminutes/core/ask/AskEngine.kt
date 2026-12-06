@@ -125,7 +125,7 @@ object AskEngine {
     private val SHORT_TAG = Regex("""\[{1,2}(\d{1,3})]{1,2}""")
 
     /** The model's `[[k]]` tags rewritten `[[entryId@sec]]`; a number no excerpt carries is left for the sheet to drop. */
-    fun expandTags(answer: String, pool: List<Excerpt>): String = dedupeTags(SHORT_TAG.replace(answer) { m ->
+    fun expandTags(answer: String, pool: List<Excerpt>, pattern: Regex = SHORT_TAG): String = dedupeTags(pattern.replace(answer) { m ->
         pool.firstOrNull { it.k == m.groupValues[1].toInt() }?.let { "[[${it.entry.id}@${it.sec}]]" } ?: m.value
     })
 
@@ -334,7 +334,7 @@ object AskEngine {
                     val prompt = buildString {
                         if (first) { append(t.p0); append(system(sysLang)); append(t.p1) }
                         else append(t.p3)
-                        append(render(excerpts, answerLang)); append("\n\n"); append(asked(card(), question, uiLanguage, sysLang)); append(t.p2)
+                        append(excerptsAndQuestion(card(), excerpts, answerLang, asked(card(), question, uiLanguage, sysLang))); append(t.p2)
                     }
                     val tPrompt = System.nanoTime()
                     val card = card()
@@ -347,7 +347,7 @@ object AskEngine {
                         Log.i(TAG, "prompt does not fit the conversation (${s.seqLength()} + ${toks.size} + ${card.ask.answerTokens}): fresh conversation")
                         s.reset()
                         convLang = answerLang
-                        val fresh = t.p0 + system(answerLang) + t.p1 + render(excerpts, answerLang) + "\n\n" + asked(card, question, uiLanguage, answerLang) + t.p2
+                        val fresh = t.p0 + system(answerLang) + t.p1 + excerptsAndQuestion(card, excerpts, answerLang, asked(card, question, uiLanguage, answerLang)) + t.p2
                         if (s.append(s.tokenize(fresh, special = true)) < 0) error("prompt does not fit")
                     }
                     val pre = engine?.lastStats   // the prompt's prefill (append runs its own generate call)
@@ -355,10 +355,11 @@ object AskEngine {
                     var tFirst = 0L
                     var cut = false
                     // Prime6's vocabulary has no `[[` / `]]` tokens: `[` breaks DRY sequences so the [[k]] tags can repeat.
-                    s.generateWith(card.ask.answerTokens, "", card.sampler.copy(dryBreakers = card.sampler.dryBreakers + "[")) { piece ->
+                    val askSampler = card.ask.sampler ?: card.sampler
+                    s.generateWith(card.ask.answerTokens, "", askSampler.copy(dryBreakers = askSampler.dryBreakers + "[")) { piece ->
                         if (busy()) { cut = true; s.cancel() }   // a job started: the pipeline wins
                         if (tFirst == 0L) { tFirst = System.nanoTime(); _phase.value = Phase.Answering }
-                        sb.append(piece); publish(expandTags(sb.toString(), pool), done = false)
+                        sb.append(piece); publish(expandTags(sb.toString(), pool, card.ask.citationPattern), done = false)
                     }
                     val st = engine?.lastStats
                     Log.i(TAG, "answered in ${(System.nanoTime() - tPrompt) / 1_000_000} ms: prefill ${pre?.prefilled} tok (${pre?.reused} reused) ${pre?.prefillSec}s, first token ${(tFirst - t0) / 1_000_000} ms, ${st?.generated} tok ${st?.decodeSec}s${if (cut) ", cut by a job" else ""}")
@@ -367,9 +368,9 @@ object AskEngine {
                         Log.d(TAG, "excerpts: " + excerpts.joinToString(" ") { "[[${it.k}]]=[[${it.entry.id}@${it.sec}]]" })
                         if (System.getProperty("vox.askdump") != null || android.util.Log.isLoggable("primeminutes-askdump", Log.DEBUG))
                             render(excerpts, answerLang).lines().forEach { Log.d("primeminutes-askdump", it) }
-                        Log.d(TAG, "answer: " + expandTags(sb.toString(), pool).replace("\n", " ⏎ "))
+                        Log.d(TAG, "answer: " + expandTags(sb.toString(), pool, card.ask.citationPattern).replace("\n", " ⏎ "))
                     }
-                    val answer = expandTags(sb.toString().trim(), pool)
+                    val answer = expandTags(sb.toString().trim(), pool, card.ask.citationPattern)
                     publish(answer, done = true)
                     if (meeting != null && answer.isNotBlank() && !cut) withContext(Dispatchers.IO) {
                         AskHistory.append(meeting.dir, AskHistory.Item(question.trim(), answer, System.currentTimeMillis(), excerpts.map { it.sec to it.at }))
@@ -422,7 +423,7 @@ object AskEngine {
     /** Hybrid retrieval: dense (when the embedder is there) and keyword passages, meeting routing
      *  ([routeMeetings]), [fuse], then [select] with [retrieval]. */
     internal suspend fun retrieve(app: Context, entries: List<SessionLibrary.Entry>, question: String, uiLanguage: String = "en"): List<Excerpt> {
-        val p = retrieval
+        val p = cardRetrieval(retrieval)
         LibrarySearch.refresh(app, entries)
         val depth = if (p.routeMeetings > 0) maxOf(p.perMeeting, p.routeDepth) else p.perMeeting
         val t0 = System.nanoTime()
@@ -463,7 +464,7 @@ object AskEngine {
      * for the keyword half (the index is requested meanwhile).
      */
     internal suspend fun retrieveIn(app: Context, e: SessionLibrary.Entry, question: String, uiLanguage: String = "en"): List<Excerpt> {
-        val p = retrieval
+        val p = cardRetrieval(retrieval)
         LibrarySearch.load(app, e)
         val depth = maxOf(p.perMeeting, p.routeDepth)
         val indexed = withContext(Dispatchers.IO) { LibrarySearch.indexed(e) }
@@ -523,16 +524,30 @@ object AskEngine {
     }
 
     /** The excerpts as the reader sees them. Outside Chinese, amounts are written in digits (ChineseAmounts). */
-    internal fun render(xs: List<Excerpt>, lang: String): String = buildString {
-        if (xs.isEmpty()) { append(card().ask.noExcerpts + "\n"); return@buildString }
-        xs.forEachIndexed { i, x ->
-            append("[[${x.k}]] "); append(x.entry.title ?: ""); append(" · "); append(ReaderProtocol.formatTs(x.sec))
+    internal fun render(xs: List<Excerpt>, lang: String, ask: ModelCard.AskCard = card().ask): String = buildString {
+        if (xs.isEmpty()) { append(ask.noExcerpts + "\n"); return@buildString }
+        ask.ordered(xs).forEachIndexed { i, x ->
+            append(ask.tag(x.k)); append(' '); append(x.entry.title ?: ""); append(" · "); append(ReaderProtocol.formatTs(x.sec))
             append('\n'); append((x.prompt ?: x.text).trim().let { if (lang.startsWith("zh")) it else ChineseAmounts.toDigits(it) }); append("\n\n")
         }
     }
 
     /** The card's system prompt for a language tag (Simplified Chinese, Traditional Chinese or English). */
-    private fun system(lang: String): String = card().ask.system(answerKey(lang))
+    private fun system(lang: String): String = card().let { it.withHeader(it.ask.system(answerKey(lang))) }
+
+    /** The user turn's body: the question first when the card asks for it (`question_before`), the excerpts (in the
+     *  card's order, with its tags), then the question in the card's `question_after` template. Without those
+     *  fields: excerpts, a blank line, the question (unchanged). */
+    internal fun excerptsAndQuestion(card: ModelCard, xs: List<Excerpt>, lang: String, question: String): String = buildString {
+        card.ask.before(question)?.let { append(it); append("\n") }
+        append(render(xs, lang, card.ask)); append("\n\n"); append(card.ask.after(question))
+    }
+
+    /** [r] with the card's K and excerpt budget when it sets them. */
+    private fun cardRetrieval(r: Retrieval): Retrieval {
+        val a = runCatching { card().ask }.getOrNull() ?: return r
+        return r.copy(maxExcerpts = a.maxExcerpts ?: r.maxExcerpts, budgetTokens = a.excerptTokens ?: r.budgetTokens)
+    }
 
     /** The card's answer-language key (`zh-Hans`, `zh-Hant`, `en`) of a language tag. */
     internal fun answerKey(lang: String): String = when {
