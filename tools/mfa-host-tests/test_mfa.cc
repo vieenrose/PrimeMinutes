@@ -164,10 +164,19 @@ static void test_reuse() {
     }
 }
 
+// The SWA snapshot cap (model card swa_snapshots / MFA_SWA_SNAPS) is clamped to 0..16.
+static void test_swa_snaps_clamp() {
+    CHECK(mfa::clamp_swa_snaps(-3) == 0, "negative");
+    CHECK(mfa::clamp_swa_snaps(0) == 0, "zero");
+    CHECK(mfa::clamp_swa_snaps(4) == 4, "card value");
+    CHECK(mfa::clamp_swa_snaps(99) == 16, "cap");
+}
+
 int main(int argc, char** argv) {
     test_kv_write();
     test_sampler_basics();
     test_reuse();
+    test_swa_snaps_clamp();
     if (argc > 1) dump_sampler_cases(argv[1]);
     printf(fails ? "FAILED (%d)\n" : "C++ host tests PASS\n", fails);
     return fails ? 1 : 0;

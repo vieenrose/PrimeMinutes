@@ -471,8 +471,8 @@ struct Engine::Impl {
         unlock(s.mask->in[s.valid]);
     }
     void init_swa_snaps(int full_C) {
-        const char* ev = getenv("MFA_SWA_SNAPS");
-        swa_snaps_cap = ev ? std::max(0, std::min(16, atoi(ev))) : 0;
+        const char* ev = getenv("MFA_SWA_SNAPS");   // fallback; Engine::set_swa_snapshots (the model card) overrides
+        swa_snaps_cap = ev ? clamp_swa_snaps(atoi(ev)) : 0;
         for (const auto& w : sp.kvw) {
             if (w.C > 0 && w.C < full_C && (C_swa == 0 || w.C < C_swa)) C_swa = w.C;
         }
@@ -483,16 +483,21 @@ struct Engine::Impl {
                 if (c_loc > 0 && c_loc < full_C) C_swa = c_loc;
             }
         }
-        if (C_swa <= 0 || swa_snaps_cap <= 0) return;
+        if (C_swa <= 0) return;
         for (const auto& w : sp.kvw) {
             if (w.C != C_swa) continue;
             swa_bufs.push_back({w.cache, bytes_of(w.cache)});
             swa_bufs.push_back({w.scale, bytes_of(w.scale)});
         }
         for (const auto& b : swa_bufs) swa_blob_bytes += b.bytes;
-        if (!swa_bufs.empty())
+        if (!swa_bufs.empty() && swa_snaps_cap > 0)
             fprintf(stderr, "split: SWA-%d snapshots enabled (cap=%d, %.2f MB/snap, %zu buffers)\n",
                     C_swa, swa_snaps_cap, swa_blob_bytes / (1024.0 * 1024.0), swa_bufs.size());
+    }
+    // PM: the snapshot cap at run time (0..16; 0 drops every snapshot).
+    void set_swa_snaps_cap(int n) {
+        swa_snaps_cap = clamp_swa_snaps(n);
+        while ((int)swa_snaps.size() > swa_snaps_cap) swa_snaps.erase(swa_snaps.begin());
     }
     void invalidate_swa_snaps_after(int max_pos) {
         if (max_pos < 0) { swa_snaps.clear(); return; }
@@ -853,6 +858,9 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, floa
     p.temp = temp; p.top_k = top_k; p.top_p = top_p; p.seed = seed;
     return generate(ids, max_new, p, on_token, stats);
 }
+
+// PM: SWA ring snapshots kept for prefix forks (the title call after the minutes), 0..16.
+void Engine::set_swa_snapshots(int n) { impl_->set_swa_snaps_cap(n); }
 
 // PM: the engine's generate with the full sampler (sampler.h); the draw is the original one unless the
 // params ask for the v6 chain.

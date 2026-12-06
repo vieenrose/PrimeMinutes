@@ -97,6 +97,9 @@ int draw(const float* L, size_t vocab, float temp, int top_k, float top_p, std::
 // continuation of [fed] (reuse < fed.size() - 1) gets reuse = 0: the whole prompt is prefilled
 // again, in order (slow but never corrupt). *rewound reports that. swa_guard 0: plain prefix reuse
 // (the mobile graphs keep the whole cache and mask the window).
+// The SWA snapshot cap as the engine takes it (card value or MFA_SWA_SNAPS): clamped to 0..16.
+inline int clamp_swa_snaps(int n) { return n < 0 ? 0 : (n > 16 ? 16 : n); }
+
 int plan_reuse(const std::vector<int>& fed, const std::vector<int>& ids, int swa_guard, bool* rewound);
 
 }  // namespace mfa

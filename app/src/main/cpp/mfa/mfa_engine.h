@@ -49,6 +49,8 @@ public:
     // PM: a mask-layout graph whose sliding-window layers are a ring of `window` positions (the split
     // graph's ring is found at load and always guarded). 0: off.
     void set_swa_guard(int window) { swa_guard_ = window; }
+    // PM: how many SWA ring snapshots the split graph keeps (clamped 0..16; overrides MFA_SWA_SNAPS).
+    void set_swa_snapshots(int n);
     // PM: forget the cache (next request prefills from 0), zero the kv_scale_* buffers, drop SWA snapshots.
     void reset();
     // PM: the graph is the int8 split-cache layout with per-token KV scales (Prime6).

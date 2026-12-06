@@ -184,6 +184,9 @@ JNIEXPORT void JNICALL
 Java_studio_primeminutes_core_llm_MfaEngine_nativeSetSwaGuard(JNIEnv*, jclass, jlong h, jint window) { if (h) engine(h)->set_swa_guard(window); }
 
 JNIEXPORT void JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeSetSwaSnapshots(JNIEnv*, jclass, jlong h, jint n) { if (h) engine(h)->set_swa_snapshots(n); }
+
+JNIEXPORT void JNICALL
 Java_studio_primeminutes_core_llm_MfaEngine_nativeReset(JNIEnv* env, jclass, jlong h) {
     if (!h) return;
     try { engine(h)->reset(); } catch (const std::exception& ex) { throwJava(env, ex.what()); }
