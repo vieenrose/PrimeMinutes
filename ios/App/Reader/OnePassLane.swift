@@ -125,9 +125,11 @@ final class OnePassLane: LineReader {
     /// A fresh cache with the prompt head (its length range is fixed for the whole part: the cached prefix stays valid).
     private func openPart(from startS: Int) throws {
         llm.hardReset()
+        slice.removeAll(keepingCapacity: true)
         let head = llm.tokenize(card.template.userFirst, special: true) + llm.tokenize(op.head.replacingOccurrences(of: "{len}", with: lengthRange(from: startS)), special: false)
-        try feed(head, "head")
+        slice += head
         headLen = head.count; partLines = []; partChars = 0
+        try feedExactSlices()
     }
 
     /// Prefill the held turn, closing the part first when it does not fit (cut at the last speaker change).
@@ -150,7 +152,16 @@ final class OnePassLane: LineReader {
     private func take(_ lines: [Line], _ toks: [Int]) throws {
         slice += toks
         partLines += lines; partChars += lines.reduce(0) { $0 + $1.render().count + 1 }
-        if slice.count >= op.feedSliceTokens { try feedSlice() }
+        try feedExactSlices()
+    }
+
+    private func feedExactSlices() throws {
+        let step = op.feedSliceTokens
+        while slice.count >= step {
+            let block = Array(slice.prefix(step))
+            slice.removeFirst(step)
+            try feed(block, "segment")   // the Agent panel counts a part's tokens as its window's
+        }
     }
 
     private func feedSlice() throws {
@@ -215,8 +226,9 @@ final class OnePassLane: LineReader {
     /// temperature 0, the card's title grammar applied (excluded chars banned while sampling, then `TitleCard.clean`).
     private func title(_ minutes: String) -> String? {
         let outline = Self.titleOutline(minutes)
-        guard !outline.isEmpty else { return nil }
-        return BriefWriter.titleCall(llm: llm, card: card, ctx: op.context, transcript: nil, outline: outline)
+        let tx = card.title.source == .transcript ? partLines.map { $0.render() }.joined(separator: "\n") : nil
+        if card.title.source == .outline && outline.isEmpty { return nil }
+        return BriefWriter.titleCall(llm: llm, card: card, ctx: op.context, transcript: tx, outline: outline)
     }
 
     // MARK: post-processing (pure, Android `OnePass`)

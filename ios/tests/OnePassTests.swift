@@ -65,12 +65,13 @@ final class FakeOnePass: OnePassLlm {
         let llm = FakeOnePass()
         let lane = OnePassLane(llm: llm, card: small)
         try! lane.start()
-        check(llm.resets == 1 && llm.seq.count > 0, "head prefilled at start")
+        let n0 = llm.seq.count
+        check(llm.resets == 1 && n0 > 0, "head prefilled at start")
         func L(_ t: Int, _ sp: String, _ x: String) -> Line { Line(startS: t, speaker: sp, text: x) }
         try! lane.offer(L(0, "S1", "aaaa")); try! lane.offer(L(2, "S1", "bbbb"))
-        check(llm.appends.count == 1, "a turn is held until its speaker changes")
+        check(llm.seq.count == n0, "a turn is held until its speaker changes")
         try! lane.offer(L(5, "S2", "cccc"))
-        check(llm.appends.count == 2 && lane.partLines.count == 2, "speaker change prefills the finished turn")
+        check(llm.seq.count > n0 && lane.partLines.count == 2, "speaker change prefills the finished turn")
         try! lane.offer(L(-20, "S2", "stale"))
         check(lane.dropped == 1, "a line behind the stable edge is dropped")
         // fill until a part closes: every prefill must only extend (seq grows) until a reset

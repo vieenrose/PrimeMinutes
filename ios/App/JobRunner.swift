@@ -129,10 +129,12 @@ import os
             if Dev.env["VOX_READER_DIR"] == nil, !(await self.downloads.store.isComplete(rm)) { await self.downloads.awaitPrefetch(speechOnly: false) }
             if Dev.env["VOX_READER_DIR"] == nil, !(await self.downloads.store.isComplete(rm)) {   // like Android: the notes model downloads on first use
                 do { try await self.downloads.fetch(rm, "reader", onPause: { self.downloads.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } } }
-                catch { await MainActor.run { self.screen.status = L("download_failed", "\(error)") } }
+                catch { await MainActor.run { self.screen.status = L("download_failed", "\(error)") }; return }
             }
             let stored = await self.downloads.store.isComplete(rm) ? await self.downloads.store.dir(rm).path : nil
-            let r = ReaderFactory.make(dir: Dev.env["VOX_READER_DIR"].map { $0.hasPrefix("/") ? $0 : NSHomeDirectory() + "/" + $0 } ?? stored, model: rm)
+            let readerDir = Dev.env["VOX_READER_DIR"].map { $0.hasPrefix("/") ? $0 : NSHomeDirectory() + "/" + $0 } ?? stored
+            guard let readerDir else { await MainActor.run { self.screen.status = L("load_failed") }; return }
+            let r = ReaderFactory.make(dir: readerDir, model: rm)
             let agentUi = self.screen.agent
             guard let onePassLlm = r.llm as? OnePassLlm else {
                 await MainActor.run { self.screen.status = L("reader_error", "one-pass session required") }; return

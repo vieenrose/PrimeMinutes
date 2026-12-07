@@ -65,7 +65,13 @@ final class BriefWriter {
             guard let transcript, !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             filled = tc.prompt.replacingOccurrences(of: OnePassCard.transcript, with: transcript.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        if let op = llm as? OnePassLlm { op.hardReset() } else { llm.reset() }
+        if tc.source == .transcript {
+            llm.reset()
+        } else if let op = llm as? OnePassLlm {
+            op.hardReset()
+        } else {
+            llm.reset()
+        }
         let toks = llm.tokenize(llm.template.userFirst, special: true) + llm.tokenize(card.withHeader(filled), special: false) + llm.tokenize(llm.template.p2, special: true)
         guard toks.count + tc.maxTokens + 8 <= ctx, llm.append(toks) >= 0 else { return nil }
         let ban = tc.excludeChars.isEmpty ? Set<Int>() : llm.idsContaining(tc.excludeChars).subtracting(llm.template.stopIds)

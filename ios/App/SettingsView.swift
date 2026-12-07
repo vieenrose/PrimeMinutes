@@ -86,8 +86,9 @@ struct SettingsView: View {
                     .disabled(locked)
                     .id("readerModel")
                 } header: { Text(L("settings_reader_model")) } footer: {
-                    Text(L("reader_model_hint", SizeFormat.bytes(ReaderModel.e2b.totalBytes), SizeFormat.bytes(ReaderModel.e4bV2.totalBytes)) + (Prefs.e4bAllowed ? "" : "\n" + L("reader_model_e4b_ram"))
-                         + (Prefs.readerChoices.contains { $0.model.generation == "v6" } ? "\n" + L("reader_model_prime6_hint") : ""))
+                    if Prefs.readerChoices.contains(where: { $0.model.generation == "v6" }) {
+                        Text(L("reader_model_prime6_hint"))
+                    }
                 }
                 Section { Toggle(L("settings_hw_monitor"), isOn: $hwMonitor) } footer: { Text(L("settings_hw_monitor_hint")) }
                 Section {
@@ -126,9 +127,6 @@ struct SettingsView: View {
                 Section {
                     Toggle(L("settings_ask"), isOn: $askEnabled)
                 } header: { Text(L("ask_title")) } footer: { Text(L("settings_ask_hint")) }
-                Section {
-                    Toggle(L("settings_show_actions"), isOn: $showActions)
-                } header: { Text(L("settings_experimental")) } footer: { Text(L("settings_show_actions_hint")) }
                 Section {
                     if !Storage.ready(Prefs.readerTarget) { Vox.fine(L("storage_model_pending", SizeFormat.bytes(Prefs.readerTarget.totalBytes))) }
                     if models.isEmpty { Text(L("storage_none")).foregroundStyle(.secondary) }

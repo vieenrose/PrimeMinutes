@@ -109,6 +109,7 @@ import Combine
     /// no meeting routing, and the answered question kept in its AskHistory.
     func ask(_ sessions: [Session], question: String, meeting: Session? = nil) {
         task?.cancel()
+        holder.cancel()
         if busy() { phase = .busy; return }
         let lang = AppLanguage.current.resolved
         let card = Prefs.askModel.card
@@ -130,7 +131,8 @@ import Combine
             turns.append(Turn(question: question, answer: "", excerpts: excerpts, done: false, pool: pool))
             phase = .reading(excerpts.count)
             let isBusy = busy
-            let result: Result<String, Error> = await Task.detached(priority: .userInitiated) {
+            let result: Result<String, Error> = await withTaskCancellationHandler {
+                await Task.detached(priority: .userInitiated) {
                 do {
                     let s = try holder.open()
                     s.resume()
@@ -156,7 +158,7 @@ import Combine
                     var askSampler = card.ask.sampler ?? card.sampler
                     askSampler.dryBreakers.append("[")
                     _ = s.generateGuarded(maxTokens: card.ask.answerTokens, stop: "", sampler: askSampler, ban: [], guard: nil) { piece in
-                        if Task.isCancelled { s.cancel() }
+                        if Task.isCancelled || isBusy() { s.cancel() }
                         if sb.isEmpty { DispatchQueue.main.async { if AskEngine.shared.phase.working { AskEngine.shared.phase = .answering } } }
                         sb += piece
                         let now = Self.expandTags(sb, pool, pattern: card.ask.citationPattern)
@@ -170,7 +172,10 @@ import Combine
                     #endif
                     return .success(Self.expandTags(sb.trimmingCharacters(in: .whitespacesAndNewlines), pool, pattern: card.ask.citationPattern))
                 } catch { return .failure(error) }
-            }.value
+                }.value
+            } onCancel: {
+                holder.cancel()
+            }
             switch result {
             case .success(let a):
                 publish(a, done: true); phase = isBusy() && a.isEmpty ? .busy : .idle

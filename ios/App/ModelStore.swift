@@ -91,6 +91,7 @@ struct ReaderModel {
             (103_811_720, "280327ee5720663acd2268c2e5d42caad33f70ba7931eef8c8b3018b4e2a4980"),
             (1_284_518_392, "dca1e5553b4159558b17073c94fcc7ff16646e99a56a0614728435ac4b571720"),
             (818_394_320, "6a7555ccc349be490fca4ed63ebf7fdafd8e4a4510012f3ae9c38f8009b5fcae")])
+        m.card = .load("gemma4-meeting-agent-zh")
         m.gpu = ModelFile(name: "prefill_decode_fused.gpu.tflite",
             remote: "https://huggingface.co/Luigi/gemma-4-E2B-meeting-agent-zh-GGUF/resolve/0b682ba385e1d635cae685a60a07e8f9e6accbac/mobile-v1/mfa-gpu/prefill_decode_fused.tflite",
             size: 798_240_440, sha256: "a3504d11e97a346ec81b1db4d47aff55d1acf74bb2cd2129fb016e523b36c4ae")
@@ -103,6 +104,7 @@ struct ReaderModel {
             (170_920_584, "94cf45ffd3d0dd7040d27b22e70845cf1054db90613bf31d8ffc1623d23d4a40"),
             (836_778_512, "d35fe41db89fa0128f5da9530886a12581cee715369e1b9ed9a3644e43d16a6a"),
             (2_260_210_576, "34858194f4f596fae132470a2e0f2f0f276e540c7af8502e4ef7cca99e871424")])
+        m.card = .load("gemma4-meeting-agent-zh")
         m.replacedBy = e4bV2Id
         m.minPhysicalBytes = e4bMinPhysical; m.minAvailableBytes = e4bMinAvailable; m.fallback = "E2B"
         return m
@@ -187,10 +189,18 @@ struct ReaderModel {
     /// fails, the first lever is a smaller `context` in this card (16384, more parts), not the gate.
     static let prime6SmallId = "prime6-2gb"
     static let prime6SmallArtifacts = Prime6Artifacts(
-        repo: "Luigi/Prime6-2GB-LiteRT",               // PLACEHOLDER repo slug
-        rev: "",                                       // PLACEHOLDER pinned HF commit
-        dir: "mobile/mfa",                             // PLACEHOLDER folder in the repo
-        files: [])                                     // PLACEHOLDER (name, bytes, sha256) list, from its release manifest
+        repo: "Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT",
+        rev: "c740721fddc6dfc27e44af031b9f7e4c3ab9f11e",
+        dir: "",
+        files: [
+            ("tokenizer.spiece", 4_689_013, "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),
+            ("embedder_quantized.tflite", 348_137_600, "ea2311b93a48e405e1fc1f130bfb48f86cc86af11816339da7e7d0271dc33f64"),
+            ("per_layer_embedder_quantized.tflite", 1_421_880_640, "22d61d92b9f8dd2e7a2340130bdf06390bc6d477d79205b284fa1d4cee521ccd"),
+            ("prime6_2gb_main.tflite", 1_649_148_428, "11fe237a62835233398ae481b8d57a34e1268bb92548e76099a0b7bdbd182072"),
+            ("prime6_2gb_main.tflite.ids", 126_944, "e8c6a7998b85b5224a38760459ef9cb23edab64297df9fdbb0803c28e0c5b340"),
+            ("auxiliary.tflite", 2_792_660, "a38e79f2ccf8ce4bea6488192e83ac51ef03f3b30c7d7d8b3ad1346bb26f20c2"),
+        ],
+        engineReady: true)
     static let prime6SmallMinAvailable: UInt64 = 1_500_000_000, prime6SmallLiveMinPhysical: UInt64 = 5 << 30
     static let prime6Small: ReaderModel = {
         let a = prime6SmallArtifacts

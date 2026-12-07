@@ -194,7 +194,19 @@ final class MfaSession: ReaderLlm {
     func idsContaining(_ chars: String) -> Set<Int> { Set(tok.idsContaining(chars)) }
 
     func generateGuarded(maxTokens: Int, stop: String, sampler: ModelCard.Sampler, ban: Set<Int> = [], `guard` g: GenerationGuard? = nil, onToken: (String) -> Void) -> String {
-        generateProfiled(maxTokens: maxTokens, sampler: sampler, ban: ban, seed: sampler.seed, guard: g, onToken: onToken)
+        if stop.isEmpty {
+            return generateProfiled(maxTokens: maxTokens, sampler: sampler, ban: ban, seed: sampler.seed, guard: g, onToken: onToken)
+        }
+        var acc = ""
+        let out = generateProfiled(maxTokens: maxTokens, sampler: sampler, ban: ban, seed: sampler.seed, guard: g) { piece in
+            acc += piece
+            if acc.contains(stop) {
+                cancel()
+            } else {
+                onToken(piece)
+            }
+        }
+        return out.components(separatedBy: stop)[0]
     }
 
     func tokenize(_ text: String, special: Bool) -> [Int] {
