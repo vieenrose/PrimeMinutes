@@ -214,13 +214,14 @@ final class AskHolder: @unchecked Sendable {
     private var engine: MfaEngine?, tok: SpTokenizer?, session: MfaSession?, modelId: String?
     func tokenizer() throws -> SpTokenizer {
         if let tok { return tok }
-        let t = try SpTokenizer(path: Storage.modelsRoot.appendingPathComponent(modelId ?? Prefs.reader.id).appendingPathComponent(ReaderModel.byId(modelId ?? Prefs.reader.id).tokenizerFile).path)
+        let m = Prefs.askModel
+        let t = try SpTokenizer(path: Storage.modelsRoot.appendingPathComponent(modelId ?? m.id).appendingPathComponent(ReaderModel.byId(modelId ?? m.id).tokenizerFile).path)
         tok = t; return t
     }
     func open() throws -> MfaSession {
         lock.lock(); defer { lock.unlock() }
-        if let session, let modelId, modelId == Prefs.reader.id || ReaderModel.byId(Prefs.reader.id).fallback == modelId { return session }
-        let m = Prefs.readerForLoad()
+        let m = Prefs.askModel
+        if let session, let modelId, modelId == m.id || m.fallback == modelId { return session }
         closeLocked()
         guard Storage.ready(m) else { throw ReaderError(description: L("ask_no_model")) }
         let dir = Storage.modelsRoot.appendingPathComponent(m.id).path

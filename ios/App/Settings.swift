@@ -103,12 +103,20 @@ enum Prefs {
     static var readerChoices: [(id: String, model: ReaderModel)] { ReaderModel.offered(physical: ProcessInfo.processInfo.physicalMemory) }
     static var readerId: String {
         get {
-            let v = Dev.env["VOX_READER_ID"] ?? UserDefaults.standard.string(forKey: "reader") ?? "E2B"
+            let v = Dev.env["VOX_READER_ID"] ?? UserDefaults.standard.string(forKey: "reader") ?? ReaderModel.prime6SmallId
             return ReaderChoiceGate.resolve(v, offered: readerChoices.map(\.id))
         }
         set { UserDefaults.standard.set(newValue, forKey: "reader") }
     }
     /// The model the choice stands for today (E4B = mobile-v2, Android `LlmRegistry.current`): what is downloaded.
+    /// Ask runs on the Gemma meeting agent by default until Prime8; Prime6 Ask is behind `askOnV6`.
+    static var askOnV6: Bool {
+        get { UserDefaults.standard.bool(forKey: "askOnV6") }
+        set { UserDefaults.standard.set(newValue, forKey: "askOnV6") }
+    }
+    static var askModel: ReaderModel {
+        ReaderModel.askSpec(reader: reader, askOnV6: askOnV6, installed: { Storage.ready($0) })
+    }
     static var readerTarget: ReaderModel { .byId(ReaderChoice.current(readerId, replacedBy: ReaderModel.replacements)) }
     /// The model that reads (Android `LlmRegistry.runnable`): the target when installed, else an installed model it
     /// replaced (a phone being migrated from E4B mobile-v1 keeps reading), else the target.

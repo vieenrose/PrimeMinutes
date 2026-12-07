@@ -205,13 +205,25 @@ struct ReaderModel {
     /// Every notes model the app knows (offered or being migrated away from).
     static let readers: [ReaderModel] = [.e2b, .e4b, .e4bV2, .prime6, .prime6Small]
     /// The Settings choices, in order (a replaced model is not one): (choice id, model it stands for).
-    static let choices: [(id: String, model: ReaderModel)] = [("E2B", .e2b), ("E4B", .e4bV2), (prime6Id, .prime6), (prime6SmallId, .prime6Small)]
+    /// Gemma readers are retired as summarizer options (Prime6-3.5GB and Prime6-2GB only);
+    /// E4B-v2 (Prime4) and E2B remain in `readers` for Ask-on-Gemma.
+    static let choices: [(id: String, model: ReaderModel)] = [(prime6Id, .prime6), (prime6SmallId, .prime6Small)]
     /// The choices this phone may pick: pinned, and its RAM class allows them (ReaderGate.offered, under any upper bound).
     static func offered(physical: UInt64) -> [(id: String, model: ReaderModel)] {
         choices.filter { $0.model.pinned && ReaderGate.offered(physical: physical, minPhysical: $0.model.minPhysicalBytes, maxPhysical: $0.model.maxPhysicalBytes) }
     }
     static var replacements: [String: String] { Dictionary(uniqueKeysWithValues: readers.compactMap { m in m.replacedBy.map { (m.id, $0) } }) }
-    static func byId(_ id: String) -> ReaderModel { readers.first { $0.id == id } ?? .e2b }
+    static func byId(_ id: String) -> ReaderModel { readers.first { $0.id == id } ?? .prime6Small }
+    /// The model Ask runs on: with `askOnV6`, the summarizer (`reader`); otherwise the Gemma meeting
+    /// agent — Prime4 (`e4bV2`) on a phone that fits it AND has it installed, else `e2b`.
+    static func askSpec(reader: ReaderModel, askOnV6: Bool, installed: (ReaderModel) -> Bool) -> ReaderModel {
+        if askOnV6 { return reader }
+        if ReaderGate.offered(physical: ProcessInfo.processInfo.physicalMemory, minPhysical: e4bMinPhysical, maxPhysical: 0),
+           installed(.e4bV2) {
+            return .e4bV2
+        }
+        return .e2b
+    }
 }
 
 enum ModelStoreError: Error { case badStatus(Int), size(String), hash(String), unpinned(String) }
