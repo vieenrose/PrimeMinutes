@@ -190,6 +190,15 @@ final class FakeOnePass: OnePassLlm {
         let finished = bg.finish(tooManyTs)
         check(finished.hasSuffix("[0:06]") && !finished.contains("[0:07]"), "brief guard finish cuts past maxTimestamps")
 
+        // PR #13: OnePassLane.finish() with title.source == .transcript passes non-empty transcript to titleCall
+        let txTitleCard = try! ModelCard.parse(Data((base + #","mode":"one_pass","one_pass":{"prompt":"H{transcript}T","max_tokens":10,"context":4096,"slack_tokens":10,"pending_max_tokens":1000,"feed_slice_tokens":512,"min_chars":0},"title":{"prompt":"Title:{transcript}","max_tokens":16,"source":"transcript","exclude_chars":"","max_chars":60}}"#).utf8))
+        let txLlm = FakeOnePass()
+        let txLane = OnePassLane(llm: txLlm, card: txTitleCard)
+        try! txLane.start()
+        try! txLane.offer(L(0, "S1", "hello world"))
+        let txResult = try! txLane.finish()
+        check(txResult.title != nil && !txResult.title!.isEmpty, "OnePassLane.finish() transcript title non-nil")
+
         print(fails == 0 ? "one-pass: all passed" : "one-pass: \(fails) failed"); exit(fails == 0 ? 0 : 1)
     }
 }

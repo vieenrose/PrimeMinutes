@@ -198,14 +198,34 @@ final class MfaSession: ReaderLlm {
             return generateProfiled(maxTokens: maxTokens, sampler: sampler, ban: ban, seed: sampler.seed, guard: g, onToken: onToken)
         }
         var acc = ""
+        var stopped = false
         let out = generateProfiled(maxTokens: maxTokens, sampler: sampler, ban: ban, seed: sampler.seed, guard: g) { piece in
+            guard !stopped else { return }
             acc += piece
-            if acc.contains(stop) {
+            if let range = acc.range(of: stop) {
+                let prefix = String(acc[..<range.lowerBound])
+                if !prefix.isEmpty { onToken(prefix) }
+                acc = ""
+                stopped = true
                 cancel()
             } else {
-                onToken(piece)
+                // Hold back any trailing suffix of `acc` that is a prefix of `stop`.
+                var hold = 0
+                let maxHold = min(acc.count, stop.count - 1)
+                if maxHold > 0 {
+                    for len in stride(from: maxHold, through: 1, by: -1) {
+                        if stop.hasPrefix(acc.suffix(len)) { hold = len; break }
+                    }
+                }
+                let emitCount = acc.count - hold
+                if emitCount > 0 {
+                    let emit = String(acc.prefix(emitCount))
+                    acc.removeFirst(emitCount)
+                    onToken(emit)
+                }
             }
         }
+        if !stopped && !acc.isEmpty { onToken(acc) }
         return out.components(separatedBy: stop)[0]
     }
 

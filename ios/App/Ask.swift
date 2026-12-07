@@ -131,8 +131,7 @@ import Combine
             turns.append(Turn(question: question, answer: "", excerpts: excerpts, done: false, pool: pool))
             phase = .reading(excerpts.count)
             let isBusy = busy
-            let result: Result<String, Error> = await withTaskCancellationHandler {
-                await Task.detached(priority: .userInitiated) {
+            let inner = Task.detached(priority: .userInitiated) { () -> Result<String, Error> in
                 do {
                     let s = try holder.open()
                     s.resume()
@@ -172,8 +171,11 @@ import Combine
                     #endif
                     return .success(Self.expandTags(sb.trimmingCharacters(in: .whitespacesAndNewlines), pool, pattern: card.ask.citationPattern))
                 } catch { return .failure(error) }
-                }.value
+            }
+            let result = await withTaskCancellationHandler {
+                await inner.value
             } onCancel: {
+                inner.cancel()
                 holder.cancel()
             }
             switch result {
