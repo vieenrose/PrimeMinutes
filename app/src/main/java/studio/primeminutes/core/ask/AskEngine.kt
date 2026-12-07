@@ -332,14 +332,14 @@ object AskEngine {
                     if (first || convLang == null) convLang = answerLang
                     val sysLang = convLang ?: answerLang
                     val t = s.template
+                    val c = card(app)
                     val prompt = buildString {
-                        if (first) { append(t.p0); append(system(sysLang)); append(t.p1) }
+                        if (first) { append(t.p0); append(system(sysLang, c)); append(t.p1) }
                         else append(t.p3)
-                        val c = card(app)
                         append(excerptsAndQuestion(c, excerpts, answerLang, asked(c, question, uiLanguage, sysLang))); append(t.p2)
                     }
                     val tPrompt = System.nanoTime()
-                    val card = card(app)
+                    val card = c
                     val toks = s.tokenize(prompt, special = true)
                     lastPromptTokens = toks.size
                     // A follow-up that would leave no room for a whole answer, or that the cache refuses,
@@ -349,7 +349,7 @@ object AskEngine {
                         Log.i(TAG, "prompt does not fit the conversation (${s.seqLength()} + ${toks.size} + ${card.ask.answerTokens}): fresh conversation")
                         s.reset()
                         convLang = answerLang
-                        val fresh = t.p0 + system(answerLang) + t.p1 + excerptsAndQuestion(card, excerpts, answerLang, asked(card, question, uiLanguage, answerLang)) + t.p2
+                        val fresh = t.p0 + system(answerLang, card) + t.p1 + excerptsAndQuestion(card, excerpts, answerLang, asked(card, question, uiLanguage, answerLang)) + t.p2
                         if (s.append(s.tokenize(fresh, special = true)) < 0) error("prompt does not fit")
                     }
                     val pre = engine?.lastStats   // the prompt's prefill (append runs its own generate call)
@@ -425,7 +425,7 @@ object AskEngine {
     /** Hybrid retrieval: dense (when the embedder is there) and keyword passages, meeting routing
      *  ([routeMeetings]), [fuse], then [select] with [retrieval]. */
     internal suspend fun retrieve(app: Context, entries: List<SessionLibrary.Entry>, question: String, uiLanguage: String = "en"): List<Excerpt> {
-        val p = cardRetrieval(retrieval)
+        val p = cardRetrieval(app, retrieval)
         LibrarySearch.refresh(app, entries)
         val depth = if (p.routeMeetings > 0) maxOf(p.perMeeting, p.routeDepth) else p.perMeeting
         val t0 = System.nanoTime()
@@ -466,7 +466,7 @@ object AskEngine {
      * for the keyword half (the index is requested meanwhile).
      */
     internal suspend fun retrieveIn(app: Context, e: SessionLibrary.Entry, question: String, uiLanguage: String = "en"): List<Excerpt> {
-        val p = cardRetrieval(retrieval)
+        val p = cardRetrieval(app, retrieval)
         LibrarySearch.load(app, e)
         val depth = maxOf(p.perMeeting, p.routeDepth)
         val indexed = withContext(Dispatchers.IO) { LibrarySearch.indexed(e) }
@@ -500,7 +500,7 @@ object AskEngine {
      * format, or the meeting not loaded, the text as indexed.
      */
     private fun speakerText(app: Context, uiLanguage: String): (Excerpt) -> String {
-        val c = card().ask
+        val c = card(app).ask
         if (c.speakerLine == null) return { it.text }
         val res = runCatching {
             val conf = android.content.res.Configuration(app.resources.configuration).apply { setLocale(java.util.Locale.forLanguageTag(uiLanguage)) }
@@ -535,7 +535,7 @@ object AskEngine {
     }
 
     /** The card's system prompt for a language tag (Simplified Chinese, Traditional Chinese or English). */
-    private fun system(lang: String): String = card().let { it.withHeader(it.ask.system(answerKey(lang))) }
+    private fun system(lang: String, c: ModelCard = card()): String = c.let { it.withHeader(it.ask.system(answerKey(lang))) }
 
     /** The user turn's body: the question first when the card asks for it (`question_before`), the excerpts (in the
      *  card's order, with its tags), then the question in the card's `question_after` template. Without those
@@ -546,8 +546,8 @@ object AskEngine {
     }
 
     /** [r] with the card's K and excerpt budget when it sets them. */
-    private fun cardRetrieval(r: Retrieval): Retrieval {
-        val a = runCatching { card().ask }.getOrNull() ?: return r
+    private fun cardRetrieval(app: Context, r: Retrieval): Retrieval {
+        val a = runCatching { card(app).ask }.getOrNull() ?: return r
         return r.copy(maxExcerpts = a.maxExcerpts ?: r.maxExcerpts, budgetTokens = a.excerptTokens ?: r.budgetTokens)
     }
 

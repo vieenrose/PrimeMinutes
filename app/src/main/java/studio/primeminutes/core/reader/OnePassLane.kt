@@ -121,11 +121,13 @@ class OnePassLane(
             failure?.let { throw it }
             check(started) { "one-pass: start() first" }
             flush()
-            if (cur.isNotEmpty()) closePart(last = true)
+            val keepCacheForTitle = withTitle && card.title.source == ModelCard.TitleCard.Source.TRANSCRIPT
+            if (cur.isNotEmpty()) closePart(last = true, keepCache = keepCacheForTitle)
             failure?.let { throw it }
             val minutes = OnePass.mergeParts(parts).ifBlank { null }
             events(AgentEvent.State(AgentState.SUMMARIZING, window = parts.size))
             val title = if (withTitle && minutes != null) title(minutes) else null
+            if (keepCacheForTitle && title == null) llm.resetCache()
             Result(minutes, title, parts.size)
         }
     }
@@ -204,7 +206,7 @@ class OnePassLane(
     }
 
     /** The part's tail, then its reply with the min-length rule, cleaned. */
-    private fun closePart(last: Boolean) {
+    private fun closePart(last: Boolean, keepCache: Boolean = false) {
         feedSlice()
         feed(tailTokens, "tail")
         events(AgentEvent.State(AgentState.READING, window = parts.size + 1, ctxTokens = llm.seqLength(), ctxMax = ctx))
@@ -217,7 +219,7 @@ class OnePassLane(
         minutes.takeIf { it.isNotBlank() }?.let(parts::add)
         partLines += cur.toList()
         cur.clear()
-        if (last) llm.resetCache()
+        if (last && !keepCache) llm.resetCache()
     }
 
     /** The plan lines of the parts (kept apart from the minutes, diagnostics). */

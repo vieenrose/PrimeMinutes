@@ -92,6 +92,20 @@ class ReviewFindingsTest {
     }
 
     @Test
+    fun onePassLanePreservesKvCacheBeforeTranscriptTitle() = runBlocking {
+        val spec = LlmRegistry.byId(LlmRegistry.PRIME6_ID)
+        val card = spec.card.copy(title = spec.card.title.copy(source = ModelCard.TitleCard.Source.TRANSCRIPT))
+        val llm = RecordingLlm(spec.template)
+        val lane = OnePassLane(llm, card, ctx = 8192, events = {}, executor = java.util.concurrent.Executors.newSingleThreadExecutor())
+        lane.start()
+        val utts = listOf(
+            TranscriptEvent.Utterance(index = 0, startSec = 0.0, endSec = 5.0, text = "Hello world", speaker = 0),
+        )
+        lane.finish(final = utts, withTitle = true)
+        assertEquals(listOf("resetCache", "reset", "resetCache"), llm.calls)
+    }
+
+    @Test
     fun briefWriterPreservesKvCacheForTranscriptTitle() {
         val spec = LlmRegistry.byId(LlmRegistry.PRIME6_ID)
         val card = spec.card.copy(title = spec.card.title.copy(source = ModelCard.TitleCard.Source.TRANSCRIPT))
