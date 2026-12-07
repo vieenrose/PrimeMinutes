@@ -17,7 +17,7 @@ class OnePassCardTest {
         assertEquals("v6", prime6.generation)
         assertEquals(32768, prime6.maxCtx)
         assertEquals(4096, prime6.auxCtx)                 // Ask, bench, probes
-        assertEquals(4096, LlmRegistry.byId(LlmRegistry.E2B_MOBILE_ID).auxCtx)
+        assertEquals(4096, LlmRegistry.anyById(LlmRegistry.E2B_MOBILE_ID).auxCtx)
         assertTrue(prime6.isOnePass)
         val op = assertNotNull(prime6.card.onePass).let { prime6.card.onePass!! }
         assertTrue(op.prompt.contains("{transcript}"))

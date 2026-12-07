@@ -335,10 +335,11 @@ object AskEngine {
                     val prompt = buildString {
                         if (first) { append(t.p0); append(system(sysLang)); append(t.p1) }
                         else append(t.p3)
-                        append(excerptsAndQuestion(card(), excerpts, answerLang, asked(card(), question, uiLanguage, sysLang))); append(t.p2)
+                        val c = card(app)
+                        append(excerptsAndQuestion(c, excerpts, answerLang, asked(c, question, uiLanguage, sysLang))); append(t.p2)
                     }
                     val tPrompt = System.nanoTime()
-                    val card = card()
+                    val card = card(app)
                     val toks = s.tokenize(prompt, special = true)
                     lastPromptTokens = toks.size
                     // A follow-up that would leave no room for a whole answer, or that the cache refuses,
@@ -579,7 +580,7 @@ object AskEngine {
     }
 
     /** The card of the model loaded for Ask (else the chosen one). */
-    private fun card() = modelId?.let(LlmRegistry::anyById)?.card ?: studio.primeminutes.core.config.TranscriptionConfig.Holder.config.let { c ->
+    internal fun card(app: Context? = null) = modelId?.let(LlmRegistry::anyById)?.card ?: app?.let { askSpec(it).card } ?: studio.primeminutes.core.config.TranscriptionConfig.Holder.config.let { c ->
         LlmRegistry.askSpec(c.llmModelId, 0L, c.askOnV6) { false }.card
     }
 

@@ -218,7 +218,7 @@ class ModelManager(context: Context) {
         val marked = read(REVISION_MARKER) == spec.revision || read(FETCHING_MARKER) == spec.revision
         return spec.files.entries.sumOf { (rel, meta) ->
             val have = marked && File(llmDir(spec), rel).length() == meta.first
-            if (have || reuseSource(spec, rel, LlmRegistry.ALL, ::llmDir) { llmReady(it) } != null) 0L else meta.first
+            if (have || reuseSource(spec, rel, LlmRegistry.ALL + LlmRegistry.ASK_MODELS, ::llmDir) { llmReady(it) } != null) 0L else meta.first
         }
     }
 
@@ -381,7 +381,7 @@ class ModelManager(context: Context) {
                 File(dir, WEIGHT_CACHE).delete()
                 // The same file in another installed model (mobile-v2 E4B shares mobile-v1's embedders and
                 // tokenizer, byte for byte): copied, checked, and not downloaded again.
-                val local = reuseSource(spec, rel, LlmRegistry.ALL, ::llmDir) { llmReady(it) }
+                val local = reuseSource(spec, rel, LlmRegistry.ALL + LlmRegistry.ASK_MODELS, ::llmDir) { llmReady(it) }
                 if (local == null || !copyVerified(local, dest, sha)) {
                     download("${spec.revision}/$rel", dest, sha) { frac ->
                         onProgress((done + (frac * bytes).toLong()).toFloat() / total)

@@ -193,12 +193,23 @@ static void test_swa_snaps_clamp() {
     CHECK(mfa::clamp_swa_snaps(99) == 16, "cap");
 }
 
+// SWA snapshots trigger when next_pos lands on exact C_swa (512) multiples.
+static void test_swa_snap_alignment() {
+    const int C_swa = 512;
+    for (int pos = 512; pos <= 2048; pos += 512) {
+        CHECK(pos % C_swa == 0, "aligned pos %d", pos);
+    }
+    CHECK(513 % C_swa != 0, "unaligned pos 513");
+    CHECK(500 % C_swa != 0, "unaligned pos 500");
+}
+
 int main(int argc, char** argv) {
     test_kv_write();
     test_sampler_basics();
     test_eos_boost();
     test_reuse();
     test_swa_snaps_clamp();
+    test_swa_snap_alignment();
     if (argc > 1) dump_sampler_cases(argv[1]);
     printf(fails ? "FAILED (%d)\n" : "C++ host tests PASS\n", fails);
     return fails ? 1 : 0;

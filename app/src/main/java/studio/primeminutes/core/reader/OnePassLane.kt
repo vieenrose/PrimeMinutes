@@ -135,8 +135,9 @@ class OnePassLane(
     /** A fresh cache with the prompt head (its `{len}` is fixed for the whole part: the cached prefix stays valid). */
     private fun openPart(fromS: Int) {
         llm.resetCache()
+        slice.clear()
         val head = llm.tokenize(llm.template.userFirst, true) + llm.tokenize(op.head.replace("{len}", len(fromS)), false)
-        feed(head, "head")
+        head.forEach(slice::add)
         headLen = head.size
         cur.clear()
         events(AgentEvent.State(AgentState.LISTENING, window = parts.size + 1, ctxTokens = llm.seqLength(), ctxMax = ctx))
@@ -180,7 +181,13 @@ class OnePassLane(
     private fun take(lines: List<Line>, toks: IntArray) {
         toks.forEach(slice::add)
         cur += lines
-        if (slice.size >= op.feedSliceTokens) feedSlice()
+        val step = op.feedSliceTokens
+        if (step <= 0) { feedSlice(); return }
+        while (slice.size >= step) {
+            val chunk = IntArray(step) { slice[it] }
+            slice.subList(0, step).clear()
+            feed(chunk, "segment")
+        }
     }
 
     private fun feedSlice() {

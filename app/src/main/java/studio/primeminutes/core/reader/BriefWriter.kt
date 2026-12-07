@@ -60,7 +60,7 @@ class BriefWriter(private val llm: ReaderLlm, private val card: ModelCard, priva
                     tc.prompt.replace(ModelCard.OnePassCard.TRANSCRIPT, transcript.trim())
                 }
             }
-            llm.resetCache()
+            if (tc.source == ModelCard.TitleCard.Source.TRANSCRIPT) llm.reset() else llm.resetCache()
             val toks = llm.tokenize(llm.template.userFirst, true) + llm.tokenize(card.withHeader(filled), false) + llm.tokenize(llm.template.p2, true)
             if (toks.size + tc.maxTokens + 8 > ctx || llm.append(toks) < 0) return null
             val ban = if (tc.excludeChars.isEmpty()) emptySet() else llm.idsContaining(tc.excludeChars) - llm.template.stopIds

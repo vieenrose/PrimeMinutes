@@ -95,18 +95,10 @@ class OnePassTest {
         var stops = ArrayDeque<Boolean>()
         override var lastStop = true
         var resets = 0
-        private val pending = HashMap<Int, String>()
-        private var nextId = 0
-        override fun tokenize(text: String, special: Boolean): IntArray {
-            // Remember the text behind each token array so append can rebuild the prompt.
-            val id = nextId++; pending[id] = text
-            return IntArray(text.length).also { if (it.isNotEmpty()) it[0] = -id - 1 }
-        }
-        private fun text(t: IntArray): String {
-            val sb = StringBuilder(); var i = 0
-            while (i < t.size) { val s = pending.getValue(-t[i] - 1); sb.append(s); i += s.length }
-            return sb.toString()
-        }
+        override fun tokenize(text: String, special: Boolean): IntArray =
+            IntArray(text.length) { text[it].code }
+        private fun text(t: IntArray): String =
+            String(CharArray(t.size) { t[it].toChar() })
         override fun append(tokens: IntArray): Int { val t = text(tokens); appends += t; seq.append(t); return seq.length }
         override fun generateContinue(maxTokens: Int, stop: String, temp: Float, onToken: (String) -> Unit): String {
             prompts += seq.toString(); return replies(prompts.size) + stop
@@ -205,9 +197,10 @@ class OnePassTest {
         // 1800 s: 800 + 250 = 1050 -> 1000 (half to even); the tail's {len} is the meeting's start: same here.
         assertEquals("<bos><|turn>user\n讀900 至 1100:\n[0:00] S1: 大家好\n[0:05] S1: 開始吧\n[1:02:03] S2: 好的\n\n寫900 至 1100<turn|>\n<|turn>model\n",
             llm.prompts[0])
-        // Head, then one append per speaker turn, then the tail: append-only.
-        assertEquals(listOf("<bos><|turn>user\n讀900 至 1100:\n", "[0:00] S1: 大家好\n[0:05] S1: 開始吧\n", "[1:02:03] S2: 好的\n", "\n寫900 至 1100<turn|>\n<|turn>model\n"),
-            llm.appends.take(4))
+        // Head + settled turns are sliced into feedSliceTokens chunks, followed by tail, then title prompt.
+        assertEquals("<bos><|turn>user\n讀900 至 1100:\n[0:00] S1: 大家好\n[0:05] S1: 開始吧\n[1:02:03] S2: 好的\n",
+            llm.appends.dropLast(2).joinToString(""))
+        assertEquals("\n寫900 至 1100<turn|>\n<|turn>model\n", llm.appends[llm.appends.size - 2])
         assertEquals(c.title.prompt.replace("{outline}", "- 開場：大家好").replace("{notes}", "- 開場：大家好").let { "<bos><|turn>user\n$it<turn|>\n<|turn>model\n" },
             llm.prompts[1])
         assertEquals(1, res.parts)
@@ -217,12 +210,12 @@ class OnePassTest {
     @Test fun longTurnIsFlushedAtPendingMax() = runBlocking {
         val utts = (0 until 4).map { i -> u(i, i * 10.0, i * 10.0 + 9, 0, "第%02d句".format(i)) }   // 15 tokens each
         val llm = Llm { "## 甲\n\n內容 [0:00]。" }
-        val c = card(partTokens = 0).let { it.copy(onePass = it.onePass!!.copy(pendingMaxTokens = 20)) }
+        val c = card(partTokens = 0).let { it.copy(onePass = it.onePass!!.copy(pendingMaxTokens = 20, feedSliceTokens = 0)) }
         val lane = OnePassLane(llm, c, 32768, {}, executor = Executors.newSingleThreadExecutor())
         lane.start(); lane.feedAll(utts)
         lane.finish(utts, withTitle = false)
         lane.close()
-        assertEquals(listOf("[0:00] S1: 第00句\n[0:10] S1: 第01句\n", "[0:20] S1: 第02句\n[0:30] S1: 第03句\n"), llm.appends.subList(1, 3))
+        assertEquals(listOf("<bos><|turn>user\n讀:\n[0:00] S1: 第00句\n[0:10] S1: 第01句\n", "[0:20] S1: 第02句\n[0:30] S1: 第03句\n"), llm.appends.take(2))
     }
 
     /** Live prefill in slices (owner decision 2026-12-05, `feed_slice_tokens`): settled turns are held until a
@@ -235,8 +228,8 @@ class OnePassTest {
         lane.start(); lane.feedAll(utts)
         lane.finish(utts, withTitle = false)
         lane.close()
-        val segs = llm.appends.drop(1).takeWhile { it.startsWith("[") }
-        assertEquals((0 until 6).joinToString("") { i -> "[0:%02d] S%d: 第%02d句\n".format(i * 10, i % 2 + 1, i) }, segs.joinToString(""))
+        val segs = llm.appends.dropLast(1)
+        assertEquals("<bos><|turn>user\n讀:\n" + (0 until 6).joinToString("") { i -> "[0:%02d] S%d: 第%02d句\n".format(i * 10, i % 2 + 1, i) }, segs.joinToString(""))
         assert(segs.size < 6) { segs }
     }
 }
