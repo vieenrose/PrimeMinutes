@@ -520,7 +520,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
                 // see InFlightImport — so the audio is banked here, synchronously, while the service
                 // is still alive. The decoded WAV is already on disk and its writer is flushed by
                 // AudioDecoder's `use`, so what is saved is every second transcribed so far.
-                importPipeline.inFlight.bankOnStop(reader::readerModelId)
+                importPipeline.inFlight.bankOnStop()
                 // The screen follows the stopped import to its new entry (Resume, the player's audio).
                 val runGen = RunRegistry.jobs.value.pipeline?.gen
                 importPipeline.inFlight.savedEntry?.takeIf { job != null && runGen != null }?.let { e ->
@@ -643,8 +643,8 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
                         val save = summarizeReq?.save
                         if (save != null && r.summary != null) withContext(NonCancellable + Dispatchers.Main) {
                             runPersist(save.copy(
-                                summary = r.summary, actionItems = r.actions ?: save.actionItems,
-                                title = r.title ?: save.title, notes = r.notes,
+                                summary = r.summary, actionItems = save.actionItems,
+                                title = r.title ?: save.title, notes = null,
                             ))
                         }
                     }

@@ -47,7 +47,7 @@ object AskEngine {
     /** Tokens of excerpts per question: what 8 fused passages used to fill on the median (quality eval
      *  2026-10, "Ask after fixes"); routing makes them count, a larger budget only slowed the prefill. */
     private const val PASSAGE_TOKENS = 800
-    private const val NOTE_BONUS = 0.05f      // notes are denser than raw chunks: prefer them at equal score
+    private const val NOTE_BONUS = 0.05f      // a passage of a person the question names, at equal score
     private const val RRF_K = 60f
     /** The tokens of an excerpt's header line (`[[k]] title · m:ss`) and spacing. */
     private const val HEADER_TOKENS = 24
@@ -125,7 +125,7 @@ object AskEngine {
     private val SHORT_TAG = Regex("""\[{1,2}(\d{1,3})]{1,2}""")
 
     /** The model's `[[k]]` tags rewritten `[[entryId@sec]]`; a number no excerpt carries is left for the sheet to drop. */
-    fun expandTags(answer: String, pool: List<Excerpt>): String = dedupeTags(SHORT_TAG.replace(answer) { m ->
+    fun expandTags(answer: String, pool: List<Excerpt>, pattern: Regex = SHORT_TAG): String = dedupeTags(pattern.replace(answer) { m ->
         pool.firstOrNull { it.k == m.groupValues[1].toInt() }?.let { "[[${it.entry.id}@${it.sec}]]" } ?: m.value
     })
 
@@ -149,8 +149,8 @@ object AskEngine {
 
     /**
      * Reciprocal-rank fusion of the dense and keyword passages (meeting summaries left out), one
-     * score per passage: 1/(k+rank) in each list it appears in. A note outranks a chunk at equal
-     * cosine in the dense list ([NOTE_BONUS]); the keyword list keeps the BM25 order.
+     * score per passage: 1/(k+rank) in each list it appears in. No note bonus (v6 writes no notes);
+     * a named speaker's passage gets [NOTE_BONUS] in the dense list; the keyword list keeps the BM25 order.
      */
     fun fuse(
         dense: List<LibrarySearch.Hit>, keyword: List<LibrarySearch.Hit>, k: Float = RRF_K,
@@ -163,8 +163,7 @@ object AskEngine {
         fun add(hits: List<LibrarySearch.Hit>, bonus: Boolean) {
             hits.flatMap { h -> h.passages.filter { it.kind != SessionIndex.Kind.MEETING }.map { h.entry to it } }
                 .sortedByDescending { (e, p) ->
-                    p.score + (if (bonus && p.kind == SessionIndex.Kind.NOTE) NOTE_BONUS else 0f) +
-                        (if (bonus && p.kind == SessionIndex.Kind.CHUNK && speaks(e.id, p.speakerId)) NOTE_BONUS else 0f)
+                    p.score + (if (bonus && p.kind == SessionIndex.Kind.CHUNK && speaks(e.id, p.speakerId)) NOTE_BONUS else 0f)
                 }
                 .forEachIndexed { rank, (e, p) ->
                     val key = Key(e.id, p.kind, p.uttIndex)
@@ -281,8 +280,13 @@ object AskEngine {
 
     /** The loaded-model holder: the embedder of the search index must be present. */
     fun available(context: Context): Boolean =
-        EmbedHost.ready(context) && ModelManager(context).let { it.llmReady(it.readerSpec(
-            studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)) }
+        EmbedHost.ready(context) && ModelManager(context).llmReady(askSpec(context))
+
+    /** The model Ask runs on ([LlmRegistry.askSpec]): the Gemma meeting agent, or Prime6 behind the `askOnV6` flag. */
+    fun askSpec(context: Context): studio.primeminutes.core.models.LlmSpec {
+        val c = studio.primeminutes.core.config.TranscriptionConfig.Holder.config
+        return LlmRegistry.askSpec(c.llmModelId, studio.primeminutes.core.config.ConfigStore.totalMem(context), c.askOnV6, ModelManager(context)::llmReady)
+    }
 
     fun busy(): Boolean = studio.primeminutes.service.RunRegistry.busy
 
@@ -328,13 +332,14 @@ object AskEngine {
                     if (first || convLang == null) convLang = answerLang
                     val sysLang = convLang ?: answerLang
                     val t = s.template
+                    val c = card(app)
                     val prompt = buildString {
-                        if (first) { append(t.p0); append(system(sysLang)); append(t.p1) }
+                        if (first) { append(t.p0); append(system(sysLang, c)); append(t.p1) }
                         else append(t.p3)
-                        append(render(excerpts, answerLang)); append("\n\n"); append(asked(card(), question, uiLanguage, sysLang)); append(t.p2)
+                        append(excerptsAndQuestion(c, excerpts, answerLang, asked(c, question, uiLanguage, sysLang))); append(t.p2)
                     }
                     val tPrompt = System.nanoTime()
-                    val card = card()
+                    val card = c
                     val toks = s.tokenize(prompt, special = true)
                     lastPromptTokens = toks.size
                     // A follow-up that would leave no room for a whole answer, or that the cache refuses,
@@ -344,17 +349,19 @@ object AskEngine {
                         Log.i(TAG, "prompt does not fit the conversation (${s.seqLength()} + ${toks.size} + ${card.ask.answerTokens}): fresh conversation")
                         s.reset()
                         convLang = answerLang
-                        val fresh = t.p0 + system(answerLang) + t.p1 + render(excerpts, answerLang) + "\n\n" + asked(card, question, uiLanguage, answerLang) + t.p2
+                        val fresh = t.p0 + system(answerLang, card) + t.p1 + excerptsAndQuestion(card, excerpts, answerLang, asked(card, question, uiLanguage, answerLang)) + t.p2
                         if (s.append(s.tokenize(fresh, special = true)) < 0) error("prompt does not fit")
                     }
                     val pre = engine?.lastStats   // the prompt's prefill (append runs its own generate call)
                     val t0 = System.nanoTime()
                     var tFirst = 0L
                     var cut = false
-                    s.generateContinue(card.ask.answerTokens, "", card.sampler.temp) { piece ->
+                    // Prime6's vocabulary has no `[[` / `]]` tokens: `[` breaks DRY sequences so the [[k]] tags can repeat.
+                    val askSampler = card.ask.sampler ?: card.sampler
+                    s.generateWith(card.ask.answerTokens, "", askSampler.copy(dryBreakers = askSampler.dryBreakers + "[")) { piece ->
                         if (busy()) { cut = true; s.cancel() }   // a job started: the pipeline wins
                         if (tFirst == 0L) { tFirst = System.nanoTime(); _phase.value = Phase.Answering }
-                        sb.append(piece); publish(expandTags(sb.toString(), pool), done = false)
+                        sb.append(piece); publish(expandTags(sb.toString(), pool, card.ask.citationPattern), done = false)
                     }
                     val st = engine?.lastStats
                     Log.i(TAG, "answered in ${(System.nanoTime() - tPrompt) / 1_000_000} ms: prefill ${pre?.prefilled} tok (${pre?.reused} reused) ${pre?.prefillSec}s, first token ${(tFirst - t0) / 1_000_000} ms, ${st?.generated} tok ${st?.decodeSec}s${if (cut) ", cut by a job" else ""}")
@@ -363,9 +370,9 @@ object AskEngine {
                         Log.d(TAG, "excerpts: " + excerpts.joinToString(" ") { "[[${it.k}]]=[[${it.entry.id}@${it.sec}]]" })
                         if (System.getProperty("vox.askdump") != null || android.util.Log.isLoggable("primeminutes-askdump", Log.DEBUG))
                             render(excerpts, answerLang).lines().forEach { Log.d("primeminutes-askdump", it) }
-                        Log.d(TAG, "answer: " + expandTags(sb.toString(), pool).replace("\n", " ⏎ "))
+                        Log.d(TAG, "answer: " + expandTags(sb.toString(), pool, card.ask.citationPattern).replace("\n", " ⏎ "))
                     }
-                    val answer = expandTags(sb.toString().trim(), pool)
+                    val answer = expandTags(sb.toString().trim(), pool, card.ask.citationPattern)
                     publish(answer, done = true)
                     if (meeting != null && answer.isNotBlank() && !cut) withContext(Dispatchers.IO) {
                         AskHistory.append(meeting.dir, AskHistory.Item(question.trim(), answer, System.currentTimeMillis(), excerpts.map { it.sec to it.at }))
@@ -418,7 +425,7 @@ object AskEngine {
     /** Hybrid retrieval: dense (when the embedder is there) and keyword passages, meeting routing
      *  ([routeMeetings]), [fuse], then [select] with [retrieval]. */
     internal suspend fun retrieve(app: Context, entries: List<SessionLibrary.Entry>, question: String, uiLanguage: String = "en"): List<Excerpt> {
-        val p = retrieval
+        val p = cardRetrieval(app, retrieval)
         LibrarySearch.refresh(app, entries)
         val depth = if (p.routeMeetings > 0) maxOf(p.perMeeting, p.routeDepth) else p.perMeeting
         val t0 = System.nanoTime()
@@ -459,7 +466,7 @@ object AskEngine {
      * for the keyword half (the index is requested meanwhile).
      */
     internal suspend fun retrieveIn(app: Context, e: SessionLibrary.Entry, question: String, uiLanguage: String = "en"): List<Excerpt> {
-        val p = retrieval
+        val p = cardRetrieval(app, retrieval)
         LibrarySearch.load(app, e)
         val depth = maxOf(p.perMeeting, p.routeDepth)
         val indexed = withContext(Dispatchers.IO) { LibrarySearch.indexed(e) }
@@ -493,7 +500,7 @@ object AskEngine {
      * format, or the meeting not loaded, the text as indexed.
      */
     private fun speakerText(app: Context, uiLanguage: String): (Excerpt) -> String {
-        val c = card().ask
+        val c = card(app).ask
         if (c.speakerLine == null) return { it.text }
         val res = runCatching {
             val conf = android.content.res.Configuration(app.resources.configuration).apply { setLocale(java.util.Locale.forLanguageTag(uiLanguage)) }
@@ -519,16 +526,30 @@ object AskEngine {
     }
 
     /** The excerpts as the reader sees them. Outside Chinese, amounts are written in digits (ChineseAmounts). */
-    internal fun render(xs: List<Excerpt>, lang: String): String = buildString {
-        if (xs.isEmpty()) { append(card().ask.noExcerpts + "\n"); return@buildString }
-        xs.forEachIndexed { i, x ->
-            append("[[${x.k}]] "); append(x.entry.title ?: ""); append(" · "); append(ReaderProtocol.formatTs(x.sec))
+    internal fun render(xs: List<Excerpt>, lang: String, ask: ModelCard.AskCard = card().ask): String = buildString {
+        if (xs.isEmpty()) { append(ask.noExcerpts + "\n"); return@buildString }
+        ask.ordered(xs).forEachIndexed { i, x ->
+            append(ask.tag(x.k)); append(' '); append(x.entry.title ?: ""); append(" · "); append(ReaderProtocol.formatTs(x.sec))
             append('\n'); append((x.prompt ?: x.text).trim().let { if (lang.startsWith("zh")) it else ChineseAmounts.toDigits(it) }); append("\n\n")
         }
     }
 
     /** The card's system prompt for a language tag (Simplified Chinese, Traditional Chinese or English). */
-    private fun system(lang: String): String = card().ask.system(answerKey(lang))
+    private fun system(lang: String, c: ModelCard = card()): String = c.let { it.withHeader(it.ask.system(answerKey(lang))) }
+
+    /** The user turn's body: the question first when the card asks for it (`question_before`), the excerpts (in the
+     *  card's order, with its tags), then the question in the card's `question_after` template. Without those
+     *  fields: excerpts, a blank line, the question (unchanged). */
+    internal fun excerptsAndQuestion(card: ModelCard, xs: List<Excerpt>, lang: String, question: String): String = buildString {
+        card.ask.before(question)?.let { append(it); append("\n") }
+        append(render(xs, lang, card.ask)); append("\n\n"); append(card.ask.after(question))
+    }
+
+    /** [r] with the card's K and excerpt budget when it sets them. */
+    private fun cardRetrieval(app: Context, r: Retrieval): Retrieval {
+        val a = runCatching { card(app).ask }.getOrNull() ?: return r
+        return r.copy(maxExcerpts = a.maxExcerpts ?: r.maxExcerpts, budgetTokens = a.excerptTokens ?: r.budgetTokens)
+    }
 
     /** The card's answer-language key (`zh-Hans`, `zh-Hant`, `en`) of a language tag. */
     internal fun answerKey(lang: String): String = when {
@@ -559,27 +580,29 @@ object AskEngine {
     }
 
     /** The card of the model loaded for Ask (else the chosen one). */
-    private fun card() = LlmRegistry.byId(modelId ?: LlmRegistry.current(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId).id).card
+    internal fun card(app: Context? = null) = modelId?.let(LlmRegistry::anyById)?.card ?: app?.let { askSpec(it).card } ?: studio.primeminutes.core.config.TranscriptionConfig.Holder.config.let { c ->
+        LlmRegistry.askSpec(c.llmModelId, 0L, c.askOnV6) { false }.card
+    }
 
     private fun tokenizer(app: Context): SpTokenizer {
         tok?.let { return it }
-        val spec = ModelManager(app).readerSpec(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)
+        val spec = askSpec(app)
         return SpTokenizer.load(ModelManager(app).llmTokenizer(spec).path).also { tok = it }
     }
 
     /** Loads the reader model (CPU, the XNNPACK weight cache the reader built). */
     private fun open(app: Context): MfaSession {
-        val spec = ModelManager(app).readerSpec(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)
+        val spec = askSpec(app)
         session?.takeIf { modelId == spec.id }?.let { return it }
         close()
         val mm = ModelManager(app)
-        check(mm.llmReady(spec)) { "reader model not downloaded" }
+        check(mm.llmReady(spec)) { "Ask model not downloaded" }
         val dir = mm.llmDir(spec)
         val t0 = System.nanoTime()
         // The engine wants the directory of the fused graph (mobile-v1/mfa), the cache sits at the spec root.
         val e = MfaEngine.load(
-            File(dir, spec.mainFile).parentFile!!.path, ctx = spec.maxCtx, threads = HwInfo.threads(app),
-            weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, stopIds = spec.template.stopIds,
+            File(dir, spec.mainFile).parentFile!!.path, ctx = spec.auxCtx, threads = HwInfo.threads(app),
+            weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, main = File(dir, spec.mainFile).path, stopIds = spec.template.stopIds,
         )
         Log.i(TAG, "reader loaded for Ask in ${(System.nanoTime() - t0) / 1_000_000} ms")
         val t = tokenizer(app)

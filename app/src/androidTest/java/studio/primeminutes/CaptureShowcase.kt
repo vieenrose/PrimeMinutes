@@ -15,7 +15,6 @@ import studio.primeminutes.core.config.ThemeMode
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.reader.AgentEvent
 import studio.primeminutes.core.reader.AgentState
-import studio.primeminutes.core.reader.Note
 import studio.primeminutes.ui.AgentUiState
 import studio.primeminutes.ui.CaptureScreen
 import studio.primeminutes.ui.theme.PrimeMinutesTheme
@@ -71,10 +70,7 @@ class CaptureShowcase {
             if (i == 4) {
                 ui {
                     agent.apply(AgentEvent.State(AgentState.READING, window = 1, ctxTokens = 2400))
-                    agent.apply(AgentEvent.TurnToken(1, "NOTE [0:11] (OPEN-ISSUE) 物業推卸監控責任"))
-                    agent.apply(AgentEvent.NoteKept(Note(1, 1, "0:11", "OPEN-ISSUE", "物業推卸監控責任，住戶要求調閱監控")))
-                    agent.apply(AgentEvent.TurnDone(1, "", 1, 30_000))
-                    agent.apply(AgentEvent.State(AgentState.LISTENING, window = 2, ctxTokens = 2600, notes = 1))
+                    agent.apply(AgentEvent.State(AgentState.LISTENING, window = 2, ctxTokens = 2600))
                 }
             }
         }

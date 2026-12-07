@@ -1,0 +1,110 @@
+// sampler.h - the reader engine's token sampler and its prefix-reuse policy, kept free of LiteRT,
+// JNI and platform types so the same file builds for Android, iOS (ios/native/mfa) and the host
+// tests (tools/mfa-host-tests).
+//
+// Order of the logit processing, as the maintainer's evaluation server (meeting-summarizer
+// eval/lt_server.py `step` + `chain`, integration note §12 Q7):
+//   softcap 30·tanh(x/30) (applied to every logit, the -inf of the reduced vocabulary included: -30)
+//   -> logit bias (+ the min-length ban) -> repeat penalty -> DRY -> top-k -> top-p (at T 1) -> min-p
+//   -> temperature -> draw. temp <= 0 (or one candidate left) is greedy.
+// chain = false keeps the original Prime Minutes draw (top-k, then top-p on the tempered
+// probabilities) for the mobile-v1/v2 cards, so they sample exactly as before.
+#pragma once
+
+#include <cstdint>
+#include <random>
+#include <utility>
+#include <vector>
+
+namespace mfa {
+
+struct SamplerParams {
+    float temp = 0.f;
+    int top_k = 40;
+    float top_p = 0.95f;
+    float min_p = 0.f;                  // chain only
+    float softcap = 0.f;                // 0 = off
+    bool chain = false;                 // the v6 (lt_server.py) order and top-p/min-p at T 1
+    unsigned seed = 0;
+    // The engine seeds the history with the last history_prompt_tail tokens of the prompt (lt_server: 1024)
+    // when history_seed is empty.
+    int history_prompt_tail = 0;
+    // Repeat penalty (llama.cpp / CTRL): a token seen in the last repeat_last_n tokens of the history
+    // has its logit divided by repeat_penalty when positive, multiplied when negative. 1 = off.
+    float repeat_penalty = 1.f;
+    int repeat_last_n = 0;
+    // DRY (lt_server.py `dry`, llama.cpp semantics): a token that would extend a repeat of the
+    // history's suffix of length n >= dry_allowed_length is penalized by
+    // dry_multiplier * dry_base^(n - dry_allowed_length). multiplier 0 = off.
+    float dry_multiplier = 0.f;
+    float dry_base = 1.75f;
+    int dry_allowed_length = 2;
+    int dry_last_n = 0;                 // history window searched; 0 = off
+    std::vector<int> dry_breakers;      // token ids a repeat never spans (lt_server: every token whose piece
+                                        // contains \n : " or *)
+    // Static additive logit bias (-inf bans a token).
+    std::vector<std::pair<int, float>> bias;
+    // Banned (-inf) while the engine's ban flag is set (the min-length EOS ban: the caller clears it
+    // once the reply is long enough). Usually the stop ids.
+    std::vector<int> ban_ids;
+    // Pluggable EOS boost (the app-side brief guard, model card `brief.guard`): a per-step additive bias
+    // the caller sets while generating (Engine::set_eos_boost); applied to these ids (the engine fills
+    // them with its stop ids when empty) after the ban, never to a banned id. 0 = off.
+    std::vector<int> boost_ids;
+    // History seed: these tokens (the tail of the prompt) count as history before the first sampled
+    // token. Empty = history is the generated turn only.
+    std::vector<int> history_seed;
+
+    bool processes() const {
+        return repeat_penalty != 1.f || dry_multiplier > 0.f || !bias.empty() || !ban_ids.empty() || softcap > 0.f || chain;
+    }
+};
+
+class Sampler {
+public:
+    explicit Sampler(const SamplerParams& p);
+
+    // Apply bias, ban (when ban_active), repeat penalty and DRY to [logits] in place (vocab entries).
+    void process(float* logits, size_t vocab, bool ban_active, float boost = 0.f) const;
+
+    // Process a copy of L and draw a token.
+    // [boost]: the per-step EOS boost (boost_ids), 0 = none (the path is then unchanged).
+    int sample(const float* L, size_t vocab, bool ban_active, float boost = 0.f);
+
+    // The sampled (and fed) token joins the history.
+    void accept(int tok) { hist_.push_back(tok); }
+
+    const std::vector<int>& history() const { return hist_; }
+
+private:
+    SamplerParams p_;
+    std::vector<int> hist_;
+    std::mt19937 rng_;
+    std::vector<float> work_;
+    std::vector<std::pair<float, int>> cand_;
+};
+
+// The v6 draw (lt_server.py `chain` after DRY): top-k, top-p and min-p on the T-1 probabilities, then
+// temperature. Greedy at temp <= 0 or with one candidate.
+int draw_chain(const float* L, size_t vocab, float temp, int top_k, float top_p, float min_p, std::mt19937& rng,
+               std::vector<std::pair<float, int>>& cand);
+
+// Top-k / top-p / temperature draw over already processed logits (the original Impl::sample).
+int draw(const float* L, size_t vocab, float temp, int top_k, float top_p, std::mt19937& rng,
+         std::vector<std::pair<float, int>>& cand);
+
+// Prefix reuse for a request [ids] against the tokens already in the cache [fed]: how many leading
+// tokens are kept (never the request's last token, which a decode step feeds).
+//
+// swa_guard > 0: the graph keeps a sliding-window ring of that many positions (split-cache /
+// SWA-ring graphs). Rewriting positions behind the frontier once fed.size() > swa_guard would
+// overwrite ring slots still read by later positions, so a request that is not a pure forward
+// continuation of [fed] (reuse < fed.size() - 1) gets reuse = 0: the whole prompt is prefilled
+// again, in order (slow but never corrupt). *rewound reports that. swa_guard 0: plain prefix reuse
+// (the mobile graphs keep the whole cache and mask the window).
+// The SWA snapshot cap as the engine takes it (card value or MFA_SWA_SNAPS): clamped to 0..16.
+inline int clamp_swa_snaps(int n) { return n < 0 ? 0 : (n > 16 ? 16 : n); }
+
+int plan_reuse(const std::vector<int>& fed, const std::vector<int>& ids, int swa_guard, bool* rewound);
+
+}  // namespace mfa

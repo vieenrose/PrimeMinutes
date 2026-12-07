@@ -22,8 +22,10 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
     /** The context length the graph was loaded with (tokens). */
     val context: Int get() = lock.readLock().withLock { if (handle == 0L) 0 else nativeContext(handle) }
 
-    /** What the last [generate] call did. */
-    data class Stats(val prefilled: Int, val reused: Int, val generated: Int, val prefillSec: Double, val decodeSec: Double)
+    /** What the last [generate] call did. [rewound]: the SWA guard refused a backward edit and the
+     *  prompt was prefilled from 0 ([setSwaGuard]). */
+    data class Stats(val prefilled: Int, val reused: Int, val generated: Int, val prefillSec: Double, val decodeSec: Double,
+                     val rewound: Boolean = false)
 
     var lastStats: Stats? = null
         private set
@@ -46,6 +48,45 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
             return out
         }
     }
+
+    /**
+     * [generate] with the engine's full sampler ([NativeSampler]: repeat penalty, DRY, logit bias, and
+     * the EOS ban that holds until [setBan] (false) — call it from [onToken] once the reply is long
+     * enough).
+     */
+    fun generate(ids: IntArray, maxNew: Int, sampler: NativeSampler, onToken: TokenCallback? = null): IntArray {
+        lock.readLock().withLock {
+            check(handle != 0L) { "engine closed" }
+            val st = DoubleArray(6)
+            val out = MfaCompute.run {
+                nativeGenerateEx(handle, ids, maxNew, sampler.f, sampler.i, sampler.breakers, sampler.biasIds, sampler.biasValues,
+                    sampler.banIds, null, onToken, st)
+            }
+            lastStats = Stats(st[0].toInt(), st[1].toInt(), st[2].toInt(), st[3], st[4], st[5] != 0.0)
+            return out
+        }
+    }
+
+    /** Lift (false) or set the EOS ban of the running [generate]; callable from its token callback. */
+    fun setBan(on: Boolean) { lock.readLock().withLock { if (handle != 0L) nativeSetBan(handle, on) } }
+
+    /** The per-step EOS boost of the running [generate] (added to the stop ids' logits from the next step; a
+     *  pluggable app-side guard such as [studio.primeminutes.core.reader.BriefGuard]); reset to 0 by every generate. */
+    fun setEosBoost(b: Float) { lock.readLock().withLock { if (handle != 0L) nativeSetEosBoost(handle, b) } }
+
+    /** > 0: the graph's sliding-window layers are a ring of this many positions; a request editing the
+     *  cache behind its frontier is then prefilled again from 0 instead of corrupting it. */
+    fun setSwaGuard(window: Int) { lock.readLock().withLock { if (handle != 0L) nativeSetSwaGuard(handle, window) } }
+
+    /** SWA ring snapshots the split graph keeps for prefix forks (the title call after the minutes), clamped
+     *  0..16 natively; overrides the `MFA_SWA_SNAPS` environment fallback. From the model card. */
+    fun setSwaSnapshots(n: Int) { lock.readLock().withLock { if (handle != 0L) nativeSetSwaSnapshots(handle, n.coerceIn(0, 16)) } }
+
+    /** Forget the cache (the next request prefills from 0) and zero the per-token KV scales. */
+    fun reset() { lock.readLock().withLock { if (handle != 0L) MfaCompute.run { nativeReset(handle) } } }
+
+    /** The graph carries per-token int8 KV scales (v6 exports, integration note §11). */
+    val perTokenKv: Boolean get() = lock.readLock().withLock { handle != 0L && nativePerTokenKv(handle) }
 
     /**
      * Teacher-forced agreement: prefill [ids], feed [forced] token by token and count the steps where
@@ -80,7 +121,7 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
          */
         fun load(dir: String, ctx: Int, threads: Int, weightCache: String, backend: Int = 0,
                  main: String = "$dir/prefill_decode_fused.tflite",
-                 stopIds: Set<Int> = studio.primeminutes.core.models.ModelCard.DEFAULT.template.stopIds): MfaEngine =
+                 stopIds: Set<Int> = studio.primeminutes.core.models.LlmRegistry.ALL.first().template.stopIds): MfaEngine =
             MfaEngine(nativeLoad(dir, main, ctx, threads, weightCache, backend)).also {
                 nativeSetStops(it.handle, stopIds.toIntArray())
             }
@@ -90,6 +131,16 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
             h: Long, ids: IntArray, maxNew: Int, temp: Float, topK: Int, topP: Float, seed: Int,
             cb: TokenCallback?, stats: DoubleArray,
         ): IntArray
+        @JvmStatic private external fun nativeGenerateEx(
+            h: Long, ids: IntArray, maxNew: Int, f: FloatArray, i: IntArray, breakers: IntArray?, biasIds: IntArray?,
+            biasVals: FloatArray?, ban: IntArray?, historySeed: IntArray?, cb: TokenCallback?, stats: DoubleArray,
+        ): IntArray
+        @JvmStatic private external fun nativeSetBan(h: Long, on: Boolean)
+        @JvmStatic private external fun nativeSetEosBoost(h: Long, b: Float)
+        @JvmStatic private external fun nativeSetSwaGuard(h: Long, window: Int)
+        @JvmStatic private external fun nativeSetSwaSnapshots(h: Long, n: Int)
+        @JvmStatic private external fun nativeReset(h: Long)
+        @JvmStatic private external fun nativePerTokenKv(h: Long): Boolean
         @JvmStatic private external fun nativeAgree(h: Long, ids: IntArray, forced: IntArray): Int
         @JvmStatic private external fun nativeSetStops(h: Long, stops: IntArray)
         @JvmStatic private external fun nativeCancel(h: Long)
@@ -123,6 +174,12 @@ class SpTokenizer private constructor(@Volatile private var handle: Long) : Clos
     fun encode(text: String): IntArray = lock.readLock().withLock { if (handle == 0L) IntArray(0) else nativeEncode(handle, text) }
 
     /** Decoded text; a reply cut mid-character ends with U+FFFD, which a later call completes. */
+    /** Ids whose piece contains any of [chars] (DRY sequence breakers); computed once per tokenizer. */
+    fun idsContaining(chars: String): IntArray = lock.readLock().withLock {
+        if (handle == 0L) IntArray(0) else breakerCache.getOrPut(chars) { nativeIdsContaining(handle, chars) }
+    }
+    private val breakerCache = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
+
     fun decode(ids: IntArray): String = lock.readLock().withLock {
         if (handle == 0L) "" else String(nativeDecode(handle, ids), Charsets.UTF_8)
     }
@@ -139,6 +196,7 @@ class SpTokenizer private constructor(@Volatile private var handle: Long) : Clos
         @JvmStatic private external fun nativeLoad(path: String): Long
         @JvmStatic private external fun nativeEncode(h: Long, text: String): IntArray
         @JvmStatic private external fun nativeDecode(h: Long, ids: IntArray): ByteArray
+        @JvmStatic private external fun nativeIdsContaining(h: Long, chars: String): IntArray
         @JvmStatic private external fun nativeFree(h: Long)
     }
 }

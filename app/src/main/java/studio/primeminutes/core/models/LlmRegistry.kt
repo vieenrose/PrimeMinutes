@@ -31,23 +31,71 @@ data class LlmSpec(
     val shortName: String = "",
     /** The context the graph is loaded with, in tokens (the mobile graphs run at 4k). */
     val maxCtx: Int,
-    /** The reader's system prompt, shipped next to the weights (they must stay paired). */
-    val systemPromptFile: String = "",
-    /** How to drive these weights (model_cards/<name>.json): chat template, sampler, budgets,
-     *  the reader protocol and the title/prose/Ask prompts. */
-    val card: ModelCard = ModelCard.DEFAULT,
+    /** How to drive these weights (model_cards/<name>.json): chat template, sampler, the one-pass
+     *  protocol and the title / Ask prompts. */
+    val card: ModelCard,
     /** The model that replaces this one, or null. A replaced model is not offered any more; it stays
      *  listed so a phone that has it keeps reading with it until its successor is installed (then its
      *  files are deleted), and so meetings and notes it wrote keep their provenance. */
     val replacedBy: String? = null,
+    /** Total RAM (ActivityManager totalMem) from which Settings offers this model; 0 = every phone. */
+    val minRam: Long = 0L,
+    /** Total RAM from which this model reads live, beside the speech engine; below it the summary is written after
+     *  transcription (serialized). 0 = the app's generic live gate only. */
+    val liveMinRam: Long = 0L,
+    /** Model generation shown next to its name (`v4` note readers, `v6` one-pass summarizers). */
+    val generation: String = "v4",
+    /** True while [files] / [revision] are placeholders waiting for the maintainer's export: such a
+     *  model is listed but never offered nor downloaded. */
+    val pendingArtifacts: Boolean = false,
 ) {
     val totalBytes: Long get() = files.values.sumOf { it.first }
+    /** The context for everything but the reading itself — Ask, the benchmark, backend probes: at most
+     *  4k, so a 32k summarizer never makes them allocate a 32k cache, mask and attention scratch. */
+    val auxCtx: Int get() = minOf(maxCtx, LlmRegistry.AUX_CTX)
+    val isOnePass: Boolean get() = card.mode == ModelCard.Mode.ONE_PASS
     val template: ChatTemplate get() = card.template
     val sampler: SamplerProfile get() = card.sampler
 }
 
-/** The reader's sampler (integration note §13.4: top-k 40, top-p 0.95, T 0.2 in the shipped card). */
-data class SamplerProfile(val topK: Int, val topP: Float, val temp: Float)
+/**
+ * The reader's sampler (integration note §13.4: top-k 40, top-p 0.95, T 0.2 in the shipped card), and
+ * for v6 summarizers (§12.1) the engine's repeat penalty, DRY and logit bias (cpp/mfa/sampler.h).
+ * The defaults switch every extension off: a card without them samples exactly as before.
+ *
+ * [dryBreakers]: characters; every token whose piece contains one of them is a DRY breaker (lt_server BRK).
+ * [logitBias]: token id -> additive bias (-Infinity bans). The min-length EOS ban lives in the
+ * one-pass card ([ModelCard.OnePassCard.minChars]); it bans the template's stop ids.
+ */
+data class SamplerProfile(
+    val topK: Int, val topP: Float, val temp: Float,
+    val repeatPenalty: Float = 1f, val repeatLastN: Int = 0,
+    val dryMultiplier: Float = 0f, val dryBase: Float = 1.75f, val dryAllowedLength: Int = 2, val dryLastN: Int = 0,
+    val dryBreakers: List<String> = emptyList(),
+    val logitBias: Map<Int, Float> = emptyMap(),
+    /** v6 (meeting-summarizer eval/lt_server.py `chain`): min-p, the logit softcap, the chain order and the
+     *  prompt tail the penalties see; seed fixed by the card (lt_server: 1). */
+    val minP: Float = 0f, val softcap: Float = 0f, val chain: Boolean = false, val historyPromptTail: Int = 0,
+    val seed: Int = 0,
+) {
+    /** Whether any engine-side extension is on (else the plain top-k/top-p/temperature path runs). */
+    val extended: Boolean get() = repeatPenalty != 1f || dryMultiplier > 0f || logitBias.isNotEmpty() || chain || softcap > 0f
+
+    companion object {
+        fun parse(s: org.json.JSONObject) = SamplerProfile(
+            topK = s.getInt("top_k"), topP = s.getDouble("top_p").toFloat(), temp = s.getDouble("temp").toFloat(),
+            repeatPenalty = s.optDouble("repeat_penalty", 1.0).toFloat(), repeatLastN = s.optInt("repeat_last_n", 0),
+            dryMultiplier = s.optDouble("dry_multiplier", 0.0).toFloat(), dryBase = s.optDouble("dry_base", 1.75).toFloat(),
+            dryAllowedLength = s.optInt("dry_allowed_length", 2), dryLastN = s.optInt("dry_last_n", 0),
+            dryBreakers = s.optJSONArray("dry_breakers")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            logitBias = s.optJSONObject("logit_bias")?.let { b ->
+                b.keys().asSequence().associate { it.toInt() to (if (b.optString(it) == "-inf") Float.NEGATIVE_INFINITY else b.getDouble(it).toFloat()) }
+            } ?: emptyMap(),
+            minP = s.optDouble("min_p", 0.0).toFloat(), softcap = s.optDouble("softcap", 0.0).toFloat(),
+            chain = s.optBoolean("chain", false), historyPromptTail = s.optInt("history_prompt_tail", 0), seed = s.optInt("seed", 0),
+        )
+    }
+}
 
 /**
  * The on-device summarizer: the Gemma-4-E2B meeting agent (QAT, Q4_0, Apache-2.0), fine-tuned as a
@@ -67,58 +115,62 @@ object LlmRegistry {
     /** E4B mobile-v2 (2026-10): fewer contradicted notes and better summaries than mobile-v1 E4B, which
      *  it replaces (docs/model-eval-mobile-v2.md); its card sets its note cap and prose budget. */
     const val E4B_MOBILE_V2_ID = "gemma4-e4b-meeting-agent-zh-mobile-v2"
-    /** E2B mobile-v1 on the LiteRT engine; it replaced the llama.cpp v11 GGUF (2026-10-03). */
-    const val DEFAULT_ID = E2B_MOBILE_ID
+    /** The Gemma readers' ids are retired (integration note §13: the v6 models replace every earlier summarizer).
+     *  Kept only as names for the provenance of meetings they wrote; their folders are deleted on update
+     *  (ModelManager.RETIRED_LLM_DIRS). */
+    val RETIRED_NAMES = mapOf(
+        E2B_MOBILE_ID to "Gemma-4-E2B meeting agent mobile-v1 (zh)",
+        E4B_MOBILE_ID to "Gemma-4-E4B meeting agent (zh)",
+        E4B_MOBILE_V2_ID to "Prime4",
+    )
+    /** Prime6-2GB: the default everywhere but on phones from [PRIME6_MIN_RAM]. */
+    const val DEFAULT_ID = "prime6-2gb"
+
+    /** Prime6-3.5GB (Nemotron-3.5-Bolt-E4B D2_S12): the first v6 model, a one-pass 32k summarizer
+     *  (integration note §12). */
+    const val PRIME6_ID = "prime6-3.5gb"
+    /** Prime6-2GB: the smaller v6 one-pass summarizer, for phones under the [PRIME6_MIN_RAM] gate. */
+    const val PRIME6_2GB_ID = "prime6-2gb"
+    val V6_IDS = listOf(PRIME6_ID, PRIME6_2GB_ID)
+    /** Prime8 day4e (brief mode, SUMMARY_BRIEF_500): a SCAFFOLD entry, never offered nor downloaded
+     *  ([LlmSpec.pendingArtifacts]) until its weights are on HF (docs/design/prime8-scaffold.md). */
+    const val PRIME8_ID = "prime8-d4e"
+
+    /** The v6 model a phone with [totalMem] bytes runs: Prime6-3.5GB from [PRIME6_MIN_RAM], else Prime6-2GB
+     *  (owner decision 2026-12-05: 2GB is the default on every smaller phone). */
+    fun v6For(totalMem: Long): String = when {
+        totalMem >= PRIME6_MIN_RAM -> PRIME6_ID
+        else -> PRIME6_2GB_ID
+    }
+
+    /**
+     * The summarizer a saved choice [id] stands for on a phone with [totalMem] bytes (§13: the v6 models replace
+     * every earlier summarizer): a retired Gemma choice, or a v6 model the phone cannot hold, maps to [v6For].
+     * [totalMem] 0 (unknown) keeps a v6 choice and maps anything else to [DEFAULT_ID].
+     */
+    fun readerChoice(id: String, totalMem: Long): String {
+        val known = ALL.firstOrNull { it.id == id }
+        if (totalMem <= 0L) return known?.takeUnless { it.pendingArtifacts }?.id ?: DEFAULT_ID
+        return if (known != null && !known.pendingArtifacts && fitsRam(known, totalMem)) known.id else v6For(totalMem)
+    }
+
+    /** The v6 summarizers Settings lists on a phone with [totalMem] bytes: the one [v6For] picks. */
+    fun pickable(totalMem: Long): List<LlmSpec> = listOf(byId(v6For(totalMem)))
 
     val ALL: List<LlmSpec> = listOf(
-        // The mobile graphs (integration note §12, §13): Google's Gemma-4 mobile weights carrying our
-        // fine-tune, run by the forked LiteRT engine on the CPU at 4k (cpp/mfa). The same system
-        // prompt as v11, byte for byte.
-        mobile(
-            id = E2B_MOBILE_ID, displayName = "Gemma-4-E2B meeting agent mobile-v1 (zh)", shortName = "E2B",
-            dirName = "gemma4-meeting-agent-e2b-mobile-v1",
-            repo = "Luigi/gemma-4-E2B-meeting-agent-zh-GGUF", rev = "f47086170552f9b8e8719e9884af9fb9b56156d1",
-            dir = "mobile-v1/mfa", prompt = "mobile-v1/system_prompt.txt",
-            sizes = listOf(
-                103_811_720L to "280327ee5720663acd2268c2e5d42caad33f70ba7931eef8c8b3018b4e2a4980",
-                1_284_518_392L to "dca1e5553b4159558b17073c94fcc7ff16646e99a56a0614728435ac4b571720",
-                818_394_320L to "6a7555ccc349be490fca4ed63ebf7fdafd8e4a4510012f3ae9c38f8009b5fcae",
-            ),
-        ),
-        mobile(
-            id = E4B_MOBILE_ID, displayName = "Gemma-4-E4B meeting agent (zh)", shortName = "E4B",
-            dirName = "gemma4-meeting-agent-e4b-mobile",
-            repo = "Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT", rev = "70e095dc5db8d4edac901578a6e0f04d994ad95e",
-            dir = "mfa", prompt = "system_prompt.txt",
-            sizes = listOf(
-                170_920_584L to "94cf45ffd3d0dd7040d27b22e70845cf1054db90613bf31d8ffc1623d23d4a40",
-                836_778_512L to "d35fe41db89fa0128f5da9530886a12581cee715369e1b9ed9a3644e43d16a6a",
-                2_260_210_576L to "34858194f4f596fae132470a2e0f2f0f276e540c7af8502e4ef7cca99e871424",
-            ),
-            replacedBy = E4B_MOBILE_V2_ID,
-        ),
-        // mobile-v2 (integration note 05b0d33b §10): a new main graph and system prompt; the embedders and
-        // tokenizer are byte-identical to mobile-v1 E4B (reused on device, not downloaded again).
-        mobile(
-            id = E4B_MOBILE_V2_ID, displayName = "Gemma-4-E4B meeting agent mobile-v2 (zh)", shortName = "E4B",
-            dirName = "gemma4-meeting-agent-e4b-mobile-v2",
-            repo = "Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT", rev = "389bc2f944f1c5a4d74bc30348e32e13e931d987",
-            dir = "mobile-v2/mfa", prompt = "mobile-v2/system_prompt.txt",
-            sizes = listOf(
-                170_920_584L to "94cf45ffd3d0dd7040d27b22e70845cf1054db90613bf31d8ffc1623d23d4a40",
-                836_778_512L to "d35fe41db89fa0128f5da9530886a12581cee715369e1b9ed9a3644e43d16a6a",
-                2_260_210_576L to "2d346d0e5f4c1a91ae3ab9df7cea2e29992f4d60a7c661ccbc886e964fe618d0",
-            ),
-            promptSha = MOBILE_V2_PROMPT_SHA,
-            card = ModelCard.load("gemma4-meeting-agent-zh-v2"),
-        ),
+        prime6Large(),
+        prime6Small(),
+        prime8(),
     )
 
-    /** The large E4B models (offered on 8 GB phones only). */
-    val E4B_IDS = setOf(E4B_MOBILE_ID, E4B_MOBILE_V2_ID)
+    /** The models Settings offers: the ones nothing replaces and whose artifacts are final. */
+    val OFFERED: List<LlmSpec> get() = ALL.filter { it.replacedBy == null && !it.pendingArtifacts }
 
-    /** The models Settings offers: the ones nothing replaces. */
-    val OFFERED: List<LlmSpec> get() = ALL.filter { it.replacedBy == null }
+    /** The models Settings lists, in order (a pending one shows disabled). */
+    val LISTED: List<LlmSpec> get() = ALL.filter { it.replacedBy == null }
+
+    /** Whether a phone with [totalMem] bytes of RAM may pick [spec]. */
+    fun fitsRam(spec: LlmSpec, totalMem: Long): Boolean = totalMem >= spec.minRam
 
     /** The model a saved choice [id] stands for today: [id], or what replaced it (followed to the end). */
     fun current(id: String): LlmSpec {
@@ -133,7 +185,8 @@ object LlmRegistry {
      * keeps reading; else the current one (to be downloaded).
      */
     fun runnable(id: String, ready: (LlmSpec) -> Boolean): LlmSpec {
-        val want = current(id)
+        // A model whose artifacts are still placeholders is never run: the default stands in.
+        val want = current(id).takeUnless { it.pendingArtifacts } ?: byId(DEFAULT_ID)
         if (ready(want)) return want
         return ALL.firstOrNull { it.replacedBy != null && it.id != want.id && current(it.id).id == want.id && ready(it) } ?: want
     }
@@ -142,17 +195,182 @@ object LlmRegistry {
     fun reclaimable(installed: (LlmSpec) -> Boolean): List<LlmSpec> =
         ALL.filter { it.replacedBy != null && current(it.id).let { c -> c.id != it.id && installed(c) } }
 
-    private const val MOBILE_V1_PROMPT_SHA = "406040c70270b5b9d47a4222138fcf2177f361dcbfb79fba164ca2559e0ffbf3"
-    private const val MOBILE_V2_PROMPT_SHA = "044150e8e18c05f807c88ca88358953f81fcc74fe85959184d66c65d81fd4843"
 
     /** E4B takes ~3 GB next to the ASR engine: offered on 8 GB phones only (totalMem reads ~7.3 GiB there). */
     const val E4B_MIN_RAM = 7L * 1024 * 1024 * 1024
 
-    /** embedder, per-layer embedder and the fused graph, in that order; plus the shared tokenizer. */
+    /**
+     * Prime6-3.5GB, measured by the maintainer on a Galaxy A53 in the split layout with the published engine:
+     * VmHWM 3.12 GB (3,600-token prompt), 3.33 GB at 32k (integration note §12 RAM). With the live ASR +
+     * diarization engine (~1.25 GB PSS) that is ~4.6 GB: an 8 GB phone (~7.3 GiB totalMem) holds it; a 6 GB
+     * phone (~5.5 GiB, ~1 GB kept by the system) would be at the low-memory killer's edge. Kept at 7 GiB until
+     * measured in the app WITH the ASR on a phone (then it may come down, §12). It also gates live reading.
+     */
+    const val PRIME6_MIN_RAM = 7L * 1024 * 1024 * 1024
+    /** The phone size Settings names for [PRIME6_MIN_RAM] (an "8 GB" phone reads ~7.3 GiB). */
+    const val PRIME6_MIN_RAM_GB = 8
+
+    /**
+     * Prime6-2GB, estimated (NOT measured — device validation needed; its export does not exist yet): a ~2 GB
+     * graph (file-backed, mostly resident while reading) + the 32k int8 KV cache (≈0.8 GB if it keeps the
+     * 3.5GB model's KV heads and caching layers; less if it has fewer) + ≈0.25 GB attention scratch ≈ 3.1 GB,
+     * ≈4.4 GB with the live ASR + diarization engine (~1.25 GB PSS). A 6 GB phone reports ~5.5 GiB of totalMem
+     * and keeps ~1 GB for the system: 5 GiB is the floor (6 GB phones and up); 4 GB phones (~3.6 GiB) are not
+     * offered a v6 model. Context stays 32768: the KV cache is the part that grows with it, and 0.8 GB still
+     * fits under this floor; if the device run shows otherwise, drop maxCtx (16k halves KV + scratch) before
+     * raising the gate. Same value gates live (concurrent) reading.
+     */
+    const val PRIME6_2GB_MIN_RAM = 5L * 1024 * 1024 * 1024
+    const val PRIME6_2GB_MIN_RAM_GB = 6
+
+    /** See [LlmSpec.auxCtx]. */
+    const val AUX_CTX = 4096
+
+    /** A placeholder for an artifact field the maintainer's export will fill (never a real hash). */
+    const val TODO_SHA = "TODO-sha256-from-maintainer-export"
+
+    /**
+     * Prime6-3.5GB, as published (HF `Luigi/Prime6-3.5GB-meeting-summarizer-zh-LiteRT` @ 33c54830, `manifest.json`;
+     * meeting-summarizer reports/v6_release_manifest.md): the split-cache graph D2_S12 with its reduced-vocabulary
+     * `.ids`, the auxiliary RoPE/mask model, the quantized embedders and the Gemma-4 `.spiece`, one flat folder.
+     * Run by the maintainer's engine (cpp/mfa, split layout). The prompts and sampler are in the card.
+     */
+    private fun prime6Large(): LlmSpec = LlmSpec(
+        id = PRIME6_ID, displayName = "Prime6-3.5GB one-pass summarizer (v6)", shortName = "Prime6",
+        dirName = "prime6-3.5gb-litert",
+        revision = "https://huggingface.co/Luigi/Prime6-3.5GB-meeting-summarizer-zh-LiteRT/resolve/33c5483035b754c3b7f8548462ff4244b6aeaf72",
+        files = mapOf(
+            "auxiliary.tflite" to (2_792_660L to "a38e79f2ccf8ce4bea6488192e83ac51ef03f3b30c7d7d8b3ad1346bb26f20c2"),
+            "embedder_quantized.tflite" to (348_137_600L to "ea2311b93a48e405e1fc1f130bfb48f86cc86af11816339da7e7d0271dc33f64"),
+            "per_layer_embedder_quantized.tflite" to (1_421_880_640L to "22d61d92b9f8dd2e7a2340130bdf06390bc6d477d79205b284fa1d4cee521ccd"),
+            "prime6_3p5gb_main.tflite" to (2_661_100_416L to "8f3576ea4683a767769feb666bef322e1754b13b2a2ac2dec2f2b07e4f186b51"),
+            "prime6_3p5gb_main.tflite.ids" to (126_944L to "44e862a85803c46681396f9646f4aa0a6a6602347eb178f5407522a429ac281e"),
+            "tokenizer.spiece" to (4_689_013L to "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),
+        ),
+        mainFile = "prime6_3p5gb_main.tflite",
+        tokenizerFile = "tokenizer.spiece",
+        maxCtx = 32768,
+        card = ModelCard.load("prime6-3.5gb-v6"),
+        minRam = PRIME6_MIN_RAM,
+        liveMinRam = PRIME6_MIN_RAM,
+        generation = "v6",
+    )
+
+    /**
+     * Prime6-2GB, as published (HF `Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT` @ c740721f, `manifest.json`;
+     * integration note §13): same layout, signatures, embedders, prompts, sampler and engine as Prime6-3.5GB
+     * (the auxiliary model, both embedders and the tokenizer are byte-identical to it); only the main graph
+     * and its `.ids` differ.
+     */
+    private fun prime6Small(): LlmSpec = LlmSpec(
+        id = PRIME6_2GB_ID, displayName = "Prime6-2GB one-pass summarizer (v6)", shortName = "Prime6-2GB",
+        dirName = "prime6-2gb-litert",
+        revision = "https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/resolve/c740721fddc6dfc27e44af031b9f7e4c3ab9f11e",
+        files = mapOf(
+            "auxiliary.tflite" to (2_792_660L to "a38e79f2ccf8ce4bea6488192e83ac51ef03f3b30c7d7d8b3ad1346bb26f20c2"),
+            "embedder_quantized.tflite" to (348_137_600L to "ea2311b93a48e405e1fc1f130bfb48f86cc86af11816339da7e7d0271dc33f64"),
+            "per_layer_embedder_quantized.tflite" to (1_421_880_640L to "22d61d92b9f8dd2e7a2340130bdf06390bc6d477d79205b284fa1d4cee521ccd"),
+            "prime6_2gb_main.tflite" to (1_649_148_428L to "11fe237a62835233398ae481b8d57a34e1268bb92548e76099a0b7bdbd182072"),
+            "prime6_2gb_main.tflite.ids" to (126_944L to "e8c6a7998b85b5224a38760459ef9cb23edab64297df9fdbb0803c28e0c5b340"),
+            "tokenizer.spiece" to (4_689_013L to "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),
+        ),
+        mainFile = "prime6_2gb_main.tflite",
+        tokenizerFile = "tokenizer.spiece",
+        maxCtx = 32768,
+        card = ModelCard.load("prime6-2gb-v6"),
+        // Measured 2026-12-05: reader VmHWM 2.44 GB (A53, 32k one-pass, 90-min meeting) + ~0.33 GB for the live speech
+        // engine (Note10+ co-resident run: 4.11 GB with the 3.5GB reader at 3.79 GB). A 6 GB phone holds ~2.8 GB;
+        // a 4 GB phone (~3.6 GiB) would be at the low-memory killer's edge: it summarizes after transcription.
+        liveMinRam = PRIME6_2GB_MIN_RAM,
+        generation = "v6",
+    )
+
+    /**
+     * Prime8 day4e (maintainer answers 2026-12-06; meeting-summarizer PR #6): frozen, NOT on HF. Same split-graph
+     * family as Prime6 (C 32768, SWA 512, prefill_128/512/1024 + decode signatures — re-check at publication), no
+     * `.wcache`. Known: main graph 2,661,121,280 B (sha256 starts 35a131e2), `.ids` K=31735 (126,944 B). The
+     * revision, the hashes and the shared files (auxiliary, embedders, tokenizer: assumed Prime6's, unverified) are
+     * placeholders; [LlmSpec.pendingArtifacts] keeps it out of Settings, downloads and [runnable].
+     */
+    private fun prime8(): LlmSpec = LlmSpec(
+        id = PRIME8_ID, displayName = "Prime8 brief summarizer (v8)", shortName = "Prime8",
+        dirName = "prime8-d4e-litert",
+        revision = "TODO-hf-revision-from-maintainer-publication",
+        files = mapOf(
+            // TODO: real sha256 (only the prefix 35a131e2 is known).
+            "model_split_lm_v8_d4e.tflite" to (2_661_121_280L to TODO_SHA),
+            "model_split_lm_v8_d4e.tflite.ids" to (126_944L to TODO_SHA),
+            // TODO: confirm the shared files and their hashes in the Prime8 manifest.
+            "auxiliary.tflite" to (2_792_660L to TODO_SHA),
+            "embedder_quantized.tflite" to (348_137_600L to TODO_SHA),
+            "per_layer_embedder_quantized.tflite" to (1_421_880_640L to TODO_SHA),
+            "tokenizer.spiece" to (4_689_013L to TODO_SHA),
+        ),
+        mainFile = "model_split_lm_v8_d4e.tflite",
+        tokenizerFile = "tokenizer.spiece",
+        maxCtx = 32768,
+        card = ModelCard.load("prime8-d4e"),
+        minRam = PRIME6_MIN_RAM,
+        liveMinRam = PRIME6_MIN_RAM,
+        generation = "v8",
+        pendingArtifacts = true,
+    )
+
+    /**
+     * The Gemma meeting agents Ask runs on (owner decision 2026-12-06, §12 Q10: Ask keeps Gemma until Prime8):
+     * NOT summarizers — outside [ALL], so never listed, picked, run as reader nor reclaimed. Restored as they were
+     * before edc54a4e (same revisions, hashes, cards), minus the reader's `system_prompt.txt`, which Ask does not read.
+     */
+    val ASK_MODELS: List<LlmSpec> by lazy {
+        listOf(
+            mobile(
+                id = E2B_MOBILE_ID, displayName = "Gemma-4-E2B meeting agent mobile-v1 (zh)", shortName = "E2B",
+                dirName = "gemma4-meeting-agent-e2b-mobile-v1",
+                repo = "Luigi/gemma-4-E2B-meeting-agent-zh-GGUF", rev = "f47086170552f9b8e8719e9884af9fb9b56156d1",
+                dir = "mobile-v1/mfa",
+                sizes = listOf(
+                    103_811_720L to "280327ee5720663acd2268c2e5d42caad33f70ba7931eef8c8b3018b4e2a4980",
+                    1_284_518_392L to "dca1e5553b4159558b17073c94fcc7ff16646e99a56a0614728435ac4b571720",
+                    818_394_320L to "6a7555ccc349be490fca4ed63ebf7fdafd8e4a4510012f3ae9c38f8009b5fcae",
+                ),
+                card = ModelCard.load("gemma4-meeting-agent-zh"),
+            ),
+            mobile(
+                id = E4B_MOBILE_V2_ID, displayName = "Prime4", shortName = "Prime4",
+                dirName = "gemma4-meeting-agent-e4b-mobile-v2",
+                repo = "Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT", rev = "389bc2f944f1c5a4d74bc30348e32e13e931d987",
+                dir = "mobile-v2/mfa",
+                sizes = listOf(
+                    170_920_584L to "94cf45ffd3d0dd7040d27b22e70845cf1054db90613bf31d8ffc1623d23d4a40",
+                    836_778_512L to "d35fe41db89fa0128f5da9530886a12581cee715369e1b9ed9a3644e43d16a6a",
+                    2_260_210_576L to "2d346d0e5f4c1a91ae3ab9df7cea2e29992f4d60a7c661ccbc886e964fe618d0",
+                ),
+                card = ModelCard.load("gemma4-meeting-agent-zh-v2"),
+                minRam = E4B_MIN_RAM,
+            ),
+        )
+    }
+
+    /**
+     * The model Ask runs on: with [askOnV6] the summarizer ([runnable] for [readerId], Prime6 zero-shot at its 4k
+     * aux context); otherwise the Gemma meeting agent — E4B mobile-v2 on a phone that fits it AND has it
+     * ([installed]), else E2B mobile-v1 (downloaded on demand).
+     */
+    fun askSpec(readerId: String, totalMem: Long, askOnV6: Boolean, installed: (LlmSpec) -> Boolean): LlmSpec {
+        if (askOnV6) return runnable(readerId, installed)
+        val e4b = askById(E4B_MOBILE_V2_ID)!!
+        return if (fitsRam(e4b, totalMem) && installed(e4b)) e4b else askById(E2B_MOBILE_ID)!!
+    }
+
+    fun askById(id: String): LlmSpec? = ASK_MODELS.firstOrNull { it.id == id }
+
+    /** A summarizer or an Ask model by id (the card of the model Ask loaded). */
+    fun anyById(id: String): LlmSpec = askById(id) ?: byId(id)
+
+    /** embedder, per-layer embedder and the fused graph, in that order; plus the shared tokenizer (4k mobile graphs). */
     private fun mobile(
         id: String, displayName: String, shortName: String, dirName: String, repo: String, rev: String,
-        dir: String, prompt: String, sizes: List<Pair<Long, String>>,
-        promptSha: String = MOBILE_V1_PROMPT_SHA, card: ModelCard = ModelCard.DEFAULT, replacedBy: String? = null,
+        dir: String, sizes: List<Pair<Long, String>>, card: ModelCard, minRam: Long = 0L,
     ) = LlmSpec(
         id = id, displayName = displayName, shortName = shortName, dirName = dirName,
         revision = "https://huggingface.co/$repo/resolve/$rev",
@@ -161,14 +379,13 @@ object LlmRegistry {
             "$dir/Section2_TFLiteModel_tf_lite_embedder.tflite" to sizes[0],
             "$dir/Section3_TFLiteModel_tf_lite_per_layer_embedder.tflite" to sizes[1],
             "$dir/prefill_decode_fused.tflite" to sizes[2],
-            prompt to (1_686L to promptSha),
         ),
         mainFile = "$dir/prefill_decode_fused.tflite",
         tokenizerFile = "$dir/Section1_SP_Tokenizer.spiece",
         maxCtx = 4096,
-        systemPromptFile = prompt,
         card = card,
-        replacedBy = replacedBy,
+        minRam = minRam,
+        generation = "v4",
     )
 
     fun byId(id: String): LlmSpec =

@@ -10,7 +10,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import studio.primeminutes.core.reader.ReaderGuard
 import java.io.File
 
 /** The no-speech status and the reader guard sidecar read back from an entry's files. */
@@ -40,12 +39,5 @@ class NoSpeechMetaTest {
         assertTrue(SessionLibrary.byId(ctx, "b")!!.noSpeech)
         assertFalse(SessionLibrary.byId(ctx, "c")!!.noSpeech)
         assertFalse("not processed yet", SessionLibrary.byId(ctx, "d")!!.noSpeech)
-    }
-
-    @Test fun readerGuardSidecar() {
-        val dir = File(SessionLibrary.root(ctx), "e").apply { mkdirs() }
-        val g = ReaderGuard(lines = 20, notes = 15, nonNote = 3, unknownTag = 1, malformed = 1)
-        SessionLibrary.saveReaderGuard(dir, g, "E2B")
-        assertEquals(g, SessionLibrary.loadReaderGuard(dir))
     }
 }

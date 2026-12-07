@@ -1,0 +1,94 @@
+{
+ "schema": 1,
+ "name": "prime8-d4e",
+ "about": "SCAFFOLD (not published): Prime8 day4e (model_split_lm_v8_d4e.tflite), mode brief = SUMMARY_BRIEF_500. Prompts from meeting-summarizer eval/rag_prompt_v8.py (branch v8/day1-eval-scrubber): NON_CONVERSATIONAL_HEADER, [逐字稿] prefix, TITLE/BRIEF/RAG suffixes; enable_thinking false. Template and stop ids assumed identical to Prime6 (same family) - re-check at HF publication. OPEN: sampler (C++ GenerateConfig greedy + DRY 0.8/1.75/2, used here, vs lt_server_v8 top_k 40 / top_p 0.95 / min_p 0.05 / temp 0.8); citation format ([[k]] as the day4e eval, used here, vs [M編號 | YYYY-MM-DD | mm:ss] in rag_prompt_v8.py). Brief guard = maintainer BriefGuardConfig [446,488].",
+ "mode": "brief",
+ "enable_thinking": false,
+ "system_header": "[系統模式: 會議資訊處理｜非對話模式｜禁止開場白、客套與思考過程]\n",
+ "template": {
+  "bos": "<bos>",
+  "bos_id": 2,
+  "system": "<|turn>system\n",
+  "user": "<|turn>user\n",
+  "model": "<|turn>model\n",
+  "end": "<turn|>",
+  "sep": "\n",
+  "stop_ids": [
+   1,
+   106
+  ]
+ },
+ "sampler": {
+  "top_k": 1,
+  "top_p": 1.0,
+  "temp": 0.0,
+  "chain": true,
+  "seed": 1,
+  "history_prompt_tail": 1024,
+  "dry_multiplier": 0.8,
+  "dry_base": 1.75,
+  "dry_allowed_length": 2,
+  "dry_last_n": 512,
+  "dry_breakers": [
+   "\n",
+   ":",
+   "\"",
+   "*"
+  ]
+ },
+ "brief": {
+  "prompt": "[逐字稿]\n{transcript}\n[任務: 精簡執行簡報500字]",
+  "max_tokens": 700,
+  "max_chars": 500,
+  "guard": {
+   "ramp_start": 446,
+   "ramp_end": 488,
+   "eos_boost_start": 1.5,
+   "eos_boost_end": 24.0,
+   "hard_cap_chars": 500,
+   "max_timestamps": 6,
+   "sentence_ends": "。！？!?"
+  }
+ },
+ "title": {
+  "source": "transcript",
+  "prompt": "[逐字稿]\n{transcript}\n[任務: 全場會議標題 — 僅輸出一行不超過20字純文字標題，不含時間碼或#號]",
+  "max_tokens": 35,
+  "stop": "\n",
+  "max_chars": 20,
+  "min_chars": 4,
+  "label": "^(會議|会议|標題|标题|主題|主题|Title|Meeting)\\s*[:：]\\s*",
+  "exclude_chars": "\n#[]「」\""
+ },
+ "ask": {
+  "answer_tokens": 320,
+  "no_excerpts": "(no excerpts)",
+  "speaker_line": "{speaker}: {text}",
+  "system": {
+   "zh-Hans": "你是会议助理。只能根据下列会议摘录回答问题，不得加入摘录以外的信息。每个论点后面附上出处标签，格式与摘录开头的标签完全相同，例如 [[2]]。问题的用词可能和摘录不同，请找意思相同的内容。只有在每段摘录都没有相关内容时，才说「会议记录中没有提到」。回答请简短，使用简体中文。",
+   "zh-Hant": "你是會議助理。只能根據下列會議摘錄回答問題，不得加入摘錄以外的資訊。每個論點後面附上出處標籤，格式與摘錄開頭的標籤完全相同，例如 [[2]]。問題的用詞可能和摘錄不同，請找意思相同的內容。只有在每段摘錄都沒有相關內容時，才說「會議記錄中沒有提到」。回答請簡短，使用繁體中文。",
+   "en": "You are a meeting assistant. Answer only from the meeting excerpts below; never add facts that are not in them. After each claim, cite its source tag exactly as it appears at the start of the excerpt, e.g. [[2]]. If the excerpts do not contain the answer, say that the meetings do not mention it. Be brief and answer in English. Do not add a currency the excerpts do not name."
+  },
+  "answer_in": {
+   "en": "\n\n（請用英文回答；摘錄裡沒有答案時，就說 \"The meetings do not mention it.\"）Answer in English.",
+   "zh-Hant": "\n\n（請用繁體中文回答；摘錄裡沒有答案時，就說「會議記錄中沒有提到」。）",
+   "zh-Hans": "\n\n（请用简体中文回答；摘录里没有答案时，就说「会议记录中没有提到」。）"
+  },
+  "max_excerpts": 8,
+  "question_before": "[問題]\n{question}\n",
+  "question_after": "[問題]\n{question}\n[任務: 跨會議問答 — 僅依據上方會議片段回答，每項陳述附上來源引用 [[編號]]；若片段未提及、資訊不足、無法確認或內容矛盾，請明確標示「未提及」、「資訊不足」、「無法確認」或「矛盾」，切勿推測或引用無關來源，禁止輸出 ## 標題]",
+  "order": "inverted_u",
+  "citation": "[[{k}]]",
+  "abstentions": [
+   "未提及",
+   "資訊不足",
+   "無法確認",
+   "矛盾"
+  ],
+  "sampler": {
+   "top_k": 1,
+   "top_p": 1.0,
+   "temp": 0.0
+  }
+ }
+}

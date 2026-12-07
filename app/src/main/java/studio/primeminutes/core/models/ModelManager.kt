@@ -218,7 +218,7 @@ class ModelManager(context: Context) {
         val marked = read(REVISION_MARKER) == spec.revision || read(FETCHING_MARKER) == spec.revision
         return spec.files.entries.sumOf { (rel, meta) ->
             val have = marked && File(llmDir(spec), rel).length() == meta.first
-            if (have || reuseSource(spec, rel, LlmRegistry.ALL, ::llmDir) { llmReady(it) } != null) 0L else meta.first
+            if (have || reuseSource(spec, rel, LlmRegistry.ALL + LlmRegistry.ASK_MODELS, ::llmDir) { llmReady(it) } != null) 0L else meta.first
         }
     }
 
@@ -236,7 +236,7 @@ class ModelManager(context: Context) {
         spec.weightCacheFile.takeIf { it.isNotBlank() }?.let { File(llmDir(spec), it) }
     fun llmTokenizer(spec: LlmSpec): File = File(llmDir(spec), spec.tokenizerFile)
 
-    fun llmReady(spec: LlmSpec): Boolean =
+    fun llmReady(spec: LlmSpec): Boolean = !spec.pendingArtifacts &&
         spec.files.all { (rel, meta) -> File(llmDir(spec), rel).length() == meta.first } &&
             runCatching { File(llmDir(spec), REVISION_MARKER).readText().trim() }.getOrNull() == spec.revision
 
@@ -344,7 +344,7 @@ class ModelManager(context: Context) {
         val n = name.lowercase()
         return when {
             n == NEMO_DIR -> ModelKind.ASR
-            LlmRegistry.ALL.any { it.dirName == n } -> ModelKind.LLM
+            (LlmRegistry.ALL + LlmRegistry.ASK_MODELS).any { it.dirName == n } -> ModelKind.LLM
             EmbedRegistry.ALL.any { it.dirName == n } -> ModelKind.EMBED
             // MOSS-TD is an ASR model that happens to ship as a .gguf — classify it before the
             // generic gguf→LLM rule below, or Settings lists it as a summary model.
@@ -364,6 +364,7 @@ class ModelManager(context: Context) {
      */
     suspend fun ensureLlmModel(spec: LlmSpec, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
         if (llmReady(spec)) { reclaimRetiredLlm(); onProgress(1f); return@withContext }
+        check(!spec.pendingArtifacts) { "${spec.id}: artifacts not published yet" }
         val dir = llmDir(spec).apply { mkdirs() }
         val marked = beginSet(dir, spec.revision, spec.files.keys + WEIGHT_CACHE)
         val total = spec.totalBytes
@@ -380,7 +381,7 @@ class ModelManager(context: Context) {
                 File(dir, WEIGHT_CACHE).delete()
                 // The same file in another installed model (mobile-v2 E4B shares mobile-v1's embedders and
                 // tokenizer, byte for byte): copied, checked, and not downloaded again.
-                val local = reuseSource(spec, rel, LlmRegistry.ALL, ::llmDir) { llmReady(it) }
+                val local = reuseSource(spec, rel, LlmRegistry.ALL + LlmRegistry.ASK_MODELS, ::llmDir) { llmReady(it) }
                 if (local == null || !copyVerified(local, dest, sha)) {
                     download("${spec.revision}/$rel", dest, sha) { frac ->
                         onProgress((done + (frac * bytes).toLong()).toFloat() / total)
@@ -681,7 +682,10 @@ class ModelManager(context: Context) {
         )
 
         /** Earlier meeting-agent versions (v3 root GGUF, v5), replaced by v11; reclaimed after v11 verifies. */
-        private val RETIRED_LLM_DIRS = listOf("gemma4-meeting-agent-gguf", "gemma4-meeting-agent", "gemma4-meeting-agent-v5-gguf", "gemma4-meeting-agent-v11-gguf")
+        private val RETIRED_LLM_DIRS = listOf("gemma4-meeting-agent-gguf", "gemma4-meeting-agent", "gemma4-meeting-agent-v5-gguf", "gemma4-meeting-agent-v11-gguf",
+            // E4B mobile-v1, replaced by mobile-v2. E2B mobile-v1 and E4B mobile-v2 are Ask's models (LlmRegistry.ASK_MODELS):
+            // kept (owner decision 2026-12-06: Ask keeps Gemma until Prime8).
+            "gemma4-meeting-agent-e4b-mobile")
 
         /** Retired by the nemo switch; reclaimed only after the new models verify. */
         private val LITERT_RETIRED = setOf(

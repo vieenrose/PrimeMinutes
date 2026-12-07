@@ -25,7 +25,7 @@ class SizeFormatTest {
     }
 
     @Test fun registrySizesReadTheSameEverywhere() {
-        assertEquals("2.2 GB", SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.E2B_MOBILE_ID).totalBytes))
-        assertEquals("3.3 GB", SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.E4B_MOBILE_ID).totalBytes))
+        assertEquals("4.4 GB", SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.PRIME6_ID).totalBytes))
+        assertEquals("3.4 GB", SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID).totalBytes))
     }
 }

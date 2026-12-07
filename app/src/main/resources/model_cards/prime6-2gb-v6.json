@@ -1,0 +1,86 @@
+{
+ "schema": 1,
+ "name": "prime6-2gb-v6",
+ "about": "Prime6-2GB (checkpoint D2_sub25_p5), the small v6 model: a one-pass meeting summarizer. Source of every value: HF Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT @ c740721fddc6dfc27e44af031b9f7e4c3ab9f11e (prompts/summary_prompt.txt, prompts/title_prompt.txt, sampler_profile.json; byte-identical to Prime6-3.5GB @ 33c54830) and meeting-summarizer docs/voxsumdroid-integration.md §12-§13 (§13: same prompts, sampler and engine as Prime6-3.5GB). one_pass.prompt = summary_prompt.txt with {tx} written {transcript}; title.prompt = title_prompt.txt ({outline} = '- 標題：首句' lines). Stop ids 1 and 106 (§12 Q2). Ask: §12 Q10 keeps the Gemma card for Ask; this card's ask section is the mobile-v2 one and is unused while Ask runs on a Gemma model.",
+ "mode": "one_pass",
+ "template": {
+  "bos": "<bos>",
+  "bos_id": 2,
+  "system": "<|turn>system\n",
+  "user": "<|turn>user\n",
+  "model": "<|turn>model\n",
+  "end": "<turn|>",
+  "sep": "\n",
+  "stop_ids": [
+   1,
+   106
+  ]
+ },
+ "sampler": {
+  "top_k": 40,
+  "top_p": 0.95,
+  "temp": 0.7,
+  "min_p": 0.05,
+  "softcap": 30.0,
+  "chain": true,
+  "seed": 1,
+  "history_prompt_tail": 1024,
+  "repeat_penalty": 1.05,
+  "repeat_last_n": 256,
+  "dry_multiplier": 0.8,
+  "dry_base": 1.75,
+  "dry_allowed_length": 2,
+  "dry_last_n": 512,
+  "dry_breakers": [
+   "\n",
+   ":",
+   "\"",
+   "*"
+  ]
+ },
+ "one_pass": {
+  "prompt": "以下是一場會議或節目的完整逐字稿（含時間戳與講者）。請用繁體中文寫出一份易讀的會議摘要，讓沒參加會議的人能快速掌握重點：\n- 依主題組織，不要依時間順序逐段記錄。分成 3 至 6 個主題，每個主題以獨立一行「## 主題名稱」開頭，下面用 2 至 5 句連貫的段落說明該主題的重點與結論。\n- 句子要通順完整，一句可以包含同一段討論中相關的兩個事實，但不要堆砌細節；不寫客套、程序性的話，也不要重複。\n- 每一句結尾都附上一個時間錨點「[分:秒]」，錨點是逐字稿中直接說出該事實的那一行的時間\n- 全文約 1500 至 1900 字（依會議長度而定），內容要涵蓋會議的前段、中段與後段。\n- 只寫逐字稿中明確出現的內容，不得推測，並遵守：\n  1. 只有逐字稿中明確表示同意、通過或定案時，才寫「決定」「達成共識」；僅是提議、假設或「可能要」的，寫成「提出」「建議」「討論」。\n  2. 只有逐字稿中明確說出的講者、部門或職稱才可作為主詞；不確定是誰說的，就不寫主詞。\n  3. 數字、金額、日期、百分比必須逐字照抄原文，不要換算、不要湊整。\n  4. 不要把不同時間點的內容合併成同一句，寧可少寫，不要補充背景。\n- 動筆前先寫一行計畫，列出各主題及其在逐字稿中的時間範圍，格式為「# 計畫：主題一（起–迄）；主題二（起–迄）」，空一行後再寫摘要。\n\n逐字稿：\n{transcript}",
+  "max_tokens": 3000,
+  "part_tokens": 0,
+  "slack_tokens": 256,
+  "min_chars": 1500,
+  "min_fraction": 0.07,
+  "max_topics": 6,
+  "meta_cut": "備註|字數|句數|符合要求|依要求|根據要求|格式與內容|已嚴格遵守|時間錨點均|\\*\\*[（(]|^\\s*[（(]|^\\s*\\[[\\d:–\\-, ]+\\][；。]?\\s*$",
+  "strip_lists": true,
+  "merge_join": "；",
+  "min_rounds": 3,
+  "ban_ids_until_min": [
+   1,
+   106
+  ],
+  "ban_section_ids_after_plan": [
+   1408,
+   11722
+  ],
+  "swa_snapshots": 4
+ },
+ "title": {
+  "prompt": "以下是一場會議摘要各段的標題與首句。請為整場會議寫一個總標題：點出一個主軸，最多再帶兩個子題，不要逐項列舉；涵蓋全場，不偏重開頭；只用下列內容中出現的資訊，不提具體個股或人名；約 20 字，不超過 30 字，只輸出標題本身。\n\n{outline}",
+  "max_tokens": 64,
+  "label": "^(會議|会议|標題|标题|主題|主题|Title|Meeting)\\s*[:：]\\s*",
+  "max_chars": 36,
+  "min_chars": 4,
+  "exclude_chars": "\n#[]「」\""
+ },
+ "ask": {
+  "answer_tokens": 320,
+  "no_excerpts": "(no excerpts)",
+  "speaker_line": "{speaker}: {text}",
+  "system": {
+   "zh-Hans": "你是会议助理。只能根据下列会议摘录回答问题，不得加入摘录以外的信息。每个论点后面附上出处标签，格式与摘录开头的标签完全相同，例如 [[2]]。问题的用词可能和摘录不同，请找意思相同的内容。只有在每段摘录都没有相关内容时，才说「会议记录中没有提到」。回答请简短，使用简体中文。",
+   "zh-Hant": "你是會議助理。只能根據下列會議摘錄回答問題，不得加入摘錄以外的資訊。每個論點後面附上出處標籤，格式與摘錄開頭的標籤完全相同，例如 [[2]]。問題的用詞可能和摘錄不同，請找意思相同的內容。只有在每段摘錄都沒有相關內容時，才說「會議記錄中沒有提到」。回答請簡短，使用繁體中文。",
+   "en": "You are a meeting assistant. Answer only from the meeting excerpts below; never add facts that are not in them. After each claim, cite its source tag exactly as it appears at the start of the excerpt, e.g. [[2]]. If the excerpts do not contain the answer, say that the meetings do not mention it. Be brief and answer in English. Do not add a currency the excerpts do not name."
+  },
+  "answer_in": {
+   "en": "\n\n（請用英文回答；摘錄裡沒有答案時，就說 \"The meetings do not mention it.\"）Answer in English.",
+   "zh-Hant": "\n\n（請用繁體中文回答；摘錄裡沒有答案時，就說「會議記錄中沒有提到」。）",
+   "zh-Hans": "\n\n（请用简体中文回答；摘录里没有答案时，就说「会议记录中没有提到」。）"
+  }
+ }
+}

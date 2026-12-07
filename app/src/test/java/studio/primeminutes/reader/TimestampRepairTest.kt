@@ -2,7 +2,6 @@ package studio.primeminutes.reader
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import studio.primeminutes.core.reader.ReaderLane
 import studio.primeminutes.core.reader.ReaderProtocol
 
 /** Timestamp tags in the prose are checked against the notes' times (quality eval 2026-10: E2B wrote
@@ -46,9 +45,4 @@ class TimestampRepairTest {
 
     @Test fun keepsTheNotesOwnSpelling() =
         assertEquals("[05:03]", ReaderProtocol.repairTimestamps("[5:03]", listOf("05:03")))
-
-    @Test fun cleanProseRepairsAndTidies() {
-        val raw = "決定採用紅外線 [5:6]。預算超支 [21]，下次再議 [8:03, 11:04, 7]，範圍約五米 [6:3]。<turn|>"
-        assertEquals("決定採用紅外線。預算超支，下次再議 [8:03] [11:04]，範圍約五米 [6:34]。", ReaderLane.cleanProse(raw, known.toSet()))
-    }
 }

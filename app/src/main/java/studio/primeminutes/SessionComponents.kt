@@ -455,50 +455,6 @@ internal fun SummaryCard(
     }
 }
 
-/** Action items + decisions card — an editable draft (the model can miss or invent items). */
-@Composable
-internal fun ActionItemsCard(
-    text: String, isEditing: Boolean,
-    onBeginEdit: () -> Unit, onSave: (String) -> Unit, onCancel: () -> Unit, onCopy: () -> Unit,
-    onSeek: ((Int) -> Unit)? = null,
-    showHeading: Boolean = true,
-) {
-    val pal = LocalPrimeMinutesPalette.current
-    SectionCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (showHeading) Text(
-                stringResource(R.string.card_action_items),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = pal.Slate200,
-                modifier = Modifier.weight(1f).semantics { heading() },
-            ) else Spacer(Modifier.weight(1f))
-            if (!isEditing) {
-                // No size override: IconButton's 48dp box is the touch target (28dp was under the 44dp minimum).
-                IconButton(onClick = onCopy) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.cd_copy_actions),
-                        tint = pal.Slate400, modifier = Modifier.size(16.dp))
-                }
-                EditPencil(onBeginEdit)
-            }
-        }
-        Spacer(Modifier.height(Spacing.sm))
-        if (isEditing) {
-            UtteranceTextEditor(initial = text, onSave = onSave, onCancel = onCancel, minLines = 3)
-        } else {
-            CollapsibleMarkdown(studio.primeminutes.ui.LocalSpeakerRefs.current(text), collapsedMaxLines = 8, onBeginEdit = onBeginEdit, onSeek = onSeek)
-            // Verify affordance (integration note §7): about one action item in five is not
-            // supported by the transcript — each time jumps to what was actually said.
-            Spacer(Modifier.height(6.dp))
-            Text(
-                stringResource(R.string.actions_verify_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = LocalPrimeMinutesPalette.current.WarningText,
-            )
-        }
-    }
-}
-
 /** Per-line speaker fix: move this line to another speaker, or merge this speaker into another. */
 @Composable
 internal fun LineMenu(

@@ -49,10 +49,11 @@ class AskRetrievalTest {
         assertEquals(listOf(a.id to 90, a.id to 30, b.id to 10), xs.map { it.entry.id to it.sec })
     }
 
-    @Test fun denseOnlyKeepsCosineOrderWithNoteBonus() {
+    /** v6 writes no notes: an old meeting's note gets no bonus, the cosine order stands. */
+    @Test fun denseOnlyKeepsCosineOrderWithoutNoteBonus() {
         val dense = listOf(LibrarySearch.Hit(a, 0.8f, listOf(p(SessionIndex.Kind.CHUNK, 3, 30.0, 0.80f), p(SessionIndex.Kind.NOTE, 0, 31.0, 0.78f),
             p(SessionIndex.Kind.MEETING, -1, 0.0, 0.9f))))
-        assertEquals(listOf(31, 30), AskEngine.fuse(dense, emptyList()).map { it.sec })
+        assertEquals(listOf(30, 31), AskEngine.fuse(dense, emptyList()).map { it.sec })
     }
 
     @Test fun aNamedPersonsLinesGetTheNoteBonus() {

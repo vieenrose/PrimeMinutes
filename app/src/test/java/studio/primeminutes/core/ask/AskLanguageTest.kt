@@ -8,7 +8,7 @@ import studio.primeminutes.core.models.ModelCard
 /** Ask answers in the language of the question, not the interface's (v0.53.4: an English question on a
  *  zh-TW interface got a Chinese answer). Mirrored by ios/tests AskSelectTests. */
 class AskLanguageTest {
-    private val card = ModelCard.DEFAULT
+    private val card = studio.primeminutes.core.models.LlmRegistry.ALL.first().card
 
     @Test fun answerFollowsTheQuestion() {
         assertEquals("en", AskEngine.answerLanguage("What did the team decide about the battery?", "zh-TW"))

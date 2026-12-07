@@ -74,6 +74,8 @@ object BackendBench {
      *  then fails as no_model); [onStep] reports each backend as it starts. */
     fun run(c: Context, key: String, dir: String, tokenizer: String, ctx: Int, threads: Int, cache: String,
             gpuMain: String?, onStep: (Backend) -> Unit = {}): Map<Backend, BackendResult> {
+        // A probe never needs a 32k cache (a v6 summarizer's context): capped at 4k.
+        val ctx = minOf(ctx, studio.primeminutes.core.models.LlmRegistry.AUX_CTX)
         val p = prefs(c)
         val out = linkedMapOf<Backend, BackendResult>()
         val tok = SpTokenizer.load(tokenizer)

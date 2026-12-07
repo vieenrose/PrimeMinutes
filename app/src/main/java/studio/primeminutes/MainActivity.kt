@@ -1292,10 +1292,10 @@ private fun TranscribeScreen(
         studio.primeminutes.core.reader.SpeakerRefs.resolve(t, speakerLabel, s.utterances.mapNotNull { it.speaker }.toSet().ifEmpty { null },
             wrap = if (screen) ::unbreakable else ({ n -> n }))
     }
-    // Shared documents always carry the action items (spec v2, as on iOS), whatever the "show
-    // action items" setting; without the extractor's list, the reader's ACTION notes stand in.
+    // Shared documents carry an old meeting's saved action items (new meetings have none: notes and actions
+    // were retired with the v4 reader).
     fun exportActions(): studio.primeminutes.core.export.ExportNotes.Section? =
-        studio.primeminutes.core.export.ExportNotes.documentActions(context.getString(R.string.export_heading_actions), s.actionItems, agent.notes) { refs(it) ?: it }
+        studio.primeminutes.core.export.ExportNotes.documentActions(context.getString(R.string.export_heading_actions), s.actionItems, null) { refs(it) ?: it }
     // Active utterance for the synced highlight: the line whose [start, end] holds the playhead.
     // In an inter-utterance gap (silence), switch to the next line at the gap's MIDPOINT so the
     // highlight anticipates upcoming speech instead of staying a line behind during the pause.
@@ -1361,9 +1361,9 @@ private fun TranscribeScreen(
         semanticTargets = ps.filter { it.kind == SessionIndex.Kind.CHUNK }.map { it.uttIndex }
     }
     // The results list under the bar: AI notes then lines, the meaning-only ones when ≈ is on.
-    val meetingResults = remember(s.searchQuery, utterances.size, agent.notes.size, densePassages, s.searchActive) {
+    val meetingResults = remember(s.searchQuery, utterances.size, densePassages, s.searchActive) {
         if (!s.searchActive) emptyList()
-        else studio.primeminutes.core.embed.MeetingSearch.results(s.searchQuery, utterances, agent.notes.toList(), densePassages)
+        else studio.primeminutes.core.embed.MeetingSearch.results(s.searchQuery, utterances, emptyList(), densePassages)
     }
     LaunchedEffect(s.searchQuery) { if (s.searchQuery.isNotBlank()) resultsOpen = true }
     // DEV: `--es vox_msearch "…"` (with vox_open) opens the in-meeting search with that query; `--ez vox_sem true` adds ≈.
@@ -1380,7 +1380,7 @@ private fun TranscribeScreen(
     val meetingEntry by produceState<SessionLibrary.Entry?>(null, s.libraryDir, s.recentsVersion) {
         value = s.libraryDir?.let { d -> withContext(Dispatchers.IO) { SessionLibrary.byId(context, d.name) } }
     }
-    val askMeetingAvailable = s.config.askEnabled && readerReady && meetingEntry != null && utterances.isNotEmpty()
+    val askMeetingAvailable = s.config.askEnabled && askModelReady && meetingEntry != null && utterances.isNotEmpty()
     fun pickResult(r: studio.primeminutes.core.embed.MeetingSearch.Result) {
         resultsOpen = false
         searchMatches.indexOf(r.line).takeIf { it >= 0 }?.let { matchPos = it }
@@ -1449,7 +1449,8 @@ private fun TranscribeScreen(
     }
 
     // Active-model summary for the summary/title cards' attribution chip.
-    val llmDisplay = LlmRegistry.byId(s.sessionModels?.first ?: s.config.llmModelId).displayName
+    val llmId = s.sessionModels?.first ?: s.config.llmModelId
+    val llmDisplay = LlmRegistry.RETIRED_NAMES[llmId] ?: LlmRegistry.anyById(llmId).displayName
     // Provenance for the TRANSCRIPT half of the pipeline, mirroring the summary's "via ..." line:
     // the ids that ACTUALLY produced this transcript, not today's default.
     val asrDisplay = AsrBackend.fromId(s.sessionModels?.third ?: s.config.asrBackend).shortName
@@ -1556,10 +1557,6 @@ private fun TranscribeScreen(
     val dlEntry by produceState<SessionLibrary.Entry?>(null, s.downloadEntryId, dlChangesNow) {
         value = s.downloadEntryId?.let { id -> withContext(Dispatchers.IO) { SessionLibrary.byId(context, id) } }
     }
-    // The v2 notes when the session has them, else the live reader's kept notes (the current reader's output).
-    val noteGroupsNow = noteGroups(s.meetingNotes, s.actionItems.takeIf { s.config.showActionItems })
-        .ifEmpty { agentNoteGroups((if (s.watchingQueue) queueAgent else agent).notes) }
-    val noteCount = noteGroupsNow.sumOf { it.lines.size }
     val copySummaryHaptic = LocalHapticFeedback.current
     fun copySummary() {
         val sm = s.summary ?: return
@@ -1586,7 +1583,7 @@ private fun TranscribeScreen(
             val shownAgent = if (s.watchingQueue) queueAgent else agent
             // Redesign: one line for the reader; 看過程 opens the full Agent panel in a sheet.
             if (shownAgent.active || s.summary != null) AgentStatusLine(
-                running = s.running, noteCount = noteCount,
+                running = s.running,
                 onOpen = if (shownAgent.active) ({ agentSheet = true }) else null,
             )
             // Portrait: the title is in the top bar; the card only appears to edit it.
@@ -1603,8 +1600,6 @@ private fun TranscribeScreen(
                 if (s.editingSummary) UtteranceTextEditor(initial = sm, onSave = { vm.saveSummary(it) }, onCancel = { vm.editSummary(false) }, minLines = 4)
                 else SummaryProse(studio.primeminutes.ui.LocalSpeakerRefs.current(sm), anchorSeek)
             }
-            // Landscape has no segmented control: the notes follow the summary in its overview pane.
-            if (twoPane) NotesTab(noteGroupsNow, anchorSeek)
             if (stats.perSpeaker.isNotEmpty()) SectionCard {
                 SpeakerStatsPanel(stats = stats, label = { sid ->
                     s.speakerNames[sid]?.name ?: stringResource(R.string.speaker_n, sid + 1)
@@ -2201,27 +2196,19 @@ private fun TranscribeScreen(
                     onTitleClick = if (!s.title.isNullOrBlank() && !s.running) ({ vm.editTitle(true) }) else null,
                 )
                 studio.primeminutes.ui.SessionSegmented(
-                    selected = sessTab,
+                    // Two tabs (summary, transcript); sessTab keeps its old values (0, 2).
+                    selected = if (sessTab == 0) 0 else 1,
                     labels = listOf(
                         stringResource(R.string.tab_summary),
-                        if (noteCount > 0) stringResource(R.string.tab_notes, noteCount) else stringResource(R.string.tab_notes_plain),
                         stringResource(R.string.tab_transcript),
                     ),
-                    onSelect = { sessTab = it },
+                    onSelect = { sessTab = if (it == 0) 0 else 2 },
                 )
                 Spacer(Modifier.height(Spacing.sm))
                 when (sessTab) {
                     0 -> Column(
                         Modifier.weight(1f).fillMaxWidth().citeDismissOnTap(citeTarget >= 0) { closeCite() }.verticalScroll(rememberScrollState()),
                     ) { summaryCards(); Spacer(Modifier.height(Spacing.sm)) }
-                    1 -> Column(
-                        Modifier.weight(1f).fillMaxWidth().citeDismissOnTap(citeTarget >= 0) { closeCite() }.verticalScroll(rememberScrollState()),
-                    ) {
-                        CompositionLocalProvider(
-                            studio.primeminutes.ui.LocalSpeakerRefs provides { t -> refs(t, screen = true) ?: t },
-                        ) { NotesTab(noteGroupsNow, anchorSeek) }
-                        Spacer(Modifier.height(Spacing.lg))
-                    }
                     else -> {
                         if (s.searchActive) TranscriptSearchBar(
                             query = s.searchQuery, onQuery = { vm.setSearchQuery(it) },

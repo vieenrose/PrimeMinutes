@@ -11,3 +11,13 @@ The mobile meeting reader's engine (voxsumdroid-integration.md §13, meeting-sum
 | `third_party/litert/build_common/build_config.h` | generated from that tag's `build_config.h.in`, with GPU and NPU disabled |
 
 `libLiteRt.so` itself is not vendored: the Gradle task `extractLiteRt` takes it from the AAR.
+
+## Split-cache engine (Prime6, integration note §12–§13)
+
+`split_attn.{cc,h}`, `i8_attn.{cc,h}` and the split-cache loader in `mfa_engine.{cc,h}` come from HF
+`Luigi/Prime6-mfa-engine`. In-tree base: `280605e5`. §13 pins `0218b137c90ecd0e8b5aa7674b3286eec3a9da98`:
+its `src/` (`mfa_engine.{cc,h}`, `split_attn.{cc,h}`, `i8_attn.{cc,h}`, `mfa_host.cc`, both CMakeLists) is
+byte-identical to `280605e5` (that commit only changed the card), so nothing was ported. `split_attn.*` and
+`i8_attn.*` are unchanged from it; `mfa_engine.*` carries the Prime Minutes additions (reset, SWA guard, per-call
+bans, the extended sampler in `sampler.cc`). The upstream build flag `-march=armv8.2-a+dotprod+fp16` is not used:
+the app builds for `armv8.2-a+dotprod` (the sources use no fp16 intrinsics).

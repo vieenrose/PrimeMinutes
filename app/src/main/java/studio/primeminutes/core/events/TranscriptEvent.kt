@@ -63,19 +63,8 @@ sealed interface TranscriptEvent {
     data class Partial(val chunk: String, val reset: Boolean = false) : TranscriptEvent
     data class SummaryComplete(val summary: String) : TranscriptEvent
 
-    /** What the live reading agent is doing right now (state, prefills, the streamed reply of the
-     *  current reading turn, notes kept/dropped, restarts) — drives the Agent panel. */
+    /** What the summarizer is doing right now (state, prefills) — drives the reading-state panel. */
     data class Agent(val event: studio.primeminutes.core.reader.AgentEvent) : TranscriptEvent
-
-    /** Extracted action items + key decisions (an editable draft, not an authoritative record). */
-    data class ActionItemsComplete(val text: String) : TranscriptEvent
-
-    /** The v2 structured notes, when the summarizer produced them in one pass. Emitted IN
-     *  ADDITION to [Title]/[SummaryComplete]/[ActionItemsComplete] rather than instead of them,
-     *  so persistence, export and the existing cards keep working unchanged while the sections
-     *  they have no slot for (decisions, open questions, topics) become renderable. Absent when
-     *  the model ignored the format and the legacy prose path ran. */
-    data class NotesComplete(val notes: studio.primeminutes.core.llm.MeetingNotes) : TranscriptEvent
 
     /** Live recording finished and the captured WAV was written — the UI loads it for playback. */
     data class RecordingSaved(val uri: String) : TranscriptEvent
