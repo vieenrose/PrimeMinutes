@@ -1,72 +1,128 @@
 import Foundation
 
-/// Everything model-specific the app needs to drive a reader model (port of Android `ModelCard`), read
-/// from the bundled `model_cards/<name>.json` — the same file the Android app ships: chat template,
-/// sampler, budgets, the reader protocol the weights were trained on, and the title/prose/Ask prompts.
-/// New weights with another template or protocol need a new card, not new code. The reader's system
-/// prompt is not in the card: it ships next to the weights.
+/// Everything model-specific the app needs to drive a summarizer or Ask model (port of Android `ModelCard`),
+/// read from the bundled `model_cards/<name>.json`: chat template, sampler, the one-pass / brief protocol,
+/// the title call and Ask's prompts. New weights with another template or protocol need a new card, not new code.
+///
+/// `mode`: `onePass` (a v6 summarizer that writes the minutes of a whole part of the meeting in one reply),
+/// `brief` (Prime8 SUMMARY_BRIEF_500: the whole transcript in, a short brief out), or `reader` (a v4 Gemma
+/// meeting-agent card with no `mode` key, read for its template, sampler and Ask prompts only).
 struct ModelCard {
     let name: String
+    var mode: Mode = .onePass
+    enum Mode: String { case onePass = "one_pass", brief, reader }
+    /// The one-pass contract (prompt, part budget, min length, post-processing); nil unless `mode == .onePass`.
+    var onePass: OnePassCard? = nil
+    /// The brief contract (`mode == .brief`).
+    var brief: BriefCard? = nil
+    /// Optional text put before every task prompt the app builds from this card (brief, title, Ask's system prompt).
+    var systemHeader: String? = nil
     let template: ChatTemplate
     let sampler: Sampler
-    let budget: ReaderBudget
-    var reader: ReaderCard
-    var title: OneShot
-    var prose: OneShot
+    var title: TitleCard
     let ask: AskCard
-    /// Per meeting language (`zh`, `en`, as `MeetingLanguage` detects it): what the card changes for a
-    /// meeting in that language. A language without an entry uses the card as it is.
-    var languages: [String: LanguageVariant] = [:]
 
-    /// Card fields a meeting language overrides; nil = keep the card's own (Android `ModelCard.LanguageVariant`).
-    struct LanguageVariant {
-        var directive: String?, systemSuffix: String?, sections: [(String, String)]?, sectionEmpty: String?
-        /// The proposal guard's words in this language (`ReaderCard.proposalCue`, `decided`).
-        var proposalCue: NSRegularExpression? = nil, decided: NSRegularExpression? = nil
-        var title: OneShot?, prose: OneShot?
+    /// Always false: a card asking for thinking is read without it (Prime8 locks enable_thinking=false).
+    var enableThinking: Bool { false }
+
+    /// `prompt` with the card's `systemHeader` first (unchanged without one).
+    func withHeader(_ prompt: String) -> String { systemHeader.map { $0 + prompt } ?? prompt }
+
+    /// The sampler profile (Android `SamplerProfile`). `topK`/`topP`/`temp` are what every card has; the penalties are
+    /// off unless a card sets them: repeat penalty over the last `repeatLastN` tokens, DRY (multiplier, base, allowed
+    /// length, last n, sequence breakers as text), min-p, logit softcap, chain order, prompt tail and fixed seed.
+    struct Sampler: Equatable {
+        let topK: Int, topP: Float, temp: Float
+        var repeatPenalty: Float = 1, repeatLastN = 0
+        var dryMultiplier: Float = 0, dryBase: Float = 1.75, dryAllowedLength = 2, dryLastN = 0
+        /// DRY sequence breakers (llama.cpp's default set): a match does not extend across them. Tokenized by the session.
+        var dryBreakers: [String] = []
+        /// Static additive logit bias (token id → bias; −inf bans), `logit_bias` in the card.
+        var logitBias: [Int: Float] = [:]
+        /// Penalties also see the prompt's last tokens. Off by default, as on Android (history = the reply only).
+        var historyFromPrompt = false
+        /// v6 (meeting-summarizer eval/lt_server.py `chain`, Android `SamplerProfile`): min-p, the logit softcap, the chain
+        /// order, the prompt tail the penalties see (`history_prompt_tail`) and the card's fixed seed.
+        var minP: Float = 0, softcap: Float = 0, chain = false, historyPromptTail = 0, seed = 0
+        /// Any engine-side extension beyond plain top-k / top-p / temperature (the engine's extended sampler is needed).
+        var extended: Bool { repeatPenalty != 1 || dryMultiplier > 0 || !logitBias.isEmpty || chain || softcap > 0 }
     }
 
-    /// This card for a meeting in `language` (nil or a language the card does not list: unchanged).
-    func forLanguage(_ language: String?) -> ModelCard {
-        guard let language, let v = languages[language] else { return self }
-        var c = self
-        c.reader.directive = v.directive ?? reader.directive
-        c.reader.systemSuffix = v.systemSuffix ?? reader.systemSuffix
-        c.reader.sections = v.sections ?? reader.sections
-        c.reader.sectionEmpty = v.sectionEmpty ?? reader.sectionEmpty
-        c.reader.proposalCue = v.proposalCue ?? reader.proposalCue
-        c.reader.decided = v.decided ?? reader.decided
-        c.title = v.title ?? title
-        c.prose = v.prose ?? prose
-        return c
+    /// The brief protocol (Prime8 SUMMARY_BRIEF_500): `prompt` holds the whole transcript (`{transcript}`, rendered
+    /// lines `[m:ss] S1: text`) in one user turn; the reply is a brief of at most `maxChars` characters with a few
+    /// `[mm:ss]` anchors, at most `maxTokens` tokens, drawn with `sampler` (nil: the card's) and steered by `guard`.
+    struct BriefCard {
+        let prompt: String, maxTokens: Int
+        var maxChars: Int = 500
+        var sampler: Sampler? = nil
+        var `guard`: BriefGuardCard? = nil
     }
 
-    struct Sampler: Equatable { let topK: Int, topP: Float, temp: Float }
+    /// The brief guard's settings (maintainer BriefGuardConfig; see `BriefGuard`).
+    struct BriefGuardCard: Equatable {
+        var rampStart: Int = 446, rampEnd: Int = 488
+        var eosBoostStart: Float = 1.5, eosBoostEnd: Float = 24
+        var hardCapChars: Int = 500, maxTimestamps: Int = 6
+        var sentenceEnds: String = "。！？!?"
+    }
 
-    /// A one-shot instruction over the notes; `prompt` has a `{notes}` slot. `label` strips a label the
-    /// model puts before its answer ("標題：…").
-    ///
-    /// Segmented (the prose summary, Android `ModelCard.OneShot`): a journal longer than `segmentAbove` tokens
-    /// (`segmentTokens` when 0) is written in about total / `segmentTokens` parts, at least 2 and at most
-    /// `segmentMax`, each one fresh conversation with its own `maxTokens` budget, joined as paragraphs. The first
-    /// part reads `prompt`, the next ones `segmentPrompt` (`{notes}`, `{from}`, `{to}`: the part's first and
-    /// last note times), or `prompt` when there is none. `segmentTokens` 0 = one part.
-    struct OneShot {
+    /// The title call: `prompt` (`{outline}` or `{transcript}` slot) at temperature 0, at most `maxTokens`.
+    /// The title grammar (`root ::= [^\n#\[\]「」"]{minChars,maxChars}`) is applied by the app: tokens holding one
+    /// of `excludeChars` are banned while sampling and the reply is cut to `maxChars` (`clean`).
+    struct TitleCard {
+        enum Source: String { case outline, transcript }
         let prompt: String, maxTokens: Int, label: NSRegularExpression?
-        var segmentTokens = 0, segmentMax = 1, segmentPrompt: String? = nil, segmentAbove = 0
-        func render(_ notes: String) -> String { prompt.replacingOccurrences(of: "{notes}", with: notes) }
-        func renderSegment(_ notes: String, from: String, to: String) -> String {
-            (segmentPrompt ?? prompt).replacingOccurrences(of: "{notes}", with: notes)
-                .replacingOccurrences(of: "{from}", with: from).replacingOccurrences(of: "{to}", with: to)
+        var maxChars: Int = 36, minChars: Int = 4, excludeChars: String = "\n#[]「」\""
+        var source: Source = .outline
+        var stop: String? = nil
+
+        /// The reply as a title: first non-empty line, label off, excluded characters removed, cut to `maxChars`;
+        /// nil under `minChars`.
+        func clean(_ reply: String) -> String? {
+            let lines = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            guard var t = lines.first(where: { !$0.isEmpty }) else { return nil }
+            if let label { t = replace(label, t, "") }
+            let ex = Set(excludeChars)
+            t = String(t.filter { !ex.contains($0) }).trimmingCharacters(in: .whitespaces)
+            if t.count > maxChars { t = String(t.prefix(maxChars)).trimmingCharacters(in: .whitespaces) }
+            return t.count >= minChars ? t : nil
         }
     }
 
-    /// Ask's answer budget and its system prompt per answer language (`zh-Hans`, `zh-Hant`, `en`).
-    /// `answerIn`: per answer language, read after a question asked in another language than the system
-    /// prompt's (the system prompt stays the interface language's: the conversation's cached prefix).
-    /// `speakerLine`: how a transcript excerpt's utterance reads with its speaker (`{speaker}` the name the meeting shows —
-    /// the user's name, else the interface's "Speaker N" —, `{text}` the words); nil: excerpts as indexed (Android AskCard).
-    struct AskCard { let answerTokens: Int, noExcerpts: String, system: [String: String]; var answerIn: [String: String] = [:]; var speakerLine: String? = nil
+    /// Ask's answer budget, system prompts, and optional Prime8 Ask options.
+    struct AskCard {
+        enum Order: String { case rank, invertedU = "inverted_u" }
+        static let defaultCitation = "[[{k}]]"
+        static let defaultCitationPattern = rx(#"\[{1,2}(\d{1,3})]{1,2}"#)
+
+        let answerTokens: Int, noExcerpts: String, system: [String: String]
+        var answerIn: [String: String] = [:]
+        var speakerLine: String? = nil
+        var maxExcerpts: Int? = nil, excerptTokens: Int? = nil
+        var questionBefore: String? = nil, questionAfter: String = "{question}"
+        var order: Order = .rank
+        var citation: String = defaultCitation
+        var citationPattern: NSRegularExpression = defaultCitationPattern
+        var abstentions: [String] = []
+        var sampler: Sampler? = nil
+
+        func tag(_ k: Int) -> String { citation.replacingOccurrences(of: "{k}", with: String(k)) }
+        func before(_ question: String) -> String? { questionBefore?.replacingOccurrences(of: "{question}", with: question) }
+        func after(_ question: String) -> String { questionAfter.replacingOccurrences(of: "{question}", with: question) }
+        /// `xs` (in rank order) in the order the prompt lists them (`[R1, R3, R5, R6, R4, R2]` for `invertedU`).
+        func ordered<T>(_ xs: [T]) -> [T] {
+            switch order {
+            case .rank: return xs
+            case .invertedU:
+                let even = xs.enumerated().filter { $0.offset % 2 == 0 }.map(\.element)
+                let odd = xs.enumerated().filter { $0.offset % 2 == 1 }.map(\.element).reversed()
+                return even + odd
+            }
+        }
+        func abstains(_ answer: String) -> Bool { abstentions.contains { answer.contains($0) } }
+
         /// One utterance of an excerpt as the model reads it; a line with no speaker stays bare.
         func line(_ speaker: String?, _ text: String) -> String {
             guard let f = speakerLine, let speaker, !speaker.isEmpty else { return text }
@@ -75,9 +131,14 @@ struct ModelCard {
     }
 
     static let schema = 1
+    /// Ask, benchmarks and backend probes never open more than this context, whatever a card's summarizer uses (a 32k
+    /// one-pass model would otherwise allocate a 32k KV cache and mask for a 4k conversation).
+    static let askContextCap = 4096
+    /// The context Ask (and any short probe) opens for this card.
+    var askContext: Int { min(onePass?.context ?? Self.askContextCap, Self.askContextCap) }
 
-    /// The card the shipped models use.
-    static let `default`: ModelCard = load("gemma4-meeting-agent-zh")
+    /// The primary shipped model card.
+    static let `default`: ModelCard = load("prime6-3.5gb-v6")
 
     /// From the app bundle, else `$VOX_MODEL_CARDS/` (the host test runner).
     static func load(_ name: String) -> ModelCard {
@@ -89,186 +150,180 @@ struct ModelCard {
 
     private struct Raw: Decodable {
         struct T: Decodable { let bos: String, bos_id: Int, system: String, user: String, model: String, end: String, sep: String, stop_ids: [Int] }
-        struct S: Decodable { let top_k: Int, top_p: Float, temp: Float }
-        struct B: Decodable { let window_tokens: Int, ctx_budget: Int, restart_budget: Int }
-        struct R: Decodable {
-            let read_max: Int, max_notes: Int, segment_s: Int, stop: String, primer: String, dup_lookback: Int, dup_jaccard: Double
-            let journal_header: String, journal_empty: String, window_header: String, omitted: String
-            let act: String, note_act: String, note: String, compact_priority: [String], cap_priority: [[String]]
-            let sections: [[String]], section_empty: String, proposal_tag: String, reclassify_tags: [String], action_tag: String
-            let proposal_cue: String, decided: String, notes_chars: Int
-            let directive: String?, system_suffix: String?
-            struct G: Decodable { let known_tags: [String]?, ignore_acts: [String]?, max_off_protocol_rate: Double?, min_lines: Int? }
-            let guard_: G?
-            enum CodingKeys: String, CodingKey {
-                case read_max, max_notes, segment_s, stop, primer, dup_lookback, dup_jaccard, journal_header, journal_empty, window_header, omitted
-                case act, note_act, note, compact_priority, cap_priority, sections, section_empty, proposal_tag, reclassify_tags, action_tag
-                case proposal_cue, decided, notes_chars, directive, system_suffix, guard_ = "guard"
+        struct S: Decodable {
+            let top_k: Int, top_p: Float, temp: Float
+            let repeat_penalty: Float?, repeat_last_n: Int?
+            let dry_multiplier: Float?, dry_base: Float?, dry_allowed_length: Int?, dry_last_n: Int?, dry_breakers: [String]?
+            let history_from_prompt: Bool?
+            let min_p: Float?, softcap: Float?, chain: Bool?, history_prompt_tail: Int?, seed: Int?
+            let logit_bias: [String: Bias]?
+        }
+        /// A bias value: a number, or the string "-inf" (a ban).
+        struct Bias: Decodable {
+            let v: Float
+            init(from d: Decoder) throws {
+                let c = try d.singleValueContainer()
+                if let f = try? c.decode(Float.self) { v = f } else if try c.decode(String.self) == "-inf" { v = -.infinity }
+                else { throw ReaderError(description: "logit_bias value") }
             }
         }
-        struct O: Decodable { let prompt: String, max_tokens: Int, label: String?, segment_tokens: Int?, segment_max: Int?, segment_prompt: String?, segment_above: Int? }
-        struct A: Decodable { let answer_tokens: Int, no_excerpts: String, system: [String: String], answer_in: [String: String]?, speaker_line: String? }
-        /// A language's prompt keeps the base budget, label and segmenting unless it gives its own; a segment
-        /// prompt is in the language's words, so it is never inherited.
-        struct LO: Decodable { let prompt: String, max_tokens: Int?, label: String?, segment_tokens: Int?, segment_max: Int?, segment_prompt: String?, segment_above: Int? }
-        struct L: Decodable {
-            let directive: String?, system_suffix: String?, sections: [[String]]?, section_empty: String?
-            let proposal_cue: String?, decided: String?
-            let title: LO?, prose: LO?
+        struct OP: Decodable {
+            let prompt: String, max_tokens: Int
+            let part_tokens: Int?, slack_tokens: Int?, min_chars: Int?, min_fraction: Double?, max_topics: Int?
+            let meta_cut: String?, strip_lists: Bool?
+            let context: Int?, len_base: Int?, len_per_hour: Int?, len_cap: Int?, live_assumed_s: Int?
+            let plan: String?, merge_join: String?, pending_max_tokens: Int?, feed_slice_tokens: Int?, swa_snapshots: Int?
+            let min_rounds: Int?, ban_ids_until_min: [Int]?, ban_section_ids_after_plan: [Int]?
         }
-        let schema: Int, name: String, template: T, sampler: S, budget: B, reader: R, title: O, prose: O, ask: A
-        let languages: [String: L]?
+        struct BG: Decodable {
+            let ramp_start: Int?, ramp_end: Int?
+            let eos_boost_start: Float?, eos_boost_end: Float?
+            let hard_cap_chars: Int?, max_timestamps: Int?
+            let sentence_ends: String?
+        }
+        struct B: Decodable {
+            let prompt: String, max_tokens: Int, max_chars: Int?
+            let sampler: S?, `guard`: BG?
+        }
+        struct Ti: Decodable {
+            let prompt: String, max_tokens: Int, label: String?
+            let max_chars: Int?, min_chars: Int?, exclude_chars: String?
+            let source: String?, stop: String?
+        }
+        struct A: Decodable {
+            let answer_tokens: Int, no_excerpts: String, system: [String: String], answer_in: [String: String]?, speaker_line: String?
+            let max_excerpts: Int?, excerpt_tokens: Int?
+            let question_before: String?, question_after: String?, order: String?
+            let citation: String?, citation_pattern: String?, abstentions: [String]?
+            let sampler: S?
+        }
+        let schema: Int, name: String, template: T, sampler: S, title: Ti, ask: A
+        let mode: String?, system_header: String?
+        let one_pass: OP?, brief: B?
+    }
+
+    private static func parseSampler(_ s: Raw.S) -> Sampler {
+        Sampler(topK: s.top_k, topP: s.top_p, temp: s.temp, repeatPenalty: s.repeat_penalty ?? 1, repeatLastN: s.repeat_last_n ?? 0,
+                dryMultiplier: s.dry_multiplier ?? 0, dryBase: s.dry_base ?? 1.75, dryAllowedLength: s.dry_allowed_length ?? 2,
+                dryLastN: s.dry_last_n ?? 0, dryBreakers: s.dry_breakers ?? [],
+                logitBias: Dictionary(uniqueKeysWithValues: (s.logit_bias ?? [:]).compactMap { k, v in Int(k).map { ($0, v.v) } }),
+                historyFromPrompt: s.history_from_prompt ?? false, minP: s.min_p ?? 0, softcap: s.softcap ?? 0,
+                chain: s.chain ?? false, historyPromptTail: s.history_prompt_tail ?? 0, seed: s.seed ?? 0)
     }
 
     static func parse(_ data: Data) throws -> ModelCard {
         let j = try JSONDecoder().decode(Raw.self, from: data)
         guard j.schema == schema else { throw ReaderError(description: "model card schema \(j.schema), expected \(schema)") }
-        let t = j.template, r = j.reader
-        func one(_ o: Raw.O) -> OneShot {
-            OneShot(prompt: o.prompt, maxTokens: o.max_tokens, label: o.label.map(rx), segmentTokens: o.segment_tokens ?? 0,
-                    segmentMax: o.segment_max ?? 1, segmentPrompt: o.segment_prompt.flatMap { $0.isEmpty ? nil : $0 }, segmentAbove: o.segment_above ?? 0)
+        let modeStr = j.mode ?? ""
+        let mode: Mode
+        switch modeStr {
+        case "one_pass": mode = .onePass
+        case "brief": mode = .brief
+        case "", "reader": mode = .reader
+        default: throw ReaderError(description: "model card mode \(modeStr)")
         }
-        func over(_ o: Raw.LO?, _ base: Raw.O) -> OneShot? {
-            o.map { OneShot(prompt: $0.prompt, maxTokens: $0.max_tokens ?? base.max_tokens, label: ($0.label ?? base.label).map(rx),
-                            segmentTokens: $0.segment_tokens ?? base.segment_tokens ?? 0, segmentMax: $0.segment_max ?? base.segment_max ?? 1,
-                            segmentPrompt: $0.segment_prompt.flatMap { $0.isEmpty ? nil : $0 },
-                            segmentAbove: $0.segment_above ?? base.segment_above ?? 0) }
+        let t = j.template
+        let sampler = parseSampler(j.sampler)
+        let template = ChatTemplate(bos: t.bos, bosId: t.bos_id, system: t.system, user: t.user, model: t.model, end: t.end, sep: t.sep, stopIds: Set(t.stop_ids))
+        let ti = j.title
+        guard let titleSrc = TitleCard.Source(rawValue: ti.source ?? "outline") else {
+            throw ReaderError(description: "title source \(ti.source ?? "")")
         }
-        return ModelCard(
-            name: j.name,
-            template: ChatTemplate(bos: t.bos, bosId: t.bos_id, system: t.system, user: t.user, model: t.model, end: t.end, sep: t.sep, stopIds: Set(t.stop_ids)),
-            sampler: Sampler(topK: j.sampler.top_k, topP: j.sampler.top_p, temp: j.sampler.temp),
-            budget: ReaderBudget(windowTokens: j.budget.window_tokens, ctxBudget: j.budget.ctx_budget, restartBudget: j.budget.restart_budget),
-            reader: ReaderCard(
-                readMax: r.read_max, maxNotes: r.max_notes, segmentS: r.segment_s, stop: r.stop, primer: r.primer,
-                dupLookback: r.dup_lookback, dupJaccard: r.dup_jaccard, journalHeader: r.journal_header, journalEmpty: r.journal_empty,
-                windowHeaderPattern: r.window_header, omittedPattern: r.omitted, act: rx(r.act), noteAct: r.note_act, note: rx(r.note),
-                compactPriority: r.compact_priority, capPriority: r.cap_priority, sections: r.sections.map { ($0[0], $0[1]) },
-                sectionEmpty: r.section_empty, proposalTag: r.proposal_tag, reclassifyTags: r.reclassify_tags, actionTag: r.action_tag,
-                proposalCue: rx(r.proposal_cue), decided: rx(r.decided), notesChars: r.notes_chars,
-                guardrail: r.guard_.map { g in GuardCard(knownTags: Set((g.known_tags ?? []).map { $0.uppercased() }), ignoreActs: Set(g.ignore_acts ?? []),
-                                                     maxOffProtocolRate: g.max_off_protocol_rate ?? 0.2, minLines: g.min_lines ?? 10) } ?? GuardCard(),
-                directive: r.directive, systemSuffix: r.system_suffix),
-            title: one(j.title), prose: one(j.prose),
-            ask: AskCard(answerTokens: j.ask.answer_tokens, noExcerpts: j.ask.no_excerpts, system: j.ask.system, answerIn: j.ask.answer_in ?? [:], speakerLine: j.ask.speaker_line),
-            languages: (j.languages ?? [:]).mapValues { v in
-                LanguageVariant(directive: v.directive, systemSuffix: v.system_suffix, sections: v.sections?.map { ($0[0], $0[1]) }, sectionEmpty: v.section_empty,
-                                proposalCue: v.proposal_cue.map(rx), decided: v.decided.map(rx),
-                                title: over(v.title, j.title), prose: over(v.prose, j.prose))
-            })
-    }
-}
-
-/// The reader protocol the weights were fine-tuned on (Android `ReaderCard`): headers, the reply
-/// grammar, caps, the minutes' sections and the proposal guard. The shipped card's values are the
-/// port of vieenrose/meeting-summarizer (`eval/phone_live.py`): change one only against a re-measurement.
-struct ReaderCard {
-    let readMax: Int
-    var maxNotes: Int   // var: tests pin upstream's 6
-    let segmentS: Int
-    /// Ends a reading turn; `primer` is the model's reply in the primed prefix.
-    let stop: String, primer: String
-    let dupLookback: Int, dupJaccard: Double
-    let journalHeader: String, journalEmpty: String
-    /// `{k}` = window number; `{n}` = notes left out.
-    let windowHeaderPattern: String, omittedPattern: String
-    /// A reply line (group 1 = act, 2 = argument); the act that writes a note; a note (ts, tag, text).
-    let act: NSRegularExpression, noteAct: String, note: NSRegularExpression
-    /// Which tags a compacted journal keeps first; which the per-window cap keeps first, by group.
-    let compactPriority: [String], capPriority: [[String]]
-    /// The minutes: (header, tag) in order, and the line under an empty section.
-    var sections: [(String, String)], sectionEmpty: String
-    /// A `reclassifyTags` note worded as a suggestion (`proposalCue`) with none of the `decided` words is a proposal.
-    let proposalTag: String, reclassifyTags: [String], actionTag: String
-    var proposalCue: NSRegularExpression, decided: NSRegularExpression
-    /// Title and prose read the journal compacted to this many characters (0 = all of it).
-    let notesChars: Int
-    /// What counts as off-protocol output, and how much of it is too much (ReaderGuard).
-    var guardrail: GuardCard = GuardCard()
-    /// Appended verbatim after each window's transcript, just before the model's reading turn (nil = none,
-    /// upstream's protocol). A card sets it per meeting language (`ModelCard.forLanguage`).
-    var directive: String? = nil
-    /// Appended to the reader's system prompt (the one shipped with the weights), or nil.
-    var systemSuffix: String? = nil
-
-    func windowHeader(_ k: Int) -> String { windowHeaderPattern.replacingOccurrences(of: "{k}", with: String(k)) }
-    func omitted(_ n: Int) -> String { omittedPattern.replacingOccurrences(of: "{n}", with: String(n)) }
-
-    private func compactRank(_ n: Note) -> Int { compactPriority.firstIndex(of: n.tag?.uppercased() ?? "") ?? compactPriority.count }
-    /// The cap's rank of a tag: its group in `capPriority`, the rest last.
-    func capRank(_ tag: String?) -> Int { capPriority.firstIndex { $0.contains(tag?.uppercased() ?? "") } ?? capPriority.count }
-    private func order(_ notes: [Note]) -> [Int] {
-        notes.indices.sorted { (compactRank(notes[$0]), -$0) < (compactRank(notes[$1]), -$1) }
-    }
-
-    /// conversion_prompts.compact_notes (title/prose input for a small context).
-    func compactNotes(_ notes: [Note], budgetChars: Int) -> [Note] {
-        var chosen = Set<Int>(), used = 0
-        for i in order(notes) {
-            let t = notes[i].text.utf16.count + 24
-            if used + t <= budgetChars { chosen.insert(i); used += t }
+        let title = TitleCard(
+            prompt: ti.prompt, maxTokens: ti.max_tokens, label: ti.label.flatMap { $0.isEmpty ? nil : rx($0) },
+            maxChars: ti.max_chars ?? 36, minChars: ti.min_chars ?? 4,
+            excludeChars: ti.exclude_chars ?? "\n#[]「」\"",
+            source: titleSrc, stop: ti.stop.flatMap { $0.isEmpty ? nil : $0 })
+        let a = j.ask
+        guard let askOrder = AskCard.Order(rawValue: a.order ?? "rank") else {
+            throw ReaderError(description: "ask order \(a.order ?? "")")
         }
-        return chosen.sorted().map { notes[$0] }
-    }
+        let ask = AskCard(
+            answerTokens: a.answer_tokens, noExcerpts: a.no_excerpts, system: a.system, answerIn: a.answer_in ?? [:],
+            speakerLine: a.speaker_line.flatMap { $0.isEmpty ? nil : $0 },
+            maxExcerpts: a.max_excerpts, excerptTokens: a.excerpt_tokens,
+            questionBefore: a.question_before.flatMap { $0.isEmpty ? nil : $0 },
+            questionAfter: a.question_after.flatMap { $0.isEmpty ? nil : $0 } ?? "{question}",
+            order: askOrder,
+            citation: a.citation.flatMap { $0.isEmpty ? nil : $0 } ?? AskCard.defaultCitation,
+            citationPattern: a.citation_pattern.flatMap { $0.isEmpty ? nil : rx($0) } ?? AskCard.defaultCitationPattern,
+            abstentions: a.abstentions ?? [],
+            sampler: a.sampler.map(parseSampler))
 
-    /// phone_live.compact: the journal that fits `budget` tokens after a restart.
-    func compact(_ journal: [Note], count: (String) -> Int, budget: Int) -> String {
-        var chosen = Set<Int>(), used = 0
-        for i in order(journal) {
-            let t = count(ReaderProtocol.render(journal[i]))
-            if used + t <= budget { chosen.insert(i); used += t }
+        var op: OnePassCard? = nil
+        if let o = j.one_pass {
+            guard o.prompt.contains(OnePassCard.transcript) else { throw ReaderError(description: "one_pass prompt has no \(OnePassCard.transcript) slot") }
+            let ctx = o.context ?? OnePassCard.defaultContext, slack = o.slack_tokens ?? 64
+            guard o.max_tokens > 0, ctx > o.max_tokens + slack else { throw ReaderError(description: "one_pass budget does not fit its context") }
+            op = OnePassCard(
+                prompt: o.prompt, maxTokens: o.max_tokens, context: ctx, headroom: slack, partTokens: o.part_tokens ?? 0,
+                minChars: o.min_chars ?? 1500, minFraction: o.min_fraction ?? 0.07,
+                lenBase: o.len_base ?? 800, lenPerHour: o.len_per_hour ?? 500, lenCap: o.len_cap ?? 2200, liveAssumedS: o.live_assumed_s ?? 3600,
+                maxTopics: o.max_topics ?? 6, minRounds: o.min_rounds ?? 3, banUntilMin: Set(o.ban_ids_until_min ?? [1, 106]),
+                banSectionAfterPlan: Set(o.ban_section_ids_after_plan ?? [1408, 11722]),
+                plan: rx(o.plan ?? #"^\s*(# ?計畫[：:][^\n]*)\n+"#), metaGuard: o.meta_cut.flatMap { $0.isEmpty ? nil : rx($0) },
+                mergeJoin: o.merge_join ?? "；", stripLists: o.strip_lists ?? true,
+                pendingMaxTokens: o.pending_max_tokens ?? 2048,
+                feedSliceTokens: o.feed_slice_tokens ?? 512,
+                swaSnapshots: min(16, max(0, o.swa_snapshots ?? 0)))
         }
-        let rest = journal.count - chosen.count
-        let text = chosen.sorted().map { ReaderProtocol.render(journal[$0]) }.joined(separator: "\n") + (rest > 0 ? omitted(rest) : "")
-        return text.isEmpty ? journalEmpty : text
-    }
+        if mode == .onePass && op == nil { throw ReaderError(description: "one_pass card without one_pass section") }
 
-    /// realtime_agent.reclassify_proposals.
-    func reclassify(_ n: Note) -> Note {
-        guard reclassifyTags.contains(n.tag?.uppercased() ?? ""), find(proposalCue, n.text), !find(decided, n.text) else { return n }
-        var m = n; m.tag = proposalTag; return m
-    }
-
-    /// The checked notes grouped by type; every item keeps its `[ts]`.
-    func minutes(_ journal: [Note]) -> String {
-        let notes = journal.map(reclassify)
-        var out: [String] = []
-        for (title, tag) in sections {
-            let items = notes.filter { $0.tag?.uppercased() == tag }
-            out.append("【\(title)】")
-            out += items.isEmpty ? [sectionEmpty] : items.map { n in
-                var t = n.text; while t.hasSuffix("。") { t.removeLast() }
-                return "- \(t) [\(n.ts)]"
+        var brief: BriefCard? = nil
+        if let b = j.brief {
+            guard b.prompt.contains(OnePassCard.transcript) else { throw ReaderError(description: "brief prompt has no \(OnePassCard.transcript) slot") }
+            let g = b.guard.map {
+                BriefGuardCard(
+                    rampStart: $0.ramp_start ?? 446, rampEnd: $0.ramp_end ?? 488,
+                    eosBoostStart: $0.eos_boost_start ?? 1.5, eosBoostEnd: $0.eos_boost_end ?? 24,
+                    hardCapChars: $0.hard_cap_chars ?? 500, maxTimestamps: $0.max_timestamps ?? 6,
+                    sentenceEnds: $0.sentence_ends.flatMap { $0.isEmpty ? nil : $0 } ?? "。！？!?")
             }
+            brief = BriefCard(prompt: b.prompt, maxTokens: b.max_tokens, maxChars: b.max_chars ?? 500,
+                              sampler: b.sampler.map(parseSampler), guard: g)
         }
-        return out.joined(separator: "\n")
+        if mode == .brief && brief == nil { throw ReaderError(description: "brief card without brief section") }
+
+        return ModelCard(
+            name: j.name, mode: mode, onePass: op, brief: brief,
+            systemHeader: j.system_header.flatMap { $0.isEmpty ? nil : $0 },
+            template: template, sampler: sampler, title: title, ask: ask)
     }
-
-    func actions(_ journal: [Note]) -> [Note] { journal.map(reclassify).filter { $0.tag?.uppercased() == actionTag } }
 }
 
-/// The model card's guardrail settings (reader.guard, Android `GuardCard`). Absent from a card: no tag check, 20 %, 10 lines.
-struct GuardCard: Equatable {
-    /// The tags the model was trained to write; empty = any tag is fine.
-    var knownTags: Set<String> = []
-    /// Acts that end a turn rather than say something (NEXT).
-    var ignoreActs: Set<String> = []
-    var maxOffProtocolRate: Double = 0.2
-    var minLines: Int = 10
-    func known(_ tag: String?) -> Bool { tag == nil || knownTags.isEmpty || knownTags.contains(tag!.uppercased()) }
-}
+/// A one-pass card's contract (`one_pass` in the card; Android `OnePassCard`): the summary prompt over the transcript, the
+/// part budget inside the model's context, the length rule, and the post-processing of the reply (upstream
+/// `eval/onepass_summary.py --prose-rd --rd-plan`, Prime6 = v6).
+struct OnePassCard {
+    /// The transcript slot of `prompt` (the Android card's).
+    static let transcript = "{transcript}"
+    /// The context a one-pass card opens when it names none (`context`): Prime6's 32k.
+    static let defaultContext = 32768
+    let prompt: String
+    let maxTokens: Int, context: Int, headroom: Int, partTokens: Int
+    let minChars: Int, minFraction: Double
+    func minReplyChars(partChars: Int) -> Int { max(0, min(minChars, Int(minFraction * Double(partChars)))) }
+    let lenBase: Int, lenPerHour: Int, lenCap: Int
+    let liveAssumedS: Int
+    let maxTopics: Int
+    let minRounds: Int, banUntilMin: Set<Int>, banSectionAfterPlan: Set<Int>
+    let plan: NSRegularExpression
+    let metaGuard: NSRegularExpression?
+    let mergeJoin: String, stripLists: Bool
+    let pendingMaxTokens: Int
+    /// Live prefill granularity (tokens): settled turns are appended in slices of at least this many (default 512).
+    let feedSliceTokens: Int
+    /// SWA ring snapshots kept for prefix forks (title after minutes), clamped 0..16.
+    let swaSnapshots: Int
 
-/// Model guardrail (Android `ReaderGuard`): how much of what the reader wrote in one job was off the
-/// protocol its card describes, per non-blank reply line (the card's `ignoreActs` are not counted):
-/// `nonNote` a line that is not a NOTE (never used); `malformed` a NOTE whose argument does not parse
-/// (dropped); `unknownTag` a NOTE with a tag the card does not list (kept, but counted: the first sign of
-/// a drifting model). Logged per job, a warning above the card's threshold, saved with the meeting, shown
-/// in the AI notes panel (DEV).
-struct ReaderGuard: Codable, Equatable {
-    var lines = 0, notes = 0, nonNote = 0, unknownTag = 0, malformed = 0
-    var offProtocol: Int { nonNote + unknownTag + malformed }
-    var rate: Double { lines == 0 ? 0 : Double(offProtocol) / Double(lines) }
-    /// Above the card's threshold, once there are enough lines for a rate to mean something.
-    func exceeds(_ card: GuardCard) -> Bool { lines >= card.minLines && rate > card.maxOffProtocolRate }
-    var summary: String { "lines=\(lines) notes=\(notes) nonNote=\(nonNote) unknownTag=\(unknownTag) malformed=\(malformed) rate=" + String(format: "%.2f", rate) }
+    var head: String { prompt.components(separatedBy: Self.transcript)[0] }
+    var tail: String { prompt.components(separatedBy: Self.transcript).dropFirst().joined(separator: Self.transcript) }
+
+    /// `rd_len` for a transcript spanning `seconds`.
+    func lengthRange(seconds: Int) -> String {
+        let raw = Double(lenBase) + Double(lenPerHour) * Double(max(0, seconds)) / 3600
+        let l = min(lenCap, Int((raw / 100).rounded(.toNearestOrEven)) * 100)
+        return "\(l - 100) 至 \(l + 100)"
+    }
+    func render(_ part: String, len: String) -> String { prompt.replacingOccurrences(of: "{len}", with: len).replacingOccurrences(of: Self.transcript, with: part) }
 }

@@ -30,48 +30,9 @@
 #include <mutex>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#else
-#include <atomic>
-#include <thread>
-#endif
+#include "par.h"
 
 #include "litert/c/litert_tensor_buffer.h"
-
-// Parallel loops. OpenMP where the toolchain has it (Android); on Apple (no OpenMP in the SDK) a
-// libdispatch fan-out with the same two schedules — contiguous chunks, or a shared task counter.
-#ifdef _OPENMP
-static int max_threads() { return omp_get_max_threads(); }
-template <class F> static void par_static(int nth, int n, F f) {
-#pragma omp parallel for schedule(static) num_threads(nth)
-  for (int i = 0; i < n; ++i) f(i);
-}
-template <class F> static void par_dynamic(int nth, int n, F f) {
-#pragma omp parallel for schedule(dynamic) num_threads(nth)
-  for (int i = 0; i < n; ++i) f(i);
-}
-#else
-#include <dispatch/dispatch.h>
-static int max_threads() { return (int)std::thread::hardware_concurrency(); }
-template <class F> static void par_static(int nth, int n, F f) {
-  nth = std::max(1, std::min(nth, n));
-  if (nth == 1) { for (int i = 0; i < n; ++i) f(i); return; }
-  dispatch_apply((size_t)nth, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t t) {
-    const int a = (int)((long long)n * t / nth), b = (int)((long long)n * (t + 1) / nth);
-    for (int i = a; i < b; ++i) f(i);
-  });
-}
-template <class F> static void par_dynamic(int nth, int n, F f) {
-  nth = std::max(1, std::min(nth, n));
-  if (nth == 1) { for (int i = 0; i < n; ++i) f(i); return; }
-  std::atomic<int> next{0};
-  std::atomic<int>* const np = &next;   // blocks capture by const copy
-  dispatch_apply((size_t)nth, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t) {
-    for (int i; (i = np->fetch_add(1)) < n;) f(i);
-  });
-}
-#endif
 
 namespace {
 
@@ -154,14 +115,15 @@ LiteRtStatus Destroy(void*) { return kLiteRtStatusOk; }
 
 LiteRtStatus Run(void* user_data, size_t num_inputs, const LiteRtTensorBuffer* inputs,
                  size_t num_outputs, LiteRtTensorBuffer* outputs) {
-  // The static scratch buffers below are shared: two graphs running at once (reader + a second session) would race on them.
-  static std::mutex run_mu;
-  std::lock_guard<std::mutex> lock(run_mu);
   if (num_inputs != 7 || num_outputs != 1) {
     fprintf(stderr, "i8_attention: %zu inputs, %zu outputs\n", num_inputs, num_outputs);
     return kLiteRtStatusErrorInvalidArgument;
   }
   const Op* op = static_cast<const Op*>(user_data);
+  // The static scratch buffers below are shared: two graphs running at once (reader + a second
+  // engine, e.g. Ask) would race on them (host: SIGSEGV, or silently wrong attention).
+  static std::mutex run_mu;
+  std::lock_guard<std::mutex> lock(run_mu);
   size_t nb[7], ob;
   void* p[7];
   void* po;
@@ -224,7 +186,7 @@ LiteRtStatus Run(void* user_data, size_t num_inputs, const LiteRtTensorBuffer* i
     std::vector<double> sums(rows, 0.0);
     // Few rows (decode: one token) gain nothing from many threads, and every extra OpenMP thread
     // competes with XNNPACK's own pool between ops; prefill rows use them all.
-    const int all = op->threads > 0 ? op->threads : max_threads();
+    const int all = op->threads > 0 ? op->threads : par_max_threads();
     const int nth = rows <= 32 ? std::min(2, all) : all;
     // the live columns of the cache, converted to float once per call (int8 -> f32, zero point
     // removed): Kf (KV, C, d) on rows [jlo, jhi), Vf (KV, d, C) on columns [jlo, jhi)
@@ -238,13 +200,13 @@ LiteRtStatus Run(void* user_data, size_t num_inputs, const LiteRtTensorBuffer* i
     if (!direct) { kbuf.resize((size_t)KV * C * d); vbuf.resize((size_t)KV * d * C); }
     float* const Kf = kbuf.data();
     float* const Vf = vbuf.data();
-    par_static(nth, direct ? 0 : KV * (jhi - jlo), [&](int hj) {
+    par_static((!direct) ? nth : 1, (direct ? 0 : KV * (jhi - jlo)), [&](int hj) {
       const int h = hj / (jhi - jlo), j = jlo + hj % (jhi - jlo);
       const int8_t* kr = K + ((size_t)h * C + j) * d;
       float* kf = Kf + ((size_t)h * C + j) * d;
       for (int x = 0; x < d; ++x) kf[x] = (float)kr[x] - kz;
     });
-    par_static(nth, direct ? 0 : KV * d, [&](int hx) {
+    par_static((!direct) ? nth : 1, (direct ? 0 : KV * d), [&](int hx) {
       const int8_t* vr = V + (size_t)hx * C;
       float* vf = Vf + (size_t)hx * C;
       for (int j = jlo; j < jhi; ++j) vf[j] = (float)vr[j] - vz;

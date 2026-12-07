@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "sampler.h"   // PM
+
 namespace mfa {
 
 struct Stats {
@@ -19,6 +21,7 @@ struct Stats {
     int generated = 0;
     double prefill_s = 0, decode_s = 0;
     std::string reason;    // stop | length | cancel | ctx
+    bool rewound = false;  // PM: the SWA guard refused a backward edit (snapshot or prefill from 0)
 };
 
 class Engine {
@@ -38,11 +41,36 @@ public:
                               float top_p, unsigned seed, const std::function<bool(int)>& on_token,
                               Stats* stats);
 
+    // PM: the same with the full sampler (sampler.h: repeat penalty, DRY, logit bias, softcap, min-p, ban).
+    // The ban (params.ban_ids) holds from the start when non-empty, until set_ban_active(false).
+    std::vector<int> generate(const std::vector<int>& ids, int max_new, const SamplerParams& params,
+                              const std::function<bool(int)>& on_token, Stats* stats);
+    void set_ban_active(bool on) { ban_ = on; }
+    // PM: the per-step EOS boost of the running generate (pluggable app-side guard, e.g. the brief guard);
+    // added to the stop ids' logits from the next step on. Reset to 0 by every generate().
+    void set_eos_boost(float b) { boost_ = b; }
+    // PM: a mask-layout graph whose sliding-window layers are a ring of `window` positions (the split
+    // graph's ring is found at load and always guarded). 0: off.
+    void set_swa_guard(int window) { swa_guard_ = window; }
+    // PM: how many SWA ring snapshots the split graph keeps (clamped 0..16; overrides MFA_SWA_SNAPS).
+    void set_swa_snapshots(int n);
+    // PM: forget the cache (next request prefills from 0), zero the kv_scale_* buffers, drop SWA snapshots.
+    void reset();
+    // PM: the graph is the int8 split-cache layout with per-token KV scales (Prime6).
+    bool per_token_kv() const;
+
     // Teacher-forced agreement: prefill [ids], then feed [forced] one token at a time and count the
     // steps where the greedy choice is the next forced token. A backend that computes wrong (a
     // corrupted KV cache gets the first token right, then garbage) scores near 0 against the CPU's
     // greedy reply; a correct one near forced.size().
     int agree(const std::vector<int>& ids, const std::vector<int>& forced);
+
+    // Low-level access for an external sampler (grammar, DRY): prefill ids[0, n-1) reusing the cached
+    // prefix (returns the tokens reused), then step() feeds one token at pos and returns the logits
+    // (valid until the next call). vocab(): logits length.
+    int prefill_prefix(const std::vector<int>& ids);
+    const float* step(int tok, int pos);
+    int vocab() const;
 
     // Callable from any thread: the running generate() stops after its current step.
     void cancel() { cancel_ = true; }
@@ -55,6 +83,9 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     std::atomic<bool> cancel_{false};
+    std::atomic<bool> ban_{false};   // PM
+    std::atomic<float> boost_{0.f};  // PM
+    int swa_guard_ = 0;              // PM
     std::vector<int> stops_{106, 1, 50};
 };
 

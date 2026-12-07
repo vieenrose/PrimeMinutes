@@ -25,6 +25,49 @@ int mfa_generate(mfa_engine* e, const int* ids, int n, int max_new, float temp, 
                  char* err, int err_len);
 void mfa_ids_free(int* ids);
 
+// ---- v6 (Prime6): the full sampler, the min-length ban, the one-pass session's cache control. Twin of the Android JNI
+// (mfa_jni.cpp: nativeGenerateEx / nativeSetBan / nativeSetSwaGuard / nativeReset / nativePerTokenKv) over the same
+// shared engine code (sampler.h, mfa_engine.h). A profile from mfa_sampler_default samples exactly like mfa_generate.
+typedef struct mfa_sampler {
+    float temp; int top_k; float top_p;
+    // Repeat penalty (llama.cpp): a token seen in the last repeat_last_n tokens of the history has its logit divided
+    // by the penalty when positive, multiplied when negative. 1 = off.
+    float repeat_penalty; int repeat_last_n;
+    // DRY (llama.cpp): a token extending a repeat of the history's suffix of length n >= allowed_length gets
+    // multiplier * base^(n - allowed_length) subtracted, searching the last dry_last_n tokens. multiplier 0 = off.
+    float dry_multiplier; float dry_base; int dry_allowed_length; int dry_last_n;
+    const int* dry_breakers; int n_dry_breakers;    // token ids a repeat never spans (single-token breakers)
+    const int* bias_ids; const float* bias_values; int n_bias;   // static additive logit bias (-INFINITY bans)
+    const int* ban_ids; int n_ban;                  // -inf while the engine's ban is on (from the start of the call)
+    const int* history_seed; int n_history_seed;    // tokens counted as history before the first sampled one
+    // v6 (lt_server.py chain; the JNI's f[5..6] / i[5..6]): min-p, the logit softcap (0 = off), the chain order (top-k,
+    // top-p and min-p at T 1, then temperature), and the prompt tail the penalties see when history_seed is empty.
+    float min_p; float softcap; int chain; int history_prompt_tail;
+} mfa_sampler;
+void mfa_sampler_default(mfa_sampler* s);   // temp 0, top_k 40, top_p 0.95, every extension off, all arrays NULL
+
+// mfa_generate with the full sampler. stats = {prefilled, reused, generated, prefill_s, decode_s, rewound}
+// (rewound 1: the SWA guard refused a backward edit and the prompt was prefilled from 0).
+int mfa_generate_ex(mfa_engine* e, const int* ids, int n, int max_new, const mfa_sampler* s, unsigned seed,
+                    int (*on_token)(int, void*), void* user, int** out, double stats[6], char* err, int err_len);
+// The min-length ban: on at the start of every mfa_generate_ex with n_ban > 0; mfa_set_ban(e, 0) from on_token once
+// the reply is long enough (any thread).
+void mfa_set_ban(mfa_engine* e, int on);
+// Per-step EOS boost of the running mfa_generate_ex (pluggable app-side guard, e.g. the brief guard). Reset to 0 per call.
+void mfa_set_eos_boost(mfa_engine* e, float boost);
+// > 0: the graph's sliding-window layers keep a ring of this many positions; a request that edits the cache behind
+// its frontier then re-prefills from position 0 instead of overwriting ring slots still read. 0 (default): off.
+void mfa_set_swa_guard(mfa_engine* e, int window);
+// How many SWA ring snapshots the split graph keeps (clamped 0..16; overrides MFA_SWA_SNAPS).
+void mfa_set_swa_snapshots(mfa_engine* e, int n);
+// Forget the cache (the next request prefills from 0) and zero the per-token KV scale state. -1 with err on failure.
+int mfa_reset(mfa_engine* e, char* err, int err_len);
+// 1 when the graph carries per-token int8 KV scales (k_scale / v_scale state, v6 exports), else 0.
+int mfa_per_token_kv(mfa_engine* e);
+// Ids whose piece contains any byte of `chars` (DRY sequence breakers, lt_server.py BRK; the JNI's
+// nativeIdsContaining). *out freed with mfa_ids_free; returns the count.
+int mfa_tok_ids_containing(mfa_tok* t, const char* chars, int** out);
+
 // Teacher-forced agreement: prefill ids, feed forced token by token and count the steps whose greedy
 // choice is the next forced token (a backend that computes wrong scores near 0). -1 on failure.
 int mfa_agree(mfa_engine* e, const int* ids, int n, const int* forced, int nf, char* err, int err_len);

@@ -73,6 +73,7 @@ import Network
     private var gate = DownloadPlan.PromptGate()
     private var prefetchTask: Task<Void, Never>?
     private var prefetchSpeech: Task<Bool, Never>?
+    private var askTask: Task<Void, Never>?
     private let monitor = NWPathMonitor()
     /// On Wi-Fi (or wired): a satisfied path that is neither expensive (cellular, hotspot) nor in Low Data Mode.
     @Published private(set) var unmetered = true
@@ -140,7 +141,11 @@ import Network
     func maybePrefetchSpeech() { maybePrefetch() }
     private func maybePrefetch() {
         let p = pending
-        guard prefetchTask == nil, !cancelledThisRun, DownloadPlan.mayPrefetch(consent, unmetered: unmetered, p) else { return }
+        guard prefetchTask == nil, !cancelledThisRun else { return }
+        guard DownloadPlan.mayPrefetch(consent, unmetered: unmetered, p) else {
+            maybeFetchAsk()
+            return
+        }
         prefetchProgress = 0; prefetchTotal = p.total; prefetchSpeechBytes = p.speechBytes
         let reader = Prefs.readerTarget
         StatusLog.add("prefetch \(SizeFormat.bytes(p.total))")
@@ -163,11 +168,29 @@ import Network
                 do { try await self.fetch(reader, "prefetch reader", onPause: { self.prefetchPaused = $0 }) { d, _ in Task { @MainActor in self.prefetchProgress = Double(p.speechBytes + d) / Double(max(1, p.total)) } }; StatusLog.add("prefetch done") }
                 catch { StatusLog.add("prefetch stopped: \(error)") }
             }
-            await MainActor.run { self.prefetchProgress = nil; self.prefetchPaused = false; self.prefetchTask = nil; self.prefetchSpeech = nil }
+            await MainActor.run {
+                self.prefetchProgress = nil; self.prefetchPaused = false; self.prefetchTask = nil; self.prefetchSpeech = nil
+                self.maybeFetchAsk()
+            }
+        }
+    }
+    /// Ask keeps the Gemma meeting agent (mirroring Android ModelPrefetch.maybeFetchAsk): fetch it in the
+    /// background when Ask is on (`!askOnV6`), on Wi-Fi (or any network if allowed), once the summarizer is in.
+    func maybeFetchAsk() {
+        guard askTask == nil, !cancelledThisRun, Prefs.askEnabled, !Prefs.askOnV6 else { return }
+        guard consent == .anyNetwork || (consent == .wifiOnly && unmetered) else { return }
+        let ask = Prefs.askModel, reader = Prefs.readerTarget
+        askTask = Task.detached { [store] in
+            defer { Task { @MainActor in self.askTask = nil } }
+            guard !(await store.isComplete(ask)), await store.isComplete(reader) else { return }
+            StatusLog.add("fetching Ask model \(ask.id)")
+            do { try await self.fetch(ask, "prefetch ask", onPause: { _ in }) { _, _ in } }
+            catch { StatusLog.add("ask model fetch: \(error)") }
         }
     }
     /// Cancel button on the progress card: stops both parts of the prefetch (the partial file stays for a resume).
     func cancelPrefetch() {
+        askTask?.cancel()
         guard prefetchTask != nil else { return }
         cancelledThisRun = true
         StatusLog.add("prefetch cancelled")

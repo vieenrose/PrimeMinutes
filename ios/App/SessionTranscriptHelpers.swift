@@ -482,7 +482,6 @@ struct SessionTabPicker: View {
     var body: some View {
         Picker(L("cd_meeting_view"), selection: $tab) {
             Text(L("tab_summary")).tag(0)
-            if notes > 0 || running { Text(L("tab_notes_n", notes)).tag(2) }
             Text(L("tab_transcript")).tag(1)
         }
         .pickerStyle(.segmented).padding(.horizontal, Vox.gutter)

@@ -52,7 +52,7 @@ import os
         }
         await syncQueue()
     } }
-    private func archive(lines: [Utterance], notes: [Note], title: String, summary: String, seconds: Double, job: Job? = nil, readerGuard: ReaderGuard? = nil) async {
+    private func archive(lines: [Utterance], notes: [Note], title: String, summary: String, seconds: Double, job: Job? = nil) async {
         // No speech: still a library entry with its audio (Android keeps the entry, status_no_speech), never a silent drop.
         // Only fillers or noise tags count as no speech too (SpeechCheck): no "no notes" summary, its own status.
         let silent = !SpeechCheck.hasSpeech(lines.map(\.text))
@@ -62,7 +62,6 @@ import os
         var s = Session(title: silent ? L("status_no_speech") : title.isEmpty ? fallback : title, summary: summary, seconds: seconds, lines: lines, notes: silent ? [] : notes)
         if let job { s.id = job.id; s.date = job.date; s.audio = job.audio; s.captureStart = job.captureStart; if let t = job.title, !t.isEmpty { s.title = t } }
         if !summary.isEmpty && !silent { s.reader = Prefs.readerId }
-        s.readerGuard = readerGuard
         let old = resummarized.removeValue(forKey: s.id)
         // Names confirmed on the live screen during this run (Android: what the screen's speakerNames holds is what
         // persists after a run, through its edit journal). They are the user's answer, so a re-run's carried names
@@ -130,17 +129,30 @@ import os
             if Dev.env["VOX_READER_DIR"] == nil, !(await self.downloads.store.isComplete(rm)) { await self.downloads.awaitPrefetch(speechOnly: false) }
             if Dev.env["VOX_READER_DIR"] == nil, !(await self.downloads.store.isComplete(rm)) {   // like Android: the notes model downloads on first use
                 do { try await self.downloads.fetch(rm, "reader", onPause: { self.downloads.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } } }
-                catch { await MainActor.run { self.screen.status = L("download_failed", "\(error)") } }
+                catch { await MainActor.run { self.screen.status = L("download_failed", "\(error)") }; return }
             }
             let stored = await self.downloads.store.isComplete(rm) ? await self.downloads.store.dir(rm).path : nil
-            let r = ReaderFactory.make(dir: Dev.env["VOX_READER_DIR"].map { $0.hasPrefix("/") ? $0 : NSHomeDirectory() + "/" + $0 } ?? stored, model: rm)
+            let readerDir = Dev.env["VOX_READER_DIR"].map { $0.hasPrefix("/") ? $0 : NSHomeDirectory() + "/" + $0 } ?? stored
+            guard let readerDir else { await MainActor.run { self.screen.status = L("load_failed") }; return }
+            let r = ReaderFactory.make(dir: readerDir, model: rm)
             let agentUi = self.screen.agent
-            let reader = MeetingReader(llm: r.llm, systemPrompt: r.systemPrompt, events: { e in Task { @MainActor in agentUi.apply(e) } }, budget: rm.budget, card: rm.card)
+            guard let onePassLlm = r.llm as? OnePassLlm else {
+                await MainActor.run { self.screen.status = L("reader_error", "one-pass session required") }; return
+            }
+            let onePass = OnePassLane(llm: onePassLlm, card: rm.card, expectedSeconds: live ? nil : Int(seconds), events: { e in Task { @MainActor in agentUi.apply(e) } })
             let llm = r.llm; await MainActor.run { self.readerCancel = { llm.cancel() } }
-            do { try reader.start() } catch { Prefs.reportReadFailure(); await MainActor.run { self.screen.status = L("reader_error", "\(error)") }; return }
+            do { try onePass.start() } catch { Prefs.reportReadFailure(); await MainActor.run { self.screen.status = L("reader_error", "\(error)") }; return }
             Storage.reclaimReplaced()   // the chosen model loads: a model it replaced (kept during a migration) can go
-            let conv = TextConv(); let lowRam = ReaderGate.readsAfterTranscription(physical: ProcessInfo.processInfo.physicalMemory)   // only 3 GB phones cannot hold ASR + diarizer + E2B at once
-            let worker = ReaderWorker(reader, paused: lowRam && cached == nil)
+            // Only 3 GB phones cannot hold ASR + diarizer + E2B at once; a model with its own live gate (Prime6) adds it.
+            // The v6 prompt and training data are Traditional Chinese: convert Simplified transcripts before feeding
+            // the model (`s2t`); the minutes go back to the user's script via `conv` at the end.
+            let conv = TextConv(), s2t = TextConv(.traditional)
+            func readerLine(_ u: Utterance) -> Line? {
+                guard let t = s2t.utterances([u]).first else { return nil }
+                return ReaderProtocol.toLine(start: t.start, speaker: t.speaker, text: t.text)
+            }
+            let lowRam = ReaderGate.readsAfterTranscription(physical: ProcessInfo.processInfo.physicalMemory, liveMinPhysical: rm.liveMinPhysicalBytes)
+            let worker = ReaderWorker(onePass, paused: lowRam && cached == nil)
             defer { worker.stop() }
             let sk = skipper ?? SilenceSkipper()   // nothing skipped → identity
             // Resume: the saved prefix goes to the reader first; fresh lines are mapped to original-audio time (offset + skipped
@@ -152,7 +164,7 @@ import os
             }
             var kept: [Utterance] = prior, snapshot: [Utterance] = prior, offered = 0, frozen: [Utterance] = [], savedAt = 0.0
             var fedUntil = prior.last?.end ?? -1   // end of the last line handed to the reader: finish() feeds what follows
-            if resume != nil { for u in prior { if let l = ReaderSummarizer.toLine(u) { worker.offer(l) } }; offered = prior.count; StatusLog.add("trace resume at \(Int(seam)) s, \(prior.count) utterances kept") }
+            if resume != nil { for u in prior { if let l = readerLine(u) { worker.offer(l) } }; offered = prior.count; StatusLog.add("trace resume at \(Int(seam)) s, \(prior.count) utterances kept") }
             do {
                 if cached == nil, let eng { try feed { chunk in
                     if StopFlag.on { return false }
@@ -161,9 +173,9 @@ import os
                     let (fresh, tail) = eng.live(); frozen += fresh   // the engine returns only the newly frozen lines
                     let (all, stable) = full(frozen + tail, stable: frozen.count); kept = Array(all.prefix(stable))
                     let edge = all.last?.end ?? 0; snapshot = all.filter { $0.end <= edge - 10 }   // resume point: everything clear of the live edge
-                    for u in kept.dropFirst(offered) { if let l = ReaderSummarizer.toLine(u) { worker.offer(l) }; fedUntil = max(fedUntil, u.end) }   // original-audio times: notes need no restore
+                    for u in kept.dropFirst(offered) { if let l = readerLine(u) { worker.offer(l) }; fedUntil = max(fedUntil, u.end) }
                     offered = max(offered, kept.count)
-                    let j = worker.journal, fed = eng.fedSeconds
+                    let fed = eng.fedSeconds
                     // Every minute, the same resume point a Stop leaves: a kill (swipe-away, jetsam) then resumes after it
                     // instead of transcribing the whole file again.
                     if let job, fed - savedAt >= 60, snapshot.count > prior.count, let last = snapshot.last {
@@ -173,7 +185,7 @@ import os
                         // A recording started while this queued job runs owns the screen (it streams its own lines):
                         // the job keeps going and archives, it just stops painting over it.
                         guard live || !self.recording else { return }
-                        self.screen.lines = conv.utterances(all); self.screen.notes = conv.notes(j)
+                        self.screen.lines = conv.utterances(all)
                         if live { if self.recording { self.screen.status = L("recording_s", Int(fed)) }; return }
                         self.jobProgress = 0.8 * min(1, (max(0, fed - en.length) + offset) / max(seconds, 1))
                         self.screen.status = L("transcribing_s", Int(max(0, fed - en.length) + offset), Int(seconds))
@@ -192,14 +204,14 @@ import os
             let final: [Utterance]
             if let cached {
                 final = cached; StatusLog.add("trace transcript restored from checkpoint, \(cached.count) utterances")
-                if SpeechCheck.hasSpeech(cached.map(\.text)) { for u in cached { if let l = ReaderSummarizer.toLine(u) { worker.offer(l) } } }
+                if SpeechCheck.hasSpeech(cached.map(\.text)) { for u in cached { if let l = readerLine(u) { worker.offer(l) } } }
             } else {
                 let fresh = eng?.finish() ?? []
                 final = full(fresh, stable: fresh.count).0
                 // The live view only ever fed frozen lines: the last segment and the settle window are in the
                 // final transcript only, and the meeting's closing decisions with them (Android: ReaderLane.finish).
                 var tail = 0
-                if SpeechCheck.hasSpeech(final.map(\.text)) { for u in final where u.start >= fedUntil - 0.01 { if let l = ReaderSummarizer.toLine(u) { worker.offer(l); tail += 1 } } }
+                if SpeechCheck.hasSpeech(final.map(\.text)) { for u in final where u.start >= fedUntil - 0.01 { if let l = readerLine(u) { worker.offer(l); tail += 1 } } }
                 StatusLog.add("trace finish: \(tail) closing lines to the reader")
                 if let job { Checkpoint.save(final, job.id) }
                 if lowRam { eng?.close(); StatusLog.add("trace models freed, reader starts (\(os_proc_available_memory() / 1_048_576) MB free)"); worker.resume() }
@@ -218,25 +230,19 @@ import os
             func stoppedReading() -> Bool { guard StopFlag.on else { return false }; StatusLog.add("trace stop while reading: transcript kept, the reader reruns on resume"); return true }
             if stoppedReading() { return }
             var readError = worker.failure
-            if readError == nil && !silent { do { _ = try reader.finish() } catch { readError = error; StatusLog.add("trace reader.finish error: \(error)") } }
+            var onePassOut: OnePassResult? = nil
+            if readError == nil && !silent {
+                do { onePassOut = try onePass.finish(); StatusLog.add("trace one-pass: \(onePassOut!.parts) part(s), \(onePass.dropped) stale line(s) dropped") }
+                catch { readError = error; StatusLog.add("trace reader.finish error: \(error)") }
+            }
             if stoppedReading() { return }
-            // Model guardrail: this job's off-protocol counts, logged (a warning above the card's threshold), shown, saved.
-            let rg = reader.guardCounts, gc = rm.card.reader.guardrail, over = rg.exceeds(gc)
-            StatusLog.add((over ? "WARNING guard: off-protocol output above \(gc.maxOffProtocolRate): " : "guard: ") + rg.summary)
-            await MainActor.run { agentUi.apply(.guardCounts(rg, exceeded: over)) }
-            // A failed reading is not an empty meeting: no title or summary from a half-read journal, and the
-            // cause on the status line (Android readFailed). The transcript is still archived.
-            let journal = readError == nil && !silent ? reader.journal : []
-            // Title, prose and the minutes in the meeting's language, as the reader heard it (the card's variant for it).
-            let langCard = rm.card.forLanguage(reader.language)
-            let sum = ReaderSummarizer(llm: r.llm, card: langCard)
-            // No notes at all (a short or off-topic recording): one plain line, not five empty sections (Android summary_no_notes).
-            let t = journal.isEmpty ? nil : sum.title(journal), prose = journal.isEmpty ? nil : sum.prose(journal) ?? langCard.reader.minutes(journal)
-            let (fl, fn, ft, fp) = (conv.utterances(final), conv.notes(journal), conv.text(t ?? ""), prose.map { conv.text($0) } ?? "")
+            let t = readError == nil ? onePassOut?.title : nil
+            let prose = readError == nil ? onePassOut.flatMap { $0.minutes.isEmpty ? nil : $0.minutes } : nil
+            let (fl, ft, fp) = (conv.utterances(final), conv.text(t ?? ""), prose.map { conv.text($0) } ?? "")
             let summaryText = fp.isEmpty && !fl.isEmpty && readError == nil ? L("summary_no_notes") : fp
             let why = readError.map { String(String(describing: $0).split(separator: "\n").first ?? "").prefix(120) }
-            await MainActor.run { guard live || !self.recording else { return }; self.screen.lines = fl; self.screen.notes = fn; self.screen.title = ft; self.screen.summary = summaryText; let ns = Set(fl.map(\.speaker)).count; self.screen.status = why.map { L("summary_failed") + " [\($0)]" } ?? (ns > 1 ? L("status_transcript_lines_speakers", fl.count, ns) : L("status_transcript_lines", fl.count)); self.screen.agent.apply(.state(.done, notes: fn.count)) }
-            await self.archive(lines: fl, notes: fn, title: ft, summary: summaryText, seconds: live ? (eng?.fedSeconds ?? 0) : seconds, job: job, readerGuard: silent ? nil : rg)
+            await MainActor.run { guard live || !self.recording else { return }; self.screen.lines = fl; self.screen.notes = []; self.screen.title = ft; self.screen.summary = summaryText; let ns = Set(fl.map(\.speaker)).count; self.screen.status = why.map { L("summary_failed") + " [\($0)]" } ?? (ns > 1 ? L("status_transcript_lines_speakers", fl.count, ns) : L("status_transcript_lines", fl.count)); self.screen.agent.apply(.state(.done, notes: 0)) }
+            await self.archive(lines: fl, notes: [], title: ft, summary: summaryText, seconds: live ? (eng?.fedSeconds ?? 0) : seconds, job: job)
             if let job { Checkpoint.remove(job.id); await self.queue.remove(job.id) }
             Stage.set("idle")
         }.value

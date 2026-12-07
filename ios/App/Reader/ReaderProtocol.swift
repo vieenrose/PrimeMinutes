@@ -109,6 +109,13 @@ enum ReaderProtocol {
 
     /// realtime_agent.render.
     static func render(_ n: Note) -> String { "#\(n.id) [\(n.ts)] " + (n.tag.map { "(\($0)) " } ?? "") + n.text }
+
+    /// An utterance as the model reads it (ingest.segments_to_lines): cleaned text, `S{n}` labels, whole seconds.
+    static func toLine(start: Double, speaker: Int, text: String) -> Line? {
+        let cleaned = cleanText(text)
+        guard !cleaned.isEmpty else { return nil }
+        return Line(startS: Int(start.rounded(.down)), speaker: "S\(speaker + 1)", text: cleaned)
+    }
 }
 
 /// The language a meeting is held in, from its transcript's script (Android `MeetingLanguage`): Han/kana

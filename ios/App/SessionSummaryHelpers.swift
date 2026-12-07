@@ -35,7 +35,6 @@ struct SessionSummaryTab: View {
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 .accessibilityElement(children: .combine).accessibilityHint(L("see_process"))
-                if Dev.on, showProcess, let g = session.readerGuard { Text("DEV guard · " + g.summary).font(.caption2.monospaced()).foregroundStyle(g.exceeds(ModelCard.default.reader.guardrail) ? Vox.danger.color : Color.secondary) }
             }
             if !session.summary.isEmpty { VStack(alignment: .leading, spacing: 10) {
                 // No card, no heading: the prose sits on the page; citations are pills (seek + play). Copy / Edit are in ⋯
@@ -47,7 +46,7 @@ struct SessionSummaryTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(L("ai_disclaimer")).font(Vox.fontMeta).foregroundStyle(Vox.ink3)
             } }
-            if showActions, let a = session.actionItems { VStack(alignment: .leading, spacing: 6) {
+            if false, showActions, let a = session.actionItems { VStack(alignment: .leading, spacing: 6) {
                 SessionCard {
                     HStack(spacing: 16) {
                         Text(L("card_action_items")).font(.headline); Spacer()

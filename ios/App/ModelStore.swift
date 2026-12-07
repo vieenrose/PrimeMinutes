@@ -20,12 +20,25 @@ struct ReaderModel {
     var replacedBy: String? = nil
     /// RAM a phone must report (`physicalMemory`) for the model to be offered; 0 = every phone.
     var minPhysicalBytes: UInt64 = 0
+    /// Offered only below this much RAM (0 = no upper bound): the smaller v6 model where the larger one does not fit.
+    var maxPhysicalBytes: UInt64 = 0
     /// Memory the app must still be allowed (`os_proc_available_memory`) when the model loads, else `fallback`
     /// reads that run (ReaderGate.forLoad); 0 = no check.
     var minAvailableBytes: UInt64 = 0
     var fallback: String? = nil
+    /// The model generation shown next to its name in Settings (`v4` = the Gemma-4 meeting agents, `v6` = Prime6).
+    var generation = "v4"
+    /// False while the registry entry still holds placeholder artifacts (revision, sizes, sha256 not yet published):
+    /// such a model is never offered, downloaded or loaded (a nil or made-up hash would install unchecked bytes).
+    var pinned = true
+    /// The graph the engine loads as its main model, and the SentencePiece file (Android `LlmSpec.mainFile`): the Gemma-4
+    /// mobile names unless the export names them otherwise (Prime6: `prime6_3p5gb_main.tflite`, `tokenizer.spiece`).
+    var mainFile = "prefill_decode_fused.tflite", tokenizerFile = "Section1_SP_Tokenizer.spiece"
+    /// Below this much RAM the summarizer runs after the transcription instead of beside ASR + diarizer (on top of
+    /// ReaderGate.readAfterTranscriptionBelow); 0 = the general gate only.
+    var liveMinPhysicalBytes: UInt64 = 0
     var template: ChatTemplate { card.template }
-    var budget: ReaderBudget { card.budget }
+    var maxCtx: Int { card.onePass?.context ?? (card.mode == .brief ? 32768 : 4096) }
     /// Bytes to download for the whole model (the registry's sizes; the GPU graph is not part of it).
     var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
     func url(_ f: ModelFile) -> URL { URL(string: f.remote.hasPrefix("https://") ? f.remote : "https://huggingface.co/\(repo)/resolve/\(rev)/\(f.remote)")! }
@@ -78,6 +91,7 @@ struct ReaderModel {
             (103_811_720, "280327ee5720663acd2268c2e5d42caad33f70ba7931eef8c8b3018b4e2a4980"),
             (1_284_518_392, "dca1e5553b4159558b17073c94fcc7ff16646e99a56a0614728435ac4b571720"),
             (818_394_320, "6a7555ccc349be490fca4ed63ebf7fdafd8e4a4510012f3ae9c38f8009b5fcae")])
+        m.card = .load("gemma4-meeting-agent-zh")
         m.gpu = ModelFile(name: "prefill_decode_fused.gpu.tflite",
             remote: "https://huggingface.co/Luigi/gemma-4-E2B-meeting-agent-zh-GGUF/resolve/0b682ba385e1d635cae685a60a07e8f9e6accbac/mobile-v1/mfa-gpu/prefill_decode_fused.tflite",
             size: 798_240_440, sha256: "a3504d11e97a346ec81b1db4d47aff55d1acf74bb2cd2129fb016e523b36c4ae")
@@ -90,6 +104,7 @@ struct ReaderModel {
             (170_920_584, "94cf45ffd3d0dd7040d27b22e70845cf1054db90613bf31d8ffc1623d23d4a40"),
             (836_778_512, "d35fe41db89fa0128f5da9530886a12581cee715369e1b9ed9a3644e43d16a6a"),
             (2_260_210_576, "34858194f4f596fae132470a2e0f2f0f276e540c7af8502e4ef7cca99e871424")])
+        m.card = .load("gemma4-meeting-agent-zh")
         m.replacedBy = e4bV2Id
         m.minPhysicalBytes = e4bMinPhysical; m.minAvailableBytes = e4bMinAvailable; m.fallback = "E2B"
         return m
@@ -112,13 +127,124 @@ struct ReaderModel {
         m.minPhysicalBytes = e4bMinPhysical; m.minAvailableBytes = e4bMinAvailable; m.fallback = "E2B"
         return m
     }()
+    /// Prime6-3.5GB (Nemotron-3.5-Bolt-E4B D2_S12), the first v6 model: a one-pass 32k summarizer (card `prime6-3.5gb-v6`,
+    /// mode one_pass), not a note reader. Split-cache layout: tokenizer, two quantized embedders, main graph +
+    /// reduced-vocab .ids and auxiliary.tflite (RoPE, masks, cache update); KV quantized per token by the engine.
+    ///
+    /// Artifacts pinned from the published release (NEEDS DEVICE VALIDATION: memory gate, speed, output).
+    static let prime6Id = "prime6-3.5gb"
+    static let prime6Artifacts = Prime6Artifacts(
+        repo: "Luigi/Prime6-3.5GB-meeting-summarizer-zh-LiteRT", rev: "33c5483035b754c3b7f8548462ff4244b6aeaf72", dir: "",
+        files: [   // from the maintainer's release manifest (reports/v6_release_manifest.md), split-cache layout
+            ("tokenizer.spiece", 4_689_013, "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),
+            ("embedder_quantized.tflite", 348_137_600, "ea2311b93a48e405e1fc1f130bfb48f86cc86af11816339da7e7d0271dc33f64"),
+            ("per_layer_embedder_quantized.tflite", 1_421_880_640, "22d61d92b9f8dd2e7a2340130bdf06390bc6d477d79205b284fa1d4cee521ccd"),
+            ("prime6_3p5gb_main.tflite", 2_661_100_416, "8f3576ea4683a767769feb666bef322e1754b13b2a2ac2dec2f2b07e4f186b51"),
+            ("prime6_3p5gb_main.tflite.ids", 126_944, "44e862a85803c46681396f9646f4aa0a6a6602347eb178f5407522a429ac281e"),
+            ("auxiliary.tflite", 2_792_660, "a38e79f2ccf8ce4bea6488192e83ac51ef03f3b30c7d7d8b3ad1346bb26f20c2"),
+        ],
+        // The split-cache graph runs on the maintainer's engine (@280605e5, ported into ios/native/mfa with split_attn).
+        engineReady: true)
+    struct Prime6Artifacts {
+        let repo: String, rev: String, dir: String
+        let files: [(String, Int64, String?)]
+        var engineReady = true
+        /// Every artifact has a revision, a size and a sha256, and the iOS engine can load the layout.
+        var complete: Bool { engineReady && !rev.isEmpty && !files.isEmpty && files.allSatisfy { $0.1 > 0 && ($0.2?.count ?? 0) == 64 } }
+        var modelFiles: [ModelFile] {
+            files.map { ModelFile(name: $0.0, remote: dir.isEmpty ? $0.0 : dir + "/" + $0.0, size: $0.1, sha256: $0.2) }
+        }
+        /// The graph the engine loads as the main model (the largest .tflite).
+        var tokenizer: String { files.first { $0.0.hasSuffix(".spiece") }?.0 ?? "Section1_SP_Tokenizer.spiece" }
+        var main: String { files.filter { $0.0.hasSuffix(".tflite") }.max { $0.1 < $1.1 }?.0 ?? "prefill_decode_fused.tflite" }
+    }
+    /// Prime6 on the 8 GB class of iPhone only (a 6 GB 14 Pro Max reports 5637 MB; 8 GB phones about 7.5 GiB). Estimated, NOT
+    /// measured: host RSS of the split graph is 3.39-3.41 GB; the int8 KV cache at 32k adds ~0.8 GB (24 layers x 2 x 2 KV
+    /// heads x 32768 x 256 B), attention scratch ~0.25 GB: ~4.5 GB for the summarizer, beside ~0.4 GB of ASR + diarizer
+    /// (the same estimate as Android PRIME6_MIN_RAM). A 6 GB phone leaves the app about 3.3 GB (increased-memory-limit
+    /// entitlement, measured with E4B): too little. NEEDS DEVICE VALIDATION (mobile-layout footprint at 32k on an 8 GB
+    /// iPhone; clean mmap'd weight pages do not count against the limit, so the real need may be lower) before it ships;
+    /// below `prime6MinAvailable` free the run reads with E4B.
+    static let prime6MinPhysical: UInt64 = 7 << 30, prime6MinAvailable: UInt64 = 4_500_000_000
+    static let prime6: ReaderModel = {
+        let a = prime6Artifacts
+        var m = ReaderModel(id: prime6Id, repo: a.repo, rev: a.rev, files: a.modelFiles)
+        m.card = .load("prime6-3.5gb-v6")
+        m.mainFile = a.main; m.tokenizerFile = a.tokenizer
+        m.generation = "v6"; m.pinned = a.complete
+        m.minPhysicalBytes = prime6MinPhysical; m.minAvailableBytes = prime6MinAvailable; m.fallback = prime6SmallId
+        m.liveMinPhysicalBytes = prime6MinPhysical
+        return m
+    }()
+    /// Prime6-2GB, the second v6 model (card `prime6-2gb-v6`: same one-pass contract as Prime6-3.5GB until told otherwise),
+    /// for the phones under Prime6-3.5GB's gate. PLACEHOLDER ARTIFACTS, unpinned like `prime6Artifacts`.
+    ///
+    /// Gates (estimated, NEEDS DEVICE VALIDATION): offered from the 4 GB class (`ReaderGate.readAfterTranscriptionBelow`,
+    /// 3.2e9 — the iPhones supported today) up to Prime6-3.5GB's 7 GiB. Memory: ~2 GB of weights (mmap'd, mostly clean
+    /// pages iOS can drop), plus a 32k int8 KV cache whose size depends on the 2GB export's layers/KV heads (~0.4-0.8 GB
+    /// dirty if it keeps E4B-like attention) and ~0.25 GB scratch. A 4 GB iPhone leaves the app ~1.9 GB beside ASR +
+    /// diarizer (iPhone 13, E2B live): too tight for 32k live, so below 5 GiB it summarizes after the transcription
+    /// (`liveMinPhysicalBytes`); a 6 GB phone (~3.3 GB available) runs it live. maxCtx stays 32768 (the card's): a part is
+    /// cut at that size. The engine allocates the whole cache at load (length = context), so if the 4 GB device test
+    /// fails, the first lever is a smaller `context` in this card (16384, more parts), not the gate.
+    static let prime6SmallId = "prime6-2gb"
+    static let prime6SmallArtifacts = Prime6Artifacts(
+        repo: "Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT",
+        rev: "c740721fddc6dfc27e44af031b9f7e4c3ab9f11e",
+        dir: "",
+        files: [
+            ("tokenizer.spiece", 4_689_013, "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),
+            ("embedder_quantized.tflite", 348_137_600, "ea2311b93a48e405e1fc1f130bfb48f86cc86af11816339da7e7d0271dc33f64"),
+            ("per_layer_embedder_quantized.tflite", 1_421_880_640, "22d61d92b9f8dd2e7a2340130bdf06390bc6d477d79205b284fa1d4cee521ccd"),
+            ("prime6_2gb_main.tflite", 1_649_148_428, "11fe237a62835233398ae481b8d57a34e1268bb92548e76099a0b7bdbd182072"),
+            ("prime6_2gb_main.tflite.ids", 126_944, "e8c6a7998b85b5224a38760459ef9cb23edab64297df9fdbb0803c28e0c5b340"),
+            ("auxiliary.tflite", 2_792_660, "a38e79f2ccf8ce4bea6488192e83ac51ef03f3b30c7d7d8b3ad1346bb26f20c2"),
+        ],
+        engineReady: true)
+    static let prime6SmallMinAvailable: UInt64 = 1_500_000_000, prime6SmallLiveMinPhysical: UInt64 = 5 << 30
+    static let prime6Small: ReaderModel = {
+        let a = prime6SmallArtifacts
+        var m = ReaderModel(id: prime6SmallId, repo: a.repo, rev: a.rev, files: a.modelFiles)
+        m.card = .load("prime6-2gb-v6")
+        m.mainFile = a.main; m.tokenizerFile = a.tokenizer
+        m.generation = "v6"; m.pinned = a.complete
+        m.minPhysicalBytes = ReaderGate.readAfterTranscriptionBelow; m.maxPhysicalBytes = prime6MinPhysical
+        m.minAvailableBytes = prime6SmallMinAvailable; m.liveMinPhysicalBytes = prime6SmallLiveMinPhysical
+        return m
+    }()
+    /// Prime8 d4e placeholder (card `prime8-d4e`, `mode: brief`): unpinned until artifacts are published; never offered nor run.
+    static let prime8Id = "prime8-d4e"
+    static let prime8: ReaderModel = {
+        var m = ReaderModel(id: prime8Id, repo: "Luigi/Prime8-d4e-LiteRT", rev: "TODO", files: [])
+        m.card = .load("prime8-d4e")
+        m.generation = "v8"; m.pinned = false
+        return m
+    }()
     /// Every notes model the app knows (offered or being migrated away from).
-    static let readers: [ReaderModel] = [.e2b, .e4b, .e4bV2]
+    static let readers: [ReaderModel] = [.e2b, .e4b, .e4bV2, .prime6, .prime6Small]
+    /// The Settings choices, in order (a replaced model is not one): (choice id, model it stands for).
+    /// Gemma readers are retired as summarizer options (Prime6-3.5GB and Prime6-2GB only);
+    /// E4B-v2 (Prime4) and E2B remain in `readers` for Ask-on-Gemma.
+    static let choices: [(id: String, model: ReaderModel)] = [(prime6Id, .prime6), (prime6SmallId, .prime6Small)]
+    /// The choices this phone may pick: pinned, and its RAM class allows them (ReaderGate.offered, under any upper bound).
+    static func offered(physical: UInt64) -> [(id: String, model: ReaderModel)] {
+        choices.filter { $0.model.pinned && ReaderGate.offered(physical: physical, minPhysical: $0.model.minPhysicalBytes, maxPhysical: $0.model.maxPhysicalBytes) }
+    }
     static var replacements: [String: String] { Dictionary(uniqueKeysWithValues: readers.compactMap { m in m.replacedBy.map { (m.id, $0) } }) }
-    static func byId(_ id: String) -> ReaderModel { readers.first { $0.id == id } ?? .e2b }
+    static func byId(_ id: String) -> ReaderModel { readers.first { $0.id == id } ?? .prime6Small }
+    /// The model Ask runs on: with `askOnV6`, the summarizer (`reader`); otherwise the Gemma meeting
+    /// agent — Prime4 (`e4bV2`) on a phone that fits it AND has it installed, else `e2b`.
+    static func askSpec(reader: ReaderModel, askOnV6: Bool, installed: (ReaderModel) -> Bool) -> ReaderModel {
+        if askOnV6 { return reader }
+        if ReaderGate.offered(physical: ProcessInfo.processInfo.physicalMemory, minPhysical: e4bMinPhysical, maxPhysical: 0),
+           installed(.e4bV2) {
+            return .e4bV2
+        }
+        return .e2b
+    }
 }
 
-enum ModelStoreError: Error { case badStatus(Int), size(String), hash(String) }
+enum ModelStoreError: Error { case badStatus(Int), size(String), hash(String), unpinned(String) }
 
 actor ModelStore {
     let root: URL
@@ -140,7 +266,7 @@ actor ModelStore {
     /// Every file at its pinned size AND from the pinned revision: a re-pinned fine-tune of the same
     /// architecture has the same sizes, so the size alone would keep the old weights.
     func isComplete(_ m: ReaderModel) -> Bool {
-        guard sizesMatch(m) else { return false }
+        guard m.pinned, sizesMatch(m) else { return false }
         if marked(m) { return true }
         // Files from before the marker existed: they can only come from the revision pinned then, which
         // is this one until the first re-pin ships, so stamp them once instead of re-downloading GBs.
@@ -151,6 +277,7 @@ actor ModelStore {
 
     /// Downloads what is missing; `progress` gets (bytes done, bytes total) over the whole model.
     func download(_ m: ReaderModel, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
+        guard m.pinned else { throw ModelStoreError.unpinned(m.id) }   // placeholder artifacts: nothing to fetch or check against
         let d = dir(m), fm = FileManager.default
         try fm.createDirectory(at: d, withIntermediateDirectories: true)
         let stamp = d.appendingPathComponent(Self.revisionMarker)

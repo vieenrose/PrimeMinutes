@@ -21,14 +21,11 @@ import SwiftUI
     @Published var notesSoFar = 0
     @Published var reply = ""
     @Published var ctxTokens = 0
-    @Published var windowMax = ModelCard.default.budget.windowTokens
-    @Published var ctxMax = ModelCard.default.budget.ctxBudget
+    @Published var windowMax = OnePassCard.defaultContext
+    @Published var ctxMax = OnePassCard.defaultContext
     @Published var notes: [Note] = []
     @Published var steps: [Step] = []
     @Published var log: [LogLine] = []
-    /// The reading's off-protocol counts (model guardrail), at the end of a job or from the saved meeting.
-    @Published var guardCounts: ReaderGuard?
-    @Published var guardExceeded = false
     var wholeTranscript = true
     /// When this reading started listening, for the first reading's estimate (Android AgentUiState.listenSince).
     private var listenSince: Date?
@@ -40,7 +37,7 @@ import SwiftUI
     var working: Bool { state != nil && state != .done }
     var windowsRead: Int { steps.filter { !$0.restart && $0.done }.count }
 
-    func reset() { state = nil; reply = ""; ctxTokens = 0; notesSoFar = 0; notes = []; steps = []; log = []; guardCounts = nil; guardExceeded = false
+    func reset() { state = nil; reply = ""; ctxTokens = 0; notesSoFar = 0; notes = []; steps = []; log = []
         listenSince = nil; firstEtaMin = nil }
 
     func apply(_ e: AgentEvent) {
@@ -75,9 +72,6 @@ import SwiftUI
             ctxTokens = after
             steps.append(Step(window: 0, restart: true, done: true, ctxBefore: before, ctxAfter: after))
             add("↺", "#\(count) · ctx \(before) → \(after)")
-        case let .guardCounts(g, exceeded):
-            guardCounts = g; guardExceeded = exceeded
-            add("⚑", "guard · \(g.summary)" + (exceeded ? " · ABOVE THRESHOLD" : ""))
         }
     }
     private func edit(_ f: (inout Step) -> Void) { if let i = steps.lastIndex(where: { !$0.restart }) { f(&steps[i]) } }
@@ -124,8 +118,8 @@ struct AgentPanel: View {
         case .restarting: return L("agent_state_restarting"); case .summarizing: return L("agent_state_summarizing"); case .done: return L("agent_state_done") }
     }
     fileprivate func line(_ s: AgentState) -> String {
-        switch s { case .starting: return L("agent_starting"); case .listening: return L("agent_listening", agent.notesSoFar); case .reading: return L("agent_reading", agent.steps.last { !$0.restart }?.window ?? 0)
-        case .restarting: return L("agent_restarting"); case .summarizing: return L("agent_summarizing", agent.notesSoFar); case .done: return L("agent_done", notesCount(agent.notes.count)) }
+        switch s { case .starting: return L("agent_starting"); case .listening: return L("agent_state_listening"); case .reading: return L("agent_reading", agent.steps.last { !$0.restart }?.window ?? 0)
+        case .restarting: return L("agent_restarting"); case .summarizing: return L("agent_state_summarizing"); case .done: return L("agent_state_done") }
     }
 
     var body: some View {
@@ -139,7 +133,7 @@ struct AgentPanel: View {
                         Dot(color: color(st), pulsing: agent.working)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(L("agent_title")).font(.headline)
-                            Text(L(agent.windowsRead == 1 ? "agent_outcome_one" : "agent_outcome", String(agent.windowsRead), notesCount(agent.notes.count))).font(.caption).foregroundStyle(.secondary)
+                            Text(line(st)).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Text(chip(st)).font(.caption.weight(.semibold)).foregroundStyle(color(st))
@@ -152,11 +146,6 @@ struct AgentPanel: View {
                     if detailed && hasProcess { Detailed(agent: agent, st: st, seek: seek, opened: $opened, color: color, line: line) }
                     else { Simple(agent: agent, st: st, seek: seek, line: line) }
                     if !agent.notes.isEmpty { Text(L("agent_notes_caution")).font(.caption2).foregroundStyle(.secondary) }
-                    // DEV builds: the model guardrail's off-protocol counts of this reading (ReaderGuard).
-                    if Dev.on, let g = agent.guardCounts {
-                        Text("DEV guard · " + g.summary).font(.caption2.monospaced())
-                            .foregroundStyle(agent.guardExceeded || g.exceeds(ModelCard.default.reader.guardrail) ? Color.red : Color.secondary)
-                    }
                     HStack(spacing: 20) {
                         if done { Button(L("agent_hide_process")) { expandedOverride = false } }
                         if hasProcess { Button(L(detailed ? "agent_view_simple" : "agent_view_detailed")) { detailed.toggle(); if !detailed { showLog = false } }.foregroundStyle(.secondary) }
@@ -269,32 +258,18 @@ private struct Detailed: View {
     }
 }
 
-/// The reply being written, as note rows (last 5, newest on top with a caret); display only, the protocol text is not rewritten.
+/// The reply being written, as plain lines (last 5, newest on top with a caret).
 private struct ReplyPreview: View {
     let reply: String
-    private struct RL: Identifiable { let id: Int; let ts: String?; let tag: String?; let text: String; let note: Bool }
-    private var rows: [RL] {
-        let re = try! NSRegularExpression(pattern: #"^\s*NOTE\b\s*\[?(\d+(?::\d{0,2}){0,2})?\]?\s*(?:\(([A-Za-z-]*)\)?)?\s*(.*)$"#)
-        let ls = reply.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !"NEXT".hasPrefix($0) && !"NOTE".hasPrefix($0) }
-        return ls.suffix(5).enumerated().map { i, l in
-            let ns = l as NSString
-            if let m = re.firstMatch(in: l, range: NSRange(location: 0, length: ns.length)) {
-                func g(_ k: Int) -> String? { m.range(at: k).location == NSNotFound ? nil : ns.substring(with: m.range(at: k)) }
-                return RL(id: i, ts: g(1).flatMap { $0.isEmpty ? nil : $0 }, tag: g(2).flatMap { $0.isEmpty ? nil : $0 }, text: g(3) ?? "", note: true)
-            }
-            return RL(id: i, ts: nil, tag: nil, text: l, note: false)
-        }.reversed()
+    private var rows: [String] {
+        reply.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.suffix(5).reversed()
     }
     var body: some View {
         let r = rows
         if !r.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(r.enumerated()), id: \.element.id) { i, l in
-                    HStack(spacing: 6) {
-                        if let ts = l.ts { Text(ts).font(.caption2.monospaced().weight(.semibold)).foregroundStyle(.blue).padding(.horizontal, 5).background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 6)) }
-                        if let t = l.tag, t.count >= 3, t != "-" { Text(t.capitalized).font(.caption2.weight(.semibold)).padding(.horizontal, 6).background(Color.secondary.opacity(0.15), in: Capsule()) }
-                        Text(l.text + (i == 0 ? " ▍" : "")).font(.footnote).lineLimit(2).foregroundStyle(l.note ? .primary : .secondary)
-                    }
+                ForEach(Array(r.enumerated()), id: \.offset) { i, l in
+                    Text(l + (i == 0 ? " ▍" : "")).font(.footnote).lineLimit(2).foregroundStyle(i == 0 ? .primary : .secondary)
                 }
             }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
         }
