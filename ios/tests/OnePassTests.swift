@@ -227,6 +227,14 @@ final class FakeOnePass: OnePassLlm {
         check(kvLlm.hardResetBeforeAppend == 0, "BriefWriter.titleCall hardResetBeforeAppend == 0")
         check(kvLlm.hardResetCount == 1, "BriefWriter.titleCall hardResetCount == 1")
 
+        // PR #13: feed_slice_tokens == 0 does not infinite-loop
+        let zeroSliceCard = try! ModelCard.parse(Data((base + #","mode":"one_pass","one_pass":{"prompt":"H{transcript}T","max_tokens":10,"context":4096,"slack_tokens":10,"pending_max_tokens":1000,"feed_slice_tokens":0,"min_chars":0}}"#).utf8))
+        let zeroLane = OnePassLane(llm: FakeOnePass(), card: zeroSliceCard)
+        try! zeroLane.start()
+        try! zeroLane.offer(L(0, "S1", "hello"))
+        let zeroResult = try! zeroLane.finish()
+        check(!zeroResult.minutes.isEmpty, "OnePassLane with feed_slice_tokens: 0 completes")
+
         print(fails == 0 ? "one-pass: all passed" : "one-pass: \(fails) failed"); exit(fails == 0 ? 0 : 1)
     }
 }

@@ -157,6 +157,7 @@ final class OnePassLane: LineReader {
 
     private func feedExactSlices() throws {
         let step = op.feedSliceTokens
+        if step <= 0 { try feedSlice(); return }
         while slice.count >= step {
             let block = Array(slice.prefix(step))
             slice.removeFirst(step)
