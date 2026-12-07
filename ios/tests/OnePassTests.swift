@@ -199,6 +199,34 @@ final class FakeOnePass: OnePassLlm {
         let txResult = try! txLane.finish()
         check(txResult.title != nil && !txResult.title!.isEmpty, "OnePassLane.finish() transcript title non-nil")
 
+        // PR #13: BriefWriter.titleCall preserves KV cache (calls reset(), not hardReset(), before append for .transcript)
+        final class KvCheckLlm: OnePassLlm {
+            var template: ChatTemplate { ModelCard.default.template }
+            var seqLength = 0
+            var resetCount = 0, hardResetCount = 0
+            var resetBeforeAppend: Int?, hardResetBeforeAppend: Int?
+            func tokenize(_ text: String, special: Bool) -> [Int] { Array(repeating: 1, count: max(1, text.count / 4)) }
+            func append(_ tokens: [Int]) -> Int {
+                if resetBeforeAppend == nil { resetBeforeAppend = resetCount }
+                if hardResetBeforeAppend == nil { hardResetBeforeAppend = hardResetCount }
+                seqLength += tokens.count; return seqLength
+            }
+            func generateContinue(maxTokens: Int, stop: String, temp: Float, onToken: (String) -> Void) -> String { "Test Title" }
+            func generateGuarded(maxTokens: Int, stop: String, sampler: ModelCard.Sampler, ban: Set<Int>, guard: GenerationGuard?, onToken: (String) -> Void) -> String { "Test Title" }
+            func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, ban: Set<Int>, seed: Int, onToken: (String) -> Void) -> String { "Test Title" }
+            var lastStop: Bool { true }
+            func idsContaining(_ chars: String) -> Set<Int> { [] }
+            func reset() { resetCount += 1; seqLength = 0 }
+            func hardReset() { hardResetCount += 1; seqLength = 0 }
+            func cancel() {}
+        }
+        let kvLlm = KvCheckLlm()
+        let kvTitle = BriefWriter.titleCall(llm: kvLlm, card: p8, ctx: 4096, transcript: "Hello world", outline: "")
+        check(kvTitle != nil && !kvTitle!.isEmpty, "BriefWriter.titleCall non-nil")
+        check(kvLlm.resetBeforeAppend == 1, "BriefWriter.titleCall resetBeforeAppend == 1")
+        check(kvLlm.hardResetBeforeAppend == 0, "BriefWriter.titleCall hardResetBeforeAppend == 0")
+        check(kvLlm.hardResetCount == 1, "BriefWriter.titleCall hardResetCount == 1")
+
         print(fails == 0 ? "one-pass: all passed" : "one-pass: \(fails) failed"); exit(fails == 0 ? 0 : 1)
     }
 }

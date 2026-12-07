@@ -179,7 +179,7 @@ import Network
     func maybeFetchAsk() {
         guard askTask == nil, !cancelledThisRun, Prefs.askEnabled, !Prefs.askOnV6 else { return }
         guard consent == .anyNetwork || (consent == .wifiOnly && unmetered) else { return }
-        let ask = Prefs.askModel, reader = Prefs.readerModel()
+        let ask = Prefs.askModel, reader = Prefs.readerTarget
         askTask = Task.detached { [store] in
             defer { Task { @MainActor in self.askTask = nil } }
             guard !(await store.isComplete(ask)), await store.isComplete(reader) else { return }
