@@ -1,11 +1,29 @@
 import Foundation
 
-/// The KV-keeping session the meeting reader drives (Android `ReaderLlm`): one growing
+struct GenerationGuardStep: Equatable {
+    var eosBoost: Float = 0
+    var stop = false
+}
+
+/// Pluggable per-token decoding guard (Prime8 brief guard): called after each generated piece with the text
+/// written so far, returning the EOS logit boost for the next step or asking to stop immediately.
+protocol GenerationGuard {
+    func step(_ text: String) -> GenerationGuardStep
+    func finish(_ text: String) -> String
+}
+
+extension GenerationGuard {
+    func finish(_ text: String) -> String { text }
+}
+
+/// The KV-keeping session the summarizer drives (Android `ReaderLlm`): one growing
 /// conversation, extended by `append` (prefill only) and `generateContinue` (its tokens join the
 /// sequence), restarted by `reset`. Not thread-safe: the reader lane serializes every call.
 protocol ReaderLlm: AnyObject {
     /// The model's chat template: every turn the reader writes is framed by its pieces.
     var template: ChatTemplate { get }
+    /// Ids of the tokens whose piece contains any character of `chars` (to ban them, e.g. title grammar); empty when unknown.
+    func idsContaining(_ chars: String) -> Set<Int>
     /// Token ids of `text` without BOS; `special` parses template pieces (`<|turn>` …).
     func tokenize(_ text: String, special: Bool) -> [Int]
     /// Prefill `tokens` onto the cache. Returns the new sequence length, or -1 on failure.
@@ -13,6 +31,8 @@ protocol ReaderLlm: AnyObject {
     /// Decode until `stop` (kept in the sequence and at the end of the returned text), end of
     /// generation or `maxTokens`; `onToken` receives streamed pieces.
     func generateContinue(maxTokens: Int, stop: String, temp: Float, onToken: (String) -> Void) -> String
+    /// Decode with the card's sampler profile, optional banned token ids, and optional per-token guard.
+    func generateGuarded(maxTokens: Int, stop: String, sampler: ModelCard.Sampler, ban: Set<Int>, `guard` g: GenerationGuard?, onToken: (String) -> Void) -> String
     var seqLength: Int { get }
     func reset()
     /// Stop the running call from another thread (Stop on a job): it returns early, and so does every later call.
@@ -21,6 +41,10 @@ protocol ReaderLlm: AnyObject {
 
 extension ReaderLlm {
     var template: ChatTemplate { ModelCard.default.template }
+    func idsContaining(_ chars: String) -> Set<Int> { [] }
+    func generateGuarded(maxTokens: Int, stop: String, sampler: ModelCard.Sampler, ban: Set<Int> = [], `guard` g: GenerationGuard? = nil, onToken: (String) -> Void) -> String {
+        generateContinue(maxTokens: maxTokens, stop: stop, temp: sampler.temp, onToken: onToken)
+    }
     func cancel() {}
 }
 
@@ -60,8 +84,6 @@ enum AgentEvent {
     case noteKept(Note)
     case noteDropped(window: Int, line: String, reason: DropReason)
     case restart(count: Int, ctxBefore: Int, ctxAfter: Int)
-    /// End of a job: its off-protocol counts (model guardrail), and whether they pass the card's threshold.
-    case guardCounts(ReaderGuard, exceeded: Bool)
 }
 
 struct ReaderError: Error, CustomStringConvertible { let description: String }

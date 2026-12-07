@@ -61,6 +61,28 @@ int main() {
         bool only = true; for (int i = 0; i < 50; ++i) { float N[3] = {0.f, 10.f, 0.f}; only &= t.sample(N, 3, false) == 1; }
         check(only, "min-p 0.5 keeps only the dominant token");
     }
+    {   // SWA snapshot cap clamp (0..16)
+        check(clamp_swa_snaps(-3) == 0, "swa snaps negative");
+        check(clamp_swa_snaps(0) == 0, "swa snaps zero");
+        check(clamp_swa_snaps(4) == 4, "swa snaps card value");
+        check(clamp_swa_snaps(99) == 16, "swa snaps cap");
+    }
+    {   // pluggable EOS boost (brief guard)
+        SamplerParams p; p.temp = 0.f; p.boost_ids = {2};
+        Sampler s(p);
+        float L[4] = {1.f, 5.f, 2.f, 0.f};
+        check(s.sample(L, 4, false, 0.f) == 1, "boost 0 = plain");
+        check(s.sample(L, 4, false, 100.f) == 2, "boost moves argmax to eos");
+        float W[4] = {1.f, 5.f, 2.f, 0.f};
+        s.process(W, 4, false, 1.5f);
+        check(near(W[2], 3.5f) && near(W[1], 5.f), "boost adds exactly");
+        SamplerParams b = p; b.ban_ids = {2};
+        Sampler sb(b);
+        check(sb.sample(L, 4, true, 100.f) != 2, "banned id never boosted");
+        SamplerParams n; n.temp = 0.f;
+        Sampler sn(n);
+        check(sn.sample(L, 4, false, 100.f) == 1, "no boost ids");
+    }
     std::printf(fails ? "sampler: %d failed\n" : "sampler: all passed\n", fails);
     return fails ? 1 : 0;
 }

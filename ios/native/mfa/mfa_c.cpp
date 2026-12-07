@@ -92,7 +92,9 @@ int mfa_generate_ex(mfa_engine* h, const int* ids, int n, int max_new, const mfa
 }
 
 void mfa_set_ban(mfa_engine* h, int on) { if (h) h->e->set_ban_active(on != 0); }
+void mfa_set_eos_boost(mfa_engine* h, float boost) { if (h) h->e->set_eos_boost(boost); }
 void mfa_set_swa_guard(mfa_engine* h, int window) { if (h) h->e->set_swa_guard(window); }
+void mfa_set_swa_snapshots(mfa_engine* h, int n) { if (h) h->e->set_swa_snapshots(n); }
 int mfa_reset(mfa_engine* h, char* err, int err_len) {
     if (!h) { set_err(err, err_len, "engine not loaded"); return -1; }
     try { h->e->reset(); return 0; } catch (const std::exception& ex) { set_err(err, err_len, ex.what()); return -1; }

@@ -57,12 +57,16 @@
   "ban_section_ids_after_plan": [
    1408,
    11722
-  ]
+  ],
+  "swa_snapshots": 4
  },
  "title": {
   "prompt": "以下是一場會議摘要各段的標題與首句。請為整場會議寫一個總標題：點出一個主軸，最多再帶兩個子題，不要逐項列舉；涵蓋全場，不偏重開頭；只用下列內容中出現的資訊，不提具體個股或人名；約 20 字，不超過 30 字，只輸出標題本身。\n\n{outline}",
   "max_tokens": 64,
-  "label": "^(會議|会议|標題|标题|主題|主题|Title|Meeting)\\s*[:：]\\s*"
+  "label": "^(會議|会议|標題|标题|主題|主题|Title|Meeting)\\s*[:：]\\s*",
+  "max_chars": 36,
+  "min_chars": 4,
+  "exclude_chars": "\n#[]「」\""
  },
  "ask": {
   "answer_tokens": 320,

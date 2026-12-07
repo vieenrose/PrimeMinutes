@@ -9,16 +9,11 @@ enum StatusLog {
 enum Stage { static func set(_ s: String) {} }
 enum StopFlag { nonisolated(unsafe) static var on = false }
 
-/// Replies NEXT; every reading turn takes `delay` seconds, so the worker is slow like a phone.
-final class SlowReply: ReaderLlm {
-    let delay: TimeInterval; var n = 0
+final class SlowLineReader: LineReader {
+    let delay: TimeInterval
+    var journal: [Note] = []
     init(delay: TimeInterval) { self.delay = delay }
-    // the reader counts every offered line through tokenize, so the delay is paid per line
-    func tokenize(_ text: String, special: Bool) -> [Int] { Thread.sleep(forTimeInterval: delay); return text.unicodeScalars.map { Int($0.value) } }
-    func append(_ tokens: [Int]) -> Int { n += tokens.count; return n }
-    func generateContinue(maxTokens: Int, stop: String, temp: Float, onToken: (String) -> Void) -> String { "NEXT" + stop }
-    var seqLength: Int { n }
-    func reset() { n = 0 }
+    func offer(_ line: Line) throws { if delay > 0 { Thread.sleep(forTimeInterval: delay) } }
 }
 
 /// ReaderWorker: a worker that starts paused reads nothing until resume() and then reads everything (the closure
@@ -31,8 +26,7 @@ final class SlowReply: ReaderLlm {
     nonisolated(unsafe) static var made = 0
     static func make(delay: TimeInterval, paused: Bool) -> ReaderWorker {
         made += 1
-        let r = MeetingReader(llm: SlowReply(delay: delay), systemPrompt: "sys"); try! r.start()
-        return ReaderWorker(r, paused: paused)
+        return ReaderWorker(SlowLineReader(delay: delay), paused: paused)
     }
     static func feed(_ w: ReaderWorker, _ n: Int) { for i in 0..<n { w.offer(Line(startS: i * 20, speaker: "S1", text: "line \(i)")) } }
 

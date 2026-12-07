@@ -449,8 +449,8 @@ struct Engine::Impl {
         unlock(s.mask->in[s.valid]);
     }
     void init_swa_snaps(int full_C) {
-        const char* ev = getenv("MFA_SWA_SNAPS");
-        swa_snaps_cap = ev ? std::max(0, std::min(16, atoi(ev))) : 0;
+        const char* ev = getenv("MFA_SWA_SNAPS");   // fallback; Engine::set_swa_snapshots (the model card) overrides
+        swa_snaps_cap = ev ? clamp_swa_snaps(atoi(ev)) : 0;
         for (const auto& w : sp.kvw) {
             if (w.C > 0 && w.C < full_C && (C_swa == 0 || w.C < C_swa)) C_swa = w.C;
         }
@@ -461,16 +461,21 @@ struct Engine::Impl {
                 if (c_loc > 0 && c_loc < full_C) C_swa = c_loc;
             }
         }
-        if (C_swa <= 0 || swa_snaps_cap <= 0) return;
+        if (C_swa <= 0) return;
         for (const auto& w : sp.kvw) {
             if (w.C != C_swa) continue;
             swa_bufs.push_back({w.cache, bytes_of(w.cache)});
             swa_bufs.push_back({w.scale, bytes_of(w.scale)});
         }
         for (const auto& b : swa_bufs) swa_blob_bytes += b.bytes;
-        if (!swa_bufs.empty())
+        if (!swa_bufs.empty() && swa_snaps_cap > 0)
             fprintf(stderr, "split: SWA-%d snapshots enabled (cap=%d, %.2f MB/snap, %zu buffers)\n",
                     C_swa, swa_snaps_cap, swa_blob_bytes / (1024.0 * 1024.0), swa_bufs.size());
+    }
+    // PM: the snapshot cap at run time (0..16; 0 drops every snapshot).
+    void set_swa_snaps_cap(int n) {
+        swa_snaps_cap = clamp_swa_snaps(n);
+        while ((int)swa_snaps.size() > swa_snaps_cap) swa_snaps.erase(swa_snaps.begin());
     }
     void invalidate_swa_snaps_after(int max_pos) {
         if (max_pos < 0) { swa_snaps.clear(); return; }
@@ -832,6 +837,9 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, floa
     return generate(ids, max_new, p, on_token, stats);
 }
 
+// PM: SWA ring snapshots kept for prefix forks (the title call after the minutes), 0..16.
+void Engine::set_swa_snapshots(int n) { impl_->set_swa_snaps_cap(n); }
+
 // PM: the engine's generate with the full sampler (sampler.h); the draw is the original one unless the
 // params ask for the v6 chain.
 std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, const SamplerParams& params,
@@ -840,6 +848,7 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
     Impl& m = *impl_;
     cancel_ = false;
     ban_ = !params.ban_ids.empty();
+    boost_ = 0.f;
     m.swa_guard = swa_guard_;
     const int n = (int)ids.size();
     if (n < 1 || n >= (int)m.C) fail("prompt of " + std::to_string(n) + " tokens, cache " + std::to_string(m.C));
@@ -858,6 +867,7 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
     if (!prefilled) reason = "cancel";
     if (max_new > 0 && prefilled) {
         SamplerParams p = params;
+        if (p.boost_ids.empty()) p.boost_ids = stops_;
         // History: the prompt's tail (history_prompt_tail tokens; the caller's seed wins) + the reply.
         if (p.history_seed.empty() && p.history_prompt_tail > 0)
             p.history_seed.assign(ids.end() - std::min<int>(n, p.history_prompt_tail), ids.end());
@@ -866,7 +876,7 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
         for (int g = 0; g < max_new; ++g, ++pos) {
             if (pos >= (int)m.C) { reason = "ctx"; break; }
             if (cancel_) { reason = "cancel"; break; }
-            tok = sampler.sample(m.step(tok, pos), m.vocab, ban_);
+            tok = sampler.sample(m.step(tok, pos), m.vocab, ban_, boost_.load());
             out.push_back(tok);
             if (std::find(stops_.begin(), stops_.end(), tok) != stops_.end()) { reason = "stop"; break; }
             sampler.accept(tok);

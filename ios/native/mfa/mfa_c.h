@@ -53,9 +53,13 @@ int mfa_generate_ex(mfa_engine* e, const int* ids, int n, int max_new, const mfa
 // The min-length ban: on at the start of every mfa_generate_ex with n_ban > 0; mfa_set_ban(e, 0) from on_token once
 // the reply is long enough (any thread).
 void mfa_set_ban(mfa_engine* e, int on);
+// Per-step EOS boost of the running mfa_generate_ex (pluggable app-side guard, e.g. the brief guard). Reset to 0 per call.
+void mfa_set_eos_boost(mfa_engine* e, float boost);
 // > 0: the graph's sliding-window layers keep a ring of this many positions; a request that edits the cache behind
 // its frontier then re-prefills from position 0 instead of overwriting ring slots still read. 0 (default): off.
 void mfa_set_swa_guard(mfa_engine* e, int window);
+// How many SWA ring snapshots the split graph keeps (clamped 0..16; overrides MFA_SWA_SNAPS).
+void mfa_set_swa_snapshots(mfa_engine* e, int n);
 // Forget the cache (the next request prefills from 0) and zero the per-token KV scale state. -1 with err on failure.
 int mfa_reset(mfa_engine* e, char* err, int err_len);
 // 1 when the graph carries per-token int8 KV scales (k_scale / v_scale state, v6 exports), else 0.

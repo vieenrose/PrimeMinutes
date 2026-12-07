@@ -35,18 +35,18 @@ final class FakeOnePass: OnePassLlm {
         let prime = ModelCard.load("prime6-3.5gb-v6"), v2 = ModelCard.load("gemma4-meeting-agent-zh-v2")
         // Card parsing: both schemas
         check(prime.mode == .onePass && prime.onePass != nil, "prime6 is one_pass")
-        check(v2.mode == .reader && v2.onePass == nil && v2.reader.maxNotes == 12, "v2 stays a reader card")
+        check(v2.mode == .reader && v2.onePass == nil, "v2 stays a reader card for Ask")
         check(v2.sampler.repeatPenalty == 1 && v2.sampler.dryMultiplier == 0 && !v2.sampler.extended, "v2 sampler unchanged")
         let s = prime.sampler
         check(s.temp == 0.7 && s.minP == 0.05 && s.softcap == 30 && s.chain && s.seed == 1 && s.historyPromptTail == 1024
               && s.dryBreakers == ["\n", ":", "\"", "*"] && s.repeatPenalty == 1.05 && s.repeatLastN == 256 && s.dryMultiplier == 0.8 && s.dryBase == 1.75
               && s.dryAllowedLength == 2 && s.dryLastN == 512 && s.extended, "prime6 sampler profile")
         let op = prime.onePass!
-        check(op.context == 32768 && prime.budget.ctxBudget == 32768 && prime.askContext == 4096 && v2.askContext == 4096, "32k summarizer, Ask capped at 4k")
+        check(op.context == 32768 && prime.askContext == 4096 && v2.askContext == 4096, "32k summarizer, Ask capped at 4k")
         check(op.head.hasSuffix("逐字稿：\n") && op.tail.isEmpty && op.head.contains("# 計畫"), "prompt head/tail around {transcript}")
         check(op.minReplyChars(partChars: 10_000) == 700 && op.minReplyChars(partChars: 100_000) == 1500, "min length rule")
         check(op.maxTokens == 3000 && op.headroom == 256 && op.minRounds == 3 && op.banUntilMin == [1, 106] && op.banSectionAfterPlan == [1408, 11722]
-              && op.mergeJoin == "；" && op.maxTopics == 6 && op.metaGuard != nil, "published one-pass contract")
+              && op.mergeJoin == "；" && op.maxTopics == 6 && op.metaGuard != nil && op.swaSnapshots == 4 && op.feedSliceTokens == 512, "published one-pass contract")
         check(!op.prompt.contains("{len}") && op.prompt.contains("全文約 1500 至 1900 字") && !op.prompt.contains("## 決定"), "published prompt: fixed length, no decisions/actions")
         check(prime.template.stopIds == [1, 106] && prime.title.prompt.contains("{outline}") && prime.title.maxTokens == 64, "stops and title contract")
         func parses(_ j: String) -> Bool { (try? ModelCard.parse(Data(j.utf8))) != nil }
@@ -54,14 +54,14 @@ final class FakeOnePass: OnePassLlm {
         check(parses(base + #","mode":"one_pass","one_pass":{"prompt":"a{transcript}b","max_tokens":100}}"#), "minimal one_pass card")
         check(!parses(base + #","mode":"one_pass","one_pass":{"prompt":"no slot","max_tokens":100}}"#), "one_pass prompt needs {transcript}")
         check(!parses(base + #","mode":"one_pass"}"#), "one_pass needs its section")
-        check(!parses(base + "}"), "reader card needs reader/budget/prose")
+        check(parses(base + "}"), "reader card parses without mode for Ask")
         check(!parses(base + #","mode":"two_pass","one_pass":{"prompt":"{transcript}","max_tokens":1}}"#), "unknown mode")
         if let c = try? ModelCard.parse(Data((base + #","mode":"one_pass","one_pass":{"prompt":"{transcript}","max_tokens":1}}"#).utf8)) {
             check(c.sampler.logitBias[5] == -.infinity && c.sampler.logitBias[7] == 1.5, "logit bias parsed")
         }
 
-        // Lane: append-only, watermark, cut at the last speaker change
-        let small = try! ModelCard.parse(Data((base + #","mode":"one_pass","one_pass":{"prompt":"H{transcript}T","max_tokens":10,"context":200,"slack_tokens":10,"pending_max_tokens":1000,"min_chars":0}}"#).utf8))
+        // Lane: append-only, watermark, cut at the last speaker change (feed_slice_tokens=1 to test per-turn appends)
+        let small = try! ModelCard.parse(Data((base + #","mode":"one_pass","one_pass":{"prompt":"H{transcript}T","max_tokens":10,"context":200,"slack_tokens":10,"pending_max_tokens":1000,"feed_slice_tokens":1,"min_chars":0}}"#).utf8))
         let llm = FakeOnePass()
         let lane = OnePassLane(llm: llm, card: small)
         try! lane.start()
@@ -155,6 +155,40 @@ final class FakeOnePass: OnePassLlm {
         let en = keys("en")
         check(!en.isEmpty && en.contains("reader_model_prime6") && en.contains("reader_model_prime6_hint"), "prime6 strings")
         check(keys("zh-Hant") == en && keys("zh-Hans") == en, "en / zh-Hant / zh-Hans keys in sync")
+
+        // 66c048dc: turns are prefilled in slices of feed_slice_tokens
+        let slicedCard = try! ModelCard.parse(Data((base + #","mode":"one_pass","one_pass":{"prompt":"H{transcript}T","max_tokens":10,"context":32768,"slack_tokens":10,"feed_slice_tokens":30,"min_chars":0}}"#).utf8))
+        let sllm = FakeOnePass()
+        let slane = OnePassLane(llm: sllm, card: slicedCard)
+        try! slane.start()
+        for i in 0..<6 { try! slane.offer(L(i * 10, i % 2 == 0 ? "S1" : "S2", "第\(i)句")) }
+        let sres = try! slane.finish()
+        check(sres.parts == 1 && sllm.appends.count > 1 && sllm.appends.count < 7, "turns prefilled in slices: \(sllm.appends.count)")
+
+        // 9160f3f7: TitleCard grammar (maxChars 36, minChars 4, excludeChars)
+        check(prime.title.maxChars == 36 && prime.title.minChars == 4 && prime.title.excludeChars == "\n#[]「」\"", "prime6 title grammar")
+        check(prime.title.clean("標題：測試會議討論\n第二行") == "測試會議討論", "title clean strips label and second line")
+        check(prime.title.clean("「短」") == nil, "title clean drops under minChars")
+        check(prime.title.clean(String(repeating: "長", count: 50))?.count == 36, "title clean cuts at maxChars")
+
+        // a67909b1: Prime8 scaffold (prime8-d4e card, BriefGuard, BriefWriter)
+        let p8 = ModelCard.load("prime8-d4e")
+        check(p8.mode == .brief && p8.brief != nil && p8.systemHeader != nil && !p8.enableThinking, "prime8 brief card")
+        check(p8.title.source == .transcript && p8.title.stop == "\n" && p8.title.maxChars == 20, "prime8 title from transcript")
+        check(p8.ask.order == .invertedU && p8.ask.maxExcerpts == 8 && p8.ask.abstentions.count == 4, "prime8 ask options")
+        check(p8.ask.ordered([1, 2, 3, 4, 5, 6]) == [1, 3, 5, 6, 4, 2], "inverted-U order")
+        let bg = BriefGuard(p8.brief!.guard!)
+        let shortText = String(repeating: "字", count: 400) + "。"
+        check(bg.step(shortText).eosBoost == 0 && !bg.step(shortText).stop, "brief guard 0 before rampStart")
+        let rampText = String(repeating: "字", count: 445) + "。"
+        check(abs(bg.step(rampText).eosBoost - 1.5) < 0.01, "brief guard rampStart boost")
+        let capText = String(repeating: "字", count: 500)
+        check(bg.step(capText).stop, "brief guard stops at hardCapChars")
+        let tooManyTs = "一 [0:01] 二 [0:02] 三 [0:03] 四 [0:04] 五 [0:05] 六 [0:06] 七 [0:07]。"
+        check(bg.step(tooManyTs).stop, "brief guard stops past maxTimestamps")
+        let finished = bg.finish(tooManyTs)
+        check(finished.hasSuffix("[0:06]") && !finished.contains("[0:07]"), "brief guard finish cuts past maxTimestamps")
+
         print(fails == 0 ? "one-pass: all passed" : "one-pass: \(fails) failed"); exit(fails == 0 ? 0 : 1)
     }
 }

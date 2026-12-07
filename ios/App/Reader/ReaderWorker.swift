@@ -1,12 +1,11 @@
 import Foundation
 
-/// What the worker feeds lines to: the meeting reader (notes) or the one-pass lane (Prime6, minutes; no notes).
+/// What the worker feeds lines to: the one-pass lane (Prime6, minutes; no notes).
 protocol LineReader: AnyObject {
     func offer(_ line: Line) throws
     /// The notes so far (empty for a one-pass lane).
     var journal: [Note] { get }
 }
-extension MeetingReader: LineReader {}
 
 /// Runs the reader on its own thread: on slow CPUs (A12: ~12 tok/s prefill) a reader call takes 1-2 min, and inline it
 /// would throttle the transcription. Lines queue up; the reader catches up behind the ASR and after it.

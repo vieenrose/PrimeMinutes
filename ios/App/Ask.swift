@@ -32,11 +32,10 @@ import Combine
     struct Turn: Identifiable { let id = UUID(); let question: String; var answer: String; let excerpts: [Excerpt]; var done: Bool; var pool: [Excerpt] = [] }
 
     /// The model's `[[k]]` tags rewritten `[[id@sec]]`; a number no excerpt carries is left for the sheet to drop.
-    nonisolated static func expandTags(_ answer: String, _ pool: [Excerpt]) -> String {
-        let rx = try! NSRegularExpression(pattern: #"\[{1,2}(\d{1,3})\]{1,2}"#)
+    nonisolated static func expandTags(_ answer: String, _ pool: [Excerpt], pattern: NSRegularExpression = ModelCard.AskCard.defaultCitationPattern) -> String {
         let ns = answer as NSString
         var out = "", last = 0
-        for m in rx.matches(in: answer, range: NSRange(location: 0, length: ns.length)) {
+        for m in pattern.matches(in: answer, range: NSRange(location: 0, length: ns.length)) {
             out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
             let k = Int(ns.substring(with: m.range(at: 1))) ?? -1
             if let x = pool.first(where: { $0.k == k }) { out += "[[\(x.session.id.uuidString)@\(x.sec)]]" } else { out += ns.substring(with: m.range) }
@@ -94,9 +93,9 @@ import Combine
     var busy: () -> Bool = { false }
     var recording: () -> Bool = { false }
     static var enabled: Bool { Prefs.askEnabled }
-    /// Both models are on disk: the AI notes model, and the search model whose index the excerpts come from
+    /// Both models are on disk: the Ask model, and the search model whose index the excerpts come from
     /// (its keyword pass too).
-    static var available: Bool { EmbedHost.ready && Storage.ready(Prefs.reader) }
+    static var available: Bool { EmbedHost.ready && Storage.ready(Prefs.askModel) }
 
     private let holder = AskHolder()
     private var task: Task<Void, Never>?
@@ -112,7 +111,7 @@ import Combine
         task?.cancel()
         if busy() { phase = .busy; return }
         let lang = AppLanguage.current.resolved
-        let card = Prefs.reader.card
+        let card = Prefs.askModel.card
         let first = turns.isEmpty
         // The answer follows the question; the system prompt is the first question's language, and a follow-up
         // in another language gets the card's word for its own (the conversation's prefix stays as it is).
@@ -138,8 +137,8 @@ import Combine
                     let t = s.template
                     let asked = AskLanguage.asked(question, ui: ui, system: sys, answerIn: card.ask.answerIn)
                     let zh = want.hasPrefix("zh")
-                    var prompt = first ? t.p0 + (card.ask.system[sys] ?? Self.system(lang, card)) + t.p1 : t.p3
-                    prompt += Self.render(excerpts, zh, card) + "\n\n" + asked + t.p2
+                    var prompt = first ? t.p0 + card.withHeader(card.ask.system[sys] ?? Self.system(lang, card)) + t.p1 : t.p3
+                    prompt += Self.excerptsAndQuestion(card, excerpts, zh, asked) + t.p2
                     let tPrompt = Date()
                     let toks = s.tokenize(prompt, special: true)
                     // A follow-up that would leave no room for a whole answer, or that the cache refuses, starts a
@@ -148,27 +147,28 @@ import Combine
                         || s.append(toks) < 0 {
                         StatusLog.add("ask: prompt does not fit the conversation (\(s.seqLength) + \(toks.count) + \(card.ask.answerTokens)): fresh conversation")
                         s.reset()
-                        let fresh = t.p0 + (card.ask.system[want] ?? Self.system(lang, card)) + t.p1 + Self.render(excerpts, zh, card) + "\n\n" +
-                            AskLanguage.asked(question, ui: ui, system: want, answerIn: card.ask.answerIn) + t.p2
+                        let fresh = t.p0 + card.withHeader(card.ask.system[want] ?? Self.system(lang, card)) + t.p1 + Self.excerptsAndQuestion(card, excerpts, zh, AskLanguage.asked(question, ui: ui, system: want, answerIn: card.ask.answerIn)) + t.p2
                         DispatchQueue.main.async { AskEngine.shared.convKey = want }
                         if s.append(s.tokenize(fresh, special: true)) < 0 { throw ReaderError(description: "prompt does not fit") }
                     }
                     let pre = s.lastStats   // the prompt's prefill (append runs its own generate call)
                     var sb = ""
-                    _ = s.generateContinue(maxTokens: card.ask.answerTokens, stop: "", temp: card.sampler.temp) { piece in
+                    var askSampler = card.ask.sampler ?? card.sampler
+                    askSampler.dryBreakers.append("[")
+                    _ = s.generateGuarded(maxTokens: card.ask.answerTokens, stop: "", sampler: askSampler, ban: [], guard: nil) { piece in
                         if Task.isCancelled { s.cancel() }
                         if sb.isEmpty { DispatchQueue.main.async { if AskEngine.shared.phase.working { AskEngine.shared.phase = .answering } } }
                         sb += piece
-                        let now = Self.expandTags(sb, pool)
+                        let now = Self.expandTags(sb, pool, pattern: card.ask.citationPattern)
                         DispatchQueue.main.async { AskEngine.shared.publish(now, done: false) }
                     }
                     let st = s.lastStats; StatusLog.add(String(format: "ask answered in %.1f s: prefilled %d (reused %d) in %.1f s, generated %d in %.1f s; seq %d / ctx %d", Date().timeIntervalSince(tPrompt), Int(pre[0]), Int(pre[1]), pre[3], Int(st[2]), st[4], s.seqLength, s.context))
                     #if VOX_DEV
                     // DEV: the excerpt tags and the answer, so a device run can be checked from status.log (Android logcat).
                     StatusLog.add("ask excerpts: " + excerpts.map { "[[\($0.k)]]=\($0.session.title.prefix(16))@\($0.sec)" }.joined(separator: " "))
-                    StatusLog.add("ask answer: " + Self.expandTags(sb, pool).replacingOccurrences(of: "\n", with: " ⏎ "))
+                    StatusLog.add("ask answer: " + Self.expandTags(sb, pool, pattern: card.ask.citationPattern).replacingOccurrences(of: "\n", with: " ⏎ "))
                     #endif
-                    return .success(Self.expandTags(sb.trimmingCharacters(in: .whitespacesAndNewlines), pool))
+                    return .success(Self.expandTags(sb.trimmingCharacters(in: .whitespacesAndNewlines), pool, pattern: card.ask.citationPattern))
                 } catch { return .failure(error) }
             }.value
             switch result {
@@ -196,10 +196,24 @@ import Combine
     /// The excerpts as the reader sees them. For an answer outside Chinese, amounts are written in digits (ChineseAmounts).
     nonisolated static func render(_ xs: [Excerpt], _ zh: Bool, _ card: ModelCard) -> String {
         if xs.isEmpty { return card.ask.noExcerpts + "\n" }
-        return xs.map { x in
+        return card.ask.ordered(xs).map { x in
             let t = (x.prompt ?? x.text).trimmingCharacters(in: .whitespacesAndNewlines)
-            return "[[\(x.k)]] \(x.session.title) · \(ReaderProtocol.formatTs(x.sec))\n\(zh ? t : ChineseAmounts.toDigits(t))\n\n"
+            return "\(card.ask.tag(x.k)) \(x.session.title) · \(ReaderProtocol.formatTs(x.sec))\n\(zh ? t : ChineseAmounts.toDigits(t))\n\n"
         }.joined()
+    }
+    /// The user turn's body: optional `questionBefore`, the excerpts (in the card's order, with its tags),
+    /// then the question in `questionAfter`.
+    nonisolated static func excerptsAndQuestion(_ card: ModelCard, _ xs: [Excerpt], _ zh: Bool, _ question: String) -> String {
+        var out = ""
+        if let b = card.ask.before(question) { out += b + "\n" }
+        out += render(xs, zh, card) + "\n\n" + card.ask.after(question)
+        return out
+    }
+    nonisolated static func cardRetrieval(_ card: ModelCard) -> AskSelect.Retrieval {
+        var r = retrieval
+        if let k = card.ask.maxExcerpts { r.maxExcerpts = k }
+        if let b = card.ask.excerptTokens { r.budgetTokens = b }
+        return r
     }
     /// The card's system prompt for an interface language (the fallback when the card lacks a key).
     nonisolated static func system(_ lang: AppLanguage, _ card: ModelCard) -> String { card.ask.system[key(lang)]! }
@@ -251,7 +265,8 @@ final class AskHolder: @unchecked Sendable {
     /// Hybrid retrieval: dense (when the embedder is there) and keyword passages, meeting routing
     /// (AskSelect.routeMeetings), AskEngine.fuse, then AskSelect.select with AskEngine.retrieval.
     func retrieve(_ sessions: [Session], _ question: String) -> [AskEngine.Excerpt] {
-        let p = AskEngine.retrieval
+        let card = Prefs.askModel.card
+        let p = AskEngine.cardRetrieval(card)
         let depth = p.routeMeetings > 0 ? max(p.perMeeting, p.routeDepth) : p.perMeeting
         let qv = EmbedHost.use(threads: 2, { $0.embed(EmbedPrompts.query(question)) }) ?? nil
         let dense = qv.map { LibrarySearch.dense(sessions, qv: $0, maxPassages: depth, snippetChars: 1200) } ?? []
@@ -270,7 +285,6 @@ final class AskHolder: @unchecked Sendable {
         let ranked = fused.filter { routed.contains($0.session.id.uuidString) } + fused.filter { !routed.contains($0.session.id.uuidString) }
         let byId = Dictionary(sessions.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
         let items = ranked.map { AskSelect.Item(meeting: $0.session.id.uuidString, sec: $0.sec, at: $0.at, text: $0.text, score: $0.score, a: $0.a, b: $0.b) }
-        let card = Prefs.reader.card
         func speak(_ x: AskSelect.Item) -> String { byId[x.meeting].map { Self.speakerText($0, x.a, x.b, x.text, card) } ?? x.text }
         let chosen = AskSelect.select(items, p, tokens: { self.count($0) }, src: AskTranscripts(byId: byId), prompt: speak)
         return chosen.compactMap { x in
@@ -301,7 +315,8 @@ extension AskHolder {
     /// there) and keyword passages of `s` only, routeDepth candidates per list (what a routed meeting gets), no routing,
     /// AskEngine.fuse, then AskSelect.select. A meeting not indexed yet is cut on the fly for the keyword half.
     func retrieveIn(_ s: Session, _ question: String) -> [AskEngine.Excerpt] {
-        let p = AskEngine.retrieval
+        let card = Prefs.askModel.card
+        let p = AskEngine.cardRetrieval(card)
         let depth = max(p.perMeeting, p.routeDepth)
         let indexed = LibrarySearch.index(s.id) != nil
         // Not indexed yet: the keyword half only, and the index is asked for meanwhile (Android parity).
@@ -314,7 +329,6 @@ extension AskHolder {
         let ranked = AskEngine.fuse(dense, keyword, k: p.rrfK) { _, sid in sid.map { speakers.contains($0) } ?? false }
         let id = s.id.uuidString
         let items = ranked.map { AskSelect.Item(meeting: id, sec: $0.sec, at: $0.at, text: $0.text, score: $0.score, a: $0.a, b: $0.b) }
-        let card = Prefs.reader.card
         func speak(_ x: AskSelect.Item) -> String { Self.speakerText(s, x.a, x.b, x.text, card) }
         let chosen = AskSelect.select(items, p, tokens: { self.countTokens($0) }, src: AskTranscripts(byId: [id: s], unindexed: true), prompt: speak)
         return chosen.map { AskEngine.Excerpt(session: s, sec: $0.sec, text: $0.text, score: $0.score, at: $0.at, a: $0.a, b: $0.b, prompt: speak($0)) }

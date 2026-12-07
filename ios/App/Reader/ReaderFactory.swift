@@ -16,10 +16,10 @@ enum ReaderFactory {
         do {
             tok = try SpTokenizer(path: dir + "/" + model.tokenizerFile)
             let onGpu = gpu.flatMap { g -> MfaEngine? in
-                do { return try MfaEngine(dir: dir, ctx: model.budget.ctxBudget, threads: threads, weightCache: "", gpuGraph: g, stopIds: model.template.stopIds) }
+                do { return try MfaEngine(dir: dir, ctx: model.maxCtx, threads: threads, weightCache: "", gpuGraph: g, stopIds: model.template.stopIds) }
                 catch { FileHandle.standardError.write(Data("primeminutes-reader: GPU load failed, reading on the CPU: \(error)\n".utf8)); return nil }
             }
-            eng = try onGpu ?? MfaEngine(dir: dir, ctx: model.budget.ctxBudget, threads: threads, weightCache: dir + "/" + ModelStore.weightCache, stopIds: model.template.stopIds, main: model.mainFile)
+            eng = try onGpu ?? MfaEngine(dir: dir, ctx: model.maxCtx, threads: threads, weightCache: dir + "/" + ModelStore.weightCache, stopIds: model.template.stopIds, main: model.mainFile)
         } catch {
             FileHandle.standardError.write(Data("primeminutes-reader: load failed, using the stub: \(error)\n".utf8))
             Prefs.reportReadFailure()
@@ -29,7 +29,11 @@ enum ReaderFactory {
         // One pass (Prime6, 32k, sliding-window graph): the session only ever extends its cache; parts start with a reset.
         // The one-pass lane only appends; the guard makes any backward edit a full re-prefill instead of a corrupt ring
         // (512 = the Prime6 SWA ring; the split-cache engine also finds its ring at load and always guards it).
-        if model.card.mode == .onePass { eng.setSwaGuard(512); StatusLog.add("trace one-pass engine, per-token KV \(eng.perTokenKv)") }
+        if model.card.mode == .onePass {
+            eng.setSwaGuard(512)
+            eng.setSwaSnapshots(model.card.onePass?.swaSnapshots ?? 0)
+            StatusLog.add("trace one-pass engine, per-token KV \(eng.perTokenKv)")
+        }
         let prompt = (try? String(contentsOfFile: dir + "/system_prompt.txt", encoding: .utf8)) ?? fallback
         return (MfaSession(engine: eng, tok: tok, template: model.template), prompt, true)
         #endif

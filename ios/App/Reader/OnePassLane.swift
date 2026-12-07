@@ -60,6 +60,10 @@ final class OnePassLane: LineReader {
     /// Lines prefilled into the current part (their times are what the part's reply may cite).
     private(set) var partLines: [Line] = []
     private var partChars = 0
+    /// Settled tokens not prefilled yet: appended once they reach `OnePassCard.feedSliceTokens`.
+    private var slice: [Int] = []
+    /// Tokens in the part so far, prefilled or held in `slice`.
+    private var used: Int { llm.seqLength + slice.count }
     /// Every part's reply as written (raw) and the lines it read.
     private(set) var replies: [(raw: String, lines: [Line])] = []
     private var tailToks: [Int] = []
@@ -131,21 +135,28 @@ final class OnePassLane: LineReader {
         guard !pending.isEmpty else { return }
         let turn = pending; pending = []
         let n = turn.reduce(0) { $0 + $1.toks.count }
-        if llm.seqLength + n > partLimit && !partLines.isEmpty { try closePart(last: false); try openPart(from: turn[0].line.startS) }
-        if llm.seqLength + n <= partLimit {
+        if used + n > partLimit && !partLines.isEmpty { try closePart(last: false); try openPart(from: turn[0].line.startS) }
+        if used + n <= partLimit {
             try take(turn.map(\.line), turn.flatMap(\.toks))
             return
         }
         // One turn longer than a whole part: line by line, a part ending between two lines of the same speaker.
         for (l, t) in turn {
-            if llm.seqLength + t.count > partLimit && !partLines.isEmpty { try closePart(last: false); try openPart(from: l.startS) }
-            try take([l], Array(t.prefix(max(0, partLimit - llm.seqLength))))
+            if used + t.count > partLimit && !partLines.isEmpty { try closePart(last: false); try openPart(from: l.startS) }
+            try take([l], Array(t.prefix(max(0, partLimit - used))))
         }
     }
 
     private func take(_ lines: [Line], _ toks: [Int]) throws {
-        try feed(toks, "segment")   // the Agent panel counts a part's tokens as its window's
+        slice += toks
         partLines += lines; partChars += lines.reduce(0) { $0 + $1.render().count + 1 }
+        if slice.count >= op.feedSliceTokens { try feedSlice() }
+    }
+
+    private func feedSlice() throws {
+        guard !slice.isEmpty else { return }
+        let t = slice; slice.removeAll(keepingCapacity: true)
+        try feed(t, "segment")   // the Agent panel counts a part's tokens as its window's
     }
 
     private func feed(_ toks: [Int], _ what: String) throws {
@@ -157,6 +168,7 @@ final class OnePassLane: LineReader {
 
     /// The part's tail, then its reply with the min-length rule; kept raw for `finish`.
     private func closePart(last: Bool) throws {
+        try feedSlice()
         try feed(tailToks, "tail")
         let minChars = op.minReplyChars(partChars: partLines.map { $0.render() }.joined(separator: "\n").count)
         let k = replies.count + 1, t0 = clock()
@@ -200,17 +212,11 @@ final class OnePassLane: LineReader {
     // MARK: title
 
     /// One title call (distill/v5_title.py): the card's title prompt over the minutes' outline (`- 標題：首句` lines),
-    /// temperature 0, the title grammar applied after the fact (`titleOf`).
+    /// temperature 0, the card's title grammar applied (excluded chars banned while sampling, then `TitleCard.clean`).
     private func title(_ minutes: String) -> String? {
         let outline = Self.titleOutline(minutes)
         guard !outline.isEmpty else { return nil }
-        llm.hardReset()
-        let prompt = card.title.prompt.replacingOccurrences(of: "{outline}", with: outline).replacingOccurrences(of: "{notes}", with: outline)
-        let toks = llm.tokenize(card.template.userFirst, special: true) + llm.tokenize(prompt, special: false) + llm.tokenize(card.template.p2, special: true)
-        guard toks.count + card.title.maxTokens + 8 <= op.context, llm.append(toks) >= 0 else { return nil }
-        let raw = llm.generateContinue(maxTokens: card.title.maxTokens, stop: card.template.end, temp: 0) { _ in }
-        llm.hardReset()
-        return Self.titleOf(raw.components(separatedBy: card.template.end)[0].trimmingCharacters(in: .whitespacesAndNewlines))
+        return BriefWriter.titleCall(llm: llm, card: card, ctx: op.context, transcript: nil, outline: outline)
     }
 
     // MARK: post-processing (pure, Android `OnePass`)

@@ -47,6 +47,10 @@ struct SamplerParams {
     // Banned (-inf) while the engine's ban flag is set (the min-length EOS ban: the caller clears it
     // once the reply is long enough). Usually the stop ids.
     std::vector<int> ban_ids;
+    // Pluggable EOS boost (the app-side brief guard, model card `brief.guard`): a per-step additive bias
+    // the caller sets while generating (Engine::set_eos_boost); applied to these ids (the engine fills
+    // them with its stop ids when empty) after the ban, never to a banned id. 0 = off.
+    std::vector<int> boost_ids;
     // History seed: these tokens (the tail of the prompt) count as history before the first sampled
     // token. Empty = history is the generated turn only.
     std::vector<int> history_seed;
@@ -61,10 +65,11 @@ public:
     explicit Sampler(const SamplerParams& p);
 
     // Apply bias, ban (when ban_active), repeat penalty and DRY to [logits] in place (vocab entries).
-    void process(float* logits, size_t vocab, bool ban_active) const;
+    void process(float* logits, size_t vocab, bool ban_active, float boost = 0.f) const;
 
     // Process a copy of L and draw a token.
-    int sample(const float* L, size_t vocab, bool ban_active);
+    // [boost]: the per-step EOS boost (boost_ids), 0 = none (the path is then unchanged).
+    int sample(const float* L, size_t vocab, bool ban_active, float boost = 0.f);
 
     // The sampled (and fed) token joins the history.
     void accept(int tok) { hist_.push_back(tok); }
@@ -97,6 +102,9 @@ int draw(const float* L, size_t vocab, float temp, int top_k, float top_p, std::
 // continuation of [fed] (reuse < fed.size() - 1) gets reuse = 0: the whole prompt is prefilled
 // again, in order (slow but never corrupt). *rewound reports that. swa_guard 0: plain prefix reuse
 // (the mobile graphs keep the whole cache and mask the window).
+// The SWA snapshot cap as the engine takes it (card value or MFA_SWA_SNAPS): clamped to 0..16.
+inline int clamp_swa_snaps(int n) { return n < 0 ? 0 : (n > 16 ? 16 : n); }
+
 int plan_reuse(const std::vector<int>& fed, const std::vector<int>& ids, int swa_guard, bool* rewound);
 
 }  // namespace mfa

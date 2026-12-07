@@ -90,8 +90,12 @@ final class MfaEngine {
     /// > 0: a request that would rewrite cached positions behind the frontier re-prefills from 0 (sliding-window ring
     /// of this many positions); 0 = off.
     func setSwaGuard(_ window: Int) { if let h { mfa_set_swa_guard(h, Int32(window)) } }
+    /// SWA ring snapshots the split graph keeps for prefix forks (title after minutes), clamped 0..16; overrides MFA_SWA_SNAPS.
+    func setSwaSnapshots(_ n: Int) { if let h { mfa_set_swa_snapshots(h, Int32(min(16, max(0, n)))) } }
     /// The min-length ban of the running `generateEx` (off: the model may end its turn).
     func setBan(_ on: Bool) { if let h { mfa_set_ban(h, on ? 1 : 0) } }
+    /// Per-step EOS boost of the running `generateEx` (pluggable brief guard).
+    func setEosBoost(_ b: Float) { if let h { mfa_set_eos_boost(h, b) } }
     /// The graph keeps per-token int8 KV scales (v6 exports).
     var perTokenKv: Bool { h.map { mfa_per_token_kv($0) != 0 } ?? false }
 
@@ -187,6 +191,12 @@ final class MfaSession: ReaderLlm {
     func cancel() { cancelledLock.lock(); cancelled = true; cancelledLock.unlock(); engine.cancel() }
     func resume() { cancelledLock.lock(); cancelled = false; cancelledLock.unlock() }
 
+    func idsContaining(_ chars: String) -> Set<Int> { Set(tok.idsContaining(chars)) }
+
+    func generateGuarded(maxTokens: Int, stop: String, sampler: ModelCard.Sampler, ban: Set<Int> = [], `guard` g: GenerationGuard? = nil, onToken: (String) -> Void) -> String {
+        generateProfiled(maxTokens: maxTokens, sampler: sampler, ban: ban, seed: sampler.seed, guard: g, onToken: onToken)
+    }
+
     func tokenize(_ text: String, special: Bool) -> [Int] {
         // SentencePiece parses the template's pieces (<|turn>, <turn|>) but not <bos>: map it here.
         guard special, text.contains(template.bos) else { return tok.encode(text) }
@@ -245,8 +255,13 @@ extension MfaSession: OnePassLlm {
         do { try engine.reset() } catch { StatusLog.add("trace one-pass reset failed: \(error)") }
     }
 
-    /// Android `MfaSession.generateWith`: the card's sampler, `ban` held for the whole call, `seed` the call's.
+    /// Android `MfaSession.generateWith`: the card's sampler, `ban` held for the whole call, `seed` the call's,
+    /// and optional per-token `guard` (brief guard).
     func generateProfiled(maxTokens: Int, sampler p: ModelCard.Sampler, ban: Set<Int>, seed: Int, onToken: (String) -> Void) -> String {
+        generateProfiled(maxTokens: maxTokens, sampler: p, ban: ban, seed: seed, guard: nil, onToken: onToken)
+    }
+
+    private func generateProfiled(maxTokens: Int, sampler p: ModelCard.Sampler, ban: Set<Int>, seed: Int, `guard` g: GenerationGuard?, onToken: (String) -> Void) -> String {
         lastStop = false
         let room = engine.context - seq.count - 1
         if room <= 0 || isCancelled { return "" }
@@ -257,17 +272,24 @@ extension MfaSession: OnePassLlm {
         let hist = p.historyPromptTail == 0 && p.historyFromPrompt ? Array(seq.suffix(max(p.repeatLastN, p.dryLastN))) : []
         var gen: [Int] = [], shown = ""
         let ids = (try? engine.generateEx(seq, maxNew: min(maxTokens, room), sampler: p, breakers: breakers, banIds: ban.sorted(),
-                                          historySeed: hist, seed: UInt32(truncatingIfNeeded: seed)) { [tok] id in
+                                          historySeed: hist, seed: UInt32(truncatingIfNeeded: seed)) { [tok, engine] id in
             gen.append(id)
             var stable = tok.decode(gen); while stable.hasSuffix("\u{FFFD}") { stable.removeLast() }
             if stable.utf16.count > shown.utf16.count && stable.hasPrefix(shown) { onToken(String(stable.dropFirst(shown.count))); shown = stable }
+            if let g {
+                let step = g.step(stable)
+                engine.setEosBoost(step.eosBoost)
+                if step.stop { return false }
+            }
             return true
         }) ?? gen
+        if g != nil { engine.setEosBoost(0) }
         // The engine returns the end-of-turn id it stopped on (the callback never sees it).
         lastStop = ids.last.map { template.stopIds.contains($0) } ?? false
         let kept = ids.filter { !template.stopIds.contains($0) }
         seq += kept
-        return tok.decode(kept)
+        let raw = tok.decode(kept)
+        return g?.finish(raw) ?? raw
     }
 
 }

@@ -10,10 +10,7 @@ extension Session {
         if let e = actionsEdited { let t = e.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty || t == "-" ? nil : t }
         return derivedActions
     }
-    var derivedActions: String? {
-        let a = ModelCard.default.reader.actions(notes)
-        return a.isEmpty ? nil : a.map { "- \($0.text.trimmingCharacters(in: CharacterSet(charactersIn: "。"))) [\($0.ts)]" }.joined(separator: "\n")
-    }
+    var derivedActions: String? { nil }
 }
 
 struct Session: Identifiable, Codable, Hashable {
@@ -32,7 +29,6 @@ struct Session: Identifiable, Codable, Hashable {
     var reader: String? = nil     // reader model id that wrote the summary (Android sessionModels.first)
     var actionsEdited: String? = nil   // the action items as the user edited them; nil = derived from the notes
     var legacyNotes: String? = nil     // v2 NOTES text of a session written by the older summarizer (MeetingNotes)
-    var readerGuard: ReaderGuard? = nil   // the last reading's off-protocol counts (model guardrail, DEV diagnostics)
     /// When the meeting was captured, epoch seconds: the recording's start, an import's media creation date
     /// (MediaDate); -1: an import whose file has no date (the mail then leaves the time out); nil: a meeting saved
     /// before the field, read as `date` as before (Android Entry.captureStart).

@@ -38,7 +38,7 @@ struct ReaderModel {
     /// ReaderGate.readAfterTranscriptionBelow); 0 = the general gate only.
     var liveMinPhysicalBytes: UInt64 = 0
     var template: ChatTemplate { card.template }
-    var budget: ReaderBudget { card.budget }
+    var maxCtx: Int { card.onePass?.context ?? (card.mode == .brief ? 32768 : 4096) }
     /// Bytes to download for the whole model (the registry's sizes; the GPU graph is not part of it).
     var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
     func url(_ f: ModelFile) -> URL { URL(string: f.remote.hasPrefix("https://") ? f.remote : "https://huggingface.co/\(repo)/resolve/\(rev)/\(f.remote)")! }
@@ -200,6 +200,14 @@ struct ReaderModel {
         m.generation = "v6"; m.pinned = a.complete
         m.minPhysicalBytes = ReaderGate.readAfterTranscriptionBelow; m.maxPhysicalBytes = prime6MinPhysical
         m.minAvailableBytes = prime6SmallMinAvailable; m.liveMinPhysicalBytes = prime6SmallLiveMinPhysical
+        return m
+    }()
+    /// Prime8 d4e placeholder (card `prime8-d4e`, `mode: brief`): unpinned until artifacts are published; never offered nor run.
+    static let prime8Id = "prime8-d4e"
+    static let prime8: ReaderModel = {
+        var m = ReaderModel(id: prime8Id, repo: "Luigi/Prime8-d4e-LiteRT", rev: "TODO", files: [])
+        m.card = .load("prime8-d4e")
+        m.generation = "v8"; m.pinned = false
         return m
     }()
     /// Every notes model the app knows (offered or being migrated away from).
