@@ -13,7 +13,7 @@
   action items. A meeting now has a summary and a title; meetings saved with notes still open (their notes are
   kept in the file but not shown).
 - Titles are short again (at most 36 characters).
-- Ask keeps its Gemma model (E4B mobile-v2 on 8 GB phones that have it, else E2B) until the next model
+- Ask keeps its Gemma model (Prime4 on 8 GB phones that have it, else E2B) until the next model
   generation; it is downloaded in the background only while Ask is on.
 
 ## Known issues

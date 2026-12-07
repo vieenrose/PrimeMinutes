@@ -121,7 +121,7 @@ object LlmRegistry {
     val RETIRED_NAMES = mapOf(
         E2B_MOBILE_ID to "Gemma-4-E2B meeting agent mobile-v1 (zh)",
         E4B_MOBILE_ID to "Gemma-4-E4B meeting agent (zh)",
-        E4B_MOBILE_V2_ID to "Gemma-4-E4B meeting agent mobile-v2 (zh)",
+        E4B_MOBILE_V2_ID to "Prime4",
     )
     /** Prime6-2GB: the default everywhere but on phones from [PRIME6_MIN_RAM]. */
     const val DEFAULT_ID = "prime6-2gb"
@@ -336,7 +336,7 @@ object LlmRegistry {
                 card = ModelCard.load("gemma4-meeting-agent-zh"),
             ),
             mobile(
-                id = E4B_MOBILE_V2_ID, displayName = "Gemma-4-E4B meeting agent mobile-v2 (zh)", shortName = "E4B",
+                id = E4B_MOBILE_V2_ID, displayName = "Prime4", shortName = "Prime4",
                 dirName = "gemma4-meeting-agent-e4b-mobile-v2",
                 repo = "Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT", rev = "389bc2f944f1c5a4d74bc30348e32e13e931d987",
                 dir = "mobile-v2/mfa",

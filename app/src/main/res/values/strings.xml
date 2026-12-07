@@ -357,10 +357,10 @@
     <string name="agent_simple_listening">Reading the transcript as it is recorded</string>
     <string name="settings_reader_model">AI notes model</string>
     <string name="reader_model_e2b">Mobile E2B</string>
-    <string name="reader_model_e4b">Mobile E4B</string>
+    <string name="reader_model_e4b">Prime4</string>
     <string name="reader_model_e4b_v1">Mobile E4B v1</string>
-    <string name="reader_model_hint">Mobile models run on a faster engine with a shorter memory. E2B: %1$s download, about 1.3 GB RAM. E4B: %2$s, about 3 GB RAM, fewer mistakes.</string>
-    <string name="reader_model_e4b_ram">E4B needs a phone with 8 GB of RAM.</string>
+    <string name="reader_model_hint">Mobile models run on a faster engine with a shorter memory. E2B: %1$s download, about 1.3 GB RAM. Prime4: %2$s, about 3 GB RAM, fewer mistakes.</string>
+    <string name="reader_model_e4b_ram">Prime4 needs a phone with 8 GB of RAM.</string>
     <string name="reader_model_prime6">Prime6 (v6)</string>
     <string name="reader_model_prime6_2gb">Prime6-2GB (v6)</string>
     <string name="reader_model_prime6_hint">Prime6 (v6): minutes of the whole meeting in one pass, prefilled while you record. Prime6-2GB runs on every supported phone; Prime6-3.5GB is offered on phones with %1$d GB of RAM or more.</string>

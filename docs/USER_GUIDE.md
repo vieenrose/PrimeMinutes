@@ -396,7 +396,7 @@ App 不登入任何帳號，也不直接上傳到雲端。
 | 說話者名錄（N 人） | 開啟說話者名錄（第 9a 節） | ✅ 手動（模擬器） |
 | 即時語者標註延遲（5–30 秒） | 錄音時語者標籤出現的延遲；重新開啟 App 後保留 | ✅ 手動 |
 | 語音轉寫延遲：0.16／0.48／0.96／1.92 秒（預設 1.92 秒） | 說話後文字出現所需的時間；延遲越長，文字越準確（即時顯示與儲存的逐字稿皆是）。選擇新的延遲會在背景下載對應的語音模型（約 155 MB，依下載設定），下載完成前仍以已安裝、最接近的模型轉寫；新模型第一次載入後刪除其他延遲的模型 | ✅ 手動（模擬器：切換、下載、刪除舊模型）、✅ 自動（AsrRegistryTest、DownloadPlanTest） |
-| AI 筆記模型：行動版 E2B／行動版 E4B | 下次閱讀時使用所選模型（未下載時先下載）；E4B 只在 RAM 8 GB 以上的手機可選 | ✅ 手動（Note 10+：E2B、E4B） |
+| AI 筆記模型：行動版 E2B／Prime4 | 下次閱讀時使用所選模型（未下載時先下載）；Prime4 只在 RAM 8 GB 以上的手機可選 | ✅ 手動（Note 10+：E2B、Prime4） |
 | 推論：執行 AI 基準測試 | 以一段 60 秒的會議錄音測量本機的語音辨識、語者分離與摘要速度，約需一到兩分鐘 | ⬜ |
 | 實驗功能：顯示行動項目 | 摘要下方出現行動項目卡片（分享的 PDF／Word 一律附上待辦事項，不受此設定影響） | ✅ 手動 |
 | Podcast：在背景檢查新集數 | 預設關閉；開啟後每天在 Wi‑Fi 下讀已訂閱節目的 RSS，有新集時通知（第 4a 節） | ✅ 手動（Galaxy A53）、✅ 自動（BackgroundCheckTest） |
@@ -471,7 +471,7 @@ Compose 介面測試需在實機上執行（x86_64 模擬器上會出現 “Unab
 
 ## 附錄 A. 示範影片與更多畫面
 
-示範會議為兩場合成會議：尾牙籌備會議與辦公室搬遷會議（各三位語者，約 7 分半，[`docs/demo`](demo)）。動畫與截圖在 Galaxy Note10+ 上錄製（E4B 行動版 v2，淺色主題）。加速的段落在畫面右側標示倍數（×N），其餘為即時。
+示範會議為兩場合成會議：尾牙籌備會議與辦公室搬遷會議（各三位語者，約 7 分半，[`docs/demo`](demo)）。動畫與截圖在 Galaxy Note10+ 上錄製（Prime4，淺色主題）。加速的段落在畫面右側標示倍數（×N），其餘為即時。
 
 <p><img src="screenshots/agent-live.gif" width="280" alt="錄音中 AI 筆記即時寫下筆記"><br><sub>錄音進行中（約第 7 分起），點開 AI 筆記面板，看它讀完第一段逐字稿、一則則寫下筆記（×2）。</sub></p>
 
@@ -495,7 +495,7 @@ Compose 介面測試需在實機上執行（x86_64 模擬器上會出現 “Unab
 ## 附錄 B. 運作方式
 
 - **聽寫**：[nemo-x-asr-diarizer](https://github.com/vieenrose/nemo-x-asr-diarizer.cpp) 是單一串流引擎，在同一條時間軸上完成語音辨識（X-ASR）與語者分離（Nemotron-3）；換人的位置會對齊語者分離偵測到的起點（不重疊時）。
-- **AI 筆記與摘要**：[Gemma-4-E2B 會議模型（行動版 v1）](https://huggingface.co/Luigi/gemma-4-E2B-meeting-agent-zh-GGUF/tree/main/mobile-v1) 在 [LiteRT](https://github.com/google-ai-edge/LiteRT) 上執行（[自訂引擎](https://github.com/vieenrose/LiteRT-LM/tree/mobile-fused-attention)）；RAM 8 GB 以上的手機可改用 [E4B 行動版 v2](https://huggingface.co/Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT/tree/main/mobile-v2)（摘要較完整、與原話不符的筆記較少）。從舊版 E4B 升級時，新版在 Wi‑Fi 下於背景下載（相同的檔案直接沿用），下載完成前繼續使用舊版。
+- **AI 筆記與摘要**：[Gemma-4-E2B 會議模型（行動版 v1）](https://huggingface.co/Luigi/gemma-4-E2B-meeting-agent-zh-GGUF/tree/main/mobile-v1) 在 [LiteRT](https://github.com/google-ai-edge/LiteRT) 上執行（[自訂引擎](https://github.com/vieenrose/LiteRT-LM/tree/mobile-fused-attention)）；RAM 8 GB 以上的手機可改用 [Prime4](https://huggingface.co/Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT/tree/main/mobile-v2)（摘要較完整、與原話不符的筆記較少）。從舊版 E4B 升級時，新版在 Wi‑Fi 下於背景下載（相同的檔案直接沿用），下載完成前繼續使用舊版。
 - **閱讀方式**：錄音時語音辨識優先；AI 筆記在背景把已確定的句子讀進上下文，每累積約 1,500 token（數分鐘的語音）閱讀一次並寫筆記，停止後只剩最後一段要讀，所以摘要很快完成。閱讀協定見 meeting-summarizer 的 [`docs/voxsumdroid-integration.md`](https://github.com/vieenrose/meeting-summarizer/blob/main/docs/voxsumdroid-integration.md)；Prime Minutes 的差異：每窗筆記超過上限時優先保留決議與待辦，錄音停止後直接以即時逐字稿寫摘要。
 - **搜尋與提問**：[EmbeddingGemma 2 270M](https://huggingface.co/Luigi/primeminutes-embed-litert)（LiteRT，動態 int8）把每段逐字稿、每則筆記與摘要轉成向量，查詢時與關鍵字比對的結果融合（RRF）；「提問」先找出最相關的兩場會議，把分數最高的段落交給 AI 筆記模型作答。
 - **辨識聲音**：[CAM++ zh-en](https://huggingface.co/Luigi/primeminutes-speaker-litert)（3D-Speaker）在 CPU 上執行，只在沒有錄音、轉錄或 AI 筆記時於背景計算。
@@ -509,7 +509,7 @@ Compose 介面測試需在實機上執行（x86_64 模擬器上會出現 “Unab
 
   <img src="guide/10b-long-summary.png" width="230" alt="64 分鐘會議的分段摘要（開頭）"> <img src="guide/10c-long-summary-later.png" width="230" alt="分段摘要的後段，時間標到 46 分鐘">
 
-  64 分鐘的公開中文會議（AliMeeting 兩場合併，Note10+，E4B 行動版 v2）：79 則筆記，摘要分 4 段撰寫（約 6 分半），時間標記從開頭一路到會議後段。
+  64 分鐘的公開中文會議（AliMeeting 兩場合併，Note10+，Prime4）：79 則筆記，摘要分 4 段撰寫（約 6 分半），時間標記從開頭一路到會議後段。
 - 偶爾會多分出發言很少的語者，可用「合併語者」修正；語音辨識漏掉標點時，換人的位置可能落在一個詞的中間。
 - E4B 只能在 RAM 8 GB 以上的手機選用；錄音中同時執行時整個 App 約佔 4 GB 記憶體。
 - 語意搜尋可能列出不相關的句子；「提問」由裝置上的小模型作答，可能漏掉段落中明明有的答案，請以出處為準。
