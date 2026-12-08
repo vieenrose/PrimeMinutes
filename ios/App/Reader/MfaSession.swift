@@ -331,7 +331,7 @@ extension MfaSession: OnePassLlm {
 /// Dev hook (VOX_MFABENCH): prefill / decode throughput of the mobile engine on synthetic ids, the
 /// same protocol as the Android mfa_bench (warm-up 130, prefill 1024 with 129 reused, decode 64).
 enum MfaBench {
-    static func run(dir: String?) -> String {
+    static func run(dir: String?, main: String = "prefill_decode_fused.tflite", tokenizer: String = "Section1_SP_Tokenizer.spiece") -> String {
 #if VOX_REAL_READER
         guard let dir else { return "mfabench: no reader model" }
         do {
@@ -340,9 +340,9 @@ enum MfaBench {
             var agree = ""
             if gpu != nil { freopen(NSHomeDirectory() + "/Documents/mfa_stderr.txt", "w", stderr); setvbuf(stderr, nil, _IONBF, 0) }
             if let gpu {
-                let tok = try SpTokenizer(path: dir + "/Section1_SP_Tokenizer.spiece")
+                let tok = try SpTokenizer(path: dir + "/" + tokenizer)
                 let p = [MfaEngine.bos] + Array(tok.encode("會議討論新辦公室的搬遷時程，搬家公司報價有三種，發言者傾向中間價位，並要求合約註明損壞賠償條款。下一步請整理成筆記，列出決議與待辦事項，並標註負責人與期限。").prefix(80))
-                let ref = try autoreleasepool { try MfaEngine(dir: dir, ctx: 4096, threads: Prefs.effectiveThreads, weightCache: dir + "/" + ModelStore.weightCache).generate(p, maxNew: 32, temp: 0, topK: 1, topP: 1, seed: 0) }
+                let ref = try autoreleasepool { try MfaEngine(dir: dir, ctx: 4096, threads: Prefs.effectiveThreads, weightCache: dir + "/" + ModelStore.weightCache, main: main).generate(p, maxNew: 32, temp: 0, topK: 1, topP: 1, seed: 0) }
                 let t = Date()
                 let g = try MfaEngine(dir: dir, ctx: 4096, threads: Prefs.effectiveThreads, weightCache: "", gpuGraph: gpu)
                 let gl = Date().timeIntervalSince(t)
@@ -351,7 +351,7 @@ enum MfaBench {
                                tok.decode(ref), tok.decode(out))
             }
             let t0 = Date()
-            let e = try MfaEngine(dir: dir, ctx: 4096, threads: Prefs.effectiveThreads, weightCache: dir + "/" + ModelStore.weightCache, gpuGraph: gpu)
+            let e = try MfaEngine(dir: dir, ctx: 4096, threads: Prefs.effectiveThreads, weightCache: dir + "/" + ModelStore.weightCache, gpuGraph: gpu, main: main)
             let load = Date().timeIntervalSince(t0)
             var ids = [MfaEngine.bos]; var x: UInt32 = 12345
             while ids.count < 1024 { x = x &* 1103515245 &+ 12345; ids.append(1000 + Int((x >> 8) % 30000)) }

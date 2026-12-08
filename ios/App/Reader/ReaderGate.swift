@@ -33,6 +33,6 @@ enum ReaderGate {
 /// The stored Settings choice against what this phone offers (pure): a choice no longer offered (RAM class, an
 /// unpinned model, an unknown id) reads with E2B, which every phone has.
 enum ReaderChoiceGate {
-    static let base = "E2B"
-    static func resolve(_ stored: String, offered: [String]) -> String { offered.contains(stored) ? stored : base }
+    static let base = "prime6-2gb"
+    static func resolve(_ stored: String, offered: [String]) -> String { offered.contains(stored) ? stored : (offered.first ?? base) }
 }
