@@ -38,7 +38,7 @@ object ConfigStore {
             // every earlier summarizer). Until it is installed the reader keeps running an installed model it
             // replaced (LlmRegistry.runnable).
             llmModelId = studio.primeminutes.core.models.LlmRegistry.readerChoice(
-                p.getString("llmModelId", d.llmModelId) ?: d.llmModelId, totalMem(context)),
+                p.getString("llmModelId", null), totalMem(context)),
             summaryScript = summaryScript,
             // A new key: "askEnabled" was saved false by every settings change while Ask was an
             // off-by-default experiment, so it says nothing about what the user wants now.

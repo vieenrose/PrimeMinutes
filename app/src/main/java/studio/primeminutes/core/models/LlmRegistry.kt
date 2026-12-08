@@ -145,13 +145,12 @@ object LlmRegistry {
 
     /**
      * The summarizer a saved choice [id] stands for on a phone with [totalMem] bytes (§13: the v6 models replace
-     * every earlier summarizer): a retired Gemma choice, or a v6 model the phone cannot hold, maps to [v6For].
-     * [totalMem] 0 (unknown) keeps a v6 choice and maps anything else to [DEFAULT_ID].
+     * every earlier summarizer): every phone with known RAM resolves to [v6For].
+     * [totalMem] <= 0 (unknown) keeps a non-pending v6 choice and maps anything else (including null) to [DEFAULT_ID].
      */
-    fun readerChoice(id: String, totalMem: Long): String {
-        val known = ALL.firstOrNull { it.id == id }
-        if (totalMem <= 0L) return known?.takeUnless { it.pendingArtifacts }?.id ?: DEFAULT_ID
-        return if (known != null && !known.pendingArtifacts && fitsRam(known, totalMem)) known.id else v6For(totalMem)
+    fun readerChoice(id: String?, totalMem: Long): String {
+        if (totalMem <= 0L) return ALL.firstOrNull { it.id == id }?.takeUnless { it.pendingArtifacts }?.id ?: DEFAULT_ID
+        return v6For(totalMem)
     }
 
     /** The v6 summarizers Settings lists on a phone with [totalMem] bytes: the one [v6For] picks. */

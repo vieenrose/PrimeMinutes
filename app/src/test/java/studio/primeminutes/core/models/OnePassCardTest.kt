@@ -77,7 +77,11 @@ class OnePassCardTest {
         }
         assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_ID, n6))
         assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_ID, n8))
-        assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_2GB_ID, n8))   // a choice that fits stays
+        assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_2GB_ID, n8))
+        assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(null, n8))
+        assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(null, n6))
+        assertEquals(LlmRegistry.DEFAULT_ID, LlmRegistry.readerChoice(null, 0L))
+        assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_ID, 0L))
         assertEquals(4096, LlmRegistry.byId(LlmRegistry.PRIME6_ID).auxCtx)   // Ask runs at 4k
         // Live reading beside the speech engine: 3.5GB from 7 GiB, 2GB from 5 GiB (6 GB phones); below, after transcription.
         assertEquals(LlmRegistry.PRIME6_MIN_RAM, LlmRegistry.byId(LlmRegistry.PRIME6_ID).liveMinRam)
