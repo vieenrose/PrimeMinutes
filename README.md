@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>錄下會議，手機自己整理出誰說了什麼、決定了什麼。</b><br>
-  逐字稿、AI 筆記與摘要全部在手機上離線完成，不用帳號，不上傳。
+  逐字稿與主題摘要全部在手機上離線完成，不用帳號，不上傳。
 </p>
 
 <p align="center">
@@ -23,16 +23,16 @@
 
 | | 怎麼裝 | 需求 | 掃碼 |
 |---|---|---|:---:|
-| **Android** | 到 [Releases](https://github.com/vieenrose/PrimeMinutes/releases/latest) 下載 APK，App 每天會自動檢查新版 | Android 8.0 以上、約 2019 年後的處理器（ARMv8.2）；RAM 5 GB 以上（8 GB 以上最順） | <img src="docs/screenshots/qr-android.png" width="100" alt="Android 下載 QR code"> |
+| **Android** | 到 [Releases](https://github.com/vieenrose/PrimeMinutes/releases/latest) 下載 APK，App 每天會自動檢查新版 | Android 8.0 以上、約 2019 年後的處理器（ARMv8.2）；RAM 6 GB 以上（7 GB 以上可用 Prime6-3.5GB） | <img src="docs/screenshots/qr-android.png" width="100" alt="Android 下載 QR code"> |
 | **iPhone** | 先裝 TestFlight，再開啟[公開測試連結](https://testflight.apple.com/join/saH9YxEA) | iOS 17.0 以上；RAM 4 GB 以上（6 GB 以上最順） | <img src="docs/screenshots/qr-ios.png" width="100" alt="iOS TestFlight QR code"> |
 
 Android 安裝時如果被擋：Play 安全防護跳出警告，點「更多詳細資料 → 仍要安裝」；小米／HyperOS 在安全提示中選擇允許即可（[#6](https://github.com/vieenrose/PrimeMinutes/issues/6)）。
 
-第一次開啟會先下載模型（約 2.5 GB 起，可設定只用 Wi‑Fi）。RAM 5 GB 以上的手機會邊錄邊整理筆記；8 GB 以上也能改用較完整的 Prime4 模型；較小的手機在錄完後才整理。
+第一次開啟會先下載模型（Prime6-2GB 約 3.4 GB；7 GB 以上 RAM 可改用 Prime6-3.5GB 約 4.4 GB，可設定只用 Wi‑Fi）。開啟「向會議提問」時另會使用 Prime4/E2B 模型。
 
 ## 能做什麼
 
-| 邊錄邊出字 | 自動整理筆記 | 摘要點了就聽原話 |
+| 邊錄邊出字 | 即時閱讀摘要 | 摘要點了就聽原話 |
 |:---:|:---:|:---:|
 | <img src="docs/screenshots/qs-capture.png" width="220" alt="錄音"> | <img src="docs/screenshots/05-agent.png" width="220" alt="AI 筆記"> | <img src="docs/screenshots/04-summary.png" width="220" alt="摘要"> |
 | **搜尋和提問** | **認得說話的人** | **一鍵分享** |
@@ -40,7 +40,7 @@ Android 安裝時如果被擋：Play 安全防護跳出警告，點「更多詳�
 
 - **邊錄邊出字**：說完話大約兩秒，文字就上螢幕，還標好是誰說的。
 - **一鍵開始錄音**：桌面小工具、通知欄快速設定或長按 App 圖示，不用先打開 App 就能開始錄音。
-- **自動整理筆記**：錄音時就把決議、待辦、提議、還沒定案的事和數字整理出來；停下後自動寫好摘要和標題。
+- **即時閱讀與主題摘要**：錄音時即時閱讀逐字稿，停下後單次產出帶 `[m:ss]` 出處的主題摘要與標題（≤ 36 字）。
 - **摘要點了就聽原話**：每個時間點都能直接播放，對照原本怎麼說；文字、說話者、換人位置都能修正，也能復原。
 - **搜尋和提問**：用意思找遍所有會議，直接問問題，回答會附上出處。
 - **認得說話的人**：名字用手機聯絡人，跨會議通用；開啟「辨識聲音」後，下次開會會建議名字（選用）。
