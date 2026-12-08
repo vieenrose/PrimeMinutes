@@ -23,18 +23,18 @@
 
 | | 怎麼裝 | 需求 | 掃碼 |
 |---|---|---|:---:|
-| **Android** | 到 [Releases](https://github.com/vieenrose/PrimeMinutes/releases/latest) 下載 APK，App 每天會自動檢查新版 | Android 8.0 以上、約 2019 年後的處理器（ARMv8.2）；RAM 6 GB 以上（7 GB 以上可用 Prime6-3.5GB） | <img src="docs/screenshots/qr-android.png" width="100" alt="Android 下載 QR code"> |
+| **Android** | 到 [Releases](https://github.com/vieenrose/PrimeMinutes/releases/latest) 下載 APK，App 每天會自動檢查新版 | Android 8.0 以上、約 2019 年後的處理器（ARMv8.2）；RAM 6 GB 以上（8 GB 以上可用 Prime6-3.5GB） | <img src="docs/screenshots/qr-android.png" width="100" alt="Android 下載 QR code"> |
 | **iPhone** | 先裝 TestFlight，再開啟[公開測試連結](https://testflight.apple.com/join/saH9YxEA) | iOS 17.0 以上；RAM 4 GB 以上（6 GB 以上最順） | <img src="docs/screenshots/qr-ios.png" width="100" alt="iOS TestFlight QR code"> |
 
 Android 安裝時如果被擋：Play 安全防護跳出警告，點「更多詳細資料 → 仍要安裝」；小米／HyperOS 在安全提示中選擇允許即可（[#6](https://github.com/vieenrose/PrimeMinutes/issues/6)）。
 
-第一次開啟會先下載模型（Prime6-2GB 約 3.4 GB；7 GB 以上 RAM 可改用 Prime6-3.5GB 約 4.4 GB，可設定只用 Wi‑Fi）。開啟「向會議提問」時另會使用 Prime4/E2B 模型。
+第一次開啟會先下載模型（Prime6-2GB 約 3.4 GB；8 GB 以上 RAM 可改用 Prime6-3.5GB 約 4.4 GB，可設定只用 Wi‑Fi）。開啟「向會議提問」時另會使用 Prime4/E2B 模型。
 
 ## 能做什麼
 
 | 邊錄邊出字 | 即時閱讀摘要 | 摘要點了就聽原話 |
 |:---:|:---:|:---:|
-| <img src="docs/screenshots/qs-capture.png" width="220" alt="錄音"> | <img src="docs/screenshots/05-agent.png" width="220" alt="AI 筆記"> | <img src="docs/screenshots/04-summary.png" width="220" alt="摘要"> |
+| <img src="docs/screenshots/qs-capture.png" width="220" alt="錄音"> | <img src="docs/screenshots/05-agent.png" width="220" alt="即時閱讀摘要"> | <img src="docs/screenshots/04-summary.png" width="220" alt="摘要"> |
 | **搜尋和提問** | **認得說話的人** | **一鍵分享** |
 | <img src="docs/screenshots/meeting-search-ask.gif" width="220" alt="搜尋與提問"> | <img src="docs/screenshots/people-voice-suggest-zh.png" width="220" alt="辨識聲音建議名字"> | <img src="docs/screenshots/share.gif" width="220" alt="分享"> |
 
