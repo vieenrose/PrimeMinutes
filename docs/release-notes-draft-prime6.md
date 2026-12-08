@@ -1,4 +1,4 @@
-# Release notes draft: Prime6 summarizers (Android)
+# Release notes draft: v0.58.0 — Prime6 summarizers (Android)
 
 ## What changed
 
