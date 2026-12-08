@@ -144,7 +144,7 @@ fun SettingsContent(
                 if (onOpenPeople != null) NavRow(stringResource(R.string.people_title), "${people.people.size}", "settings-people", enabled, onOpenPeople)
             }
             RowGroup(stringResource(R.string.settings_ai_group)) {
-                NavRow(stringResource(R.string.settings_reader_model), LlmRegistry.byId(config.llmModelId).displayName, "settings-row-reader") { page = "reader" }
+                NavRow(stringResource(R.string.settings_reader_model), readerModelLabel(config.llmModelId)?.let { stringResource(it) } ?: LlmRegistry.byId(config.llmModelId).displayName, "settings-row-reader") { page = "reader" }
                 NavRow(stringResource(R.string.settings_storage), "", "settings-row-storage") { page = "storage" }
                 NavRow(stringResource(R.string.settings_inference), "", "settings-row-inference") { page = "inference" }
             }

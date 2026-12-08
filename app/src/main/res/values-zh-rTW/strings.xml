@@ -62,13 +62,13 @@
     <string name="settings_language">語言</string>
     <string name="settings_storage">儲存空間</string>
     <string name="storage_total">裝置上的模型：%1$s</string>
-    <string name="storage_model_pending">AI 筆記模型尚未下載（%1$s），首次使用時自動下載。</string>
+    <string name="storage_model_pending">摘要模型尚未下載（%1$s），首次使用時自動下載。</string>
     <string name="storage_none">尚未下載任何模型</string>
     <string name="storage_delete">刪除模型</string>
     <string name="storage_delete_title">刪除這個模型？</string>
     <string name="storage_delete_body">%1$s（%2$s）下次使用時會重新下載。</string>
     <string name="model_kind_asr">轉錄模型</string>
-    <string name="model_kind_llm">AI 筆記模型</string>
+    <string name="model_kind_llm">摘要模型</string>
     <string name="model_kind_embed">搜尋模型</string>
     <string name="model_kind_other">其他</string>
     <string name="settings_about">關於</string>
@@ -137,7 +137,7 @@
     <string name="svc_downloading_models">正在下載模型（首次執行）…</string>
     <string name="svc_downloading_models_pct">正在下載模型… %d%%</string>
     <string name="svc_downloading_named">正在下載 %1$s…</string>
-    <string name="svc_summarization_model_pct">AI 筆記模型… %d%%</string>
+    <string name="svc_summarization_model_pct">摘要模型… %d%%</string>
     <string name="svc_preparing_named">正在準備 %1$s（僅首次，約一分鐘）…</string>
     <string name="svc_summarizing">摘要中…</string>
     <string name="show_more">顯示更多</string>
@@ -224,7 +224,7 @@
     <string name="svc_paused_time_limit">處理已因系統時間限制而暫停——重新開啟 Prime Minutes 即可繼續。</string>
 
     <string name="library_empty">尚無錄音——每段錄音都會自動儲存在這裡。</string>
-    <string name="first_run_download_notice">第一次錄音會下載語音與 AI 筆記模型（%1$s），建議使用 Wi‑Fi。</string>
+    <string name="first_run_download_notice">第一次錄音會下載語音與摘要模型（%1$s），建議使用 Wi‑Fi。</string>
 
     <!-- Studio refonte -->
     <string name="back">返回</string>
@@ -312,8 +312,8 @@
     <string name="pipeline_transcript_via">使用 %1$s · %2$s</string>
     <string name="pipeline_diar_nemotron">語者由 Nemotron-3 即時分離</string>
     <string name="svc_summary_failed">無法產生摘要——逐字稿已儲存</string>
-    <string name="agent_title">AI 筆記</string>
-    <string name="agent_starting">正在載入 AI 筆記…</string>
+    <string name="agent_title">AI 摘要</string>
+    <string name="agent_starting">正在載入 AI 摘要…</string>
     <string name="agent_state_starting">載入中</string>
     <string name="agent_state_listening">閱讀逐字稿</string>
     <string name="agent_state_reading">整理筆記中</string>
@@ -334,7 +334,7 @@
         <item quantity="other">%d 集</item>
     </plurals>
     <string name="settings_ask">向會議提問</string>
-    <string name="settings_ask_hint">在首頁點「提問」（或在搜尋框輸入問題後點「提問」）：AI 筆記模型根據搜尋找到的段落作答並註明出處。需要 AI 筆記模型與語意搜尋模型，且裝置閒置（沒有錄音、轉寫或摘要在進行）。</string>
+    <string name="settings_ask_hint">在首頁點「提問」（或在搜尋框輸入問題後點「提問」）：摘要模型根據搜尋找到的段落作答並註明出處。需要摘要模型與語意搜尋模型，且裝置閒置（沒有錄音、轉寫或摘要在進行）。</string>
     <string name="ask_title">提問</string>
     <string name="ask_experimental">實驗性</string>
     <string name="ask_cd">向會議提問</string>
@@ -342,14 +342,14 @@
     <string name="ask_loading">正在載入模型…</string>
     <string name="ask_thinking">思考中…</string>
     <string name="ask_busy">請等目前的錄音、轉寫或摘要完成後再提問。</string>
-    <string name="ask_no_model">尚未下載 AI 筆記模型（設定 › 儲存空間）。</string>
+    <string name="ask_no_model">尚未下載摘要模型（設定 › 儲存空間）。</string>
     <string name="ask_failed">提問失敗：%1$s</string>
     <string name="ask_cancel">停止</string>
     <string name="ask_followup_hint">繼續提問…</string>
     <string name="ask_sources">出處</string>
     <string name="ask_disclaimer">回答由裝置上的小模型產生，可能有誤——點出處即可核對。</string>
     <string name="agent_simple_listening">邊錄音邊閱讀逐字稿</string>
-    <string name="settings_reader_model">AI 筆記模型</string>
+    <string name="settings_reader_model">摘要模型</string>
     <string name="reader_model_e2b">行動版 E2B</string>
     <string name="reader_model_e4b">Prime4</string>
     <string name="reader_model_e4b_v1">行動版 E4B v1</string>
@@ -378,7 +378,7 @@
     <string name="dl_consent_title">下載 AI 模型？</string>
     <string name="dl_consent_total">需下載 %1$s</string>
     <string name="dl_consent_speech">• 語音辨識模型：%1$s</string>
-    <string name="dl_consent_reader">• AI 筆記模型：%1$s</string>
+    <string name="dl_consent_reader">• 摘要模型：%1$s</string>
     <string name="dl_consent_body">只需下載一次，之後所有會議都在這支手機上離線轉寫與摘要。</string>
     <string name="dl_consent_metered">目前未連上 Wi‑Fi，下載可能會使用行動數據。</string>
     <string name="dl_consent_now">立即下載</string>
@@ -564,7 +564,7 @@
     <string name="ask_meeting_clear_body">這場會議之前問過的問題和回答都會刪掉，刪了就找不回來。</string>
     <string name="ask_meeting_clear_action">清除</string>
     <string name="ask_reset">新對話</string>
-    <string name="search_results_notes">AI 筆記</string>
+    <string name="search_results_notes">AI 摘要</string>
     <string name="search_results_transcript">逐字稿</string>
     <string name="search_results_show">顯示結果清單</string>
     <string name="search_results_hide">隱藏結果清單</string>
@@ -645,7 +645,7 @@
     <string name="share_received">已收到會議並加入資料庫</string>
     <string name="share_hint_original">會議已存入 Prime Minutes，可以刪除「下載」中的原始檔案。</string>
     <string name="confirm_resummarize_title">要取代你編輯過的摘要嗎？</string>
-    <string name="confirm_resummarize_body">你改過摘要或行動項目。重新摘要會寫出新的內容取代它們（完成後仍可立即復原）。</string>
+    <string name="confirm_resummarize_body">你改過摘要。重新摘要會寫出新的內容取代它（完成後仍可立即復原）。</string>
     <string name="confirm_retranscribe_title">要捨棄你修改的逐字稿嗎？</string>
     <string name="confirm_retranscribe_body">你修正過部分段落的文字。重新轉錄會依錄音重寫整份逐字稿，這些修正將會遺失。</string>
     <!-- Online-import notice, unsupported video links, sharing an online-sourced meeting, licenses -->
@@ -680,7 +680,7 @@
     <string name="share_what_session">整場會議（.pmin）</string>
     <string name="share_what_session_desc">錄音、逐字稿、說話者、摘要、待辦和筆記，可在 Prime Minutes 開啟。</string>
     <string name="share_what_pdf">摘要＋逐字稿</string>
-    <string name="share_what_pdf_desc">摘要和待辦事項都連到它引用的逐字稿段落。</string>
+    <string name="share_what_pdf_desc">摘要連到它引用的逐字稿段落。</string>
     <string name="share_what_audio">只有錄音（.m4a）</string>
     <string name="share_what_audio_desc">只有錄音，沒有逐字稿。</string>
     <string name="share_attach_audio">附上錄音（%1$s）</string>
@@ -709,7 +709,7 @@
     </plurals>
     <!-- Redesign 2026-10 -->
     <string name="dl_part_speech">語音辨識＋講者</string>
-    <string name="dl_part_reader">會議讀者（AI 筆記）</string>
+    <string name="dl_part_reader">摘要模型</string>
     <string name="dl_part_done">完成</string>
     <string name="settings_general">一般</string>
     <string name="settings_ai_group">AI 模型</string>
