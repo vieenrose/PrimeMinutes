@@ -20,7 +20,6 @@ struct SettingsView: View {
     @State private var delay = Prefs.speakerDelay
     @State private var asrIndex = Double(AsrRegistry.latencies.firstIndex(of: Prefs.asrLatency) ?? 3)
     @AppStorage("textSize") private var textSize = 0
-    @AppStorage("showActions") private var showActions = false
     @AppStorage("askOn") private var askEnabled = true
     @AppStorage(BackgroundCheck.enabledKey) private var bgCheck = false
     @ObservedObject private var indexer = LibraryIndexer.shared

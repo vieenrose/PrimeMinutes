@@ -145,7 +145,6 @@ struct AgentPanel: View {
                 } else {
                     if detailed && hasProcess { Detailed(agent: agent, st: st, seek: seek, opened: $opened, color: color, line: line) }
                     else { Simple(agent: agent, st: st, seek: seek, line: line) }
-                    if !agent.notes.isEmpty { Text(L("agent_notes_caution")).font(.caption2).foregroundStyle(.secondary) }
                     HStack(spacing: 20) {
                         if done { Button(L("agent_hide_process")) { expandedOverride = false } }
                         if hasProcess { Button(L(detailed ? "agent_view_simple" : "agent_view_detailed")) { detailed.toggle(); if !detailed { showLog = false } }.foregroundStyle(.secondary) }

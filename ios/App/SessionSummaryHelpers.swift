@@ -46,19 +46,6 @@ struct SessionSummaryTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(L("ai_disclaimer")).font(Vox.fontMeta).foregroundStyle(Vox.ink3)
             } }
-            if false, showActions, let a = session.actionItems { VStack(alignment: .leading, spacing: 6) {
-                SessionCard {
-                    HStack(spacing: 16) {
-                        Text(L("card_action_items")).font(.headline); Spacer()
-                        CardActionsMenu(copyLabel: L("cd_copy_actions"), onCopy: onCopyActions, onEdit: onEditActions)
-                    }
-                    Collapsible(lines: 8) { Text(Markdown.render(refs(a), anchors: playerAvailable ? Color.secondary : nil, speakers: names)) }.environment(\.openURL, OpenURLAction { u in
-                        if u.scheme == "vox", let t = Double(u.host ?? "") { onSeekPlay(t); return .handled }
-                        return .systemAction })
-                        .contextMenu { CardActionItems(onCopy: onCopyActions, onEdit: onEditActions) }
-                }
-                CardFooter(text: L("actions_verify_hint"), warning: true)
-            } }
             // Android NotesSection: what the v2 NOTES format adds to a prose summary, an empty section shows nothing.
             if let n = session.legacyNotes.flatMap(MeetingNotes.parse) {
                 notesSection(L("notes_decisions"), n.decisions)
