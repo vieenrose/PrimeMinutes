@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>錄下會議，手機自己整理出誰說了什麼、決定了什麼。</b><br>
-  逐字稿、AI 筆記與摘要全部在手機上離線完成，不用帳號，不上傳。
+  逐字稿與主題摘要全部在手機上離線完成，不用帳號，不上傳。
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
 </p>
 
 <p align="center"><img src="docs/screenshots/demo-studio.gif" width="300" alt="功能導覽"><br>
-<sub>iPhone 實機導覽：場次庫與合集 → 點摘要裡的時間看原話（跟著播放）→ 筆記 → 逐字稿 → 只問這個合集，回答附出處 → 處理佇列（<a href="docs/screenshots/demo-studio.mp4">MP4</a>）</sub></p>
+<sub>iPhone 實機導覽：場次庫與合集 → 點摘要裡的時間看原話（跟著播放）→ 逐字稿 → 只問這個合集，回答附出處 → 處理佇列（<a href="docs/screenshots/demo-studio.mp4">MP4</a>）</sub></p>
 
 ## 下載安裝
 
@@ -26,7 +26,7 @@
 | **Android** | 到 [Releases](https://github.com/vieenrose/PrimeMinutes/releases/latest) 下載 APK，App 每天會自動檢查新版 | Android 8.0 以上；RAM 5 GB 以上（8 GB 以上最順） | <img src="docs/screenshots/qr-android.png" width="100" alt="Android 下載 QR code"> |
 | **iPhone** | 先裝 TestFlight，再開啟[公開測試連結](https://testflight.apple.com/join/saH9YxEA) | iOS 17.0 以上；RAM 4 GB 以上（6 GB 以上最順） | <img src="docs/screenshots/qr-ios.png" width="100" alt="iOS TestFlight QR code"> |
 
-第一次開啟會先下載模型（約 2.5 GB 起，可設定只用 Wi‑Fi）。iPhone 更新由 TestFlight 負責。RAM 6 GB 以上最順，也能改用較完整的 E4B 模型；RAM 4 GB 的 iPhone 同樣會邊錄邊整理筆記（使用 E2B 模型）。
+第一次開啟會先下載模型（4–6 GB RAM 機型使用 Prime6‑2GB，約 2 GB；8 GB 以上機型使用 Prime6‑3.5GB，約 3.5 GB；可設定只用 Wi‑Fi；開啟「向會議提問」時另載 Prime4 / E2B）。iPhone 更新由 TestFlight 負責。
 
 RAM 4 GB 以上的機型（iOS 17 以上）：
 
@@ -36,19 +36,19 @@ RAM 4 GB 以上的機型（iOS 17 以上）：
 | **iPhone（6 GB，較順）** | 12 Pro、12 Pro Max、13 Pro、13 Pro Max、14、14 Plus、14 Pro、14 Pro Max、15、15 Plus |
 | **iPhone（8 GB 以上，最順）** | 15 Pro、15 Pro Max、16、16 Plus、16 Pro、16 Pro Max、16e、17、17 Pro、17 Pro Max、17e、Air |
 
-實機測試過 iPhone 13（4 GB）與 iPhone 14 Pro Max；其他機型依記憶體容量列出，XS、XS Max 的晶片（A12）較慢，邊錄邊整理筆記可能跟不上。3 GB 機型（如 iPhone XR）無法執行。
+實機測試過 iPhone 13（4 GB，Prime6‑2GB）、iPhone 14 Pro Max 與 iPhone 17e（8 GB，Prime6‑3.5GB）；其他機型依記憶體容量列出，XS、XS Max 的晶片（A12）較慢。3 GB 機型（如 iPhone XR）無法執行。
 
 ## 能做什麼
 
-| 邊錄邊出字 | 自動整理筆記 | 摘要點了就聽原話 |
+| 邊錄邊出字 | 一氣呵成主題摘要 | 摘要點了就聽原話 |
 |:---:|:---:|:---:|
-| <img src="docs/screenshots/qs-capture.png" width="220" alt="錄音"> | <img src="docs/screenshots/17-process.png" width="220" alt="AI 筆記"> | <img src="docs/guide/70-citation-preview.png" width="220" alt="摘要：點時間看原話預覽"> |
+| <img src="docs/screenshots/qs-capture.png" width="220" alt="錄音"> | <img src="docs/screenshots/10-summary.png" width="220" alt="主題摘要"> | <img src="docs/guide/70-citation-preview.png" width="220" alt="摘要：點時間看原話預覽"> |
 | **搜尋和提問** | **認得說話的人** | **逐字稿隨手修正** |
 | <img src="docs/screenshots/meeting-search-ask.gif" width="220" alt="搜尋與提問"> | <img src="docs/screenshots/people-voice-suggestion.png" width="220" alt="辨識聲音建議名字"> | <img src="docs/screenshots/11-transcript.png" width="220" alt="逐字稿"> |
 
 - **一鍵開始錄音**：對 Siri 說「用 Prime Minutes 錄音」，或用控制中心、鎖定畫面、動作按鈕、主畫面小工具，直接打開錄音室開錄。
 - **邊錄邊出字**：說完話大約兩秒，文字就上螢幕，還標好是誰說的。
-- **自動整理筆記**：錄音時就把決議、待辦、提議、還沒定案的事和數字整理出來；停下後自動寫好摘要和標題。
+- **主題摘要與精簡標題**：停下後由 Prime6 一次讀完整場逐字稿，寫出附 `[m:ss]` 時間引用的主題摘要與 36 字以內的標題。
 - **摘要點了就聽原話**：每個時間點都能直接播放，播放器上方同時跳出那幾句原話，對照原本怎麼說；文字、說話者、換人位置都能修正，也能復原。
 - **搜尋和提問**：用意思找遍所有會議，直接問問題，回答會附上出處。
 - **合集**：同一個專案的會議收進一個合集（例如「尾牙籌備」），可以只針對這幾場提問；標題開頭一樣的會議，App 會主動問要不要建成合集。
@@ -57,7 +57,7 @@ RAM 4 GB 以上的機型（iOS 17 以上）：
 
 ## 隱私與離線
 
-- 錄音、逐字稿、筆記和聲音資料都只存在你的手機，所有模型都在手機上跑。
+- 錄音、逐字稿、摘要和聲音資料都只存在你的手機，所有模型都在手機上跑。
 - 只有下載模型和檢查 Podcast 新集數會連網；不登入帳號，也不上傳雲端。
 - 「辨識聲音」預設關閉，聲音資料不會匯出或備份，隨時可以刪除。幫別人命名前請先取得同意。
 - 匯入或分享的內容由你自己負責；Podcast 等線上內容請確認你有權轉錄，從這類來源分享時預設不附音訊。
