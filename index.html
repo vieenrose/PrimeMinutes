@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Prime Minutes｜會議紀錄，在手機上就寫好</title>
-<meta name="description" content="錄下會議，逐字稿即時出現並標出誰在說話，AI 邊聽邊記筆記、寫好摘要，還能搜尋和提問。全程在手機上完成，不上傳。Android 與 iPhone。">
+<meta name="description" content="錄下會議，逐字稿即時出現並標出誰在說話，停下後 Prime6 一次寫出主題摘要與精簡標題，還能搜尋和提問。全程在手機上完成，不上傳。Android 與 iPhone。">
 <meta name="theme-color" content="#F5F7FA">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Prime Minutes｜會議紀錄，在手機上就寫好">
@@ -212,11 +212,11 @@ footer .links{display:flex;gap:18px}
     <div>
       <div class="tag"><b>新版</b>全新介面：更安靜的配色、分頁更清楚</div>
       <h1>開完會，<br><em>紀錄</em>已經寫好了。</h1>
-      <p class="lead">邊錄邊出逐字稿、標出誰在說話，AI 同時記下決議和待辦。停止錄音，摘要和標題就寫好了。全程在手機上完成，不上傳。</p>
+      <p class="lead">邊錄邊出逐字稿、標出誰在說話。停止錄音，Prime6 一次讀完整場寫出主題摘要和精簡標題。全程在手機上完成，不上傳。</p>
       <div class="dls" id="download">
         <a class="dl pri" href="https://github.com/vieenrose/PrimeMinutes/releases/latest">
           <img class="qr" src="landing-v2/assets/qr-android.svg" alt="Android 版下載 QR code" width="84" height="84">
-          <span><b><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.6 9.48l1.84-3.18a.38.38 0 00-.66-.38l-1.86 3.22A11.4 11.4 0 0012 8.1c-1.77 0-3.43.38-4.92 1.04L5.22 5.92a.38.38 0 00-.66.38L6.4 9.48A10.8 10.8 0 001 18h22a10.8 10.8 0 00-5.4-8.52zM7 15.25a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5zm10 0a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5z"/></svg>下載 Android 版</b><small>v0.58.0・Android 8.0 以上</small><em>手機掃描或點擊下載</em></span></a>
+          <span><b><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.6 9.48l1.84-3.18a.38.38 0 00-.66-.38l-1.86 3.22A11.4 11.4 0 0012 8.1c-1.77 0-3.43.38-4.92 1.04L5.22 5.92a.38.38 0 00-.66.38L6.4 9.48A10.8 10.8 0 001 18h22a10.8 10.8 0 00-5.4-8.52zM7 15.25a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5zm10 0a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5z"/></svg>下載 Android 版</b><small>v0.58.1・Android 8.0 以上</small><em>手機掃描或點擊下載</em></span></a>
         <a class="dl" href="https://testflight.apple.com/join/saH9YxEA">
           <img class="qr" src="landing-v2/assets/qr-ios.svg" alt="iPhone 公開測試 QR code" width="84" height="84">
           <span><b><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31a4.05 4.05 0 00-3.19-1.73c-1.36-.14-2.65.8-3.34.8-.69 0-1.75-.78-2.88-.76A4.26 4.26 0 005.26 9.8c-1.53 2.65-.39 6.58 1.1 8.73.73 1.05 1.6 2.24 2.74 2.2 1.1-.05 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.07 2.65-2.13a9.4 9.4 0 001.2-2.46 3.82 3.82 0 01-2.28-3.52zM14.2 6.13a3.9 3.9 0 00.9-2.82 3.97 3.97 0 00-2.57 1.33 3.7 3.7 0 00-.92 2.73 3.28 3.28 0 002.59-1.24z"/></svg>iPhone 公開測試</b><small>TestFlight・iOS 17 以上</small><em>手機掃描或點擊加入</em></span></a>
@@ -226,7 +226,7 @@ footer .links{display:flex;gap:18px}
     <div style="display:grid">
       <div class="phone">
         <video src="landing-v2/assets/demo.mp4" poster="landing-v2/assets/demo-poster.webp" autoplay muted loop playsinline preload="none"
-          aria-label="示範：錄音時邊記筆記、佇列暫停再繼續、點摘要時間看原話、在合集裡提問、搜尋所有會議"></video>
+          aria-label="示範：即時轉錄與閱讀、Prime6 主題摘要與時間引用、摘要模型設定"></video>
       </div>
       <p class="caption">邊錄邊記、佇列暫停再繼續、點時間看原話、在合集裡提問（Android Note10+；部分片段加速）</p>
     </div>
@@ -253,7 +253,7 @@ footer .links{display:flex;gap:18px}
     <p class="sub">不用設定、不用等上傳。停止之後，摘要、筆記和標題會自己完成。</p>
     <div class="steps">
       <div class="step"><figure><img class="shot" loading="lazy" src="landing-v2/assets/qs-capture.webp" alt="錄音畫面：逐字稿即時出現，講者以顏色標示" width="480" height="1040"><figcaption><b>錄音</b>字隨著說話出現，標上是誰。</figcaption></figure></div>
-      <div class="step"><figure><img class="shot" loading="lazy" src="landing-v2/assets/10-summary.webp" alt="主題摘要：一次讀完整場逐字稿，附時間引用" width="480" height="1040"><figcaption><b>主題摘要</b>停下後一次讀完整場，附時間引用與精簡標題。</figcaption></figure></div>
+      <div class="step"><figure><img class="shot" loading="lazy" src="landing-v2/assets/17-process.webp" alt="邊聽邊讀：錄音時即時轉錄與預讀" width="480" height="1040"><figcaption><b>邊聽邊讀</b>錄音時逐字稿即時出現，並同步預讀。</figcaption></figure></div>
       <div class="step"><figure><img class="shot" loading="lazy" src="landing-v2/assets/10-summary.webp" alt="摘要畫面：會議摘要，附時間點" width="480" height="1040"><figcaption><b>摘要寫好</b>每句都附時間，點了就播原話。</figcaption></figure></div>
       <div class="step"><figure><img class="shot" loading="lazy" src="landing-v2/assets/11-transcript.webp" alt="逐字稿畫面：依講者分段的完整對話" width="480" height="1040"><figcaption><b>修正、分享</b>長按改字、改講者，再分享出去。</figcaption></figure></div>
     </div>
@@ -306,16 +306,16 @@ footer .links{display:flex;gap:18px}
         <p class="k">摘要與筆記</p>
         <h3>每一句重點，都點得回原話</h3>
         <p class="d">摘要分段寫好，筆記照類型分開。句尾的時間標記 <span class="cite">12:04</span> 點一下，就從那裡開始播。</p>
-        <div class="ntypes" aria-label="筆記類型"><span>決議</span><span>待辦</span><span>提議</span><span>還沒定案</span><span>重要數字</span></div>
+        <div class="ntypes" aria-label="摘要重點"><span>主題段落</span><span>決議結論</span><span>時間引用</span><span>精簡標題</span></div>
         <ul class="bul">
           <li>很長的會也會<b>寫完整</b>，<span>分段接著寫</span></li>
-          <li>決議、待辦、數字旁有「核對」標記，<span>提醒你點回去確認</span></li>
+          <li>每個結論旁都有可點擊的 <code>[m:ss]</code> 時間引用，<span>點一下就跳回原話播放</span></li>
           <li>點時間標記，<b>原話就在播放器上方展開</b>，<span>不必離開摘要</span></li>
         </ul>
       </div>
       <div class="media">
         <img class="shot" loading="lazy" src="landing-v2/assets/cite-preview-zh.webp" alt="摘要分頁：點時間標記，原話在播放器上方展開" width="480" height="1040">
-        <img class="shot" loading="lazy" src="landing-v2/assets/notes-zh.webp" alt="筆記分頁：決議、待辦等分類，附「核對」" width="480" height="1013">
+        <img class="shot" loading="lazy" src="landing-v2/assets/10-summary.webp" alt="主題摘要：依主題整理，附可點擊時間引用" width="480" height="1039">
       </div>
     </article>
 
@@ -361,14 +361,14 @@ footer .links{display:flex;gap:18px}
         <h3>先選內容，再選要送去哪</h3>
         <p class="d">一個分享按鈕：整場會議、摘要加逐字稿，或只有錄音。</p>
         <ul class="bul">
-          <li>給主管：<b>PDF 或 Word</b>，<span>摘要、待辦在前，逐字稿在後</span></li>
+          <li>給主管：<b>PDF 或 Word</b>，<span>摘要在前，逐字稿在後</span></li>
           <li>給同事：<b>整場會議檔</b>，<span>iPhone、Android 互相打得開</span></li>
           <li>純文字、Markdown，<span>或用你自己的郵件 App 寄給與會者</span></li>
         </ul>
       </div>
       <div class="media">
         <img class="shot" loading="lazy" src="landing-v2/assets/share-sheet-zh.webp" alt="分享選單：選擇內容與格式" width="480" height="1039">
-        <img class="shot" loading="lazy" src="landing-v2/assets/share-pdf-zh.webp" alt="PDF：摘要、待辦與逐字稿" width="480" height="1039">
+        <img class="shot" loading="lazy" src="landing-v2/assets/share-pdf-zh.webp" alt="PDF：摘要與逐字稿" width="480" height="1039">
       </div>
     </article>
   </div>
@@ -413,7 +413,7 @@ footer .links{display:flex;gap:18px}
     <h2>我的手機可以用嗎？</h2>
     <div class="specs">
       <div class="spec"><h3><svg viewBox="0 0 24 24" fill="#3DA35D" aria-hidden="true"><path d="M17.6 9.48l1.84-3.18a.38.38 0 00-.66-.38l-1.86 3.22A11.4 11.4 0 0012 8.1c-1.77 0-3.43.38-4.92 1.04L5.22 5.92a.38.38 0 00-.66.38L6.4 9.48A10.8 10.8 0 001 18h22a10.8 10.8 0 00-5.4-8.52z"/></svg>Android</h3>
-        <dl><dt>系統</dt><dd>Android 8.0 以上</dd><dt>記憶體</dt><dd>5 GB 以上：錄音時同步記筆記（8 GB 以上最順）；較小的手機錄完再整理</dd><dt>安裝</dt><dd>下載 APK 安裝，App 每天檢查一次新版</dd></dl></div>
+        <dl><dt>系統</dt><dd>Android 8.0 以上</dd><dt>記憶體</dt><dd>5 GB 以上：4–6 GB 使用 Prime6‑2GB，8 GB 以上使用 Prime6‑3.5GB</dd><dt>安裝</dt><dd>下載 APK 安裝，App 每天檢查一次新版</dd></dl></div>
       <div class="spec"><h3><svg viewBox="0 0 24 24" fill="#14202E" aria-hidden="true"><path d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31a4.05 4.05 0 00-3.19-1.73c-1.36-.14-2.65.8-3.34.8-.69 0-1.75-.78-2.88-.76A4.26 4.26 0 005.26 9.8c-1.53 2.65-.39 6.58 1.1 8.73.73 1.05 1.6 2.24 2.74 2.2 1.1-.05 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.07 2.65-2.13a9.4 9.4 0 001.2-2.46 3.82 3.82 0 01-2.28-3.52z"/></svg>iPhone</h3>
         <dl><dt>系統</dt><dd>iOS 17 以上</dd><dt>記憶體</dt><dd>4 GB 以上（6 GB 以上最順）；3 GB 機型（如 iPhone XR）無法執行</dd><dt>安裝</dt><dd>TestFlight 公開測試</dd></dl></div>
     </div>
@@ -447,7 +447,7 @@ footer .links{display:flex;gap:18px}
     <div class="dls">
       <a class="dl pri" href="https://github.com/vieenrose/PrimeMinutes/releases/latest">
         <img class="qr" loading="lazy" src="landing-v2/assets/qr-android.svg" alt="Android 版下載 QR code" width="84" height="84">
-        <span><b>下載 Android 版</b><small>v0.58.0・Android 8.0 以上</small><em>手機掃描或點擊下載</em></span></a>
+        <span><b>下載 Android 版</b><small>v0.58.1・Android 8.0 以上</small><em>手機掃描或點擊下載</em></span></a>
       <a class="dl" href="https://testflight.apple.com/join/saH9YxEA">
         <img class="qr" loading="lazy" src="landing-v2/assets/qr-ios.svg" alt="iPhone 公開測試 QR code" width="84" height="84">
         <span><b>iPhone 公開測試</b><small>TestFlight・iOS 17 以上</small><em>手機掃描或點擊加入</em></span></a>
@@ -458,7 +458,7 @@ footer .links{display:flex;gap:18px}
 
 <footer>
   <div class="wrap">
-    <div>© 2026 Prime Minutes・Android v0.58.0・iOS 0.58.0</div>
+    <div>© 2026 Prime Minutes・Android v0.58.1・iOS 0.58.1</div>
     <div class="links">
       <a href="https://github.com/vieenrose/PrimeMinutes/issues">聯絡我們</a>
       <a href="https://github.com/vieenrose/PrimeMinutes/discussions">討論區</a>
