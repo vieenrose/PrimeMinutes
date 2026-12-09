@@ -70,23 +70,32 @@ enum ShareCore {
     /// The shared files' base name: `2026-10-29 Weekly sync`, characters Files / mail / FAT / APFS refuse replaced,
     /// at most 60 title characters and 180 UTF-8 bytes total; no title → `2026-10-29 Prime Minutes`.
     static func fileBase(title: String, date: Date?, timeZone: TimeZone = .current) -> String {
-        let illegal: Set<Character> = Set("/\\:*?\"<>|;\u{FF1A}\u{FF1B}\u{FF1F}\n\r\t")
+        let normalized = title.precomposedStringWithCanonicalMapping
+        let illegal: Set<Character> = Set("/\\:*?\"<>|;\u{FF1A}\u{FF1B}\u{FF1F}\u{FF0F}\u{FF3C}\u{FF0A}\u{FF02}\u{FF1C}\u{FF1E}\u{FF5C}\n\r\t")
         var t = ""
-        t.reserveCapacity(title.count)
-        for ch in title {
-            let isControl = ch.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
-            t.append((illegal.contains(ch) || isControl) ? " " : ch)
+        t.reserveCapacity(normalized.count)
+        for ch in normalized {
+            let isControlOrFormat = ch.unicodeScalars.contains {
+                CharacterSet.controlCharacters.contains($0)
+                    || $0.value == 0x0085 || $0.value == 0x2028 || $0.value == 0x2029
+                    || $0.properties.generalCategory == .format
+            }
+            t.append((illegal.contains(ch) || isControlOrFormat) ? " " : ch)
         }
-        t = t.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\.{2,}"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: " ."))
 
-        let hasAlnum = t.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
-        if t.isEmpty || !hasAlnum { t = "Prime Minutes" }
-
-        let stem = t.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? t
-        if windowsReservedNames.contains(stem.uppercased()) {
-            t = "_\(t)"
+        func hasAlnum(_ s: String) -> Bool {
+            s.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
         }
+        func isWindowsReserved(_ s: String) -> Bool {
+            let stem = s.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? s
+            return windowsReservedNames.contains(stem.trimmingCharacters(in: .whitespaces).uppercased())
+        }
+
+        if t.isEmpty || !hasAlnum(t) { t = "Prime Minutes" }
+        if isWindowsReserved(t) { t = "_\(t)" }
 
         let prefix: String
         if let date {
@@ -109,7 +118,15 @@ enum ShareCore {
             charCount += 1
         }
         clipped = clipped.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
-        if clipped.isEmpty { clipped = "Prime Minutes" }
+        if clipped.isEmpty || !hasAlnum(clipped) { clipped = "Prime Minutes" }
+        if prefix.isEmpty && isWindowsReserved(clipped) {
+            let guarded = "_" + clipped
+            if guarded.count <= 60 && guarded.utf8.count <= maxBytes {
+                clipped = guarded
+            } else {
+                clipped = "Prime Minutes"
+            }
+        }
         return prefix + clipped
     }
 

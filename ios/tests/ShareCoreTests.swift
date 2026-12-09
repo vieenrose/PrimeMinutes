@@ -51,7 +51,17 @@ import Foundation
         let cjkEmoji = String(repeating: "搬", count: 50) + String(repeating: "🏢", count: 20)
         let capped = ShareCore.fileBase(title: cjkEmoji, date: d, timeZone: tz)
         check(capped.utf8.count <= 180 && capped.hasPrefix("2026-10-29 "), "UTF-8 byte cap <= 180: \(capped.utf8.count)")
-        check(capped.unicodeScalars.count == capped.unicodeScalars.count && !capped.isEmpty, "valid UTF-8")
+        check(String(decoding: Array(capped.utf8), as: UTF8.self) == capped && !capped.contains("\u{FFFD}"), "valid UTF-8")
+        let familyEmoji = String(repeating: "👨‍👩‍👧‍👦", count: 20)
+        let cappedFamily = ShareCore.fileBase(title: familyEmoji, date: d, timeZone: tz)
+        check(cappedFamily.utf8.count <= 180 && !cappedFamily.contains("\u{FFFD}") && String(decoding: Array(cappedFamily.utf8), as: UTF8.self) == cappedFamily, "multi-scalar grapheme cluster not split")
+        check(ShareCore.fileBase(title: "CON .txt", date: nil) == "_CON .txt", "Windows reserved name with space before dot")
+        check(ShareCore.fileBase(title: String(repeating: "「", count: 60) + "ABC", date: nil) == "Prime Minutes", "60 punctuation chars + ABC fallback")
+        check(ShareCore.fileBase(title: "A／B＼C＊D＜E＞F｜G", date: nil) == "A B C D E F G", "full-width illegal chars")
+        check(ShareCore.fileBase(title: "a\u{202E}b\u{0085}c\u{2028}d", date: nil) == "a b c d", "bidi / C1 / line-separator stripping")
+        let noDotDot1 = ShareCore.fileBase(title: "a..b", date: nil)
+        let noDotDot2 = ShareCore.fileBase(title: "foo/../bar", date: nil)
+        check(!noDotDot1.contains("..") && !noDotDot2.contains(".."), "no .. in output: \(noDotDot1) / \(noDotDot2)")
 
         // PDF links: a cite goes to the last turn starting at or before it; a turn goes back to its first cite.
         check(ShareCore.target(75, [1, 65, 81]) == 1 && ShareCore.target(0, [5]) == 0 && ShareCore.target(3, []) == nil, "cite target")
