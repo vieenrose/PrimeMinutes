@@ -240,7 +240,7 @@ App 不登入任何帳號，也不直接上傳到雲端。
 
 ## 5. 錄音室
 
-<img src="guide/24b-capture-live.png" width="270" alt="錄音室"> <img src="guide/24-capture.png" width="270" alt="錄音室，模型載入中"> <img src="guide/24c-first-reading.png" width="270" alt="第一次閱讀倒數">
+<img src="guide/24b-capture-live.png" width="270" alt="錄音室"> <img src="guide/24-capture.png" width="270" alt="錄音室，模型載入中"> <img src="guide/24c-first-reading.png" width="270" alt="多語者即時分離">
 
 畫面上方中間的小膠囊顯示紅點與已錄時間（模型還在載入時改顯示目前狀態），下方是隨聲音捲動的波形。逐字稿從畫面頂端往下長，在說話後依設定的轉寫延遲出現（預設約 2 秒，見第 9 節）；語者確定後標上顏色標籤，尚未確定的句子為淺灰。往上捲回去看時畫面不會被拉走，按「最新」回到最下面。手機過熱、記憶體或電量不足、處理器滿載、儲存空間不到 500 MB 或麥克風被其他 App 中斷時，畫面上方會出現一行提醒；CPU、記憶體、電池數值平常不顯示，有提醒時才出現，也可從右上角 ⋮ →「顯示效能資訊」一直顯示。RAM 8 GB 以上的手機在錄音中同步預填閱讀；較小的手機在錄音結束後閱讀。第一次錄音時，模型下載的進度也顯示在這裡，麥克風在下載期間已開始錄音；下載後摘要模型會準備一次（「正在準備…（僅首次，約一分鐘）」）。
 
@@ -468,7 +468,7 @@ Compose 介面測試需在實機上執行（x86_64 模擬器上會出現 “Unab
 
 示範會議為兩場合成會議：尾牙籌備會議與辦公室搬遷會議（各三位語者，約 7 分半，[`docs/demo`](demo)）。動畫與截圖在 Galaxy Note10+ 上錄製（Prime6，淺色主題）。加速的段落在畫面右側標示倍數（×N），其餘為即時。
 
-<p><img src="screenshots/agent-live.gif" width="280" alt="錄音與轉錄即時處理"><br><sub>對辦公室搬遷會議重新處理時，即時轉錄逐字稿與說話者分離。</sub></p>
+<p><img src="screenshots/agent-live.gif" width="280" alt="錄音與即時摘要串流"><br><sub>三位語者即時分離錄音，結束後無縫銜接單調遞增進度條與即時串流摘要；長會議分段時第一段完成即刻顯示，點「看過程」可開啟四步驟「本機 AI 摘要」進度面板（見 <a href="guide/05b-run-info.png">05b-run-info.png</a>）。</sub></p>
 
 | 語意搜尋 | 向會議提問 |
 |:---:|:---:|

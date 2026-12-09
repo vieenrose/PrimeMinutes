@@ -159,4 +159,36 @@ class SummaryStreamSanitizerTest {
         sanitizer.onToken("1")
         assertEquals(2, emitCount)
     }
+
+    @Test
+    fun `strips Traditional Chinese hash plan line and preserves body`() {
+        val sanitizer = SummaryStreamSanitizer()
+        sanitizer.onToken("# 計畫：討論內容（0:19–0:33）\n\n## 搬遷進度\n內容")
+        val snap = sanitizer.flush()
+        assertEquals("## 搬遷進度\n內容", snap.fullCleanText)
+    }
+
+    @Test
+    fun `strips token-by-token Chinese hash plan line`() {
+        val sanitizer = SummaryStreamSanitizer()
+        listOf("#", " ", "計畫", "：", "主題\n\n## 標題").forEach { sanitizer.onToken(it) }
+        val snap = sanitizer.flush()
+        assertEquals("## 標題", snap.fullCleanText)
+    }
+
+    @Test
+    fun `strips Simplified Chinese plan line`() {
+        val sanitizer = SummaryStreamSanitizer()
+        sanitizer.onToken("计划：讨论内容\n\n## 总结\n正文")
+        val snap = sanitizer.flush()
+        assertEquals("## 总结\n正文", snap.fullCleanText)
+    }
+
+    @Test
+    fun `normal h2 heading at stream start is not suppressed`() {
+        val sanitizer = SummaryStreamSanitizer()
+        listOf("#", "#", " 標題\n內容").forEach { sanitizer.onToken(it) }
+        val snap = sanitizer.flush()
+        assertEquals("## 標題\n內容", snap.fullCleanText)
+    }
 }
