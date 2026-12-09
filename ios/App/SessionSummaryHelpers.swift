@@ -118,7 +118,7 @@ private struct StaticSessionSummaryBody: View {
     var body: some View {
         VStack(spacing: 12) {
             // Redesign: one AI status line (Details opens the Summary Run Info sheet) instead of the agent card.
-            if running || agent?.phase == .failed || agent?.runSummaryMeta != nil || agent?.state == .done {
+            if running || agent?.phase == .failed || agent?.runSummaryMeta != nil || (!session.summary.isEmpty && (agent?.state == .done || agent?.phase == .done)) {
                 Button { onToggleProcess() } label: {
                     HStack(spacing: 8) {
                         Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)

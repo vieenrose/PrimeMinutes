@@ -147,11 +147,14 @@ import os
             @MainActor final class RunGuard { var finished = false }
             let runGuard = await MainActor.run { RunGuard() }
             let isResummarize = cached != nil
-            let existingSession: Session? = await {
-                guard isResummarize, let jobId = job?.id else { return nil }
-                if let r = await MainActor.run(body: { self.resummarized[jobId] }) { return r }
-                return await library.all().first { $0.id == jobId }
-            }()
+            var existingSession: Session? = nil
+            if isResummarize, let jobId = job?.id {
+                if let r = await MainActor.run(body: { self.resummarized[jobId] }) {
+                    existingSession = r
+                } else {
+                    existingSession = await library.all().first { $0.id == jobId }
+                }
+            }
             await MainActor.run {
                 if isResummarize, let existing = existingSession, !existing.summary.isEmpty {
                     agentUi.beginResummarize(summary: existing.summary, title: existing.title)
@@ -244,7 +247,7 @@ import os
             var fedUntil = prior.last?.end ?? -1   // end of the last line handed to the reader: finish() feeds what follows
             if resume != nil { for u in prior { if let l = readerLine(u) { worker.offer(l) } }; offered = prior.count; StatusLog.add("trace resume at \(Int(seam)) s, \(prior.count) utterances kept") }
             do {
-                if !live && !lowRam {
+                if cached == nil && !live && !lowRam {
                 await MainActor.run { agentUi.apply(.phase(.transcribing)) }
             }
             if cached == nil, let eng { try feed { chunk in

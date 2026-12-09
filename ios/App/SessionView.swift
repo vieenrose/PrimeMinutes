@@ -138,7 +138,16 @@ struct SessionView: View {
     @State private var deletingMeeting = false
     @State private var agentOpen = false
     /// The saved reading as the Agent panel draws it (done, its notes).
-    private var savedAgent: AgentUi { let a = AgentUi(); a.state = .done; a.notes = v.notes; a.notesSoFar = v.notes.count; return a }
+    private var savedAgent: AgentUi {
+        let a = AgentUi()
+        if !v.summary.isEmpty {
+            a.state = .done
+            a.phase = .done
+        }
+        a.notes = v.notes
+        a.notesSoFar = v.notes.count
+        return a
+    }
     @Environment(\.dismiss) private var dismissMeeting
     @State private var searching = false
     @State private var match = 0
