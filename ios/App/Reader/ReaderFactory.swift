@@ -34,6 +34,7 @@ enum ReaderFactory {
             eng.setSwaSnapshots(model.card.onePass?.swaSnapshots ?? model.card.brief?.swaSnapshots ?? 0)
             StatusLog.add("trace one-pass engine, per-token KV \(eng.perTokenKv)")
         } else if let swa = model.card.brief?.swaSnapshots, swa > 0 {
+            eng.setSwaGuard(512)
             eng.setSwaSnapshots(swa)
         }
         let prompt = (try? String(contentsOfFile: dir + "/system_prompt.txt", encoding: .utf8)) ?? fallback

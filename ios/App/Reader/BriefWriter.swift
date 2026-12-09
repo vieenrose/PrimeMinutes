@@ -58,7 +58,8 @@ final class BriefWriter {
     static func briefOutline(_ brief: String) -> String {
         brief.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
             var s = replace(BriefGuard.ts, String(line), "")
-            s = replace(rx(#"^#+\s*"#), s, "")
+            s = replace(rx(#"^\s*#{1,6}\s*"#), s, "")
+            s = replace(rx(#"#{2,}"#), s, "")
             return s.trimmingCharacters(in: .whitespaces)
         }.filter { !$0.isEmpty }.joined(separator: "\n")
     }

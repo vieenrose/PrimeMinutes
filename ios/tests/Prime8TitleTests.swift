@@ -1,7 +1,11 @@
 import Foundation
 
+enum StatusLog { static func add(_ s: String) {} }
+enum Stage { static func set(_ s: String) {} }
+enum StopFlag { static var on: Bool { false } }
+
 private final class MockBriefLlm: OnePassLlm {
-    let template: ModelCard.ChatTemplate
+    let template: ChatTemplate
     var seq: [Int] = []
     var seqLength: Int { seq.count }
     var lastStop = true
@@ -10,7 +14,7 @@ private final class MockBriefLlm: OnePassLlm {
     var resetCount = 0
     var hardResetCount = 0
 
-    init(template: ModelCard.ChatTemplate) { self.template = template }
+    init(template: ChatTemplate) { self.template = template }
 
     func tokenize(_ text: String, special: Bool) -> [Int] {
         text.unicodeScalars.map { Int($0.value) }
@@ -44,7 +48,7 @@ private final class MockBriefLlm: OnePassLlm {
     }
 
     func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, ban: Set<Int>, seed: Int, onToken: (String) -> Void) -> String {
-        cannedReplies.isEmpty ? "" : cannedReplies.removeFirst()
+        "## 重點\n[01:23] 討論預算。\n"
     }
 }
 
@@ -103,26 +107,39 @@ private final class MockBriefLlm: OnePassLlm {
         // (c2) > 32k fallback via OnePassLane with transcript-source card
         do {
             let llm = MockBriefLlm(template: card.template)
-            llm.cannedReplies = ["## 重點\n[01:23] 討論預算。\n", "預算討論會議<turn|>"]
-            let opCard = ModelCard(
-                name: "test-op-tx",
-                mode: .onePass,
-                onePass: ModelCard.OnePassCard(prompt: "{transcript}", maxTokens: 100, context: 200),
-                systemHeader: card.systemHeader,
-                template: card.template,
-                sampler: card.sampler,
-                title: card.title,
-                ask: card.ask
-            )
+            llm.cannedReplies = ["預算討論會議<turn|>"]
+            let opJson = """
+            {
+              "schema": 1, "name": "test-op-tx", "mode": "one_pass",
+              "system_header": "[系統模式: 會議資訊處理｜非對話模式｜禁止開場白、客套與思考過程]\\n",
+              "template": { "bos": "<bos>", "bos_id": 2, "system": "<|turn>system\\n", "user": "<|turn>user\\n", "model": "<|turn>model\\n", "end": "<turn|>", "sep": "\\n", "stop_ids": [1, 106] },
+              "sampler": { "top_k": 1, "top_p": 1.0, "temp": 0.0 },
+              "one_pass": { "prompt": "{transcript}", "max_tokens": 100, "context": 300 },
+              "title": {
+                "source": "transcript",
+                "prompt": "[逐字稿]\\n{transcript}\\n[任務: 全場會議標題 — 僅輸出一行不超過20字純文字標題，不含時間碼或#號]",
+                "long_prompt": "[會議摘要彙整]\\n{outline}\\n[任務: 全場會議標題 — 僅輸出一行不超過20字純文字標題，不含時間碼或#號]",
+                "max_tokens": 35, "stop": "\\n", "max_chars": 20, "max_words": 10, "min_chars": 4,
+                "label": "^(會議標題|会议标题|會議|会议|標題|标题|主題|主题|Title|Meeting)\\\\s*[:：]\\\\s*",
+                "exclude_chars": "\\n#[]「」\\""
+              },
+              "ask": { "answer_tokens": 64, "no_excerpts": "(none)", "system": { "en": "sys" } }
+            }
+            """.data(using: .utf8)!
+            let opCard = try! ModelCard.parse(opJson)
             let lane = OnePassLane(llm: llm, card: opCard)
             try! lane.start()
             for i in 0..<25 {
-                try! lane.feed(Transcript.Line(id: "l\(i)", start: i * 10, end: i * 10 + 5, speaker: "S1", text: "很長的逐字稿內容測試片段"))
+                try! lane.offer(Line(startS: i * 10, speaker: "S1", text: "很長的逐字稿內容測試片段"))
             }
             let res = try! lane.finish()
             check(res.title == "預算討論會議", "OnePassLane >32k fallback title")
             check(llm.appendedPrompts.last?.contains("[會議摘要彙整]") == true, "OnePassLane used long_prompt")
         }
+
+        // (c3) briefOutline preserves single # (C#, #1) while stripping headings
+        let bo = BriefWriter.briefOutline("## 標題\n[00:10] C# 與 #1 議題##測試\n")
+        check(bo == "標題\nC# 與 #1 議題測試", "briefOutline preserves C# and #1")
 
         // (d) Prime8 title post-processing edge cases
         let tc = card.title
@@ -131,7 +148,7 @@ private final class MockBriefLlm: OnePassLlm {
         check(tc.clean("《'雙層引號測試'》") == "雙層引號測試", "nested quotes")
         check(tc.clean("Q3 Product Roadmap Review Strategy") == "Q3 Product Roadmap Review Strategy", "EN 5 words 34 chars intact")
         check(tc.clean("One two three four five six seven eight nine ten eleven twelve") == "One two three four five six seven eight nine ten", "EN 10-word cap")
-        check(tc.clean("這是一個超過二十個字元的超級無敵長會議標題測試") == "這是一個超過二十個字元的超級無敵長會議標題", "ZH 20-char cap")
+        check(tc.clean("這是一個超過二十個字元的超級無敵長會議標題測試") == "這是一個超過二十個字元的超級無敵長會議標", "ZH 20-char cap")
 
         // (e) Prime6 unchanged
         let p6 = loadCard("prime6-3.5gb-v6")
