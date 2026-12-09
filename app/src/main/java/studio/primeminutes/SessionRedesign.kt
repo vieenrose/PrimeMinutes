@@ -1,5 +1,6 @@
 package studio.primeminutes
 
+import androidx.compose.ui.semantics.liveRegion
 import studio.primeminutes.core.events.SummaryPhase
 import studio.primeminutes.core.events.SummaryRunMeta
 import studio.primeminutes.ui.theme.EinkPolicy
@@ -158,7 +159,8 @@ internal fun AgentStatusLine(
         Spacer(Modifier.width(Spacing.sm))
         Text(
             statusText,
-            style = TypeRole.meta(), color = pal.Slate400, modifier = Modifier.weight(1f),
+            style = TypeRole.meta(), color = pal.Slate400,
+            modifier = Modifier.weight(1f).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
         )
         if (onOpen != null) Text(
             stringResource(if (running) R.string.agent_see_process else R.string.summary_action_info),

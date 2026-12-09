@@ -128,6 +128,16 @@ object SessionReducer {
             summaryStale = false, transcriptStale = false, transcriptDirty = false, titleEdited = false, summaryEdited = false, linesEdited = false,
             sessionGen = s.sessionGen + 1,
             editUndo = emptyList(), editRedo = emptyList(),
+            progress = 0f,
+            summaryPhase = SummaryPhase.IDLE,
+            partIndex = 1,
+            totalPartsEst = 1,
+            completedParts = emptyList(),
+            streamingSettledBlocks = emptyList(),
+            streamingTail = "",
+            summaryRunMeta = null,
+            priorSummarySnapshot = null,
+            priorTitleSnapshot = null,
             watchingQueue = false, pendingNextTalk = false, pendingAutoProcess = false, downloadEntryId = null,
             // deferStopped must reset here: a ⏹ Stop&save's terminal event goes to the QUEUE, so a
             // stale true would tear a later recording's run down before its summary phase.
@@ -673,13 +683,16 @@ object SessionReducer {
             }
             when (e) {
                 is TranscriptEvent.Status -> s = s.copy(queueLabel = e.message)
-                is TranscriptEvent.Progress -> s = s.copy(queueFraction = e.fraction)
+                is TranscriptEvent.Progress -> s = s.copy(
+                    queueFraction = if (e.reset) e.fraction.coerceIn(0f, 0.99f) else maxOf(s.queueFraction, e.fraction.coerceAtMost(0.99f))
+                )
                 is TranscriptEvent.DownloadProgress -> s = s.copy(queueLabel = e.label, queueFraction = e.fraction)
                 is TranscriptEvent.Utterance -> s = s.copy(queueUtterances = s.queueUtterances + e)
                 is TranscriptEvent.UtteranceSnapshot -> s = s.copy(queueUtterances = e.utterances)
                 is TranscriptEvent.Title -> s = s.copy(queueTitle = e.title)
+                is TranscriptEvent.TitleReady -> s = s.copy(queueTitle = e.title)
                 is TranscriptEvent.Partial -> s = s.copy(queueSummary = if (e.reset) "" else (s.queueSummary ?: "") + e.chunk)
-                is TranscriptEvent.SummaryComplete -> s = s.copy(queueSummary = e.summary)
+                is TranscriptEvent.SummaryComplete -> s = s.copy(queueSummary = e.summary, queueFraction = 1.0f)
                 is TranscriptEvent.Agent -> emit(SessionEffect.QueueAgentApply(e.event))
                 else -> Unit
             }
@@ -700,7 +713,9 @@ object SessionReducer {
             is TranscriptEvent.UtteranceSnapshot -> s = s.copy(utterances = e.utterances, liveStable = e.stable)
             // Progress drives the BAR only; each phase sets its own status. `running` guards a late
             // event after completion.
-            is TranscriptEvent.Progress -> if (s.running) s = s.copy(progress = maxOf(s.progress, e.fraction.coerceAtMost(0.99f)))
+            is TranscriptEvent.Progress -> if (s.running) s = s.copy(
+                progress = if (e.reset) e.fraction.coerceIn(0f, 0.99f) else maxOf(s.progress, e.fraction.coerceAtMost(0.99f))
+            )
             is TranscriptEvent.PhaseChanged -> if (s.running) {
                 val meta = (s.summaryRunMeta ?: SummaryRunMeta()).copy(
                     readerDeferred = s.summaryRunMeta?.readerDeferred == true || e.readerDeferred,

@@ -78,4 +78,24 @@ class SessionReducerRealtimeSummaryTest {
         assertNull(s.priorSummarySnapshot)
         assertEquals(SummaryPhase.FAILED, s.summaryPhase)
     }
+
+    @Test
+    fun `progress reset=true resets monotonic progress`() {
+        var s = SessionState(config = TranscriptionConfig(), running = true, progress = 0.85f, sessionGen = 1)
+        s = SessionReducer.onEvent(s, env, 1, TranscriptEvent.Progress(0f, reset = true), null).state
+        assertEquals(0.0f, s.progress, 1e-4f)
+    }
+
+    @Test
+    fun `agent panel step states never mark steps green on FAILED or CANCELLED`() {
+        val failedSteps = studio.primeminutes.ui.computeRunInfoStepStates(SummaryPhase.FAILED, isDone = false, isPrime8 = false)
+        assertFalse(failedSteps.asrDone)
+        assertFalse(failedSteps.prefillDone)
+        assertFalse(failedSteps.writeDone)
+        assertFalse(failedSteps.titleDone)
+
+        val cancelledSteps = studio.primeminutes.ui.computeRunInfoStepStates(SummaryPhase.CANCELLED, isDone = false, isPrime8 = true)
+        assertFalse(cancelledSteps.asrDone)
+        assertFalse(cancelledSteps.prefillDone)
+    }
 }

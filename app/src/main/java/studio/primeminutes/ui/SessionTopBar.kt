@@ -69,6 +69,8 @@ import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
 import studio.primeminutes.ui.theme.PrimeMinutesPalette
 import studio.primeminutes.ui.theme.statusColor
 import studio.primeminutes.ui.theme.Spacing
+import androidx.compose.animation.core.animateFloat
+import studio.primeminutes.core.events.SummaryEngineFlavor
 import studio.primeminutes.core.events.SummaryPhase
 import studio.primeminutes.ui.theme.EinkPolicy
 
@@ -122,6 +124,7 @@ fun SessionTopBar(
     summaryPhase: SummaryPhase = SummaryPhase.IDLE,
     partIndex: Int = 1,
     totalPartsEst: Int = 1,
+    engineFlavor: SummaryEngineFlavor = SummaryEngineFlavor.PRIME6,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     // statusBarsPadding: as a Scaffold topBar this composable owns its own inset — without it the
@@ -218,10 +221,10 @@ fun SessionTopBar(
                     androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_prefilling, pct)
                 }
                 SummaryPhase.STRUCTURING -> androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_structuring, pct)
-                SummaryPhase.WRITING_SUMMARY -> if (totalPartsEst > 1) {
-                    androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_writing_part, partIndex, totalPartsEst, pct)
-                } else {
-                    androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_writing_single, pct)
+                SummaryPhase.WRITING_SUMMARY -> when {
+                    engineFlavor == SummaryEngineFlavor.PRIME8 -> androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_writing_brief, pct)
+                    totalPartsEst > 1 -> androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_writing_part, partIndex, totalPartsEst, pct)
+                    else -> androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_writing_single, pct)
                 }
                 SummaryPhase.GENERATING_TITLE -> androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_generating_title, pct)
                 SummaryPhase.FINALIZING -> androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_finalizing)
@@ -258,11 +261,28 @@ fun SessionTopBar(
                 label = "top_bar_progress",
             )
             val barProgress = if (EinkPolicy.motionAllowed(pal)) animatedProgress else progress.coerceIn(0f, 1f)
-            LinearProgressIndicator(
-                progress = { barProgress },
-                color = pal.Sky, trackColor = pal.Slate700,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg),
-            )
+            val showShimmer = EinkPolicy.motionAllowed(pal) &&
+                (summaryPhase == SummaryPhase.LOADING_MODEL || summaryPhase == SummaryPhase.GENERATING_TITLE)
+            Box(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg)) {
+                LinearProgressIndicator(
+                    progress = { barProgress },
+                    color = pal.Sky, trackColor = pal.Slate700,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (showShimmer) {
+                    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "top_bar_shimmer")
+                    val alpha by inf.animateFloat(
+                        initialValue = 0.12f,
+                        targetValue = 0.35f,
+                        animationSpec = androidx.compose.animation.core.infiniteRepeatable<Float>(
+                            animation = androidx.compose.animation.core.tween(900),
+                            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+                        ),
+                        label = "shimmer_alpha",
+                    )
+                    Box(Modifier.fillMaxWidth().height(4.dp).background(pal.Sky.copy(alpha = alpha)))
+                }
+            }
         }
     }
 }

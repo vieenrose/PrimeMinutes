@@ -70,7 +70,13 @@ internal class ImportPipeline(private val host: PipelineHost) {
         host.ensureEngineModels(models)
 
         host.emitEvent(TranscriptEvent.Status(ctx.getString(R.string.svc_transcribing)))
-        host.emitEvent(TranscriptEvent.Progress(0f))   // restart the bar for the recognition phase
+        host.emitEvent(TranscriptEvent.Progress(0f, reset = true))   // restart the bar for the recognition phase
+        host.emitEvent(
+            TranscriptEvent.PhaseChanged(
+                studio.primeminutes.core.events.SummaryPhase.TRANSCRIBING,
+                readerDeferred = !host.reader.liveReaderCapable(),
+            )
+        )
         // Generated text (summary/title/actions) and the transcript both follow the Chinese-script
         // setting; the transcript keeps the conservative s2t — see [transcriptConverter].
         val converter = host.outputConverter(cfg)
@@ -292,7 +298,14 @@ internal class ImportPipeline(private val host: PipelineHost) {
                             // Recognition progress: how far the transcript reaches through the audio.
                             val end = utterances.lastOrNull()?.endSec ?: 0.0
                             if (totalDurationSec > 0) {
-                                host.emitEvent(TranscriptEvent.Progress((end / totalDurationSec).toFloat().coerceIn(0f, 1f)))
+                                val rawFrac = (end / totalDurationSec).toFloat().coerceIn(0f, 1f)
+                                val scaled = if (summarizeAfter) {
+                                    val asrCap = if (host.reader.liveReaderCapable()) 0.65f else 0.55f
+                                    rawFrac * asrCap
+                                } else {
+                                    rawFrac
+                                }
+                                host.emitEvent(TranscriptEvent.Progress(scaled))
                             }
                         }
                         else -> host.emitEvent(e)

@@ -1592,20 +1592,49 @@ private fun TranscribeScreen(
             )
             // Portrait: the title is in the top bar; the card only appears to edit it.
             s.title?.takeIf { twoPane || s.editingTitle }?.let { t ->
-                TitleCard(t, llmDisplay, s.editingTitle,
-                    onBeginEdit = { vm.editTitle(true) },
-                    onSave = { vm.saveTitle(it) },
-                    onCancel = { vm.editTitle(false) })
+                val useCrossfade = studio.primeminutes.ui.theme.EinkPolicy.motionAllowed(pal) && !s.editingTitle
+                if (useCrossfade) {
+                    androidx.compose.animation.Crossfade(
+                        targetState = t,
+                        animationSpec = androidx.compose.animation.core.tween(220),
+                        label = "title_crossfade",
+                    ) { animTitle ->
+                        TitleCard(animTitle, llmDisplay, s.editingTitle,
+                            onBeginEdit = { vm.editTitle(true) },
+                            onSave = { vm.saveTitle(it) },
+                            onCancel = { vm.editTitle(false) })
+                    }
+                } else {
+                    TitleCard(t, llmDisplay, s.editingTitle,
+                        onBeginEdit = { vm.editTitle(true) },
+                        onSave = { vm.saveTitle(it) },
+                        onCancel = { vm.editTitle(false) })
+                }
             }
             // Copy feedback: the snackbar is easy to miss on a long transcript, so the moment the text
             // is provably in the clipboard gets a light tap (iOS pairs the same moment with haptics).
             val copyHaptic = LocalHapticFeedback.current
+            if (s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.FAILED && !s.running) {
+                SectionCard {
+                    Column(Modifier.fillMaxWidth().padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        Text(
+                            stringResource(R.string.summary_failed_banner, s.status.ifBlank { "Error" }),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = pal.Slate200,
+                        )
+                        androidx.compose.material3.TextButton(onClick = { vm.reSummarize() }) {
+                            Text(stringResource(R.string.summary_failed_retry), color = pal.Sky)
+                        }
+                    }
+                }
+            }
             val hasStreamingProse = s.running && (s.completedParts.isNotEmpty() || s.streamingSettledBlocks.isNotEmpty() || s.streamingTail.isNotEmpty())
             if (hasStreamingProse) {
+                val resolveRefs = studio.primeminutes.ui.LocalSpeakerRefs.current
                 SummaryProse(
-                    completedParts = s.completedParts,
-                    settledBlocks = s.streamingSettledBlocks,
-                    activeTail = s.streamingTail,
+                    completedParts = s.completedParts.map(resolveRefs),
+                    settledBlocks = s.streamingSettledBlocks.map(resolveRefs),
+                    activeTail = resolveRefs(s.streamingTail),
                     isStreaming = true,
                     onSeek = anchorSeek,
                     totalPartsEst = s.totalPartsEst,
@@ -2047,6 +2076,10 @@ private fun TranscribeScreen(
                 status = s.status,
                 running = s.running,
                 progress = s.progress,
+                summaryPhase = s.summaryPhase,
+                partIndex = s.partIndex,
+                totalPartsEst = s.totalPartsEst,
+                engineFlavor = s.summaryRunMeta?.engineFlavor ?: studio.primeminutes.core.events.SummaryEngineFlavor.PRIME6,
                 transcriptAvailable = utterances.isNotEmpty(),
                 statusIsError = s.statusIsError,
                 // Same contract as the system BackHandler: leaving a watched queue item also releases

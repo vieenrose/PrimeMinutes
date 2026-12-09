@@ -299,14 +299,21 @@ internal class ReaderWorker(private val host: Host) {
      * starts again).
      */
     private suspend fun readOnePass(task: ReadTask, model: ReaderModel, emit: (AgentEvent) -> Unit): SummaryResult {
+        val isLive = !task.final.isCompleted
         val entryPath = when {
             task.text != null -> studio.primeminutes.core.reader.JobProgressAllocator.EntryPath.RESUMMARIZE
             !liveReaderCapable() -> studio.primeminutes.core.reader.JobProgressAllocator.EntryPath.IMPORT_LOW_RAM
-            else -> studio.primeminutes.core.reader.JobProgressAllocator.EntryPath.POST_STOP_LIVE
+            isLive -> studio.primeminutes.core.reader.JobProgressAllocator.EntryPath.POST_STOP_LIVE
+            else -> studio.primeminutes.core.reader.JobProgressAllocator.EntryPath.IMPORT_NORMAL
         }
+        val totalChars = task.text?.length
+            ?: if (task.final.isCompleted) task.final.getCompleted().sumOf { it.text.length } else 0
         val allocator = studio.primeminutes.core.reader.JobProgressAllocator(
             entryPath = entryPath,
             engineFlavor = SummaryEngineFlavor.PRIME6,
+            totalTokens = totalChars / 2,
+            partBudget = model.ctx.coerceAtLeast(1024),
+            targetReplyChars = model.card.onePass?.minReplyChars(totalChars) ?: 750,
         )
         val gen = task.gen
         val convFn: ((String) -> String)? = task.converter?.let { c -> { s -> c.convert(s) } }
@@ -320,8 +327,14 @@ internal class ReaderWorker(private val host: Host) {
                 ?: task.final.getCompleted().lastOrNull()?.endSec?.toInt()
                 ?: task.text?.lines()?.mapNotNull(ReaderProtocol::parseLine)?.lastOrNull()?.startS,
             convertSimplified = convFn,
+            totalPartsEst = allocator.estimatedParts,
             onPhase = { p, part, total ->
                 TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(p, part, total))
+                when (p) {
+                    SummaryPhase.GENERATING_TITLE -> TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onTitleProgress(0.5f)))
+                    SummaryPhase.FINALIZING -> TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onFinalizing()))
+                    else -> Unit
+                }
             },
             onPartialBlock = { part, settled, tail, decodedChars ->
                 TranscriptionService.events.tryEmit(gen to TranscriptEvent.PartialBlock(part, settled, tail))
@@ -331,6 +344,16 @@ internal class ReaderWorker(private val host: Host) {
                 val convClean = convFn?.invoke(clean) ?: clean
                 TranscriptionService.events.tryEmit(gen to TranscriptEvent.PartCompleted(part, total, convClean))
                 TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onPartCompleted(part, total)))
+            },
+            onPrefillTokens = { toks ->
+                TranscriptionService.events.tryEmit(
+                    gen to TranscriptEvent.PhaseChanged(
+                        SummaryPhase.PREFILLING,
+                        partIndex = 1,
+                        totalPartsEst = allocator.estimatedParts,
+                        prefillTokens = toks,
+                    )
+                )
             },
         )
         // The v6 prompt and training data are Traditional Chinese: a Simplified (zh-CN) transcript is converted
@@ -345,6 +368,7 @@ internal class ReaderWorker(private val host: Host) {
                 lane.feedText(s2t.convert(task.text))
                 fin = emptyList()
             } else {
+                TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(SummaryPhase.LISTENING_LIVE))
                 while (!task.final.isCompleted) {
                     if (task.aborted || task.preempted) throw CancellationException("reading stopped")
                     task.latest?.let { lane.feed(it.copy(utterances = trad(it.utterances))) }

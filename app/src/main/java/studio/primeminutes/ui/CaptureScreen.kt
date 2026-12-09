@@ -308,7 +308,12 @@ private fun AgentLine(agent: AgentUiState, utterances: List<TranscriptEvent.Utte
         studio.primeminutes.core.reader.SpeakerRefs.resolve(t, { id -> ctx.getString(R.string.speaker_n, id + 1) }, known)
     }) {
         val pal = LocalPrimeMinutesPalette.current
-        CaptureAgentNotes(agent, onOpen, if (EinkPolicy.motionAllowed(pal)) Modifier.animateContentSize() else Modifier)
+        CaptureAgentNotes(
+            agent = agent,
+            onOpen = onOpen,
+            modifier = if (EinkPolicy.motionAllowed(pal)) Modifier.animateContentSize() else Modifier,
+            hasUtterances = utterances.isNotEmpty(),
+        )
     }
 }
 

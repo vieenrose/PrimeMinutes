@@ -50,6 +50,7 @@ class OnePassLane(
     private val onPhase: (SummaryPhase, Int, Int) -> Unit = { _, _, _ -> },
     private val onPartialBlock: (Int, List<String>, String, Int) -> Unit = { _, _, _, _ -> },
     private val onPartCompleted: (Int, Int, String) -> Unit = { _, _, _ -> },
+    private val onPrefillTokens: (Int) -> Unit = {},
 ) : AutoCloseable {
     private val op = checkNotNull(card.onePass) { "${card.name} is not a one-pass card" }
     private val dispatcher = executor.asCoroutineDispatcher()
@@ -134,7 +135,11 @@ class OnePassLane(
             failure?.let { throw it }
             val minutes = OnePass.mergeParts(parts).ifBlank { null }
             events(AgentEvent.State(AgentState.SUMMARIZING, window = parts.size))
-            val title = if (withTitle && minutes != null) title(minutes) else null
+            val title = if (withTitle && minutes != null) {
+                onPhase(SummaryPhase.GENERATING_TITLE, parts.size.coerceAtLeast(1), totalPartsEst)
+                title(minutes)
+            } else null
+            onPhase(SummaryPhase.FINALIZING, parts.size.coerceAtLeast(1), totalPartsEst)
             if (keepCacheForTitle && title == null) llm.resetCache()
             Result(minutes, title, parts.size)
         }
@@ -219,6 +224,7 @@ class OnePassLane(
         onPhase(SummaryPhase.PREFILLING, partIdx, totalPartsEst)
         feedSlice()
         feed(tailTokens, "tail")
+        onPrefillTokens(llm.seqLength())
         events(AgentEvent.State(AgentState.READING, window = partIdx, ctxTokens = llm.seqLength(), ctxMax = ctx))
         val chars = cur.joinToString("\n") { it.render() }.length
         val sanitizer = SummaryStreamSanitizer(
@@ -227,6 +233,7 @@ class OnePassLane(
             speakerRefs = speakerRefs,
             convertSimplified = convertSimplified,
             isEink = isEink,
+            stopToken = llm.template.end,
             onPhase = { p -> onPhase(p, partIdx, totalPartsEst) },
             onPartialBlock = onPartialBlock,
         )

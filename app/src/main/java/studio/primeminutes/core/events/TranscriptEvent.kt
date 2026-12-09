@@ -39,7 +39,7 @@ sealed interface TranscriptEvent {
     data class UtteranceSnapshot(val utterances: List<Utterance>, val stable: Int = 0) : TranscriptEvent
 
     /** 0.0..1.0 progress over the audio (mirrors "progress"). */
-    data class Progress(val fraction: Float) : TranscriptEvent
+    data class Progress(val fraction: Float, val reset: Boolean = false) : TranscriptEvent
 
     /** Mic input level while recording, 0..1 in five steps — visible proof the mic hears
      *  something. Quantized at the SOURCE (emitted only on bucket change), so e-ink UIs

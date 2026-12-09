@@ -24,6 +24,7 @@ class SummaryStreamSanitizer(
     private val speakerRefs: Map<Int, String> = emptyMap(),
     private val convertSimplified: ((String) -> String)? = null,
     private val isEink: Boolean = false,
+    private val stopToken: String? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val onPhase: (SummaryPhase) -> Unit = {},
     private val onPartialBlock: (partIndex: Int, settledBlocks: List<String>, activeTail: String, decodedChars: Int) -> Unit = { _, _, _, _ -> },
@@ -55,10 +56,11 @@ class SummaryStreamSanitizer(
 
     private var structuringEmitted = false
     private var writingEmitted = false
+    private var stoppedAtEndToken = false
     private var lastEmitMs = 0L
 
     fun onToken(piece: String) {
-        if (piece.isEmpty()) return
+        if (piece.isEmpty() || stoppedAtEndToken) return
         decodedChars += piece.length
 
         when (state) {
@@ -118,8 +120,8 @@ class SummaryStreamSanitizer(
         val trimmed = rawPreamble.toString().trimStart()
         if (trimmed.isEmpty()) return
 
-        // Check for partial <plan> tag prefix at start
-        if (isPartialPlanTagPrefix(trimmed)) {
+        // Check for partial <plan> tag prefix or split untagged plan prefix ("Pl", "Out") at start
+        if (isPartialPlanTagPrefix(trimmed) || isPartialUntaggedPlanPrefix(trimmed)) {
             emitStructuringOnce()
             return
         }
@@ -183,11 +185,25 @@ class SummaryStreamSanitizer(
     }
 
     private fun appendBodyRaw(text: String) {
-        if (text.isEmpty()) return
+        if (text.isEmpty() || stoppedAtEndToken) return
         pendingHoldback.append(text)
 
-        val buf = pendingHoldback.toString()
-        val holdCount = computeHoldbackLength(buf)
+        var buf = pendingHoldback.toString()
+        val endTok = stopToken?.takeIf { it.isNotEmpty() }
+        if (endTok != null) {
+            val stopIdx = buf.indexOf(endTok)
+            if (stopIdx >= 0) {
+                stoppedAtEndToken = true
+                val beforeStop = buf.substring(0, stopIdx)
+                pendingHoldback.clear()
+                if (beforeStop.isNotEmpty()) {
+                    pushToOpenCcOrBody(resolveSpeakers(beforeStop), flushAll = true)
+                }
+                return
+            }
+        }
+
+        val holdCount = computeHoldbackLength(buf, endTok)
         val safeEnd = (buf.length - holdCount).coerceAtLeast(0)
         if (safeEnd > 0) {
             val safeChunk = buf.substring(0, safeEnd)
@@ -197,7 +213,7 @@ class SummaryStreamSanitizer(
         }
     }
 
-    private fun computeHoldbackLength(buf: String): Int {
+    private fun computeHoldbackLength(buf: String, endTok: String? = null): Int {
         if (buf.isEmpty()) return 0
         // 1. Hold trailing \bS\d*$ (e.g. "S", "S1", "S12")
         val speakerMatch = TRAILING_SPEAKER_REGEX.find(buf)
@@ -207,7 +223,19 @@ class SummaryStreamSanitizer(
         val citationMatch = TRAILING_CITATION_REGEX.find(buf)
         val citationHold = citationMatch?.value?.length ?: 0
 
-        return maxOf(speakerHold, citationHold).coerceAtMost(MAX_HOLDBACK_CHARS)
+        // 3. Hold trailing partial prefix of stopToken
+        var stopHold = 0
+        if (endTok != null && endTok.length > 1) {
+            val maxCheck = minOf(buf.length, endTok.length - 1)
+            for (len in maxCheck downTo 1) {
+                if (buf.endsWith(endTok.substring(0, len))) {
+                    stopHold = len
+                    break
+                }
+            }
+        }
+
+        return maxOf(speakerHold, citationHold, stopHold).coerceAtMost(MAX_HOLDBACK_CHARS)
     }
 
     private fun resolveSpeakers(text: String): String {
@@ -234,20 +262,32 @@ class SummaryStreamSanitizer(
             return
         }
 
-        // Flush on clause boundary (，, 。, ；, ：, \n) or every 12 CJK chars
+        // Flush on clause boundary (，, 。, ；, ：, \n, ASCII punctuation) or every 12 CJK / 24 non-CJK chars
         val buf = openCcClauseBuffer.toString()
         var lastBoundary = -1
         var cjkCount = 0
+        var nonCjkCount = 0
         for (i in buf.indices) {
             val ch = buf[i]
-            if (ch == '，' || ch == '。' || ch == '；' || ch == '：' || ch == '\n') {
+            if (ch == '，' || ch == '。' || ch == '；' || ch == '：' || ch == '\n' ||
+                ch == ',' || ch == '.' || ch == ';' || ch == ':' || ch == '!' || ch == '?'
+            ) {
                 lastBoundary = i + 1
                 cjkCount = 0
+                nonCjkCount = 0
             } else if (isCjk(ch)) {
                 cjkCount++
                 if (cjkCount >= 12) {
                     lastBoundary = i + 1
                     cjkCount = 0
+                    nonCjkCount = 0
+                }
+            } else {
+                nonCjkCount++
+                if (nonCjkCount >= 24) {
+                    lastBoundary = i + 1
+                    cjkCount = 0
+                    nonCjkCount = 0
                 }
             }
         }
@@ -318,6 +358,12 @@ class SummaryStreamSanitizer(
         private fun isUntaggedPlanLine(s: String): Boolean {
             val lower = s.trimStart().lowercase()
             return lower.startsWith("plan:") || lower.startsWith("outline:")
+        }
+
+        private fun isPartialUntaggedPlanPrefix(s: String): Boolean {
+            val lower = s.trimStart().lowercase()
+            if (lower.isEmpty() || lower.length > 8) return false
+            return "plan:".startsWith(lower) || "outline:".startsWith(lower)
         }
 
         private fun isCjk(ch: Char): Boolean {

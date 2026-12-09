@@ -83,4 +83,49 @@ class SummaryStreamSanitizerTest {
         assertEquals(listOf("Para 1."), snap.settledBlocks)
         assertEquals("Para 2.", snap.activeTail)
     }
+
+    @Test
+    fun `stopToken is stripped and partial prefix held back`() {
+        var now = 1000L
+        val emitted = mutableListOf<String>()
+        val sanitizer = SummaryStreamSanitizer(
+            stopToken = "<end_of_turn>",
+            clockMs = { now },
+            onPartialBlock = { _, _, tail, _ -> emitted += tail },
+        )
+        sanitizer.onToken("Hello world<end_of_")
+        now += 100L
+        assertTrue(emitted.none { it.contains("<end_of_") })
+        sanitizer.onToken("turn>trailing")
+        val snap = sanitizer.flush()
+        assertEquals("Hello world", snap.fullCleanText)
+    }
+
+    @Test
+    fun `mixed EN openCcClauseBuffer flushes on ASCII punctuation and 24 chars`() {
+        var now = 1000L
+        val emitted = mutableListOf<String>()
+        val sanitizer = SummaryStreamSanitizer(
+            convertSimplified = { it },
+            clockMs = { now },
+            onPartialBlock = { _, _, tail, _ -> emitted += tail },
+        )
+        sanitizer.onToken("Hello, world.")
+        now += 100L
+        sanitizer.onToken(" Next clause")
+        assertTrue(emitted.any { it.contains("Hello, world.") })
+        val snap = sanitizer.flush()
+        assertEquals("Hello, world. Next clause", snap.fullCleanText)
+    }
+
+    @Test
+    fun `split token untagged plan prefix does not leak into body`() {
+        val sanitizer = SummaryStreamSanitizer()
+        sanitizer.onToken("Pl")
+        sanitizer.onToken("an: internal outline\n")
+        sanitizer.onToken("## Final Summary\nBody text.")
+        val snap = sanitizer.flush()
+        assertFalse(snap.fullCleanText.contains("Plan:"))
+        assertTrue(snap.fullCleanText.startsWith("## Final Summary"))
+    }
 }

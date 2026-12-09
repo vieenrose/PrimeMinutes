@@ -188,15 +188,14 @@ fun AgentPanel(
             )
         }
 
-        val asrDone = isDone || activePhase.ordinal >= SummaryPhase.LOADING_MODEL.ordinal
-        val prefillDone = isDone || activePhase.ordinal >= SummaryPhase.WRITING_SUMMARY.ordinal || activePhase == SummaryPhase.GENERATING_TITLE
-        val writeDone = isDone || (activePhase == SummaryPhase.GENERATING_TITLE && !isPrime8) || activePhase == SummaryPhase.FINALIZING
-        val titleDone = isDone || (activePhase == SummaryPhase.WRITING_SUMMARY && isPrime8) || activePhase == SummaryPhase.FINALIZING
+        val steps = computeRunInfoStepStates(activePhase, isDone, isPrime8)
+        val isFailed = activePhase == SummaryPhase.FAILED
 
         RunInfoStepRow(
             label = stringResource(R.string.run_info_step_asr),
-            done = asrDone,
+            done = steps.asrDone,
             active = activePhase == SummaryPhase.TRANSCRIBING,
+            failed = isFailed && !steps.asrDone,
         )
         val prefillDetail = buildString {
             if (runMeta != null && runMeta.prefillTokens > 0) {
@@ -210,34 +209,39 @@ fun AgentPanel(
         RunInfoStepRow(
             label = stringResource(R.string.run_info_step_prefill),
             detail = prefillDetail,
-            done = prefillDone,
+            done = steps.prefillDone,
             active = activePhase == SummaryPhase.PREFILLING || activePhase == SummaryPhase.LISTENING_LIVE || activePhase == SummaryPhase.DEFERRED_LOW_RAM,
+            failed = isFailed && steps.asrDone && !steps.prefillDone,
         )
         if (isPrime8) {
             RunInfoStepRow(
                 label = stringResource(R.string.run_info_step_title),
-                done = titleDone,
+                done = steps.titleDone,
                 active = activePhase == SummaryPhase.GENERATING_TITLE,
+                failed = isFailed && steps.prefillDone && !steps.titleDone,
             )
             RunInfoStepRow(
-                label = if (writeDone) stringResource(R.string.run_info_step_write_done)
+                label = if (steps.writeDone) stringResource(R.string.run_info_step_write_done)
                 else if (totalParts > 1) stringResource(R.string.summary_line_streaming_part, partIndex, totalParts)
                 else stringResource(R.string.run_info_step_write),
-                done = writeDone,
+                done = steps.writeDone,
                 active = activePhase == SummaryPhase.WRITING_SUMMARY || activePhase == SummaryPhase.STRUCTURING,
+                failed = isFailed && steps.titleDone && !steps.writeDone,
             )
         } else {
             RunInfoStepRow(
-                label = if (writeDone) stringResource(R.string.run_info_step_write_done)
+                label = if (steps.writeDone) stringResource(R.string.run_info_step_write_done)
                 else if (totalParts > 1) stringResource(R.string.summary_line_streaming_part, partIndex, totalParts)
                 else stringResource(R.string.run_info_step_write),
-                done = writeDone,
+                done = steps.writeDone,
                 active = activePhase == SummaryPhase.WRITING_SUMMARY || activePhase == SummaryPhase.STRUCTURING,
+                failed = isFailed && steps.prefillDone && !steps.writeDone,
             )
             RunInfoStepRow(
                 label = stringResource(R.string.run_info_step_title),
-                done = titleDone,
+                done = steps.titleDone,
                 active = activePhase == SummaryPhase.GENERATING_TITLE,
+                failed = isFailed && steps.writeDone && !steps.titleDone,
             )
         }
         if (isDone && runMeta != null && runMeta.elapsedMs > 0L) {
@@ -257,9 +261,11 @@ private fun RunInfoStepRow(
     done: Boolean,
     active: Boolean,
     detail: String? = null,
+    failed: Boolean = false,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val dotColor = when {
+        failed -> Color(0xFFEF4444)
         done -> PrimeMinutesPalette.Success
         active -> pal.Sky
         else -> pal.Slate700
@@ -366,6 +372,7 @@ fun CaptureAgentNotes(
     phase: SummaryPhase = SummaryPhase.IDLE,
     partIndex: Int = 1,
     readerDeferred: Boolean = false,
+    hasUtterances: Boolean = true,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val st = agent.state
@@ -376,6 +383,7 @@ fun CaptureAgentNotes(
         isDeferred -> stringResource(R.string.capture_strip_low_ram)
         phase == SummaryPhase.LOADING_MODEL || st?.state == AgentState.STARTING -> stringResource(R.string.capture_strip_loading)
         phase == SummaryPhase.WRITING_SUMMARY -> stringResource(R.string.capture_strip_writing_part, partIndex)
+        !hasUtterances -> stringResource(R.string.capture_strip_ready)
         partIndex > 1 -> stringResource(R.string.capture_strip_listening_part, partIndex)
         else -> stringResource(R.string.capture_strip_listening)
     }
@@ -393,4 +401,42 @@ fun CaptureAgentNotes(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+internal data class RunInfoStepStates(
+    val asrDone: Boolean,
+    val prefillDone: Boolean,
+    val writeDone: Boolean,
+    val titleDone: Boolean,
+)
+
+internal fun computeRunInfoStepStates(
+    phase: SummaryPhase,
+    isDone: Boolean,
+    isPrime8: Boolean,
+): RunInfoStepStates {
+    if (isDone || phase == SummaryPhase.DONE) {
+        return RunInfoStepStates(asrDone = true, prefillDone = true, writeDone = true, titleDone = true)
+    }
+    if (phase == SummaryPhase.FAILED || phase == SummaryPhase.CANCELLED || phase == SummaryPhase.IDLE) {
+        return RunInfoStepStates(asrDone = false, prefillDone = false, writeDone = false, titleDone = false)
+    }
+    val asrDone = phase in setOf(
+        SummaryPhase.LOADING_MODEL,
+        SummaryPhase.LISTENING_LIVE,
+        SummaryPhase.PREFILLING,
+        SummaryPhase.STRUCTURING,
+        SummaryPhase.WRITING_SUMMARY,
+        SummaryPhase.GENERATING_TITLE,
+        SummaryPhase.FINALIZING,
+    )
+    val prefillDone = phase in setOf(
+        SummaryPhase.STRUCTURING,
+        SummaryPhase.WRITING_SUMMARY,
+        SummaryPhase.GENERATING_TITLE,
+        SummaryPhase.FINALIZING,
+    )
+    val writeDone = (phase == SummaryPhase.GENERATING_TITLE && !isPrime8) || phase == SummaryPhase.FINALIZING
+    val titleDone = (phase == SummaryPhase.WRITING_SUMMARY && isPrime8) || phase == SummaryPhase.FINALIZING
+    return RunInfoStepStates(asrDone = asrDone, prefillDone = prefillDone, writeDone = writeDone, titleDone = titleDone)
 }
