@@ -152,11 +152,12 @@ import os
                 if let r = await MainActor.run(body: { self.resummarized[jobId] }) {
                     existingSession = r
                 } else {
-                    existingSession = await library.all().first { $0.id == jobId }
+                    existingSession = await self.library.all().first { $0.id == jobId }
                 }
             }
+            let existingToBackup = existingSession
             await MainActor.run {
-                if isResummarize, let existing = existingSession, !existing.summary.isEmpty {
+                if isResummarize, let existing = existingToBackup, !existing.summary.isEmpty {
                     agentUi.beginResummarize(summary: existing.summary, title: existing.title)
                 } else {
                     agentUi.reset()
@@ -330,7 +331,7 @@ import os
             var onePassOut: OnePassResult? = nil
             if readError == nil && !silent {
                 let totalChars = final.reduce(0) { $0 + $1.text.count }
-                let estParts = JobProgressAllocator.estimateParts(totalTokens: max(1, max(totalChars / 2, llm.seqLength)), partBudget: max(1, onePass.partLimit))
+                let estParts = JobProgressAllocator.estimateParts(totalTokens: max(1, max(totalChars / 2, onePassLlm.seqLength)), partBudget: max(1, onePass.partLimit))
                 onePass.estimatedParts = estParts
                 await MainActor.run { allocator.updateEstimatedParts(estParts) }
                 do { onePassOut = try onePass.finish(); StatusLog.add("trace one-pass: \(onePassOut!.parts) part(s), \(onePass.dropped) stale line(s) dropped") }
@@ -342,21 +343,23 @@ import os
             let (fl, ft, fp) = (conv.utterances(final), conv.text(t ?? ""), prose.map { conv.text($0) } ?? "")
             let summaryText = fp.isEmpty && !fl.isEmpty && readError == nil ? L("summary_no_notes") : fp
             let why = readError.map { String(String(describing: $0).split(separator: "\n").first ?? "").prefix(120) }
-            var finalTitle = ft
-            var finalSummary = summaryText
-            await MainActor.run {
+            let (finalTitle, finalSummary): (String, String) = await MainActor.run {
                 runGuard.finished = true
+                var resTitle = ft
+                var resSummary = summaryText
                 if why != nil, let backup = agentUi.rollbackResummarize() {
-                    finalSummary = backup.summary
-                    finalTitle = backup.title
+                    resSummary = backup.summary
+                    resTitle = backup.title
                 }
-                guard live || !self.recording else { return }
-                self.screen.lines = fl; self.screen.notes = []; self.screen.title = finalTitle; self.screen.summary = finalSummary
+                guard live || !self.recording else { return (resTitle, resSummary) }
+                self.screen.lines = fl; self.screen.notes = []; self.screen.title = resTitle; self.screen.summary = resSummary
                 let ns = Set(fl.map(\.speaker)).count
                 self.screen.status = why.map { L("summary_failed") + " [\($0)]" } ?? (ns > 1 ? L("status_transcript_lines_speakers", fl.count, ns) : L("status_transcript_lines", fl.count))
                 self.screen.agent.apply(.state(.done, notes: 0))
+                return (resTitle, resSummary)
             }
             await self.archive(lines: fl, notes: [], title: finalTitle, summary: finalSummary, seconds: live ? (eng?.fedSeconds ?? 0) : seconds, job: job)
+            let partsCount = onePassOut?.parts ?? 1
             await MainActor.run {
                 self.jobProgress = 1.0
                 let elapsedMs = Int(Date().timeIntervalSince(runStartedAt) * 1000)
@@ -366,7 +369,7 @@ import os
                 } else if silent {
                     agentUi.apply(.phase(.idle))
                 } else {
-                    agentUi.apply(.runCompleted(elapsedMs: elapsedMs, partsCount: onePassOut?.parts ?? 1, modelLabel: rm.card.name, isPrime8: isPrime8))
+                    agentUi.apply(.runCompleted(elapsedMs: elapsedMs, partsCount: partsCount, modelLabel: rm.card.name, isPrime8: isPrime8))
                 }
             }
             if let job { Checkpoint.remove(job.id); await self.queue.remove(job.id) }
