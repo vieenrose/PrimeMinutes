@@ -10,7 +10,7 @@ shipped models. Source of the contract: maintainer answers 2026-12-06 and meetin
   section, a `one_pass` card a `one_pass` section.
 - `system_header` (optional): put before every task prompt built from the card (brief, title, Ask system
   prompt). `enable_thinking` is read and always false.
-- `brief`: `prompt` (`{transcript}` slot), `max_tokens`, `max_chars` (500), optional `sampler` (else the
+- `brief`: `prompt` (`{transcript}` slot), `max_tokens`, `max_chars` (500), `swa_snapshots` (4), optional `sampler` (else the
   card's), optional `guard` (below). Runner: `core/reader/BriefWriter.kt` (post-hoc, whole transcript, one
   turn). Not wired into `ReaderWorker` yet: the pipeline still runs `OnePassLane` for one-pass cards only.
 - `title.source`: `outline` (Prime6, minutes outline) or `transcript` (Prime8, whole transcript, same

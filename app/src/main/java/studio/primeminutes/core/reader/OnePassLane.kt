@@ -261,8 +261,10 @@ class OnePassLane(
      *  lines) or, for a card titling from the transcript, over every line read; temperature 0, the title grammar
      *  from the card ([BriefWriter.titleCall]). */
     private fun title(minutes: String): String? {
-        val transcript = if (card.title.source == ModelCard.TitleCard.Source.TRANSCRIPT) partLines.flatten().joinToString("\n") { it.render() } else null
-        return BriefWriter.titleCall(llm, card, ctx, transcript, OnePass.titleOutline(minutes))
+        val isTranscript = card.title.source == ModelCard.TitleCard.Source.TRANSCRIPT
+        val transcript = if (isTranscript) partLines.flatten().joinToString("\n") { it.render() } else null
+        val outline = if (isTranscript) BriefWriter.briefOutline(minutes) else OnePass.titleOutline(minutes)
+        return BriefWriter.titleCall(llm, card, ctx, transcript, outline)
     }
 
     companion object {

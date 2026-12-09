@@ -52,6 +52,7 @@ data class ModelCard(
         val maxChars: Int = 500,
         val sampler: SamplerProfile? = null,
         val guard: BriefGuardCard? = null,
+        val swaSnapshots: Int = 0,
     ) {
         init { require(prompt.contains(OnePassCard.TRANSCRIPT)) { "brief prompt has no ${OnePassCard.TRANSCRIPT} slot" } }
     }
@@ -145,18 +146,28 @@ data class ModelCard(
         /** The reply as a title: headings/timestamps/label/wrapping quotes off, excluded characters removed, first line, at most [maxWords] / [maxChars]; null under [minChars]. */
         fun clean(reply: String): String? {
             var t = reply.trim().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
-            t = HEADING_PREFIX.replace(t, "").trim()
-            t = TS_REGEX.replace(t, "").trim()
-            label?.let { t = it.replaceFirst(t, "").trim() }
-            while (t.length >= 2 && (t.first() to t.last()) in QUOTE_PAIRS) {
-                t = t.substring(1, t.length - 1).trim()
-            }
+            do {
+                val prev = t
+                t = HEADING_PREFIX.replace(t, "").trim()
+                t = TS_REGEX.replace(t, "").trim()
+                label?.let { t = it.replaceFirst(t, "").trim() }
+                if (t.length >= 2 && (t.first() to t.last()) in QUOTE_PAIRS) {
+                    t = t.substring(1, t.length - 1).trim()
+                }
+            } while (t != prev)
             t = t.filter { it !in excludeChars }.trim()
             if (maxWords != null) {
-                val words = t.split(WHITESPACE).filter { it.isNotEmpty() }
-                if (words.size > maxWords) t = words.take(maxWords).joinToString(" ")
+                val cjk = t.count { it in '\u4e00'..'\u9fff' }
+                val latin = t.count { it in 'A'..'Z' || it in 'a'..'z' }
+                if (cjk == 0 || latin > cjk * 3) {
+                    val words = t.split(WHITESPACE).filter { it.isNotEmpty() }
+                    if (words.size > maxWords) t = words.take(maxWords).joinToString(" ")
+                } else {
+                    t = t.take(maxChars).trim()
+                }
+            } else {
+                t = t.take(maxChars).trim()
             }
-            t = t.take(maxChars).trim()
             return t.takeIf { it.length >= minChars }
         }
 
@@ -282,6 +293,7 @@ data class ModelCard(
                                 sentenceEnds = g.optString("sentence_ends").ifEmpty { "。！？!?" },
                             )
                         },
+                        swaSnapshots = b.optInt("swa_snapshots", 0).coerceIn(0, 16),
                     )
                 },
                 onePass = j.optJSONObject("one_pass")?.let { o ->

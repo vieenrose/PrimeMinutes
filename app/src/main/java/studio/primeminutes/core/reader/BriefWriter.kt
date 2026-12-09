@@ -20,8 +20,11 @@ class BriefWriter(private val llm: ReaderLlm, private val card: ModelCard, priva
             val trimmed = transcript.trim()
             if (trimmed.isNotEmpty()) {
                 val titlePrompt = card.title.prompt.replace(ModelCard.OnePassCard.TRANSCRIPT, trimmed)
+                val briefPrompt = bc.prompt.replace(ModelCard.OnePassCard.TRANSCRIPT, trimmed)
                 val titleToks = promptTokens(llm, card, titlePrompt)
-                if (titleToks.size + card.title.maxTokens + 8 <= ctx) {
+                val briefToks = promptTokens(llm, card, briefPrompt)
+                if (titleToks.size + card.title.maxTokens + 8 <= ctx && briefToks.size + bc.maxTokens + 8 <= ctx) {
+                    llm.resetCache()
                     val title = runTitle(llm, card, titleToks, resetCacheAfter = false)
                     val brief = brief(transcript, reuseCache = true)
                     return Result(brief, title)
@@ -50,10 +53,13 @@ class BriefWriter(private val llm: ReaderLlm, private val card: ModelCard, priva
     fun title(transcript: String, outline: String): String? = titleCall(llm, card, ctx, transcript, outline)
 
     companion object {
-        /** A brief as an outline (its anchors and headings dropped, including inline `##`), for a card titling from an outline. */
+        /** A brief as an outline (its anchors and headings dropped, preserving single `#` like `C#`/`#1`), for a card titling from an outline. */
         fun briefOutline(brief: String): String =
             brief.lines().map {
-                BriefGuard.TS.replace(it, "").replace(Regex("""#+\s*"""), "").trim()
+                BriefGuard.TS.replace(it, "")
+                    .replace(Regex("""^\s*#{1,6}\s*"""), "")
+                    .replace(Regex("""#{2,}"""), "")
+                    .trim()
             }.filter { it.isNotEmpty() }.joinToString("\n")
 
         private fun promptTokens(llm: ReaderLlm, card: ModelCard, filledPrompt: String): IntArray =
