@@ -42,6 +42,8 @@ swiftc -parse-as-library -O $R/ModelCard.swift $R/ReaderLlm.swift $R/ReaderProto
 VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/reader-worker-tests
 swiftc -parse-as-library -O $R/ModelCard.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/ReaderWorker.swift $R/BriefGuard.swift $R/BriefWriter.swift $R/OnePassLane.swift $R/ReaderGate.swift $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $D/OnePassTests.swift -o $O/one-pass-tests
 VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/one-pass-tests $D/../App/Resources
+swiftc -parse-as-library -O $R/ModelCard.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/ReaderWorker.swift $R/BriefGuard.swift $R/BriefWriter.swift $R/OnePassLane.swift $R/ReaderGate.swift $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $D/Prime8TitleTests.swift -o $O/prime8-title-tests
+VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/prime8-title-tests
 swiftc -parse-as-library -O $R/ModelCard.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/ReaderGate.swift $D/Prime6ReviewTests.swift -o $O/prime6-review-tests
 VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/prime6-review-tests
 clang++ -std=c++17 -O2 -I$D/../native/mfa $D/../native/mfa/sampler.cc $D/SamplerTests.cpp -o $O/sampler-tests && $O/sampler-tests

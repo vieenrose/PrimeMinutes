@@ -111,6 +111,7 @@ final class OnePassLane: LineReader {
         events(.state(.summarizing, ctxMax: op.context))
         let minutes = Self.compose(replies.map { ($0.raw, $0.lines) }, card: op)
         let title = minutes.isEmpty ? nil : self.title(minutes)
+        if card.title.source == .transcript && title == nil { llm.hardReset() }
         events(.state(.done))
         return OnePassResult(minutes: minutes, title: title, parts: replies.count)
     }
@@ -226,10 +227,13 @@ final class OnePassLane: LineReader {
     /// One title call (distill/v5_title.py): the card's title prompt over the minutes' outline (`- 標題：首句` lines),
     /// temperature 0, the card's title grammar applied (excluded chars banned while sampling, then `TitleCard.clean`).
     private func title(_ minutes: String) -> String? {
+        if card.title.source == .transcript {
+            let tx = replies.flatMap(\.lines).map { $0.render() }.joined(separator: "\n")
+            return BriefWriter.titleCall(llm: llm, card: card, ctx: op.context, transcript: tx, outline: BriefWriter.briefOutline(minutes))
+        }
         let outline = Self.titleOutline(minutes)
-        let tx = card.title.source == .transcript ? replies.flatMap(\.lines).map { $0.render() }.joined(separator: "\n") : nil
-        if card.title.source == .outline && outline.isEmpty { return nil }
-        return BriefWriter.titleCall(llm: llm, card: card, ctx: op.context, transcript: tx, outline: outline)
+        guard !outline.isEmpty else { return nil }
+        return BriefWriter.titleCall(llm: llm, card: card, ctx: op.context, transcript: nil, outline: outline)
     }
 
     // MARK: post-processing (pure, Android `OnePass`)

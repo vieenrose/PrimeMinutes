@@ -194,39 +194,7 @@ final class MfaSession: ReaderLlm {
     func idsContaining(_ chars: String) -> Set<Int> { Set(tok.idsContaining(chars)) }
 
     func generateGuarded(maxTokens: Int, stop: String, sampler: ModelCard.Sampler, ban: Set<Int> = [], `guard` g: GenerationGuard? = nil, onToken: (String) -> Void) -> String {
-        if stop.isEmpty {
-            return generateProfiled(maxTokens: maxTokens, sampler: sampler, ban: ban, seed: sampler.seed, guard: g, onToken: onToken)
-        }
-        var acc = ""
-        var stopped = false
-        let out = generateProfiled(maxTokens: maxTokens, sampler: sampler, ban: ban, seed: sampler.seed, guard: g) { piece in
-            guard !stopped else { return }
-            acc += piece
-            if let range = acc.range(of: stop) {
-                let prefix = String(acc[..<range.lowerBound])
-                if !prefix.isEmpty { onToken(prefix) }
-                acc = ""
-                stopped = true
-                cancel()
-            } else {
-                // Hold back any trailing suffix of `acc` that is a prefix of `stop`.
-                var hold = 0
-                let maxHold = min(acc.count, stop.count - 1)
-                if maxHold > 0 {
-                    for len in stride(from: maxHold, through: 1, by: -1) {
-                        if stop.hasPrefix(acc.suffix(len)) { hold = len; break }
-                    }
-                }
-                let emitCount = acc.count - hold
-                if emitCount > 0 {
-                    let emit = String(acc.prefix(emitCount))
-                    acc.removeFirst(emitCount)
-                    onToken(emit)
-                }
-            }
-        }
-        if !stopped && !acc.isEmpty { onToken(acc) }
-        return out.components(separatedBy: stop)[0]
+        generateProfiled(maxTokens: maxTokens, stop: stop, sampler: sampler, ban: ban, seed: sampler.seed, guard: g, onToken: onToken)
     }
 
     func tokenize(_ text: String, special: Bool) -> [Int] {
@@ -293,7 +261,7 @@ extension MfaSession: OnePassLlm {
         generateProfiled(maxTokens: maxTokens, sampler: p, ban: ban, seed: seed, guard: nil, onToken: onToken)
     }
 
-    private func generateProfiled(maxTokens: Int, sampler p: ModelCard.Sampler, ban: Set<Int>, seed: Int, `guard` g: GenerationGuard?, onToken: (String) -> Void) -> String {
+    private func generateProfiled(maxTokens: Int, stop: String = "", sampler p: ModelCard.Sampler, ban: Set<Int>, seed: Int, `guard` g: GenerationGuard?, onToken: (String) -> Void) -> String {
         lastStop = false
         let room = engine.context - seq.count - 1
         if room <= 0 || isCancelled { return "" }
@@ -302,12 +270,41 @@ extension MfaSession: OnePassLlm {
         // History: the prompt's tail when the card names one (the engine takes history_prompt_tail), else the older
         // iOS flag; the reply's tokens follow.
         let hist = p.historyPromptTail == 0 && p.historyFromPrompt ? Array(seq.suffix(max(p.repeatLastN, p.dryLastN))) : []
-        var gen: [Int] = [], shown = ""
+        var gen: [Int] = [], shown = "", acc = "", stopped = false
         let ids = (try? engine.generateEx(seq, maxNew: min(maxTokens, room), sampler: p, breakers: breakers, banIds: ban.sorted(),
                                           historySeed: hist, seed: UInt32(truncatingIfNeeded: seed)) { [tok, engine] id in
             gen.append(id)
             var stable = tok.decode(gen); while stable.hasSuffix("\u{FFFD}") { stable.removeLast() }
-            if stable.utf16.count > shown.utf16.count && stable.hasPrefix(shown) { onToken(String(stable.dropFirst(shown.count))); shown = stable }
+            if stable.utf16.count > shown.utf16.count && stable.hasPrefix(shown) {
+                let piece = String(stable.dropFirst(shown.count))
+                shown = stable
+                if stop.isEmpty {
+                    onToken(piece)
+                } else if !stopped {
+                    acc += piece
+                    if let range = acc.range(of: stop) {
+                        let prefix = String(acc[..<range.lowerBound])
+                        if !prefix.isEmpty { onToken(prefix) }
+                        acc = ""
+                        stopped = true
+                        return false
+                    } else {
+                        var hold = 0
+                        let maxHold = min(acc.count, stop.count - 1)
+                        if maxHold > 0 {
+                            for len in stride(from: maxHold, through: 1, by: -1) {
+                                if stop.hasPrefix(acc.suffix(len)) { hold = len; break }
+                            }
+                        }
+                        let emitCount = acc.count - hold
+                        if emitCount > 0 {
+                            let emit = String(acc.prefix(emitCount))
+                            acc.removeFirst(emitCount)
+                            onToken(emit)
+                        }
+                    }
+                }
+            }
             if let g {
                 let step = g.step(stable)
                 engine.setEosBoost(step.eosBoost)
@@ -316,11 +313,13 @@ extension MfaSession: OnePassLlm {
             return true
         }) ?? gen
         if g != nil { engine.setEosBoost(0) }
+        if !stopped && !acc.isEmpty { onToken(acc) }
         // The engine returns the end-of-turn id it stopped on (the callback never sees it).
-        lastStop = ids.last.map { template.stopIds.contains($0) } ?? false
+        lastStop = stopped || (ids.last.map { template.stopIds.contains($0) } ?? false)
         let kept = ids.filter { !template.stopIds.contains($0) }
         seq += kept
-        let raw = tok.decode(kept)
+        var raw = tok.decode(kept)
+        if !stop.isEmpty { raw = raw.components(separatedBy: stop)[0] }
         return g?.finish(raw) ?? raw
     }
 

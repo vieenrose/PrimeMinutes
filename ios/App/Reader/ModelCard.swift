@@ -56,6 +56,7 @@ struct ModelCard {
         var maxChars: Int = 500
         var sampler: Sampler? = nil
         var `guard`: BriefGuardCard? = nil
+        var swaSnapshots: Int = 0
     }
 
     /// The brief guard's settings (maintainer BriefGuardConfig; see `BriefGuard`).
@@ -75,18 +76,73 @@ struct ModelCard {
         var maxChars: Int = 36, minChars: Int = 4, excludeChars: String = "\n#[]「」\""
         var source: Source = .outline
         var stop: String? = nil
+        var longPrompt: String? = nil
+        var maxWords: Int? = nil
 
-        /// The reply as a title: first non-empty line, label off, excluded characters removed, cut to `maxChars`;
-        /// nil under `minChars`.
+        private static let quotePairs: [(Character, Character)] = [
+            ("\"", "\""), ("'", "'"), ("「", "」"), ("『", "』"), ("《", "》"), ("“", "”"), ("‘", "’")
+        ]
+        private static let tsPattern = rx(#"[\[［]\s*\d{1,2}:\d{2}(?::\d{2})?\s*[\]］]"#)
+        private static let headingPattern = rx(#"^#+\s*"#)
+
+        private static func isEnglishTitle(_ s: String) -> Bool {
+            var cjk = 0, latin = 0
+            for scalar in s.unicodeScalars {
+                if (0x4E00...0x9FFF).contains(scalar.value) { cjk += 1 }
+                else if (0x41...0x5A).contains(scalar.value) || (0x61...0x7A).contains(scalar.value) { latin += 1 }
+            }
+            return cjk == 0 || latin > cjk * 3
+        }
+
+        private static func hasWrappingQuotes(_ s: String, open: Character, close: Character) -> Bool {
+            guard s.count >= 2, s.first == open, s.last == close else { return false }
+            if open == close {
+                return !s.dropFirst().dropLast().contains(open)
+            }
+            var depth = 0
+            let chars = Array(s)
+            for (i, ch) in chars.enumerated() {
+                if ch == open { depth += 1 }
+                else if ch == close { depth -= 1 }
+                if i < chars.count - 1 && depth <= 0 { return false }
+            }
+            return depth == 0
+        }
+
+        /// The reply as a title: first non-empty line, `<turn|>`/`stop` trimmed, label/timestamps/headings/wrapping quotes
+        /// stripped in a loop, excluded characters removed, cut to `maxWords` (EN) or `maxChars` (CJK/default); nil under `minChars`.
         func clean(_ reply: String) -> String? {
-            let lines = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+            var raw = reply.components(separatedBy: "<turn|>")[0]
+            if let stop, !stop.isEmpty {
+                let trimmed = String(raw.drop(while: \.isWhitespace))
+                raw = trimmed.contains(stop) ? trimmed.components(separatedBy: stop)[0] : trimmed
+            }
+            let lines = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 .split(whereSeparator: \.isNewline)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
             guard var t = lines.first(where: { !$0.isEmpty }) else { return nil }
-            if let label { t = replace(label, t, "") }
+            var changed = true
+            while changed && !t.isEmpty {
+                changed = false
+                let prev = t
+                if let label { t = replace(label, t, "") }
+                t = replace(Self.tsPattern, t, "")
+                t = replace(Self.headingPattern, t, "").trimmingCharacters(in: .whitespaces)
+                if Self.quotePairs.contains(where: { Self.hasWrappingQuotes(t, open: $0.0, close: $0.1) }) {
+                    t = String(t.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+                }
+                if t != prev { changed = true }
+            }
             let ex = Set(excludeChars)
             t = String(t.filter { !ex.contains($0) }).trimmingCharacters(in: .whitespaces)
-            if t.count > maxChars { t = String(t.prefix(maxChars)).trimmingCharacters(in: .whitespaces) }
+            if let maxWords, maxWords > 0, Self.isEnglishTitle(t) {
+                let words = t.split(whereSeparator: \.isWhitespace)
+                if words.count > maxWords {
+                    t = words.prefix(maxWords).joined(separator: " ")
+                }
+            } else if t.count > maxChars {
+                t = String(t.prefix(maxChars)).trimmingCharacters(in: .whitespaces)
+            }
             return t.count >= minChars ? t : nil
         }
     }
@@ -183,12 +239,13 @@ struct ModelCard {
         }
         struct B: Decodable {
             let prompt: String, max_tokens: Int, max_chars: Int?
-            let sampler: S?, `guard`: BG?
+            let sampler: S?, `guard`: BG?, swa_snapshots: Int?
         }
         struct Ti: Decodable {
             let prompt: String, max_tokens: Int, label: String?
             let max_chars: Int?, min_chars: Int?, exclude_chars: String?
             let source: String?, stop: String?
+            let long_prompt: String?, max_words: Int?
         }
         struct A: Decodable {
             let answer_tokens: Int, no_excerpts: String, system: [String: String], answer_in: [String: String]?, speaker_line: String?
@@ -233,7 +290,9 @@ struct ModelCard {
             prompt: ti.prompt, maxTokens: ti.max_tokens, label: ti.label.flatMap { $0.isEmpty ? nil : rx($0) },
             maxChars: ti.max_chars ?? 36, minChars: ti.min_chars ?? 4,
             excludeChars: ti.exclude_chars ?? "\n#[]「」\"",
-            source: titleSrc, stop: ti.stop.flatMap { $0.isEmpty ? nil : $0 })
+            source: titleSrc, stop: ti.stop.flatMap { $0.isEmpty ? nil : $0 },
+            longPrompt: ti.long_prompt.flatMap { $0.isEmpty ? nil : $0 },
+            maxWords: ti.max_words)
         let a = j.ask
         guard let askOrder = AskCard.Order(rawValue: a.order ?? "rank") else {
             throw ReaderError(description: "ask order \(a.order ?? "")")
@@ -280,7 +339,8 @@ struct ModelCard {
                     sentenceEnds: $0.sentence_ends.flatMap { $0.isEmpty ? nil : $0 } ?? "。！？!?")
             }
             brief = BriefCard(prompt: b.prompt, maxTokens: b.max_tokens, maxChars: b.max_chars ?? 500,
-                              sampler: b.sampler.map(parseSampler), guard: g)
+                              sampler: b.sampler.map(parseSampler), guard: g,
+                              swaSnapshots: min(16, max(0, b.swa_snapshots ?? 0)))
         }
         if mode == .brief && brief == nil { throw ReaderError(description: "brief card without brief section") }
 
