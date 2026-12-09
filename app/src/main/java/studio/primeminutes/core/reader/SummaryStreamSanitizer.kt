@@ -362,15 +362,22 @@ class SummaryStreamSanitizer(
         private fun isPlanPrefix(s: String): Boolean =
             isPartialPlanTagPrefix(s) || s.startsWith("<plan")
 
+        private val UNTAGGED_PLAN_PREFIXES = listOf(
+            "plan:", "outline:",
+            "# 計畫：", "# 計畫:", "#計畫：", "#計畫:", "計畫：", "計畫:",
+            "# 計劃：", "# 計劃:", "#計劃：", "#計劃:", "計劃：", "計劃:",
+            "# 计划：", "# 计划:", "#计划：", "#计划:", "计划：", "计划:"
+        )
+
         private fun isUntaggedPlanLine(s: String): Boolean {
             val lower = s.trimStart().lowercase()
-            return lower.startsWith("plan:") || lower.startsWith("outline:")
+            return UNTAGGED_PLAN_PREFIXES.any { lower.startsWith(it) }
         }
 
         private fun isPartialUntaggedPlanPrefix(s: String): Boolean {
             val lower = s.trimStart().lowercase()
-            if (lower.isEmpty() || lower.length > 8) return false
-            return "plan:".startsWith(lower) || "outline:".startsWith(lower)
+            if (lower.isEmpty()) return false
+            return UNTAGGED_PLAN_PREFIXES.any { it.startsWith(lower) && lower != it }
         }
 
         private fun isCjk(ch: Char): Boolean {
