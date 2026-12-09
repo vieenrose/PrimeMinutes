@@ -594,7 +594,7 @@ struct LiveJobView: View {
         // watched run renders them on Android (MainActivity summary cards: refs(screen = true) / unbreakable).
         .environment(\.speakerRefs, { [known = Set(m.screen.lines.map(\.speaker))] t in
             SpeakerRefs.resolve(t, label: { m.screen.name($0) }, known: known.isEmpty ? nil : known, wrap: SpeakerRefs.unbreakable) })
-        .navigationTitle(job?.title ?? L("meeting")).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(m.screen.agent.liveTitle ?? job?.title ?? L("meeting")).navigationBarTitleDisplayMode(.inline).contentTransition(.opacity)
         // 看過程: the reader's journal, live (the finished meeting opens its saved reading the same way).
         .sheet(isPresented: $agentOpen) {
             NavigationStack { ScrollView { AgentPanel(agent: m.screen.agent) { sec in if player.available { player.seekPlay(Double(sec)) } }.padding() } }.presentationDetents([.medium, .large])

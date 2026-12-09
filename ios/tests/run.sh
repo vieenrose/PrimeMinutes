@@ -50,3 +50,4 @@ clang++ -std=c++17 -O2 -I$D/../native/mfa $D/../native/mfa/sampler.cc $D/Sampler
 
 swiftc -parse-as-library -O $R/SummaryProgress.swift $D/JobProgressAllocatorTests.swift -o $O/job-progress-tests && $O/job-progress-tests
 swiftc -parse-as-library -O $R/SummaryStreamSanitizer.swift $D/SummaryStreamSanitizerTests.swift -o $O/stream-sanitizer-tests && $O/stream-sanitizer-tests
+swiftc -parse-as-library -O $R/SummaryProgress.swift $D/RealtimeSummaryStateTests.swift -o $O/realtime-summary-state-tests && $O/realtime-summary-state-tests

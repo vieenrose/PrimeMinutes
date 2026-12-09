@@ -282,7 +282,10 @@ struct SessionView: View {
             onCopyActions: { if let a = v.actionItems { UIPasteboard.general.string = refs(a, screen: false); Haptics.success(); announce(L("action_items_copied")) } },
             onEditActions: { if let a = v.actionItems { draft = a; editingActions = true } },
             onToggleProcess: { agentOpen = true },   // redesign: 看過程 opens the Agent panel
-            notesSection: { AnyView(notesSection($0, $1)) }
+            notesSection: { AnyView(notesSection($0, $1)) },
+            running: busy,
+            agent: Model.shared.screen.agent,
+            onRetrySummary: { askRerun(false) }
         )
     }
     @ViewBuilder private func notesSection(_ header: String, _ items: [String]) -> some View {

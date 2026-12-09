@@ -41,6 +41,14 @@ enum SummaryStreamSanitizerTests {
         s4.push("<plan>unclosed\n## Saved\nContent")
         let (t4, _) = s4.finishPart()
         assert(t4 == "## Saved\nContent", "finishPart should recover ## from unclosed plan: got \(t4)")
+
+        // Non-plan `<` recovery (`<10% growth`)
+        let s5 = SummaryStreamSanitizer()
+        s5.push("<")
+        s5.push("10% growth")
+        assert(s5.state == .inBody, "Non-plan `<10% growth` should recover to inBody")
+        let (t5, _) = s5.finishPart()
+        assert(t5 == "<10% growth", "Expected `<10% growth`, got \(t5)")
     }
 
     private static func testHoldbackAndSpeakerResolution() {

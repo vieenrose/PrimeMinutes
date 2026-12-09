@@ -150,7 +150,7 @@ import os
                 }
             }
             let conv = TextConv(), s2t = TextConv(.traditional)
-            let isSimplified = Prefs.script == .simplified
+            let isSimplified = AppLanguage.current.script == .simplified
             let onePass = OnePassLane(llm: onePassLlm, card: rm.card, expectedSeconds: live ? nil : Int(seconds), events: { e in
                 Task { @MainActor in
                     agentUi.apply(e)
@@ -279,7 +279,18 @@ import os
             else { worker.drain { d, t in Task { @MainActor in self.jobProgress = allocator.updatePrefill(fraction: Double(d) / Double(max(t, 1))); agentUi.apply(.phase(.prefilling, part: 1, totalPartsEst: max(1, onePass.estimatedParts))); guard live || !self.recording else { return }; let pct = Int((self.jobProgress * 100).rounded()); self.screen.status = L("top_status_prefilling", pct) } } }
             // Stopped while reading: no title, prose or archive; the complete transcript checkpoint stays, so Resume
             // runs the reader alone (ResumePlan.readerOnly). Its session is cancelled and dropped with this run.
-            func stoppedReading() -> Bool { guard StopFlag.on else { return false }; StatusLog.add("trace stop while reading: transcript kept, the reader reruns on resume"); return true }
+            func stoppedReading() -> Bool {
+                guard StopFlag.on else { return false }
+                StatusLog.add("trace stop while reading: transcript kept, the reader reruns on resume")
+                Task { @MainActor in
+                    if let backup = agentUi.rollbackResummarize() {
+                        self.screen.summary = backup.summary
+                        self.screen.title = backup.title
+                    }
+                    agentUi.apply(.phase(.cancelled))
+                }
+                return true
+            }
             if stoppedReading() { return }
             var readError = worker.failure
             var onePassOut: OnePassResult? = nil
