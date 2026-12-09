@@ -284,7 +284,7 @@ struct SessionView: View {
             onToggleProcess: { agentOpen = true },   // redesign: 看過程 opens the Agent panel
             notesSection: { AnyView(notesSection($0, $1)) },
             running: busy,
-            agent: Model.shared.screen.agent,
+            agent: busy ? Model.shared.screen.agent : savedAgent,
             onRetrySummary: { askRerun(false) }
         )
     }

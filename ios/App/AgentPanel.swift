@@ -245,7 +245,7 @@ struct AgentPanel: View {
         }
 
         if normalizedCurrent == step { return .active }
-        let isPrime8 = agent.runSummaryMeta?.isPrime8 ?? false
+        let isPrime8 = agent.isPrime8 || (agent.runSummaryMeta?.isPrime8 ?? false)
         let order: [SummaryPhase] = isPrime8
             ? [.transcribing, .prefilling, .generatingTitle, .writingSummary, .done]
             : [.transcribing, .prefilling, .writingSummary, .generatingTitle, .done]

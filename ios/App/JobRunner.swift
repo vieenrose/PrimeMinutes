@@ -147,9 +147,14 @@ import os
             @MainActor final class RunGuard { var finished = false }
             let runGuard = await MainActor.run { RunGuard() }
             let isResummarize = cached != nil
+            let existingSession: Session? = await {
+                guard isResummarize, let jobId = job?.id else { return nil }
+                if let r = await MainActor.run(body: { self.resummarized[jobId] }) { return r }
+                return await library.all().first { $0.id == jobId }
+            }()
             await MainActor.run {
-                if isResummarize && !self.screen.summary.isEmpty {
-                    agentUi.beginResummarize(summary: self.screen.summary, title: self.screen.title)
+                if isResummarize, let existing = existingSession, !existing.summary.isEmpty {
+                    agentUi.beginResummarize(summary: existing.summary, title: existing.title)
                 } else {
                     agentUi.reset()
                 }
@@ -239,7 +244,10 @@ import os
             var fedUntil = prior.last?.end ?? -1   // end of the last line handed to the reader: finish() feeds what follows
             if resume != nil { for u in prior { if let l = readerLine(u) { worker.offer(l) } }; offered = prior.count; StatusLog.add("trace resume at \(Int(seam)) s, \(prior.count) utterances kept") }
             do {
-                if cached == nil, let eng { try feed { chunk in
+                if !live && !lowRam {
+                await MainActor.run { agentUi.apply(.phase(.transcribing)) }
+            }
+            if cached == nil, let eng { try feed { chunk in
                     if StopFlag.on { return false }
                     _ = Stage.watchdog; Stage.set("push")
                     if !eng.push(chunk) { StatusLog.add("trace push failed at \(Int(eng.fedSeconds)) s") }
@@ -318,7 +326,8 @@ import os
             var readError = worker.failure
             var onePassOut: OnePassResult? = nil
             if readError == nil && !silent {
-                let estParts = JobProgressAllocator.estimateParts(totalTokens: max(1, llm.seqLength), partBudget: max(1, onePass.partLimit))
+                let totalChars = final.reduce(0) { $0 + $1.text.count }
+                let estParts = JobProgressAllocator.estimateParts(totalTokens: max(1, max(totalChars / 2, llm.seqLength)), partBudget: max(1, onePass.partLimit))
                 onePass.estimatedParts = estParts
                 await MainActor.run { allocator.updateEstimatedParts(estParts) }
                 do { onePassOut = try onePass.finish(); StatusLog.add("trace one-pass: \(onePassOut!.parts) part(s), \(onePass.dropped) stale line(s) dropped") }
