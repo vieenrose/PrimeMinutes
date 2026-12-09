@@ -132,7 +132,7 @@ internal class QueueRunner(
             // else, leaving the row stuck "Processing" with no worker running. tryEmit because this
             // must also fire from a CANCELLED coroutine (supersede); the flow has a 256 buffer.
             // (queueDraining itself is cleared on MAIN in the teardown hop.)
-            TranscriptionService.events.tryEmit(TranscriptionService.QUEUE_GEN to TranscriptEvent.Progress(0f))
+            TranscriptionService.events.tryEmit(TranscriptionService.QUEUE_GEN to TranscriptEvent.Progress(0f, reset = true))
         }
     }
 }

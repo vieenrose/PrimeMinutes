@@ -39,7 +39,7 @@ sealed interface TranscriptEvent {
     data class UtteranceSnapshot(val utterances: List<Utterance>, val stable: Int = 0) : TranscriptEvent
 
     /** 0.0..1.0 progress over the audio (mirrors "progress"). */
-    data class Progress(val fraction: Float) : TranscriptEvent
+    data class Progress(val fraction: Float, val reset: Boolean = false) : TranscriptEvent
 
     /** Mic input level while recording, 0..1 in five steps — visible proof the mic hears
      *  something. Quantized at the SOURCE (emitted only on bucket change), so e-ink UIs
@@ -61,7 +61,40 @@ sealed interface TranscriptEvent {
     /** Streamed summary text. [reset]=true starts a fresh buffer (a new LLM call —
      *  map chunk, reduce round, or final pass — whose text supersedes the display). */
     data class Partial(val chunk: String, val reset: Boolean = false) : TranscriptEvent
-    data class SummaryComplete(val summary: String) : TranscriptEvent
+    data class SummaryComplete(
+        val summary: String,
+        val elapsedMs: Long = 0L,
+        val partsCount: Int = 1,
+        val modelLabel: String = "",
+    ) : TranscriptEvent
+
+    /** Structured summarization phase transition. */
+    data class PhaseChanged(
+        val phase: SummaryPhase,
+        val partIndex: Int = 1,
+        val totalPartsEst: Int = 1,
+        val readerDeferred: Boolean = false,
+        val prefilledChars: Int = 0,
+        val totalChars: Int = 0,
+        val prefillTokens: Int = 0,
+    ) : TranscriptEvent
+
+    /** Early (Prime8) or late (Prime6) generated session title. */
+    data class TitleReady(val title: String) : TranscriptEvent
+
+    /** A completed part in a single- or multi-part summary, already cleaned by OnePass.cleanPart. */
+    data class PartCompleted(
+        val partIndex: Int,
+        val totalPartsEst: Int,
+        val cleanMarkdown: String,
+    ) : TranscriptEvent
+
+    /** Stabilized streaming blocks + throttled active tail for the current part. */
+    data class PartialBlock(
+        val partIndex: Int,
+        val settledBlocks: List<String>,
+        val activeTail: String,
+    ) : TranscriptEvent
 
     /** What the summarizer is doing right now (state, prefills) — drives the reading-state panel. */
     data class Agent(val event: studio.primeminutes.core.reader.AgentEvent) : TranscriptEvent

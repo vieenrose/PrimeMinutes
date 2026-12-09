@@ -123,6 +123,9 @@ fun CaptureScreen(
     onNextTalk: () -> Unit,
     onStop: () -> Unit,
     onBack: () -> Unit,
+    summaryPhase: studio.primeminutes.core.events.SummaryPhase = studio.primeminutes.core.events.SummaryPhase.IDLE,
+    partIndex: Int = 1,
+    readerDeferred: Boolean = false,
     /** Tapping the AI-notes line / card opens the full Agent panel. */
     onOpenAgent: () -> Unit = {},
 ) {
@@ -157,7 +160,7 @@ fun CaptureScreen(
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         WaveformStrip(micLevel, isRecording)
                         Spacer(Modifier.weight(1f))
-                        agent?.let { AgentLine(it, utterances, onOpenAgent) }
+                        agent?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
                         CaptureButtons(isRecording, onNextTalk, onStop)
                     }
                     Spacer(Modifier.width(Spacing.xl))
@@ -170,7 +173,7 @@ fun CaptureScreen(
                 WaveformStrip(micLevel, isRecording)
                 Spacer(Modifier.height(Spacing.sm))
                 TranscriptPanel(utterances, stable, notice)
-                agent?.let { AgentLine(it, utterances, onOpenAgent) }
+                agent?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
                 CaptureButtons(isRecording, onNextTalk, onStop)
                 Spacer(Modifier.height(Spacing.sm))
             }
@@ -300,7 +303,14 @@ private fun WaveformStrip(micLevel: Float, active: Boolean) {
 
 /** The agent's line (then card of latest notes), pinned above the controls; tap opens the Agent panel. */
 @Composable
-private fun AgentLine(agent: AgentUiState, utterances: List<TranscriptEvent.Utterance>, onOpen: () -> Unit) {
+private fun AgentLine(
+    agent: AgentUiState,
+    utterances: List<TranscriptEvent.Utterance>,
+    onOpen: () -> Unit,
+    phase: studio.primeminutes.core.events.SummaryPhase = studio.primeminutes.core.events.SummaryPhase.IDLE,
+    partIndex: Int = 1,
+    readerDeferred: Boolean = false,
+) {
     // The live notes name speakers as the booth does (S2 → 語者 2 / 说话人 2 / Speaker 2).
     val ctx = LocalContext.current
     val known = utterances.mapNotNull { u -> u.speaker }.toSet().ifEmpty { null }
@@ -308,7 +318,15 @@ private fun AgentLine(agent: AgentUiState, utterances: List<TranscriptEvent.Utte
         studio.primeminutes.core.reader.SpeakerRefs.resolve(t, { id -> ctx.getString(R.string.speaker_n, id + 1) }, known)
     }) {
         val pal = LocalPrimeMinutesPalette.current
-        CaptureAgentNotes(agent, onOpen, if (EinkPolicy.motionAllowed(pal)) Modifier.animateContentSize() else Modifier)
+        CaptureAgentNotes(
+            agent = agent,
+            onOpen = onOpen,
+            modifier = if (EinkPolicy.motionAllowed(pal)) Modifier.animateContentSize() else Modifier,
+            phase = phase,
+            partIndex = maxOf(partIndex, agent.state?.window ?: 1),
+            readerDeferred = readerDeferred,
+            hasUtterances = utterances.isNotEmpty(),
+        )
     }
 }
 

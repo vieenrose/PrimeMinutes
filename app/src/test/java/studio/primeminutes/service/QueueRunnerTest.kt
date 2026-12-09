@@ -88,7 +88,7 @@ class QueueRunnerTest {
     private fun assertDrainNudged() {
         val snap = RunRegistry.attach()
         assertNull(snap.queueItemId)
-        assertEquals(listOf<TranscriptEvent>(TranscriptEvent.Progress(0f)), snap.queue)
+        assertEquals(listOf<TranscriptEvent>(TranscriptEvent.Progress(0f, reset = true)), snap.queue)
     }
 
     @Test fun everyItemIsTranscribedBeforeAnyIsReadInQueueOrder() = runBlocking {

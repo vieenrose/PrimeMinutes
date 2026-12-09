@@ -2,6 +2,7 @@ package studio.primeminutes.core.reader
 
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
+import studio.primeminutes.core.events.SummaryPhase
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.models.ModelCard
 import java.util.concurrent.ExecutorService
@@ -42,6 +43,14 @@ class OnePassLane(
             r.run()
         }, "primeminutes-onepass")
     },
+    private val speakerRefs: Map<Int, String> = emptyMap(),
+    private val convertSimplified: ((String) -> String)? = null,
+    private val isEink: Boolean = false,
+    private val totalPartsEst: Int = 1,
+    private val onPhase: (SummaryPhase, Int, Int) -> Unit = { _, _, _ -> },
+    private val onPartialBlock: (Int, List<String>, String, Int) -> Unit = { _, _, _, _ -> },
+    private val onPartCompleted: (Int, Int, String) -> Unit = { _, _, _ -> },
+    private val onPrefillTokens: (Int, Int) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private val op = checkNotNull(card.onePass) { "${card.name} is not a one-pass card" }
     private val dispatcher = executor.asCoroutineDispatcher()
@@ -126,7 +135,11 @@ class OnePassLane(
             failure?.let { throw it }
             val minutes = OnePass.mergeParts(parts).ifBlank { null }
             events(AgentEvent.State(AgentState.SUMMARIZING, window = parts.size))
-            val title = if (withTitle && minutes != null) title(minutes) else null
+            val title = if (withTitle && minutes != null) {
+                onPhase(SummaryPhase.GENERATING_TITLE, parts.size.coerceAtLeast(1), totalPartsEst)
+                title(minutes)
+            } else null
+            onPhase(SummaryPhase.FINALIZING, parts.size.coerceAtLeast(1), totalPartsEst)
             if (keepCacheForTitle && title == null) llm.resetCache()
             Result(minutes, title, parts.size)
         }
@@ -207,16 +220,34 @@ class OnePassLane(
 
     /** The part's tail, then its reply with the min-length rule, cleaned. */
     private fun closePart(last: Boolean, keepCache: Boolean = false) {
+        val partIdx = parts.size + 1
+        val total = maxOf(totalPartsEst, partIdx)
+        onPhase(SummaryPhase.PREFILLING, partIdx, total)
         feedSlice()
         feed(tailTokens, "tail")
-        events(AgentEvent.State(AgentState.READING, window = parts.size + 1, ctxTokens = llm.seqLength(), ctxMax = ctx))
+        onPrefillTokens(partIdx, llm.seqLength())
+        events(AgentEvent.State(AgentState.READING, window = partIdx, ctxTokens = llm.seqLength(), ctxMax = ctx))
         val chars = cur.joinToString("\n") { it.render() }.length
-        val raw = generatePart(op.minReplyChars(chars))
+        val sanitizer = SummaryStreamSanitizer(
+            partIndex = partIdx,
+            totalPartsEst = total,
+            speakerRefs = speakerRefs,
+            convertSimplified = convertSimplified,
+            isEink = isEink,
+            stopToken = llm.template.end,
+            onPhase = { p -> onPhase(p, partIdx, total) },
+            onPartialBlock = onPartialBlock,
+        )
+        val raw = generatePart(op.minReplyChars(chars), sanitizer)
+        sanitizer.flush()
         raws += raw
         val known = cur.map { ReaderProtocol.formatTs(it.startS) }.toSet()
         val (plan, minutes) = OnePass.cleanPart(raw, known, llm.template.end, op.maxTopics, op.mergeJoin, op.stripLists)
         plan?.let(plans::add)
-        minutes.takeIf { it.isNotBlank() }?.let(parts::add)
+        minutes.takeIf { it.isNotBlank() }?.let { clean ->
+            parts += clean
+            onPartCompleted(partIdx, total, clean)
+        }
         partLines += cur.toList()
         cur.clear()
         if (last && !keepCache) llm.resetCache()
@@ -233,10 +264,12 @@ class OnePassLane(
      * section, (2) a 300-token continuation without the ban. The meta guard cuts an appended self-note and
      * ends the reply.
      */
-    private fun generatePart(minChars: Int): String {
+    private fun generatePart(minChars: Int, sanitizer: SummaryStreamSanitizer): String {
         val end = llm.template.end
         val seed0 = card.sampler.seed
-        var raw = llm.generateWith(op.maxTokens, end, card.sampler, emptySet(), seed0) {}.substringBefore(end)
+        var raw = llm.generateWith(op.maxTokens, end, card.sampler, emptySet(), seed0) { piece ->
+            sanitizer.onToken(piece)
+        }.substringBefore(end)
         var stopped = llm.lastStop
         if (!stopped || minChars <= 0 || OnePass.bodyChars(raw) >= minChars) return raw
         for (it in 0 until op.minRounds) {
@@ -246,7 +279,10 @@ class OnePassLane(
                 val full = OnePass.sectionCount(raw) >= OnePass.planItems(raw)
                 val ids = (if (ban) op.banUntilMin else emptySet()) + (if (full) op.banSectionAfterPlan else emptySet())
                 val n = if (ban) maxOf(48, (1.1 * (minChars - OnePass.bodyChars(raw))).toInt()) else 300
-                val new = llm.generateWith(n, end, card.sampler, ids, seed0 + 1000 * it + (if (ban) 1 else 0)) {}.substringBefore(end)
+                sanitizer.resumeContinuation()
+                val new = llm.generateWith(n, end, card.sampler, ids, seed0 + 1000 * it + (if (ban) 1 else 0)) { piece ->
+                    sanitizer.onToken(piece)
+                }.substringBefore(end)
                 val (kept, hit) = OnePass.metaGuard(new, op.metaCut)
                 if (hit) { raw = OnePass.dropDividers(raw + kept); stopped = true; cut = true; break }
                 raw += new

@@ -1,5 +1,10 @@
 package studio.primeminutes
 
+import androidx.compose.ui.semantics.liveRegion
+import studio.primeminutes.core.events.SummaryPhase
+import studio.primeminutes.core.events.SummaryRunMeta
+import studio.primeminutes.ui.theme.EinkPolicy
+
 // Redesign (2026-10) pieces of the meeting screen: the header (title + meta + speaker chips), the
 // one-line AI status, the summary prose, the Notes tab, the compact player and the "now playing"
 // jump. Stateless: they take state and callbacks, like SessionComponents.
@@ -106,22 +111,61 @@ internal fun TintTag(text: String, color: Color, modifier: Modifier = Modifier) 
     )
 }
 
-/** One line for the AI reader: a dot, what it did (or is doing), and 看過程 to open the Agent panel. */
+/** One line for the AI reader: a dot, phase-accurate status (or post-done provenance), and Details to open Summary Run Info. */
 @Composable
-internal fun AgentStatusLine(running: Boolean, onOpen: (() -> Unit)?) {
+internal fun AgentStatusLine(
+    running: Boolean,
+    onOpen: (() -> Unit)?,
+    phase: SummaryPhase = if (running) SummaryPhase.WRITING_SUMMARY else SummaryPhase.DONE,
+    partIndex: Int = 1,
+    totalParts: Int = 1,
+    doneMeta: SummaryRunMeta? = null,
+) {
     val pal = LocalPrimeMinutesPalette.current
+    val dotColor = when {
+        phase == SummaryPhase.FAILED -> Color(0xFFEF4444)
+        phase == SummaryPhase.DEFERRED_LOW_RAM -> PrimeMinutesPalette.Warning
+        running -> PrimeMinutesPalette.Warning
+        else -> PrimeMinutesPalette.Success
+    }
+    val statusText = when {
+        running -> when (phase) {
+            SummaryPhase.TRANSCRIBING -> stringResource(R.string.summary_line_transcribing)
+            SummaryPhase.DEFERRED_LOW_RAM -> stringResource(R.string.capture_strip_low_ram)
+            SummaryPhase.LOADING_MODEL -> stringResource(R.string.capture_strip_loading)
+            SummaryPhase.PREFILLING -> stringResource(R.string.summary_line_prefilling)
+            SummaryPhase.STRUCTURING -> stringResource(R.string.summary_line_structuring)
+            SummaryPhase.WRITING_SUMMARY -> if (totalParts > 1) {
+                stringResource(R.string.summary_line_streaming_part, partIndex, totalParts)
+            } else {
+                stringResource(R.string.summary_line_streaming)
+            }
+            SummaryPhase.GENERATING_TITLE -> stringResource(R.string.summary_line_naming)
+            SummaryPhase.FINALIZING -> stringResource(R.string.top_status_finalizing)
+            else -> stringResource(R.string.agent_status_reading)
+        }
+        phase == SummaryPhase.FAILED -> stringResource(R.string.phase_chip_failed)
+        doneMeta != null && doneMeta.elapsedMs > 0L -> {
+            val sec = (doneMeta.elapsedMs / 1000L).coerceAtLeast(1L).toInt()
+            if (doneMeta.partsCount > 1) {
+                stringResource(R.string.summary_line_done_parts, doneMeta.partsCount, sec)
+            } else {
+                stringResource(R.string.summary_line_done_single, sec)
+            }
+        }
+        else -> stringResource(R.string.agent_status_summary_done)
+    }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(if (running) PrimeMinutesPalette.Warning else PrimeMinutesPalette.Success))
+        Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
         Spacer(Modifier.width(Spacing.sm))
         Text(
-            when {
-                running -> stringResource(R.string.agent_status_reading)
-                else -> stringResource(R.string.agent_status_summary_done)
-            },
-            style = TypeRole.meta(), color = pal.Slate400, modifier = Modifier.weight(1f),
+            statusText,
+            style = TypeRole.meta(), color = pal.Slate400,
+            modifier = Modifier.weight(1f).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
         )
         if (onOpen != null) Text(
-            stringResource(R.string.agent_see_process), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+            stringResource(if (running) R.string.agent_see_process else R.string.summary_action_info),
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
             color = pal.Sky,
             modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onOpen)
                 .heightIn(min = 40.dp).padding(horizontal = Spacing.sm, vertical = Spacing.sm).testTag("agent-see-process"),
@@ -134,17 +178,84 @@ internal fun AgentStatusLine(running: Boolean, onOpen: (() -> Unit)?) {
 internal fun SummaryProse(summary: String, onSeek: ((Int) -> Unit)?) {
     val pal = LocalPrimeMinutesPalette.current
     Column(Modifier.fillMaxWidth()) {
-        summary.split(Regex("\n\\s*\n")).filter { it.isNotBlank() }.forEach { para ->
+        summary.split(Regex("\n\\s*\n")).filter { it.isNotBlank() }.forEachIndexed { idx, para ->
+            androidx.compose.runtime.key("summary_blk_$idx") {
+                Text(
+                    studio.primeminutes.ui.colorSpeakerNames(
+                        renderMarkdown(para.trim(), anchorColor = if (onSeek != null) pal.Sky else null, onSeek = onSeek),
+                        studio.primeminutes.ui.LocalSpeakerNames.current,
+                    ) { id -> Color(speakerColorOn(id, pal.isDark)) },
+                    style = TypeRole.readingBody(), color = pal.Slate200,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.md),
+                )
+            }
+        }
+        Text(stringResource(R.string.summary_ai_caution), style = TypeRole.meta(), color = pal.Ink3)
+    }
+}
+
+/** Block-stabilized streaming summary renderer: settled blocks never re-measure as activeTail grows. */
+@Composable
+internal fun SummaryProse(
+    completedParts: List<String>,
+    settledBlocks: List<String>,
+    activeTail: String,
+    isStreaming: Boolean,
+    onSeek: ((Int) -> Unit)?,
+    totalPartsEst: Int = 1,
+    currentPartIndex: Int = 1,
+) {
+    val pal = LocalPrimeMinutesPalette.current
+    val showCursor = isStreaming && EinkPolicy.motionAllowed(pal)
+    Column(Modifier.fillMaxWidth()) {
+        completedParts.forEachIndexed { partIdx, partText ->
+            partText.split(Regex("\n\\s*\n")).filter { it.isNotBlank() }.forEachIndexed { blkIdx, para ->
+                androidx.compose.runtime.key("part_${partIdx}_blk_${blkIdx}") {
+                    Text(
+                        studio.primeminutes.ui.colorSpeakerNames(
+                            renderMarkdown(para.trim(), anchorColor = if (onSeek != null) pal.Sky else null, onSeek = onSeek),
+                            studio.primeminutes.ui.LocalSpeakerNames.current,
+                        ) { id -> Color(speakerColorOn(id, pal.isDark)) },
+                        style = TypeRole.readingBody(), color = pal.Slate200,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.md),
+                    )
+                }
+            }
+        }
+        if (isStreaming && completedParts.isNotEmpty() && currentPartIndex > completedParts.size && totalPartsEst > 1) {
+            Text(
+                stringResource(R.string.summary_multipart_footer, currentPartIndex, totalPartsEst),
+                style = TypeRole.meta(),
+                color = pal.Slate400,
+                modifier = Modifier.padding(vertical = Spacing.sm),
+            )
+        }
+        settledBlocks.filter { it.isNotBlank() }.forEachIndexed { blkIdx, para ->
+            androidx.compose.runtime.key("part_${currentPartIndex}_settled_${blkIdx}") {
+                Text(
+                    studio.primeminutes.ui.colorSpeakerNames(
+                        renderMarkdown(para.trim(), anchorColor = pal.Slate400, onSeek = null),
+                        studio.primeminutes.ui.LocalSpeakerNames.current,
+                    ) { id -> Color(speakerColorOn(id, pal.isDark)) },
+                    style = TypeRole.readingBody(), color = pal.Slate200,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.md),
+                )
+            }
+        }
+        if (activeTail.isNotBlank()) {
+            val tailDisplay = if (showCursor) "$activeTail ▍" else activeTail
             Text(
                 studio.primeminutes.ui.colorSpeakerNames(
-                    renderMarkdown(para.trim(), anchorColor = if (onSeek != null) pal.Sky else null, onSeek = onSeek),
+                    renderMarkdown(tailDisplay.trim(), anchorColor = pal.Slate400, onSeek = null),
                     studio.primeminutes.ui.LocalSpeakerNames.current,
                 ) { id -> Color(speakerColorOn(id, pal.isDark)) },
                 style = TypeRole.readingBody(), color = pal.Slate200,
                 modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.md),
             )
         }
-        Text(stringResource(R.string.summary_ai_caution), style = TypeRole.meta(), color = pal.Ink3)
+        if (!isStreaming) {
+            Text(stringResource(R.string.summary_ai_caution), style = TypeRole.meta(), color = pal.Ink3)
+        }
     }
 }
 
