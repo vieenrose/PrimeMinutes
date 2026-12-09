@@ -647,7 +647,7 @@ struct SessionView: View {
             Button(L("cancel"), role: .cancel) { confirmRerun = nil }
         } message: { Text(L(confirmRerun == true ? "confirm_retranscribe_body" : "confirm_resummarize_body")) }
         .sheet(isPresented: $agentOpen) {
-            NavigationStack { ScrollView { AgentPanel(agent: savedAgent) { sec in if player.available { player.seekPlay(Double(sec)) } }.padding() } }.presentationDetents([.medium, .large])
+            AgentPanel(agent: busy ? Model.shared.screen.agent : savedAgent)
         }
         .alert(L("delete_confirm", v.title), isPresented: $deletingMeeting) {
             Button(L("delete"), role: .destructive) { player.stop(); Model.shared.library.remove(s); Haptics.destructive(); dismissMeeting() }

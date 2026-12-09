@@ -597,7 +597,7 @@ struct LiveJobView: View {
         .navigationTitle(m.screen.agent.liveTitle ?? job?.title ?? L("meeting")).navigationBarTitleDisplayMode(.inline).contentTransition(.opacity)
         // 看過程: the reader's journal, live (the finished meeting opens its saved reading the same way).
         .sheet(isPresented: $agentOpen) {
-            NavigationStack { ScrollView { AgentPanel(agent: m.screen.agent) { sec in if player.available { player.seekPlay(Double(sec)) } }.padding() } }.presentationDetents([.medium, .large])
+            AgentPanel(agent: m.screen.agent)
         }
         .confirmationDialog(L("download_delete_confirm"), isPresented: $dlDeleteAsk, titleVisibility: .visible) {
             Button(L("delete"), role: .destructive) { if let j = job { m.imports.remove(j); Haptics.destructive() }; path.removeAll { $0 == .job(id) } }

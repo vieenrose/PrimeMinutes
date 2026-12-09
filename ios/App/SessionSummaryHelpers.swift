@@ -25,6 +25,97 @@ struct SessionSummaryTab: View {
     var agent: AgentUi? = nil
     var onRetrySummary: (() -> Void)? = nil
     var body: some View {
+        if let agent {
+            ObservedSessionSummaryBody(
+                agent: agent,
+                session: session,
+                busy: busy,
+                palette: palette,
+                names: names,
+                refs: refs,
+                playerAvailable: playerAvailable,
+                onSeekPlay: onSeekPlay,
+                onCopySummary: onCopySummary,
+                onEditSummary: onEditSummary,
+                onToggleProcess: onToggleProcess,
+                notesSection: notesSection,
+                running: running,
+                onRetrySummary: onRetrySummary
+            )
+        } else {
+            StaticSessionSummaryBody(
+                agent: nil,
+                session: session,
+                busy: busy,
+                palette: palette,
+                names: names,
+                refs: refs,
+                playerAvailable: playerAvailable,
+                onSeekPlay: onSeekPlay,
+                onCopySummary: onCopySummary,
+                onEditSummary: onEditSummary,
+                onToggleProcess: onToggleProcess,
+                notesSection: notesSection,
+                running: running,
+                onRetrySummary: onRetrySummary
+            )
+        }
+    }
+}
+
+private struct ObservedSessionSummaryBody: View {
+    @ObservedObject var agent: AgentUi
+    let session: Session
+    let busy: Bool
+    let palette: [Color]
+    let names: [(String, Color)]
+    let refs: (String) -> String
+    let playerAvailable: Bool
+    let onSeekPlay: (Double) -> Void
+    let onCopySummary: () -> Void
+    let onEditSummary: () -> Void
+    let onToggleProcess: () -> Void
+    let notesSection: (String, [String]) -> AnyView
+    let running: Bool
+    let onRetrySummary: (() -> Void)?
+
+    var body: some View {
+        StaticSessionSummaryBody(
+            agent: agent,
+            session: session,
+            busy: busy,
+            palette: palette,
+            names: names,
+            refs: refs,
+            playerAvailable: playerAvailable,
+            onSeekPlay: onSeekPlay,
+            onCopySummary: onCopySummary,
+            onEditSummary: onEditSummary,
+            onToggleProcess: onToggleProcess,
+            notesSection: notesSection,
+            running: running,
+            onRetrySummary: onRetrySummary
+        )
+    }
+}
+
+private struct StaticSessionSummaryBody: View {
+    let agent: AgentUi?
+    let session: Session
+    let busy: Bool
+    let palette: [Color]
+    let names: [(String, Color)]
+    let refs: (String) -> String
+    let playerAvailable: Bool
+    let onSeekPlay: (Double) -> Void
+    let onCopySummary: () -> Void
+    let onEditSummary: () -> Void
+    let onToggleProcess: () -> Void
+    let notesSection: (String, [String]) -> AnyView
+    let running: Bool
+    let onRetrySummary: (() -> Void)?
+
+    var body: some View {
         VStack(spacing: 12) {
             // Redesign: one AI status line (Details opens the Summary Run Info sheet) instead of the agent card.
             if running || agent?.runSummaryMeta != nil || !session.summary.isEmpty {

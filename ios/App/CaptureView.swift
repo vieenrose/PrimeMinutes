@@ -39,7 +39,7 @@ struct CaptureView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $agentOpen) {
-                NavigationStack { ScrollView { AgentPanel(agent: m.screen.agent).padding() } }.presentationDetents([.medium, .large])
+                AgentPanel(agent: m.screen.agent)
             }
         }
         .onAppear { health.start() }.onDisappear { health.stop() }
