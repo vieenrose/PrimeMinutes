@@ -13,9 +13,13 @@ shipped models. Source of the contract: maintainer answers 2026-12-06 and meetin
 - `brief`: `prompt` (`{transcript}` slot), `max_tokens`, `max_chars` (500), optional `sampler` (else the
   card's), optional `guard` (below). Runner: `core/reader/BriefWriter.kt` (post-hoc, whole transcript, one
   turn). Not wired into `ReaderWorker` yet: the pipeline still runs `OnePassLane` for one-pass cards only.
-- `title.source`: `outline` (Prime6, minutes outline) or `transcript` (Prime8, whole transcript, same prefix
-  as the brief); `title.stop` (Prime8 `\n`). Shared by the one-pass lane and the brief
-  (`BriefWriter.titleCall`); Prime6's title call is unchanged.
+- `title.source`: `outline` (Prime6, minutes outline) or `transcript` (Prime8, whole transcript, same
+  `[系統模式...]\n[逐字稿]\n{transcript}` prefix as the brief); `title.stop` (Prime8 `\n`),
+  `title.max_chars` (20), `title.max_words` (10), `title.long_prompt` (`> 32k` fallback over stripped
+  `BriefWriter.briefOutline`). In `BriefWriter.write`, when `title.source == transcript` and the
+  transcript fits `ctx`, `TITLE` runs first and `brief` reuses the hot KV prefix via `llm.reset()`
+  (zero double prefill); when it exceeds `ctx`, `brief` runs first and `title` falls back to
+  `long_prompt`. Shared by `OnePassLane` and `BriefWriter.titleCall`; Prime6's title call is unchanged.
 - `brief.guard` (maintainer BriefGuardConfig): `ramp_start` 446, `ramp_end` 488, `eos_boost_start` 1.5,
   `eos_boost_end` 24 (only right after a sentence end), `hard_cap_chars` 500, `max_timestamps` 6,
   `sentence_ends`. Implemented app-side (`core/reader/BriefGuard.kt`, a `GenerationGuard`): Kotlin computes

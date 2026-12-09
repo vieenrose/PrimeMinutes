@@ -87,12 +87,12 @@ class BriefGuardTest {
         val reply = (1..8).joinToString("") { "事項$it。[0$it:00]" }
         val llm = Llm(reply)
         val r = BriefWriter(llm, card, 32768).write("[0:01] S1: 開會\n[0:05] S2: 好", withTitle = true)
-        assertEquals(listOf(true, false), llm.guarded)
+        assertEquals(listOf(false, true), llm.guarded)
         assertEquals(6, BriefGuard.TS.findAll(r.brief!!).count())
         // Both prompts: header first, the whole transcript, then their task suffix (shared prefix).
         llm.prompts.forEach { p -> assertTrue(p.contains(card.systemHeader!! + "[逐字稿]\n[0:01] S1: 開會\n[0:05] S2: 好\n[任務")) }
-        assertTrue(llm.prompts[0].contains("精簡執行簡報500字"))
-        assertTrue(llm.prompts[1].contains("全場會議標題"))
+        assertTrue(llm.prompts[0].contains("全場會議標題"))
+        assertTrue(llm.prompts[1].contains("精簡執行簡報500字"))
         assertEquals(card.title.clean(reply), r.title)
         assertEquals(20, r.title!!.length)
     }

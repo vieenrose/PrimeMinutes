@@ -136,14 +136,38 @@ data class ModelCard(
         val source: Source = Source.OUTLINE,
         /** A string that ends the title reply besides the template's end (Prime8: `\n`); null: none. */
         val stop: String? = null,
+        /** Fallback prompt when `source == TRANSCRIPT` and the transcript exceeds `ctx` (Prime8 `> 32k`). */
+        val longPrompt: String? = null,
+        /** Optional word cap (e.g. EN `<= 10` words) applied alongside [maxChars]. */
+        val maxWords: Int? = null,
     ) {
         enum class Source { OUTLINE, TRANSCRIPT }
-        /** The reply as a title: label off, excluded characters removed, first line, at most [maxChars]; null under [minChars]. */
+        /** The reply as a title: headings/timestamps/label/wrapping quotes off, excluded characters removed, first line, at most [maxWords] / [maxChars]; null under [minChars]. */
         fun clean(reply: String): String? {
             var t = reply.trim().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
-            label?.let { t = it.replaceFirst(t, "") }
-            t = t.filter { it !in excludeChars }.trim().take(maxChars).trim()
+            t = HEADING_PREFIX.replace(t, "").trim()
+            t = TS_REGEX.replace(t, "").trim()
+            label?.let { t = it.replaceFirst(t, "").trim() }
+            while (t.length >= 2 && (t.first() to t.last()) in QUOTE_PAIRS) {
+                t = t.substring(1, t.length - 1).trim()
+            }
+            t = t.filter { it !in excludeChars }.trim()
+            if (maxWords != null) {
+                val words = t.split(WHITESPACE).filter { it.isNotEmpty() }
+                if (words.size > maxWords) t = words.take(maxWords).joinToString(" ")
+            }
+            t = t.take(maxChars).trim()
             return t.takeIf { it.length >= minChars }
+        }
+
+        companion object {
+            private val HEADING_PREFIX = Regex("""^#+\s*""")
+            private val TS_REGEX = Regex("""\[\d{1,2}:\d{2}(?::\d{2})?\]""")
+            private val WHITESPACE = Regex("""\s+""")
+            private val QUOTE_PAIRS = setOf(
+                '"' to '"', '\'' to '\'', '「' to '」', '『' to '』',
+                '《' to '》', '“' to '”', '‘' to '’',
+            )
         }
     }
 
@@ -225,6 +249,8 @@ data class ModelCard(
                         else -> error("title source '$src'")
                     },
                     stop = ti.optString("stop").ifEmpty { null },
+                    longPrompt = ti.optString("long_prompt").ifEmpty { null },
+                    maxWords = if (ti.has("max_words")) ti.getInt("max_words") else null,
                 ),
                 ask = AskCard(a.getInt("answer_tokens"), a.getString("no_excerpts"), sys.keys().asSequence().associateWith { sys.getString(it) },
                     a.optJSONObject("answer_in")?.let { ai -> ai.keys().asSequence().associateWith { ai.getString(it) } } ?: emptyMap(),

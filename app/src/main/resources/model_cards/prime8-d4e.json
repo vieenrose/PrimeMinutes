@@ -4,6 +4,7 @@
  "about": "SCAFFOLD (not published): Prime8 day4e (model_split_lm_v8_d4e.tflite), mode brief = SUMMARY_BRIEF_500. Prompts from meeting-summarizer eval/rag_prompt_v8.py (branch v8/day1-eval-scrubber): NON_CONVERSATIONAL_HEADER, [逐字稿] prefix, TITLE/BRIEF/RAG suffixes; enable_thinking false. Template and stop ids assumed identical to Prime6 (same family) - re-check at HF publication. OPEN: sampler (C++ GenerateConfig greedy + DRY 0.8/1.75/2, used here, vs lt_server_v8 top_k 40 / top_p 0.95 / min_p 0.05 / temp 0.8); citation format ([[k]] as the day4e eval, used here, vs [M編號 | YYYY-MM-DD | mm:ss] in rag_prompt_v8.py). Brief guard = maintainer BriefGuardConfig [446,488].",
  "mode": "brief",
  "enable_thinking": false,
+ "swa_snapshots": 1,
  "system_header": "[系統模式: 會議資訊處理｜非對話模式｜禁止開場白、客套與思考過程]\n",
  "template": {
   "bos": "<bos>",
@@ -53,11 +54,13 @@
  "title": {
   "source": "transcript",
   "prompt": "[逐字稿]\n{transcript}\n[任務: 全場會議標題 — 僅輸出一行不超過20字純文字標題，不含時間碼或#號]",
+  "long_prompt": "[會議摘要彙整]\n{outline}\n[任務: 全場會議標題 — 僅輸出一行不超過20字純文字標題，不含時間碼或#號]",
   "max_tokens": 35,
   "stop": "\n",
   "max_chars": 20,
+  "max_words": 10,
   "min_chars": 4,
-  "label": "^(會議|会议|標題|标题|主題|主题|Title|Meeting)\\s*[:：]\\s*",
+  "label": "^((會議|会议)\\s*)?(標題|标题|主題|主题|Title|Meeting)\\s*[:：]\\s*",
   "exclude_chars": "\n#[]「」\""
  },
  "ask": {
