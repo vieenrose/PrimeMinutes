@@ -136,7 +136,7 @@ struct SessionView: View {
     /// The live view's tab at the save handoff, for the meeting replacing it (consumed by init).
     nonisolated(unsafe) static var handoffTab: (id: UUID, tab: Int)?   // main thread only
     @State private var deletingMeeting = false
-    @State private var agentOpen = false
+    @State private var agentOpen = Dev.env["VOX_PROCESS"] != nil
     /// The saved reading as the Agent panel draws it (done, its notes).
     private var savedAgent: AgentUi {
         let a = AgentUi()

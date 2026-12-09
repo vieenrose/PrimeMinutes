@@ -91,14 +91,20 @@ final class SummaryStreamSanitizer {
                 rawPrefixBuffer = ""
                 return state
             }
-            // Check untagged plan line guard: wait for newline if it looks like `Plan:` or `Outline:`
+            // Check untagged plan line guard: wait for newline if it looks like `Plan:`, `Outline:`, or Chinese `# 計畫：...`
             let lower = s.lowercased()
-            if lower.hasPrefix("plan:") || lower.hasPrefix("outline:") || "plan:".hasPrefix(lower) || "outline:".hasPrefix(lower) {
+            let untaggedPrefixes = [
+                "plan:", "outline:",
+                "# 計畫：", "# 計畫:", "#計畫：", "#計畫:", "計畫：", "計畫:",
+                "# 計劃：", "# 計劃:", "#計劃：", "#計劃:", "計劃：", "計劃:",
+                "# 计划：", "# 计划:", "#计划：", "#计划:", "计划：", "计划:"
+            ]
+            if untaggedPrefixes.contains(where: { lower.hasPrefix($0) || ($0.hasPrefix(lower) && lower != $0) }) {
                 if let nl = s.firstIndex(of: "\n") {
-                    let rest = String(s[s.index(after: nl)...])
+                    let rest = String(s[s.index(after: nl)...]).drop(while: { $0 == "\n" || $0 == "\r" })
                     rawPrefixBuffer = ""
                     state = .inBody
-                    appendBody(rest)
+                    appendBody(String(rest))
                 }
                 return state
             }

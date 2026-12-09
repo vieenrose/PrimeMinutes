@@ -7,6 +7,7 @@ enum SummaryStreamSanitizerTests {
         testHoldbackAndSpeakerResolution()
         testUnbalancedMarkdown()
         testSettledBlocksAndFlush()
+        testChinesePlanLineSuppression()
         print("SummaryStreamSanitizerTests: PASS")
     }
 
@@ -103,5 +104,34 @@ enum SummaryStreamSanitizerTests {
         let snap = s.snapshot()
         assert(snap.settledBlocks == ["## Part 1", "First paragraph."], "Settled blocks mismatch: \(snap.settledBlocks)")
         assert(snap.activeTail == "Second", "Active tail mismatch: \(snap.activeTail)")
+    }
+
+    private static func testChinesePlanLineSuppression() {
+        // (a) # 計畫：討論內容（0:19–0:33）\n\n## 搬遷進度\n內容
+        let a = SummaryStreamSanitizer()
+        a.push("# 計畫：討論內容（0:19–0:33）\n\n## 搬遷進度\n內容")
+        let (ta, _) = a.finishPart()
+        assert(ta == "## 搬遷進度\n內容", "Chinese plan line should be stripped: got \(ta)")
+
+        // (b) Token-by-token `#`, ` `, `計畫`, `：`, `主題\n\n## 標題`
+        let b = SummaryStreamSanitizer()
+        for tok in ["#", " ", "計畫", "：", "主題\n\n## 標題"] {
+            b.push(tok)
+        }
+        let (tb, _) = b.finishPart()
+        assert(tb == "## 標題", "Token-by-token Chinese plan line should be stripped: got \(tb)")
+
+        // (c) Simplified `计划：...`
+        let c = SummaryStreamSanitizer()
+        c.push("计划：内部大纲\n\n## 正文\n内容")
+        let (tc, _) = c.finishPart()
+        assert(tc == "## 正文\n内容", "Simplified Chinese plan line should be stripped: got \(tc)")
+
+        // (d) Normal `## 標題` at stream start must NOT be suppressed
+        let d = SummaryStreamSanitizer()
+        d.push("## 標題\n內容")
+        assert(d.state == .inBody, "Normal ## heading should enter inBody immediately")
+        let (td, _) = d.finishPart()
+        assert(td == "## 標題\n內容", "Normal ## heading must not be suppressed: got \(td)")
     }
 }

@@ -474,7 +474,7 @@ struct LiveJobView: View {
     @Binding var path: [Route]
     @StateObject private var player = Player(file: nil)
     @State private var tab = Dev.env["VOX_TAB"].flatMap(Int.init) ?? 0
-    @State private var agentOpen = false
+    @State private var agentOpen = Dev.env["VOX_PROCESS"] != nil
     @State private var userScrolledAt = Date.distantPast
     @State private var dlDeleteAsk = false   // download item awaiting its delete confirmation
     private var job: Job? { m.runner.waiting.first { $0.id == id } }
