@@ -123,6 +123,9 @@ fun CaptureScreen(
     onNextTalk: () -> Unit,
     onStop: () -> Unit,
     onBack: () -> Unit,
+    summaryPhase: studio.primeminutes.core.events.SummaryPhase = studio.primeminutes.core.events.SummaryPhase.IDLE,
+    partIndex: Int = 1,
+    readerDeferred: Boolean = false,
     /** Tapping the AI-notes line / card opens the full Agent panel. */
     onOpenAgent: () -> Unit = {},
 ) {
@@ -157,7 +160,7 @@ fun CaptureScreen(
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         WaveformStrip(micLevel, isRecording)
                         Spacer(Modifier.weight(1f))
-                        agent?.let { AgentLine(it, utterances, onOpenAgent) }
+                        agent?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
                         CaptureButtons(isRecording, onNextTalk, onStop)
                     }
                     Spacer(Modifier.width(Spacing.xl))
@@ -170,7 +173,7 @@ fun CaptureScreen(
                 WaveformStrip(micLevel, isRecording)
                 Spacer(Modifier.height(Spacing.sm))
                 TranscriptPanel(utterances, stable, notice)
-                agent?.let { AgentLine(it, utterances, onOpenAgent) }
+                agent?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
                 CaptureButtons(isRecording, onNextTalk, onStop)
                 Spacer(Modifier.height(Spacing.sm))
             }
@@ -185,6 +188,9 @@ private fun CaptureTopBar(
     status: String?,
     metersPinned: Boolean,
     onBack: () -> Unit,
+    summaryPhase: studio.primeminutes.core.events.SummaryPhase = studio.primeminutes.core.events.SummaryPhase.IDLE,
+    partIndex: Int = 1,
+    readerDeferred: Boolean = false,
     onToggleMeters: () -> Unit,
 ) {
     val pal = LocalPrimeMinutesPalette.current

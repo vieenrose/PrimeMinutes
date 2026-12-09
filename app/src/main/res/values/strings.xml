@@ -856,6 +856,7 @@
     <string name="run_info_step_asr">Speech transcribed</string>
     <string name="run_info_step_asr_cached">Cached transcript</string>
     <string name="run_info_step_prefill">Transcript read into context</string>
+    <string name="run_info_prefill_meta">%1$d part(s) · %2$d tokens</string>
     <string name="run_info_step_prefill_deferred">Deferred until recording stopped to save RAM</string>
     <string name="run_info_step_write">Writing summary</string>
     <string name="run_info_step_write_done">Summary written</string>

@@ -323,6 +323,9 @@ internal class ReaderWorker(private val host: Host) {
             targetReplyChars = model.card.onePass?.minReplyChars(totalChars) ?: 750,
         )
         val gen = task.gen
+        TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onModelWarm(1f)))
+        val isEink = ctx.getSharedPreferences("primeminutes_prefs", android.content.Context.MODE_PRIVATE)
+            .getString("theme_mode", null) == "EINK"
         val convFn: ((String) -> String)? = task.converter?.let { c -> { s -> c.convert(s) } }
         val lane = studio.primeminutes.core.reader.OnePassLane(
             model.llm,
@@ -334,6 +337,7 @@ internal class ReaderWorker(private val host: Host) {
                 ?: task.final.getCompleted().lastOrNull()?.endSec?.toInt()
                 ?: task.text?.lines()?.mapNotNull(ReaderProtocol::parseLine)?.lastOrNull()?.startS,
             convertSimplified = convFn,
+            isEink = isEink,
             totalPartsEst = allocator.estimatedParts,
             onPhase = { p, part, total ->
                 val clampedTotal = maxOf(total, part)

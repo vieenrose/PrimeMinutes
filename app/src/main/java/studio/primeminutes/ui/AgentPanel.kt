@@ -201,7 +201,7 @@ fun AgentPanel(
         val prefillDetail = buildString {
             if (runMeta != null && runMeta.prefillTokens > 0) {
                 val parts = maxOf(totalParts, runMeta.partsCount)
-                append("$parts part(s) · ${runMeta.prefillTokens} tokens")
+                append(stringResource(R.string.run_info_prefill_meta, parts, runMeta.prefillTokens))
             }
             if (runMeta?.readerDeferred == true || activePhase == SummaryPhase.DEFERRED_LOW_RAM) {
                 if (isNotEmpty()) append(" · ")

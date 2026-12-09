@@ -257,11 +257,15 @@ fun SessionTopBar(
             Spacer(Modifier.height(Spacing.lg))
         }
         if (running) {
-            val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = progress.coerceIn(0f, 1f),
-                label = "top_bar_progress",
-            )
-            val barProgress = if (EinkPolicy.motionAllowed(pal)) animatedProgress else progress.coerceIn(0f, 1f)
+            val barProgress = if (EinkPolicy.motionAllowed(pal)) {
+                val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = progress.coerceIn(0f, 1f),
+                    label = "top_bar_progress",
+                )
+                animatedProgress
+            } else {
+                progress.coerceIn(0f, 1f)
+            }
             val showShimmer = EinkPolicy.motionAllowed(pal) &&
                 (summaryPhase == SummaryPhase.LOADING_MODEL || summaryPhase == SummaryPhase.GENERATING_TITLE)
             Box(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg)) {

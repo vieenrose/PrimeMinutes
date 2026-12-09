@@ -2022,6 +2022,9 @@ private fun TranscribeScreen(
             onNextTalk = { vm.nextTalk() },
             onStop = { vm.stop() },
             onBack = { vm.showScreen(Screen.Studio) },
+            summaryPhase = s.summaryPhase,
+            partIndex = s.partIndex,
+            readerDeferred = s.summaryRunMeta?.readerDeferred == true,
             onOpenAgent = { agentOpen = true },
             )
             // The full Agent panel over the recording, as on iOS (the recording keeps running beneath).

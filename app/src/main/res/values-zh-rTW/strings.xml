@@ -842,6 +842,7 @@
     <string name="run_info_step_asr">語音轉錄完成</string>
     <string name="run_info_step_asr_cached">使用已儲存逐字稿</string>
     <string name="run_info_step_prefill">已將逐字稿讀入上下文</string>
+    <string name="run_info_prefill_meta">共 %1$d 段 · %2$d tokens</string>
     <string name="run_info_step_prefill_deferred">為節省記憶體，已延後至停止錄音後處理</string>
     <string name="run_info_step_write">撰寫摘要</string>
     <string name="run_info_step_write_done">摘要撰寫完成</string>
