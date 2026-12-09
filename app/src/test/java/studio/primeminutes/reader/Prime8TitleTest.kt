@@ -1,6 +1,8 @@
 package studio.primeminutes.reader
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,6 +13,7 @@ import studio.primeminutes.core.models.SamplerProfile
 import studio.primeminutes.core.reader.BriefGuard
 import studio.primeminutes.core.reader.BriefWriter
 import studio.primeminutes.core.reader.GenerationGuard
+import studio.primeminutes.core.reader.OnePassLane
 import studio.primeminutes.core.reader.ReaderLlm
 
 class Prime8TitleTest {
@@ -22,6 +25,9 @@ class Prime8TitleTest {
     ) : ReaderLlm {
         val events = mutableListOf<String>()
         val appendedPrompts = mutableListOf<String>()
+        var lastBan: Set<Int> = emptySet()
+
+        override fun idsContaining(chars: String): Set<Int> = setOf(106, 42)
 
         override fun seqLength(): Int = 0
 
@@ -47,6 +53,7 @@ class Prime8TitleTest {
             seed: Int,
             onToken: (String) -> Unit,
         ): String {
+            lastBan = ban
             events += "genWith"
             return replies.removeFirstOrNull() ?: ""
         }
@@ -99,13 +106,16 @@ class Prime8TitleTest {
         assertEquals(2, llm.appendedPrompts.size)
         assertTrue(llm.appendedPrompts[0].contains("全場會議標題"))
         assertTrue(llm.appendedPrompts[1].contains("精簡執行簡報500字"))
-        // resetCache() is called BEFORE title, and ONLY reset() (no resetCache()) between title and brief.
+        // resetCache() is called BEFORE title, ONLY reset() between title and brief, and resetCache() on exit.
         val firstAppendIdx = llm.events.indexOfFirst { it.startsWith("append:") }
         assertEquals("resetCache", llm.events[firstAppendIdx - 1])
-        val genIdx = llm.events.indexOf("gen")
+        val genIdx = llm.events.indexOf("genWith")
+        assertTrue(42 in llm.lastBan)
+        assertFalse(106 in llm.lastBan)
         val secondAppendIdx = llm.events.lastIndexOf(llm.events.last { it.startsWith("append:") })
         val between = llm.events.subList(genIdx + 1, secondAppendIdx)
         assertEquals(listOf("reset"), between)
+        assertEquals("resetCache", llm.events.last())
     }
 
     @Test
@@ -117,10 +127,11 @@ class Prime8TitleTest {
         ).size
         // ctx fits title (maxTokens=35) but NOT brief (maxTokens=700)
         val tightCtx = titleToksSize + prime8.title.maxTokens + 16
-        val llm = RecordingLlm(prime8.template, ArrayDeque())
+        val llm = RecordingLlm(prime8.template, ArrayDeque(listOf("產品發布時程會議\n", "## 重點摘要")))
         val res = BriefWriter(llm, prime8, ctx = tightCtx).write(transcript, withTitle = true)
         assertNull(res.brief)
         assertNull(res.title)
+        assertTrue(llm.appendedPrompts.isEmpty())
     }
 
     @Test
@@ -153,5 +164,48 @@ class Prime8TitleTest {
             tc.clean("One two three four five six seven eight nine ten eleven twelve"),
         )
         assertNull(tc.clean("abc")) // under minChars=4
+    }
+
+    @Test
+    fun multiSpanQuotesPreservedAndSingleSpanUnwrapped() {
+        val tc = prime8.title
+        assertEquals("《專案A》與《專案B》", tc.clean("《專案A》與《專案B》"))
+        assertEquals("'Phase 1' to 'Phase 2'", tc.clean("'Phase 1' to 'Phase 2'"))
+        assertEquals("2026年度預算案", tc.clean("《2026年度預算案》"))
+    }
+
+    @Test
+    fun fullwidthTimestampAndTurnTagStripped() {
+        val tc = prime8.title
+        assertEquals("產品發布會議", tc.clean("［00:12］ 產品發布會議<turn|>extra"))
+    }
+
+    @Test
+    fun briefOutlinePreservesNumberedHashAndCSharpWhileStrippingHeadings() {
+        val outline = BriefWriter.briefOutline("# 標題\n## 摘要\n#1 預算審核\n[00:10] #1 預算審核\nC# 專案")
+        assertEquals("標題\n摘要\n#1 預算審核\n#1 預算審核\nC# 專案", outline)
+    }
+
+    @Test
+    fun longTranscriptTitleCallFallsBackToLongPrompt() {
+        val llm = RecordingLlm(prime8.template, ArrayDeque(listOf("預算討論會議")))
+        val outline = BriefWriter.briefOutline("## 摘要\n討論預算")
+        val title = BriefWriter.titleCall(
+            llm, prime8, ctx = 500,
+            transcript = "長篇逐字稿內容".repeat(100),
+            outline = outline,
+        )
+        assertEquals("預算討論會議", title)
+        assertTrue(llm.appendedPrompts.last().contains("[會議摘要彙整]\n摘要\n討論預算"))
+    }
+
+    @Test
+    fun explicitJsonNullsForMaxWordsAndLongPromptParseAsNull() {
+        val text = ModelCard::class.java.getResourceAsStream("/model_cards/prime8-d4e.json")!!.readBytes().toString(Charsets.UTF_8)
+        val j = JSONObject(text)
+        j.getJSONObject("title").put("max_words", JSONObject.NULL).put("long_prompt", JSONObject.NULL)
+        val parsed = ModelCard.parse(j.toString())
+        assertNull(parsed.title.maxWords)
+        assertNull(parsed.title.longPrompt)
     }
 }
