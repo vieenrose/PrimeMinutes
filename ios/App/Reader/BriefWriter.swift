@@ -16,7 +16,9 @@ final class BriefWriter {
     }
 
     func write(transcript: String, withTitle: Bool) -> Result {
-        if withTitle && card.title.source == .transcript && Self.transcriptTitleFits(llm: llm, card: card, ctx: ctx, transcript: transcript) {
+        if withTitle && card.title.source == .transcript
+            && Self.transcriptTitleFits(llm: llm, card: card, ctx: ctx, transcript: transcript)
+            && briefFits(transcript) {
             let t = Self.titleCall(llm: llm, card: card, ctx: ctx, transcript: transcript, outline: "", hardResetBefore: true, hardResetAfter: false)
             let b = brief(transcript, hardResetBefore: false)
             return Result(brief: b, title: t)
@@ -24,6 +26,12 @@ final class BriefWriter {
         let b = brief(transcript, hardResetBefore: true)
         let t = withTitle ? title(transcript: transcript, outline: b.map(Self.briefOutline) ?? "") : nil
         return Result(brief: b, title: t)
+    }
+
+    private func briefFits(_ transcript: String) -> Bool {
+        let prompt = card.withHeader(bc.prompt.replacingOccurrences(of: OnePassCard.transcript, with: transcript.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let toks = llm.tokenize(llm.template.userFirst, special: true) + llm.tokenize(prompt, special: false) + llm.tokenize(llm.template.p2, special: true)
+        return toks.count + bc.maxTokens + 8 <= ctx
     }
 
     /// The brief, at most the card's max chars; nil when the prompt does not fit or the reply is blank.

@@ -56,6 +56,7 @@ struct ModelCard {
         var maxChars: Int = 500
         var sampler: Sampler? = nil
         var `guard`: BriefGuardCard? = nil
+        var swaSnapshots: Int = 0
     }
 
     /// The brief guard's settings (maintainer BriefGuardConfig; see `BriefGuard`).
@@ -81,12 +82,20 @@ struct ModelCard {
         private static let quotePairs: [(Character, Character)] = [
             ("\"", "\""), ("'", "'"), ("「", "」"), ("『", "』"), ("《", "》"), ("“", "”"), ("‘", "’")
         ]
-        private static let tsPattern = rx(#"\[\d{1,2}:\d{2}(?::\d{2})?\]"#)
+        private static let tsPattern = rx(#"[\[［]\s*\d{1,2}:\d{2}(?::\d{2})?\s*[\]］]"#)
         private static let headingPattern = rx(#"^#+\s*"#)
 
-        /// The reply as a title: first non-empty line, `<turn|>`/`stop` trimmed, label off, timestamps & `##`
-        /// headings stripped, wrapping quote pairs unwrapped, excluded characters removed, cut to `maxWords` / `maxChars`;
-        /// nil under `minChars`.
+        private static func isEnglishTitle(_ s: String) -> Bool {
+            var cjk = 0, latin = 0
+            for scalar in s.unicodeScalars {
+                if (0x4E00...0x9FFF).contains(scalar.value) { cjk += 1 }
+                else if (0x41...0x5A).contains(scalar.value) || (0x61...0x7A).contains(scalar.value) { latin += 1 }
+            }
+            return cjk == 0 || latin > cjk * 3
+        }
+
+        /// The reply as a title: first non-empty line, `<turn|>`/`stop` trimmed, label/timestamps/headings/wrapping quotes
+        /// stripped in a loop, excluded characters removed, cut to `maxWords` (EN) or `maxChars` (CJK/default); nil under `minChars`.
         func clean(_ reply: String) -> String? {
             var raw = reply.components(separatedBy: "<turn|>")[0]
             if let stop, !stop.isEmpty {
@@ -97,27 +106,29 @@ struct ModelCard {
                 .split(whereSeparator: \.isNewline)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
             guard var t = lines.first(where: { !$0.isEmpty }) else { return nil }
-            if let label { t = replace(label, t, "") }
-            t = replace(Self.tsPattern, t, "")
-            t = replace(Self.headingPattern, t, "").trimmingCharacters(in: .whitespaces)
-            var unwrapped = true
-            while unwrapped && t.count >= 2 {
-                unwrapped = false
-                if let first = t.first, let last = t.last,
+            var changed = true
+            while changed && !t.isEmpty {
+                changed = false
+                let prev = t
+                if let label { t = replace(label, t, "") }
+                t = replace(Self.tsPattern, t, "")
+                t = replace(Self.headingPattern, t, "").trimmingCharacters(in: .whitespaces)
+                if t.count >= 2, let first = t.first, let last = t.last,
                    Self.quotePairs.contains(where: { $0.0 == first && $0.1 == last }) {
                     t = String(t.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
-                    unwrapped = true
                 }
+                if t != prev { changed = true }
             }
             let ex = Set(excludeChars)
             t = String(t.filter { !ex.contains($0) }).trimmingCharacters(in: .whitespaces)
-            if let maxWords, maxWords > 0 {
+            if let maxWords, maxWords > 0, Self.isEnglishTitle(t) {
                 let words = t.split(whereSeparator: \.isWhitespace)
                 if words.count > maxWords {
                     t = words.prefix(maxWords).joined(separator: " ")
                 }
+            } else if t.count > maxChars {
+                t = String(t.prefix(maxChars)).trimmingCharacters(in: .whitespaces)
             }
-            if t.count > maxChars { t = String(t.prefix(maxChars)).trimmingCharacters(in: .whitespaces) }
             return t.count >= minChars ? t : nil
         }
     }
@@ -214,7 +225,7 @@ struct ModelCard {
         }
         struct B: Decodable {
             let prompt: String, max_tokens: Int, max_chars: Int?
-            let sampler: S?, `guard`: BG?
+            let sampler: S?, `guard`: BG?, swa_snapshots: Int?
         }
         struct Ti: Decodable {
             let prompt: String, max_tokens: Int, label: String?
@@ -314,7 +325,8 @@ struct ModelCard {
                     sentenceEnds: $0.sentence_ends.flatMap { $0.isEmpty ? nil : $0 } ?? "。！？!?")
             }
             brief = BriefCard(prompt: b.prompt, maxTokens: b.max_tokens, maxChars: b.max_chars ?? 500,
-                              sampler: b.sampler.map(parseSampler), guard: g)
+                              sampler: b.sampler.map(parseSampler), guard: g,
+                              swaSnapshots: min(16, max(0, b.swa_snapshots ?? 0)))
         }
         if mode == .brief && brief == nil { throw ReaderError(description: "brief card without brief section") }
 

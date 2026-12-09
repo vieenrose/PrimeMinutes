@@ -40,6 +40,7 @@
   "prompt": "[逐字稿]\n{transcript}\n[任務: 精簡執行簡報500字]",
   "max_tokens": 700,
   "max_chars": 500,
+  "swa_snapshots": 4,
   "guard": {
    "ramp_start": 446,
    "ramp_end": 488,
@@ -59,7 +60,7 @@
   "max_chars": 20,
   "max_words": 10,
   "min_chars": 4,
-  "label": "^(會議|会议|標題|标题|主題|主题|Title|Meeting)\\s*[:：]\\s*",
+  "label": "^(會議標題|会议标题|會議|会议|標題|标题|主題|主题|Title|Meeting)\\s*[:：]\\s*",
   "exclude_chars": "\n#[]「」\""
  },
  "ask": {

@@ -31,8 +31,10 @@ enum ReaderFactory {
         // (512 = the Prime6 SWA ring; the split-cache engine also finds its ring at load and always guards it).
         if model.card.mode == .onePass {
             eng.setSwaGuard(512)
-            eng.setSwaSnapshots(model.card.onePass?.swaSnapshots ?? 0)
+            eng.setSwaSnapshots(model.card.onePass?.swaSnapshots ?? model.card.brief?.swaSnapshots ?? 0)
             StatusLog.add("trace one-pass engine, per-token KV \(eng.perTokenKv)")
+        } else if let swa = model.card.brief?.swaSnapshots, swa > 0 {
+            eng.setSwaSnapshots(swa)
         }
         let prompt = (try? String(contentsOfFile: dir + "/system_prompt.txt", encoding: .utf8)) ?? fallback
         return (MfaSession(engine: eng, tok: tok, template: model.template), prompt, true)
