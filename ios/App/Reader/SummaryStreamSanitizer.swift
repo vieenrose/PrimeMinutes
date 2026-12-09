@@ -26,6 +26,8 @@ final class SummaryStreamSanitizer {
 
     private var rawPrefixBuffer: String = ""
     private var planBuffer: String = ""
+    private var confirmedPlanTag: Bool = false
+    private var stoppedAtEndToken: Bool = false
     private var bodyPending: String = ""
     private var settledBody: String = ""
     private var clauseBuffer: String = ""
@@ -49,9 +51,15 @@ final class SummaryStreamSanitizer {
         decodedChars = 0
         rawPrefixBuffer = ""
         planBuffer = ""
+        confirmedPlanTag = false
+        stoppedAtEndToken = false
         bodyPending = ""
         settledBody = ""
         clauseBuffer = ""
+    }
+
+    func resumeContinuation() {
+        stoppedAtEndToken = false
     }
 
     /// Feeds a raw LLM token piece. Returns `true` if `state` transitioned to `.inPlan` or `.inBody`.
@@ -70,6 +78,7 @@ final class SummaryStreamSanitizer {
             let s = String(trimmed)
             if s.hasPrefix("<plan>") {
                 state = .inPlan
+                confirmedPlanTag = true
                 let afterTag = String(s.dropFirst("<plan>".count))
                 rawPrefixBuffer = ""
                 processPlan(afterTag)
@@ -111,16 +120,20 @@ final class SummaryStreamSanitizer {
 
     private func processPlan(_ chunk: String) {
         planBuffer += chunk
-        if planBuffer.count <= "<plan>".count && "<plan>".hasPrefix(planBuffer) {
-            return
-        }
-        if planBuffer.hasPrefix("<") && !planBuffer.hasPrefix("<plan>") && !"<plan>".hasPrefix(planBuffer) {
-            // False alarm (e.g. `<something` that is not `<plan>`)
-            let text = planBuffer
-            planBuffer = ""
-            state = .inBody
-            appendBody(text)
-            return
+        if !confirmedPlanTag {
+            if planBuffer.count <= "<plan>".count && "<plan>".hasPrefix(planBuffer) {
+                return
+            }
+            if planBuffer.hasPrefix("<plan>") {
+                confirmedPlanTag = true
+            } else {
+                // False alarm (e.g. `<10% growth` that is not `<plan>`)
+                let text = planBuffer
+                planBuffer = ""
+                state = .inBody
+                appendBody(text)
+                return
+            }
         }
         if let closeRange = planBuffer.range(of: "</plan>") {
             let after = String(planBuffer[closeRange.upperBound...]).drop(while: { $0.isWhitespace || $0.isNewline })
@@ -139,10 +152,11 @@ final class SummaryStreamSanitizer {
     }
 
     private func appendBody(_ chunk: String) {
-        guard !chunk.isEmpty else { return }
+        guard !chunk.isEmpty, !stoppedAtEndToken else { return }
         bodyPending += chunk
         if let stop = stopToken, let r = bodyPending.range(of: stop) {
             bodyPending = String(bodyPending[..<r.lowerBound])
+            stoppedAtEndToken = true
         }
         drainHoldback(flushAll: false)
     }
@@ -240,16 +254,18 @@ final class SummaryStreamSanitizer {
             rawPrefixBuffer = ""
             if !s.isEmpty {
                 state = .inBody
-                bodyPending += s
+                appendBody(s)
             }
         } else if state == .inPlan && !planBuffer.isEmpty {
             if let headingRange = planBuffer.range(of: "## ") {
                 let after = String(planBuffer[headingRange.lowerBound...])
                 planBuffer = ""
+                confirmedPlanTag = false
                 state = .inBody
-                bodyPending += after
+                appendBody(after)
             } else {
                 planBuffer = ""
+                confirmedPlanTag = false
                 state = .inBody
             }
         }
@@ -257,25 +273,25 @@ final class SummaryStreamSanitizer {
         return (settledBody.trimmingCharacters(in: .whitespacesAndNewlines), decodedChars)
     }
 
-    /// Virtually closes unbalanced `**`, `*`, `` ` `` on the active tail for display only.
+    /// Virtually closes unbalanced `` ` ``, `**`, `*` on the active tail for display only.
     static func closeUnbalancedInlineMarkdown(_ line: String) -> String {
         var result = line
+        // Check `` ` `` first so code spans don't swallow `**`
+        let backtickCount = result.filter { $0 == "`" }.count
+        if backtickCount % 2 == 1 {
+            result += "`"
+        }
         // Check `**`
         let doubleStarCount = result.components(separatedBy: "**").count - 1
         if doubleStarCount % 2 == 1 {
             result += "**"
         }
-        // Check single `*` (excluding `**` and leading list bullets `* `)
+        // Check single `*` (excluding `**` and leading/indented list bullets `* `)
         var withoutDouble = result.replacingOccurrences(of: "**", with: "")
-        withoutDouble = withoutDouble.replacingOccurrences(of: #"(?m)^\* "#, with: "", options: .regularExpression)
+        withoutDouble = withoutDouble.replacingOccurrences(of: #"(?m)^\s*\* "#, with: "", options: .regularExpression)
         let singleStarCount = withoutDouble.filter { $0 == "*" }.count
         if singleStarCount % 2 == 1 {
             result += "*"
-        }
-        // Check `` ` ``
-        let backtickCount = result.filter { $0 == "`" }.count
-        if backtickCount % 2 == 1 {
-            result += "`"
         }
         return result
     }

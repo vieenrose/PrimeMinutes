@@ -1,6 +1,7 @@
 import Foundation
 
 @main
+@MainActor
 enum RealtimeSummaryStateTests {
     static func main() {
         testMonotonicAllocatorAcrossAllPaths()

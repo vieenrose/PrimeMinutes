@@ -837,3 +837,5 @@
 "timeline_deferred_low_ram" = "为节省内存，已延后至停止录音后处理";
 "timeline_prefill_meta" = "共 %d 段 · %d tokens";
 "timeline_total_duration" = "总耗时：%d 秒";
+"summary_line_done_legacy" = "本地完成摘要";
+"summary_line_naming_prime8" = "正在生成会议标题…";

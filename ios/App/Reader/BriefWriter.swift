@@ -9,6 +9,7 @@ final class BriefWriter {
     private let llm: ReaderLlm, card: ModelCard, ctx: Int, bc: ModelCard.BriefCard
     private let events: (AgentEvent) -> Void
     private let sanitizerFactory: () -> SummaryStreamSanitizer
+    private let postProcessPart: (String) -> String
 
     struct Result: Equatable { let brief: String?, title: String? }
 
@@ -17,11 +18,12 @@ final class BriefWriter {
         card: ModelCard,
         ctx: Int,
         events: @escaping (AgentEvent) -> Void = { _ in },
-        sanitizerFactory: @escaping () -> SummaryStreamSanitizer = { SummaryStreamSanitizer() }
+        sanitizerFactory: @escaping () -> SummaryStreamSanitizer = { SummaryStreamSanitizer() },
+        postProcessPart: @escaping (String) -> String = { $0 }
     ) {
         precondition(card.brief != nil, "\(card.name) has no brief section")
         self.llm = llm; self.card = card; self.ctx = ctx; self.bc = card.brief!
-        self.events = events; self.sanitizerFactory = sanitizerFactory
+        self.events = events; self.sanitizerFactory = sanitizerFactory; self.postProcessPart = postProcessPart
     }
 
     func write(transcript: String, withTitle: Bool) -> Result {
@@ -85,7 +87,7 @@ final class BriefWriter {
         let trimmed = raw.components(separatedBy: end)[0].trimmingCharacters(in: .whitespacesAndNewlines)
         let cut = trimmed.count > bc.maxChars ? String(trimmed.prefix(bc.maxChars)).trimmingCharacters(in: .whitespacesAndNewlines) : trimmed
         if !cut.isEmpty {
-            events(.partReady(part: 1, totalPartsEst: 1, cleanMarkdown: cut))
+            events(.partReady(part: 1, totalPartsEst: 1, cleanMarkdown: postProcessPart(cut)))
         }
         return cut.isEmpty ? nil : cut
     }

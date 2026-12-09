@@ -143,19 +143,27 @@ import os
             let entryPath: JobProgressAllocator.EntryPath = cached != nil ? .resummarize : (live ? .postStopLive : (lowRam ? .importLowRam : .importNormal))
             let isPrime8 = rm.card.mode == .brief
             let runStartedAt = Date()
-            let allocator = JobProgressAllocator(entryPath: entryPath, isPrime8: isPrime8)
-            if cached != nil {
-                await MainActor.run {
+            let allocator = await MainActor.run { JobProgressAllocator(entryPath: entryPath, isPrime8: isPrime8) }
+            @MainActor final class RunGuard { var finished = false }
+            let runGuard = await MainActor.run { RunGuard() }
+            let isResummarize = cached != nil
+            await MainActor.run {
+                if isResummarize && !self.screen.summary.isEmpty {
                     agentUi.beginResummarize(summary: self.screen.summary, title: self.screen.title)
+                } else {
+                    agentUi.reset()
                 }
+                agentUi.apply(.runStarted(isPrime8: isPrime8))
             }
             let conv = TextConv(), s2t = TextConv(.traditional)
             let isSimplified = AppLanguage.current.script == .simplified
             let onePass = OnePassLane(llm: onePassLlm, card: rm.card, expectedSeconds: live ? nil : Int(seconds), events: { e in
                 Task { @MainActor in
+                    guard !runGuard.finished else { return }
                     agentUi.apply(e)
                     switch e {
                     case .phase(let p, let part, let total, _, _, _, _):
+                        guard live || !self.recording else { return }
                         let pct = Int((self.jobProgress * 100).rounded())
                         switch p {
                         case .structuring:
@@ -174,6 +182,7 @@ import os
                         }
                     case .streamUpdate(let part, _, _, let decodedChars):
                         self.jobProgress = allocator.updateDecode(partIndex: part, decodedChars: decodedChars)
+                        guard live || !self.recording else { return }
                         let pct = Int((self.jobProgress * 100).rounded())
                         if isPrime8 { self.screen.status = L("top_status_writing_brief", pct) }
                         else if agentUi.totalPartsEst > 1 { self.screen.status = L("top_status_writing_part", part, agentUi.totalPartsEst, pct) }
@@ -189,9 +198,22 @@ import os
                     convertToSimplified: isSimplified ? { conv.text($0) } : nil,
                     stopToken: rm.card.template.end
                 )
-            })
+            }, postProcessPart: isSimplified ? { conv.text($0) } : { $0 })
             let llm = r.llm; await MainActor.run { self.readerCancel = { llm.cancel() } }
-            do { try onePass.start() } catch { Prefs.reportReadFailure(); await MainActor.run { self.screen.status = L("reader_error", "\(error)") }; return }
+            do { try onePass.start() } catch {
+                Prefs.reportReadFailure()
+                await MainActor.run {
+                    runGuard.finished = true
+                    if let backup = agentUi.rollbackResummarize() {
+                        self.screen.summary = backup.summary
+                        self.screen.title = backup.title
+                    }
+                    agentUi.failureReason = "\(error)"
+                    agentUi.apply(.phase(.failed))
+                    if live || !self.recording { self.screen.status = L("reader_error", "\(error)") }
+                }
+                return
+            }
             Storage.reclaimReplaced()   // the chosen model loads: a model it replaced (kept during a migration) can go
             // Only 3 GB phones cannot hold ASR + diarizer + E2B at once; a model with its own live gate (Prime6) adds it.
             // The v6 prompt and training data are Traditional Chinese: convert Simplified transcripts before feeding
@@ -276,13 +298,14 @@ import os
             // No speech (silence, fillers, noise tags): the AI notes model is not run on it (Android SpeechCheck).
             let silent = !SpeechCheck.hasSpeech(final.map(\.text))
             if silent { worker.stop(); StatusLog.add("trace no speech: AI notes model not run") }
-            else { worker.drain { d, t in Task { @MainActor in self.jobProgress = allocator.updatePrefill(fraction: Double(d) / Double(max(t, 1))); agentUi.apply(.phase(.prefilling, part: 1, totalPartsEst: max(1, onePass.estimatedParts))); guard live || !self.recording else { return }; let pct = Int((self.jobProgress * 100).rounded()); self.screen.status = L("top_status_prefilling", pct) } } }
+            else { worker.drain { d, t in Task { @MainActor in guard !runGuard.finished else { return }; self.jobProgress = allocator.updatePrefill(fraction: Double(d) / Double(max(t, 1))); agentUi.apply(.phase(.prefilling, part: 1, totalPartsEst: max(1, onePass.estimatedParts))); guard live || !self.recording else { return }; let pct = Int((self.jobProgress * 100).rounded()); self.screen.status = L("top_status_prefilling", pct) } } }
             // Stopped while reading: no title, prose or archive; the complete transcript checkpoint stays, so Resume
             // runs the reader alone (ResumePlan.readerOnly). Its session is cancelled and dropped with this run.
-            func stoppedReading() -> Bool {
+            func stoppedReading() async -> Bool {
                 guard StopFlag.on else { return false }
                 StatusLog.add("trace stop while reading: transcript kept, the reader reruns on resume")
-                Task { @MainActor in
+                await MainActor.run {
+                    runGuard.finished = true
                     if let backup = agentUi.rollbackResummarize() {
                         self.screen.summary = backup.summary
                         self.screen.title = backup.title
@@ -291,31 +314,45 @@ import os
                 }
                 return true
             }
-            if stoppedReading() { return }
+            if await stoppedReading() { return }
             var readError = worker.failure
             var onePassOut: OnePassResult? = nil
             if readError == nil && !silent {
+                let estParts = JobProgressAllocator.estimateParts(totalTokens: max(1, llm.seqLength), partBudget: max(1, onePass.partLimit))
+                onePass.estimatedParts = estParts
+                await MainActor.run { allocator.updateEstimatedParts(estParts) }
                 do { onePassOut = try onePass.finish(); StatusLog.add("trace one-pass: \(onePassOut!.parts) part(s), \(onePass.dropped) stale line(s) dropped") }
                 catch { readError = error; StatusLog.add("trace reader.finish error: \(error)") }
             }
-            if stoppedReading() { return }
+            if await stoppedReading() { return }
             let t = readError == nil ? onePassOut?.title : nil
             let prose = readError == nil ? onePassOut.flatMap { $0.minutes.isEmpty ? nil : $0.minutes } : nil
             let (fl, ft, fp) = (conv.utterances(final), conv.text(t ?? ""), prose.map { conv.text($0) } ?? "")
             let summaryText = fp.isEmpty && !fl.isEmpty && readError == nil ? L("summary_no_notes") : fp
             let why = readError.map { String(String(describing: $0).split(separator: "\n").first ?? "").prefix(120) }
-            await MainActor.run { guard live || !self.recording else { return }; self.screen.lines = fl; self.screen.notes = []; self.screen.title = ft; self.screen.summary = summaryText; let ns = Set(fl.map(\.speaker)).count; self.screen.status = why.map { L("summary_failed") + " [\($0)]" } ?? (ns > 1 ? L("status_transcript_lines_speakers", fl.count, ns) : L("status_transcript_lines", fl.count)); self.screen.agent.apply(.state(.done, notes: 0)) }
-            await self.archive(lines: fl, notes: [], title: ft, summary: summaryText, seconds: live ? (eng?.fedSeconds ?? 0) : seconds, job: job)
+            var finalTitle = ft
+            var finalSummary = summaryText
+            await MainActor.run {
+                runGuard.finished = true
+                if why != nil, let backup = agentUi.rollbackResummarize() {
+                    finalSummary = backup.summary
+                    finalTitle = backup.title
+                }
+                guard live || !self.recording else { return }
+                self.screen.lines = fl; self.screen.notes = []; self.screen.title = finalTitle; self.screen.summary = finalSummary
+                let ns = Set(fl.map(\.speaker)).count
+                self.screen.status = why.map { L("summary_failed") + " [\($0)]" } ?? (ns > 1 ? L("status_transcript_lines_speakers", fl.count, ns) : L("status_transcript_lines", fl.count))
+                self.screen.agent.apply(.state(.done, notes: 0))
+            }
+            await self.archive(lines: fl, notes: [], title: finalTitle, summary: finalSummary, seconds: live ? (eng?.fedSeconds ?? 0) : seconds, job: job)
             await MainActor.run {
                 self.jobProgress = 1.0
                 let elapsedMs = Int(Date().timeIntervalSince(runStartedAt) * 1000)
                 if let why {
-                    if let backup = agentUi.rollbackResummarize() {
-                        self.screen.summary = backup.summary
-                        self.screen.title = backup.title
-                    }
                     agentUi.apply(.phase(.failed))
                     agentUi.failureReason = String(why)
+                } else if silent {
+                    agentUi.apply(.phase(.idle))
                 } else {
                     agentUi.apply(.runCompleted(elapsedMs: elapsedMs, partsCount: onePassOut?.parts ?? 1, modelLabel: rm.card.name, isPrime8: isPrime8))
                 }

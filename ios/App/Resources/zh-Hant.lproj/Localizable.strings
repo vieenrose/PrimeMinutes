@@ -837,3 +837,5 @@
 "timeline_deferred_low_ram" = "為節省記憶體，已延後至停止錄音後處理";
 "timeline_prefill_meta" = "共 %d 段 · %d tokens";
 "timeline_total_duration" = "總耗時：%d 秒";
+"summary_line_done_legacy" = "本機完成摘要";
+"summary_line_naming_prime8" = "正在生成會議標題…";

@@ -57,7 +57,8 @@ struct SummaryRunMeta: Equatable, Sendable {
 
 /// Monotonic 0.00 -> 0.99 progress allocator across all 4 entry paths.
 /// Only the final persistence commit emits 1.00.
-final class JobProgressAllocator: @unchecked Sendable {
+@MainActor
+final class JobProgressAllocator {
     enum EntryPath: Equatable, Sendable {
         case importNormal
         case importLowRam
@@ -68,7 +69,7 @@ final class JobProgressAllocator: @unchecked Sendable {
     let entryPath: EntryPath
     let isPrime8: Bool
     let totalTranscriptChars: Int
-    let estimatedParts: Int
+    private(set) var estimatedParts: Int
     let targetReplyChars: Int
 
     private(set) var maxProgress: Double = 0.0
@@ -87,7 +88,7 @@ final class JobProgressAllocator: @unchecked Sendable {
         self.targetReplyChars = max(1, targetReplyChars ?? (isPrime8 ? 450 : 750))
     }
 
-    static func estimateParts(totalTokens: Int, partBudget: Int) -> Int {
+    nonisolated static func estimateParts(totalTokens: Int, partBudget: Int) -> Int {
         guard totalTokens > 0, partBudget > 0 else { return 1 }
         return max(1, (totalTokens + partBudget - 1) / partBudget)
     }
@@ -97,6 +98,10 @@ final class JobProgressAllocator: @unchecked Sendable {
         let c = max(0, chars)
         let target = max(1, targetReplyChars)
         return 1.0 - exp(-Double(c) / (0.65 * Double(target)))
+    }
+
+    func updateEstimatedParts(_ parts: Int) {
+        estimatedParts = max(1, parts)
     }
 
     private func clampMonotonic(_ raw: Double) -> Double {

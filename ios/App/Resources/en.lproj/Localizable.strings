@@ -837,3 +837,5 @@
 "timeline_deferred_low_ram" = "Deferred until recording stopped to save RAM";
 "timeline_prefill_meta" = "%d part(s) · %d tokens";
 "timeline_total_duration" = "Total: %ds";
+"summary_line_done_legacy" = "Summarized on-device";
+"summary_line_naming_prime8" = "Generating session title…";

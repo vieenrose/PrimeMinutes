@@ -49,6 +49,23 @@ enum SummaryStreamSanitizerTests {
         assert(s5.state == .inBody, "Non-plan `<10% growth` should recover to inBody")
         let (t5, _) = s5.finishPart()
         assert(t5 == "<10% growth", "Expected `<10% growth`, got \(t5)")
+
+        // <plan> containing <10% should stay inPlan until </plan>
+        let s6 = SummaryStreamSanitizer()
+        s6.push("<plan><10% growth</plan>## Real")
+        let (t6, _) = s6.finishPart()
+        assert(t6 == "## Real", "Expected `## Real`, got \(t6)")
+
+        // Indented * bullet + resumeContinuation
+        let indentedBullet = SummaryStreamSanitizer.closeUnbalancedInlineMarkdown("  * indented item")
+        assert(indentedBullet == "  * indented item", "Indented bullet should not close as italic: got \(indentedBullet)")
+
+        let s7 = SummaryStreamSanitizer(stopToken: "<turn|>")
+        s7.push("Part A<turn|>")
+        s7.resumeContinuation()
+        s7.push(" Part B")
+        let (t7, _) = s7.finishPart()
+        assert(t7 == "Part A Part B", "Continuation after stopToken failed: got \(t7)")
     }
 
     private static func testHoldbackAndSpeakerResolution() {
@@ -67,7 +84,7 @@ enum SummaryStreamSanitizerTests {
 
     private static func testUnbalancedMarkdown() {
         let closed = SummaryStreamSanitizer.closeUnbalancedInlineMarkdown("This is **bold and `code")
-        assert(closed == "This is **bold and `code**`", "Should virtually close ** and `")
+        assert(closed == "This is **bold and `code`**", "Should virtually close ` and **")
 
         let bullet = SummaryStreamSanitizer.closeUnbalancedInlineMarkdown("* bullet item")
         assert(bullet == "* bullet item", "Bullet * should not be closed as italic: got \(bullet)")

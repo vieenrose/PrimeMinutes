@@ -30,6 +30,7 @@ import SwiftUI
     @Published var streamingSettledBlocks: [String] = []
     @Published var streamingTail: String = ""
     @Published var runSummaryMeta: SummaryRunMeta? = nil
+    @Published var isPrime8: Bool = false
     @Published var failureReason: String? = nil
     var resummarizeBackupSummary: String? = nil
     var resummarizeBackupTitle: String? = nil
@@ -46,12 +47,12 @@ import SwiftUI
     var working: Bool { state != nil && state != .done }
     var windowsRead: Int { steps.filter { !$0.restart && $0.done }.count }
 
-    func reset() { state = nil; phase = .idle; partIndex = 1; totalPartsEst = 1; readerDeferred = false; prefilledChars = 0; totalChars = 0; prefillTokens = 0; liveTitle = nil; completedParts = []; streamingSettledBlocks = []; streamingTail = ""; runSummaryMeta = nil; failureReason = nil; reply = ""; ctxTokens = 0; notesSoFar = 0; notes = []; steps = []; log = [] }
+    func reset() { state = nil; phase = .idle; partIndex = 1; totalPartsEst = 1; readerDeferred = false; prefilledChars = 0; totalChars = 0; prefillTokens = 0; liveTitle = nil; completedParts = []; streamingSettledBlocks = []; streamingTail = ""; runSummaryMeta = nil; isPrime8 = false; failureReason = nil; resummarizeBackupSummary = nil; resummarizeBackupTitle = nil; reply = ""; ctxTokens = 0; notesSoFar = 0; notes = []; steps = []; log = [] }
 
     func beginResummarize(summary: String, title: String) {
+        reset()
         resummarizeBackupSummary = summary
         resummarizeBackupTitle = title
-        reset()
         phase = .loadingModel
     }
 
@@ -70,11 +71,13 @@ import SwiftUI
             if cMax > 0 { ctxMax = cMax }
             if window > 0 && !steps.contains(where: { !$0.restart && $0.window == window }) { steps.append(Step(window: window)) }
             if s == .reading { reply = ""; edit { $0.reading = true } }
+            if s == .starting && phase == .idle { phase = .loadingModel }
+            else if s == .listening && !readerDeferred && (phase == .idle || phase == .loadingModel) { phase = .listeningLive }
             notesSoFar = n; state = s
         case let .fed(window, what, tokens, ms, ctx):
             if window > 0 && !steps.contains(where: { !$0.restart && $0.window == window }) { steps.append(Step(window: window)) }
             ctxTokens = ctx
-            if what == "segment" { edit { $0.tokens += tokens } }
+            if what == "segment" { edit { $0.tokens += tokens }; prefilledChars += tokens; prefillTokens = max(prefillTokens, ctx) }
             add("▸", "\(what) · \(tokens) tok · \(String(format: "%.1f", Double(ms) / 1000)) s · ctx \(ctx)")
         case let .turnToken(_, piece): reply += piece
         case let .turnDone(window, _, kept, ms):
@@ -88,6 +91,9 @@ import SwiftUI
             ctxTokens = after
             steps.append(Step(window: 0, restart: true, done: true, ctxBefore: before, ctxAfter: after))
             add("↺", "#\(count) · ctx \(before) → \(after)")
+        case let .runStarted(p8):
+            isPrime8 = p8
+            phase = .loadingModel
         case let .phase(p, part, total, deferred, prefilled, totalC, prefillTok):
             phase = p
             partIndex = max(1, part)
@@ -109,15 +115,18 @@ import SwiftUI
             partIndex = max(1, part)
             streamingSettledBlocks = settled
             streamingTail = tail
-        case let .runCompleted(elapsedMs, partsCount, modelLabel, isPrime8):
+        case let .runCompleted(elapsedMs, partsCount, modelLabel, p8):
             phase = .done
+            isPrime8 = p8
+            resummarizeBackupSummary = nil
+            resummarizeBackupTitle = nil
             runSummaryMeta = SummaryRunMeta(
                 partsCount: partsCount,
                 elapsedMs: elapsedMs,
                 modelLabel: modelLabel,
                 prefillTokens: prefillTokens,
                 readerDeferred: readerDeferred,
-                isPrime8: isPrime8,
+                isPrime8: p8,
                 phaseTimings: []
             )
         }
@@ -169,7 +178,7 @@ struct AgentPanel: View {
     }
 
     private var timelineCard: some View {
-        let isPrime8 = agent.runSummaryMeta?.isPrime8 ?? false
+        let isPrime8 = agent.isPrime8 || (agent.runSummaryMeta?.isPrime8 ?? false)
         return VStack(alignment: .leading, spacing: 12) {
             timelineRow(
                 title: L("timeline_step_transcribed"),
@@ -218,7 +227,7 @@ struct AgentPanel: View {
     private enum StepState { case pending, active, done, failed }
 
     private func stepState(for step: SummaryPhase) -> StepState {
-        if agent.phase == .done { return .done }
+        if agent.phase == .done || (agent.phase == .idle && agent.state == .done) { return .done }
         if agent.phase == .failed {
             if step == .writingSummary || step == .generatingTitle { return .failed }
             return .done
@@ -290,7 +299,13 @@ private struct Dot: View {
     var body: some View {
         Circle().fill(color).frame(width: 8, height: 8)
             .opacity(pulsing ? (lit ? 0.35 : 1) : 1)
-            .onAppear { if pulsing { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { lit = true } } }
+            .onChange(of: pulsing, initial: true) { _, active in
+                if active {
+                    withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { lit = true }
+                } else {
+                    withAnimation(.default) { lit = false }
+                }
+            }
             .accessibilityHidden(true)
     }
 }
@@ -357,7 +372,7 @@ struct AgentStrip: View {
         case .transcribing:
             return agent.readerDeferred ? L("capture_strip_low_ram") : L("capture_strip_ready")
         case .prefilling:
-            return L("top_status_prefilling", 0)
+            return L("summary_line_prefilling")
         case .structuring:
             return L("summary_line_structuring")
         case .generatingTitle:

@@ -84,6 +84,7 @@ enum AgentEvent {
     case noteKept(Note)
     case noteDropped(window: Int, line: String, reason: DropReason)
     case restart(count: Int, ctxBefore: Int, ctxAfter: Int)
+    case runStarted(isPrime8: Bool)
     case phase(SummaryPhase, part: Int = 1, totalPartsEst: Int = 1, readerDeferred: Bool = false, prefilledChars: Int = 0, totalChars: Int = 0, prefillTokens: Int = 0)
     case titleReady(String)
     case partReady(part: Int, totalPartsEst: Int, cleanMarkdown: String)

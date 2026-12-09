@@ -118,7 +118,7 @@ private struct StaticSessionSummaryBody: View {
     var body: some View {
         VStack(spacing: 12) {
             // Redesign: one AI status line (Details opens the Summary Run Info sheet) instead of the agent card.
-            if running || agent?.runSummaryMeta != nil || !session.summary.isEmpty {
+            if running || agent?.phase == .failed || agent?.runSummaryMeta != nil || agent?.state == .done {
                 Button { onToggleProcess() } label: {
                     HStack(spacing: 8) {
                         Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
@@ -184,8 +184,8 @@ private struct StaticSessionSummaryBody: View {
                                 Text(Markdown.render(refs(ag.streamingTail + " ▍"), anchors: nil, speakers: names))
                                     .font(Vox.fontBody).lineSpacing(6).foregroundStyle(Vox.ink)
                             }
-                            if ag.totalPartsEst > 1 && ag.phase == .writingSummary {
-                                Text(L("summary_multipart_footer", ag.partIndex, ag.totalPartsEst))
+                            if ag.totalPartsEst > 1 && (ag.phase == .writingSummary || ag.phase == .structuring || (ag.phase == .prefilling && !ag.completedParts.isEmpty)) {
+                                Text(L("summary_multipart_footer", min(ag.totalPartsEst, ag.completedParts.count + 1), ag.totalPartsEst))
                                     .font(Vox.fontMeta).foregroundStyle(Vox.ink2)
                                     .padding(.top, 4)
                             }
@@ -227,19 +227,24 @@ private struct StaticSessionSummaryBody: View {
             let sec = max(1, meta.elapsedMs / 1000)
             return meta.partsCount > 1 ? L("summary_line_done_parts", meta.partsCount, sec) : L("summary_line_done_single", sec)
         }
-        guard let ag = agent else { return L(running ? "summary_line_streaming" : "summary_line_done_single", 1) }
+        guard let ag = agent else { return L(running ? "summary_line_streaming" : "summary_line_done_legacy") }
         switch ag.phase {
         case .transcribing, .deferredLowRam: return L("summary_line_transcribing")
         case .loadingModel, .listeningLive, .prefilling: return L("summary_line_prefilling")
         case .structuring: return L("summary_line_structuring")
         case .writingSummary:
             return ag.totalPartsEst > 1 ? L("summary_line_streaming_part", ag.partIndex, ag.totalPartsEst) : L("summary_line_streaming")
-        case .generatingTitle, .finalizing: return L("summary_line_naming")
+        case .generatingTitle, .finalizing:
+            return ag.isPrime8 ? L("summary_line_naming_prime8") : L("summary_line_naming")
         case .done:
-            let sec = max(1, (ag.runSummaryMeta?.elapsedMs ?? 1000) / 1000)
-            return L("summary_line_done_single", sec)
+            if let meta = ag.runSummaryMeta {
+                let sec = max(1, meta.elapsedMs / 1000)
+                return meta.partsCount > 1 ? L("summary_line_done_parts", meta.partsCount, sec) : L("summary_line_done_single", sec)
+            }
+            return L("summary_line_done_legacy")
         case .failed: return L("phase_chip_failed")
-        case .idle, .cancelled: return L("summary_line_streaming")
+        case .idle, .cancelled:
+            return running ? L("summary_line_streaming") : L("summary_line_done_legacy")
         }
     }
 }

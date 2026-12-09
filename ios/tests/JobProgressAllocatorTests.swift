@@ -1,6 +1,7 @@
 import Foundation
 
 @main
+@MainActor
 enum JobProgressAllocatorTests {
     static func main() {
         testImportNormalPrime6()

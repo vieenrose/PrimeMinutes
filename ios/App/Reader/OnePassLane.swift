@@ -44,6 +44,7 @@ final class OnePassLane: LineReader {
     private let op: OnePassCard
     private let events: (AgentEvent) -> Void
     private let sanitizerFactory: () -> SummaryStreamSanitizer
+    private let postProcessPart: (String) -> String
     var estimatedParts: Int = 1
     private let clock: () -> UInt64
     /// The meeting's expected length (a file's duration), for the head's length range; nil = live (`liveAssumedS`).
@@ -73,9 +74,10 @@ final class OnePassLane: LineReader {
 
     init(llm: OnePassLlm, card: ModelCard, expectedSeconds: Int? = nil, events: @escaping (AgentEvent) -> Void = { _ in },
          sanitizerFactory: @escaping () -> SummaryStreamSanitizer = { SummaryStreamSanitizer() },
+         postProcessPart: @escaping (String) -> String = { $0 },
          clock: @escaping () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }) {
         precondition(card.mode == .onePass && card.onePass != nil, "OnePassLane needs a one_pass card")
-        self.llm = llm; self.card = card; self.op = card.onePass!; self.events = events; self.sanitizerFactory = sanitizerFactory; self.clock = clock; self.expectedSeconds = expectedSeconds
+        self.llm = llm; self.card = card; self.op = card.onePass!; self.events = events; self.sanitizerFactory = sanitizerFactory; self.postProcessPart = postProcessPart; self.clock = clock; self.expectedSeconds = expectedSeconds
     }
 
     /// Tokens a part may hold before its tail and reply: context − reply − slack − tail, and at most the head plus the
@@ -199,17 +201,18 @@ final class OnePassLane: LineReader {
         let sanitizer = sanitizerFactory()
         var lastEmitNs: UInt64 = 0
         var emittedPhase: SummaryPhase? = nil
-        let raw = generatePart(minChars: minChars) { piece in
+        let prefillToks = llm.seqLength
+        let raw = generatePart(minChars: minChars, onContinuation: { sanitizer.resumeContinuation() }) { piece in
             events(.turnToken(window: k, piece: piece))
             let prevState = sanitizer.state
             let nextState = sanitizer.push(piece)
             if nextState != prevState {
                 if nextState == .inPlan && emittedPhase != .structuring {
                     emittedPhase = .structuring
-                    events(.phase(.structuring, part: k, totalPartsEst: totalParts))
+                    events(.phase(.structuring, part: k, totalPartsEst: totalParts, prefillTokens: prefillToks))
                 } else if nextState == .inBody && emittedPhase != .writingSummary {
                     emittedPhase = .writingSummary
-                    events(.phase(.writingSummary, part: k, totalPartsEst: totalParts))
+                    events(.phase(.writingSummary, part: k, totalPartsEst: totalParts, prefillTokens: prefillToks))
                 }
             }
             let now = DispatchTime.now().uptimeNanoseconds
@@ -224,7 +227,7 @@ final class OnePassLane: LineReader {
         if finalSnap.state == .inBody {
             events(.streamUpdate(part: k, settledBlocks: finalSnap.settledBlocks, activeTail: finalSnap.activeTail, decodedChars: finalDecodedChars))
         }
-        let cleanedPart = Self.cleanPart(raw, known: partLines.map { ReaderProtocol.formatTs($0.startS) }, card: op, turnEnd: card.template.end).minutes
+        let cleanedPart = postProcessPart(Self.cleanPart(raw, known: partLines.map { ReaderProtocol.formatTs($0.startS) }, card: op, turnEnd: card.template.end).minutes)
         events(.partReady(part: k, totalPartsEst: totalParts, cleanMarkdown: cleanedPart))
         events(.turnDone(window: k, reply: raw, kept: 0, ms: Int((clock() - t0) / 1_000_000)))
         replies.append((raw, partLines))
@@ -237,7 +240,7 @@ final class OnePassLane: LineReader {
     /// and plan excluded), up to `minRounds` rounds of (1) a continuation with the end-of-turn ids banned for
     /// max(48, 1.1 × the missing characters) tokens, `##` banned too once every plan item has its section, (2) a
     /// 300-token continuation without the ban. The meta guard cuts an appended self-note and ends the reply.
-    private func generatePart(minChars: Int, onToken: (String) -> Void) -> String {
+    private func generatePart(minChars: Int, onContinuation: () -> Void = {}, onToken: (String) -> Void) -> String {
         let end = card.template.end, seed0 = card.sampler.seed
         func before(_ t: String) -> String { t.components(separatedBy: end)[0] }
         var raw = before(llm.generateProfiled(maxTokens: op.maxTokens, sampler: card.sampler, ban: [], seed: seed0, onToken: onToken))
@@ -247,6 +250,7 @@ final class OnePassLane: LineReader {
             if !stopped || Self.bodyChars(raw) >= minChars { break }
             var cut = false
             for ban in [true, false] {
+                onContinuation()
                 let full = Self.sectionCount(raw) >= Self.planItems(raw)
                 let ids = (ban ? op.banUntilMin : []).union(full ? op.banSectionAfterPlan : [])
                 let n = ban ? max(48, Int(1.1 * Double(minChars - Self.bodyChars(raw)))) : 300
