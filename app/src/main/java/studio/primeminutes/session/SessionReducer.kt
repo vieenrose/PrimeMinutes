@@ -6,6 +6,8 @@ import androidx.annotation.StringRes
 import java.io.File
 import studio.primeminutes.R
 import studio.primeminutes.core.config.TranscriptionConfig
+import studio.primeminutes.core.events.SummaryPhase
+import studio.primeminutes.core.events.SummaryRunMeta
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.library.SessionLibrary
 import studio.primeminutes.core.llm.MeetingNotes
@@ -199,12 +201,27 @@ object SessionReducer {
             emit(SessionEffect.StopRecording)
         } else {
             emit(SessionEffect.StopRun)
-            s = s.copy(running = false, status = str(R.string.status_stopped))
+            s = s.copy(
+                running = false,
+                status = str(R.string.status_stopped),
+                summaryPhase = SummaryPhase.CANCELLED,
+                completedParts = emptyList(),
+                streamingSettledBlocks = emptyList(),
+                streamingTail = "",
+            )
             // A stopped re-summarize keeps the summary it was replacing (it is still on disk).
             s.resummaryUndo?.takeIf { s.summary == null }?.let { u ->
                 s = s.copy(summary = u.summary, meetingNotes = u.notes, title = u.title, titleEdited = u.titleEdited, summaryEdited = u.summaryEdited)
                 emit(SessionEffect.AgentReset(whole = null))
                 u.journal?.let { emit(SessionEffect.AgentRestore(it)) }
+            }
+            if (s.priorSummarySnapshot != null) {
+                s = s.copy(
+                    summary = s.priorSummarySnapshot,
+                    title = s.priorTitleSnapshot ?: s.title,
+                    priorSummarySnapshot = null,
+                    priorTitleSnapshot = null,
+                )
             }
             s = s.copy(resummaryUndo = null)
         }
@@ -409,6 +426,12 @@ object SessionReducer {
         s = s.copy(
             sessionModels = s.sessionModels?.copy(first = s.config.llmModelId),
             resummaryUndo = ResummaryUndo(s.summary, s.meetingNotes, s.title, s.titleEdited, journal, s.summaryEdited),
+            priorSummarySnapshot = s.summary,
+            priorTitleSnapshot = s.title,
+            completedParts = emptyList(),
+            streamingSettledBlocks = emptyList(),
+            streamingTail = "",
+            summaryPhase = SummaryPhase.LOADING_MODEL,
             summary = null, summaryEdited = false,
             // Stale decisions/open/topics would otherwise stay beside a summary they don't describe.
             meetingNotes = null,
@@ -677,7 +700,41 @@ object SessionReducer {
             is TranscriptEvent.UtteranceSnapshot -> s = s.copy(utterances = e.utterances, liveStable = e.stable)
             // Progress drives the BAR only; each phase sets its own status. `running` guards a late
             // event after completion.
-            is TranscriptEvent.Progress -> if (s.running) s = s.copy(progress = e.fraction)
+            is TranscriptEvent.Progress -> if (s.running) s = s.copy(progress = maxOf(s.progress, e.fraction.coerceAtMost(0.99f)))
+            is TranscriptEvent.PhaseChanged -> if (s.running) {
+                val meta = (s.summaryRunMeta ?: SummaryRunMeta()).copy(
+                    readerDeferred = s.summaryRunMeta?.readerDeferred == true || e.readerDeferred,
+                    prefillTokens = if (e.prefillTokens > 0) e.prefillTokens else (s.summaryRunMeta?.prefillTokens ?: 0),
+                )
+                s = s.copy(
+                    summaryPhase = e.phase,
+                    partIndex = e.partIndex,
+                    totalPartsEst = e.totalPartsEst,
+                    summaryRunMeta = meta,
+                )
+            }
+            is TranscriptEvent.TitleReady -> {
+                if (!s.titleEdited && e.title.isNotBlank()) {
+                    s = s.copy(title = e.title)
+                    if (s.libraryDir != null && !s.watchingQueue) s = s.copy(sessionDirty = true)
+                }
+            }
+            is TranscriptEvent.PartialBlock -> if (s.running) {
+                s = s.copy(
+                    partIndex = e.partIndex,
+                    streamingSettledBlocks = e.settledBlocks,
+                    streamingTail = e.activeTail,
+                )
+            }
+            is TranscriptEvent.PartCompleted -> if (s.running) {
+                s = s.copy(
+                    partIndex = e.partIndex,
+                    totalPartsEst = e.totalPartsEst,
+                    completedParts = s.completedParts + e.cleanMarkdown,
+                    streamingSettledBlocks = emptyList(),
+                    streamingTail = "",
+                )
+            }
             is TranscriptEvent.MicLevel -> s = s.copy(micLevel = e.level)
             // Only while a run is active — a buffered download event just after Stop must not re-stick the UI.
             is TranscriptEvent.DownloadProgress -> if (s.running) s = s.copy(progress = e.fraction, status = e.label)
@@ -737,7 +794,25 @@ object SessionReducer {
                 s.resummaryUndo?.takeIf { !it.summary.isNullOrBlank() && s.screen == Screen.Session }?.let { u ->
                     emit(SessionEffect.OfferResummaryUndo(u, s.sessionGen))
                 }
-                s = s.copy(resummaryUndo = null, summary = e.summary, status = str(R.string.status_done), running = false)
+                val doneMeta = (s.summaryRunMeta ?: SummaryRunMeta()).copy(
+                    partsCount = e.partsCount,
+                    elapsedMs = e.elapsedMs,
+                    modelLabel = e.modelLabel,
+                )
+                s = s.copy(
+                    resummaryUndo = null,
+                    priorSummarySnapshot = null,
+                    priorTitleSnapshot = null,
+                    summary = e.summary,
+                    status = str(R.string.status_done),
+                    running = false,
+                    progress = 1.0f,
+                    summaryPhase = SummaryPhase.DONE,
+                    completedParts = emptyList(),
+                    streamingSettledBlocks = emptyList(),
+                    streamingTail = "",
+                    summaryRunMeta = doneMeta,
+                )
                 if (s.libraryDir != null && !s.watchingQueue) s = s.copy(sessionDirty = true)
             }
             // Queue events were already folded into the queue's panel (the view shows that one).
@@ -746,6 +821,21 @@ object SessionReducer {
                 val msg = str(R.string.status_error, e.error)
                 // pendingNextTalk: the capture wasn't saved → don't roll into a new recording.
                 s = s.copy(pendingNextTalk = false, pendingAutoProcess = false, isRecording = false)
+                // Option A Re-summarize Rollback: restore prior summary/title if a re-summarize failed.
+                if (s.priorSummarySnapshot != null) {
+                    s = s.copy(
+                        summary = s.priorSummarySnapshot,
+                        title = s.priorTitleSnapshot ?: s.title,
+                        priorSummarySnapshot = null,
+                        priorTitleSnapshot = null,
+                    )
+                }
+                s = s.copy(
+                    summaryPhase = SummaryPhase.FAILED,
+                    completedParts = emptyList(),
+                    streamingSettledBlocks = emptyList(),
+                    streamingTail = "",
+                )
                 // Off the Session screen the app-level snackbar host (MainActivity) shows it.
                 if (s.screen != Screen.Session) emit(SessionEffect.Toast(msg))
                 s = s.copy(status = msg, statusIsError = true, running = false)

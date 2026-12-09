@@ -42,6 +42,9 @@ import androidx.compose.ui.unit.dp
 import studio.primeminutes.R
 import studio.primeminutes.core.reader.AgentEvent
 import studio.primeminutes.core.reader.AgentState
+import studio.primeminutes.core.events.SummaryEngineFlavor
+import studio.primeminutes.core.events.SummaryPhase
+import studio.primeminutes.core.events.SummaryRunMeta
 import studio.primeminutes.ui.theme.EinkPolicy
 import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
 import studio.primeminutes.ui.theme.Motion
@@ -130,28 +133,149 @@ class AgentUiState {
     }
 }
 
-/** The reading state: a header with a live status dot and state chip, one status line, and how full the context is. */
+/** Compact Summary Run Info sheet: header + 100% Offline badge + 4-step phase timeline checklist. */
 @Composable
-fun AgentPanel(agent: AgentUiState, @Suppress("UNUSED_PARAMETER") onSeek: ((Int) -> Unit)? = null, modifier: Modifier = Modifier) {
+fun AgentPanel(
+    agent: AgentUiState,
+    @Suppress("UNUSED_PARAMETER") onSeek: ((Int) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    phase: SummaryPhase = SummaryPhase.IDLE,
+    partIndex: Int = 1,
+    totalParts: Int = 1,
+    runMeta: SummaryRunMeta? = null,
+) {
     val pal = LocalPrimeMinutesPalette.current
-    val st = agent.state ?: return
+    val st = agent.state
+    val isDone = st?.state == AgentState.DONE || phase == SummaryPhase.DONE
+    val isPrime8 = runMeta?.engineFlavor == SummaryEngineFlavor.PRIME8
+    val activePhase = when {
+        phase != SummaryPhase.IDLE -> phase
+        st?.state == AgentState.DONE -> SummaryPhase.DONE
+        st?.state == AgentState.READING -> SummaryPhase.WRITING_SUMMARY
+        st?.state == AgentState.LISTENING -> SummaryPhase.LISTENING_LIVE
+        else -> SummaryPhase.LOADING_MODEL
+    }
+
     Column(modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            StatusDot(stateColor(st.state), pulsing = agent.working)
+            StatusDot(
+                color = if (isDone) PrimeMinutesPalette.Success else st?.let { stateColor(it.state) } ?: pal.Sky,
+                pulsing = !isDone && agent.working,
+            )
             Spacer(Modifier.width(10.dp))
             Text(
-                stringResource(R.string.agent_title), style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold, color = pal.Slate200, modifier = Modifier.weight(1f),
+                stringResource(R.string.run_info_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = pal.Slate200,
+                modifier = Modifier.weight(1f),
             )
-            StateChip(st.state)
+            Text(
+                stringResource(R.string.run_info_offline_badge),
+                style = MaterialTheme.typography.labelSmall,
+                color = PrimeMinutesPalette.Success,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(PrimeMinutesPalette.Success.copy(alpha = 0.14f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
         }
-        if (st.state != AgentState.DONE) {
-            Text(statusLine(st, agent.wholeTranscript), style = MaterialTheme.typography.bodyMedium, color = pal.Slate200)
-            if (agent.ctxMax > 0) LinearProgressIndicator(
-                progress = { (agent.ctxTokens.toFloat() / agent.ctxMax).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                color = pal.Sky, trackColor = pal.Slate700, strokeCap = StrokeCap.Round, drawStopIndicator = {},
+        if (!runMeta?.modelLabel.isNullOrBlank()) {
+            Text(
+                runMeta!!.modelLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = pal.Slate400,
             )
+        }
+
+        val asrDone = isDone || activePhase.ordinal >= SummaryPhase.LOADING_MODEL.ordinal
+        val prefillDone = isDone || activePhase.ordinal >= SummaryPhase.WRITING_SUMMARY.ordinal || activePhase == SummaryPhase.GENERATING_TITLE
+        val writeDone = isDone || (activePhase == SummaryPhase.GENERATING_TITLE && !isPrime8) || activePhase == SummaryPhase.FINALIZING
+        val titleDone = isDone || (activePhase == SummaryPhase.WRITING_SUMMARY && isPrime8) || activePhase == SummaryPhase.FINALIZING
+
+        RunInfoStepRow(
+            label = stringResource(R.string.run_info_step_asr),
+            done = asrDone,
+            active = activePhase == SummaryPhase.TRANSCRIBING,
+        )
+        val prefillDetail = buildString {
+            if (runMeta != null && runMeta.prefillTokens > 0) {
+                append("${runMeta.partsCount} part(s) · ${runMeta.prefillTokens} tokens")
+            }
+            if (runMeta?.readerDeferred == true || activePhase == SummaryPhase.DEFERRED_LOW_RAM) {
+                if (isNotEmpty()) append(" · ")
+                append(stringResource(R.string.run_info_step_prefill_deferred))
+            }
+        }.ifBlank { null }
+        RunInfoStepRow(
+            label = stringResource(R.string.run_info_step_prefill),
+            detail = prefillDetail,
+            done = prefillDone,
+            active = activePhase == SummaryPhase.PREFILLING || activePhase == SummaryPhase.LISTENING_LIVE || activePhase == SummaryPhase.DEFERRED_LOW_RAM,
+        )
+        if (isPrime8) {
+            RunInfoStepRow(
+                label = stringResource(R.string.run_info_step_title),
+                done = titleDone,
+                active = activePhase == SummaryPhase.GENERATING_TITLE,
+            )
+            RunInfoStepRow(
+                label = if (writeDone) stringResource(R.string.run_info_step_write_done)
+                else if (totalParts > 1) stringResource(R.string.summary_line_streaming_part, partIndex, totalParts)
+                else stringResource(R.string.run_info_step_write),
+                done = writeDone,
+                active = activePhase == SummaryPhase.WRITING_SUMMARY || activePhase == SummaryPhase.STRUCTURING,
+            )
+        } else {
+            RunInfoStepRow(
+                label = if (writeDone) stringResource(R.string.run_info_step_write_done)
+                else if (totalParts > 1) stringResource(R.string.summary_line_streaming_part, partIndex, totalParts)
+                else stringResource(R.string.run_info_step_write),
+                done = writeDone,
+                active = activePhase == SummaryPhase.WRITING_SUMMARY || activePhase == SummaryPhase.STRUCTURING,
+            )
+            RunInfoStepRow(
+                label = stringResource(R.string.run_info_step_title),
+                done = titleDone,
+                active = activePhase == SummaryPhase.GENERATING_TITLE,
+            )
+        }
+        if (isDone && runMeta != null && runMeta.elapsedMs > 0L) {
+            val sec = (runMeta.elapsedMs / 1000L).coerceAtLeast(1L).toInt()
+            Text(
+                stringResource(R.string.run_info_total, sec),
+                style = MaterialTheme.typography.labelMedium,
+                color = pal.Slate400,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RunInfoStepRow(
+    label: String,
+    done: Boolean,
+    active: Boolean,
+    detail: String? = null,
+) {
+    val pal = LocalPrimeMinutesPalette.current
+    val dotColor = when {
+        done -> PrimeMinutesPalette.Success
+        active -> pal.Sky
+        else -> pal.Slate700
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        StatusDot(color = dotColor, pulsing = active, size = 8)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (done || active) pal.Slate200 else pal.Slate400,
+            )
+            if (!detail.isNullOrBlank()) {
+                Text(detail, style = MaterialTheme.typography.labelSmall, color = pal.Slate400)
+            }
         }
     }
 }
@@ -235,20 +359,38 @@ fun AgentStrip(agent: AgentUiState, modifier: Modifier = Modifier) {
 /** The summarizer on the recording screen, pinned above the controls: one quiet line saying what it is doing;
  *  a button that opens the full panel ([onOpen]). */
 @Composable
-fun CaptureAgentNotes(agent: AgentUiState, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+fun CaptureAgentNotes(
+    agent: AgentUiState,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+    phase: SummaryPhase = SummaryPhase.IDLE,
+    partIndex: Int = 1,
+    readerDeferred: Boolean = false,
+) {
     val pal = LocalPrimeMinutesPalette.current
-    val st = agent.state ?: return
+    val st = agent.state
+    if (st == null && phase == SummaryPhase.IDLE) return
+    val isDeferred = readerDeferred || phase == SummaryPhase.DEFERRED_LOW_RAM
+    val dotColor = if (isDeferred) PrimeMinutesPalette.Warning else st?.let { stateColor(it.state) } ?: pal.Sky
+    val stripCopy = when {
+        isDeferred -> stringResource(R.string.capture_strip_low_ram)
+        phase == SummaryPhase.LOADING_MODEL || st?.state == AgentState.STARTING -> stringResource(R.string.capture_strip_loading)
+        phase == SummaryPhase.WRITING_SUMMARY -> stringResource(R.string.capture_strip_writing_part, partIndex)
+        partIndex > 1 -> stringResource(R.string.capture_strip_listening_part, partIndex)
+        else -> stringResource(R.string.capture_strip_listening)
+    }
+    val largeFont = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.25f
     val openLabel = stringResource(R.string.agent_title)
     studio.primeminutes.ui.components.DockedStrip(
         onClick = onOpen, onClickLabel = openLabel, modifier = modifier,
-        leading = { StatusDot(stateColor(st.state), pulsing = agent.working, size = 8) },
+        leading = { StatusDot(dotColor, pulsing = !isDeferred && agent.working, size = 8) },
     ) {
         Text(
-            androidx.compose.ui.text.buildAnnotatedString {
-                withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold, color = pal.Slate200)) { append(openLabel) }
-                withStyle(androidx.compose.ui.text.SpanStyle(color = pal.Slate400)) { append(" · "); append(statusLine(st, agent.wholeTranscript)) }
-            },
-            style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            stripCopy,
+            style = MaterialTheme.typography.labelLarge,
+            color = pal.Slate200,
+            maxLines = if (largeFont) 2 else 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

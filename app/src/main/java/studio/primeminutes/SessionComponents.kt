@@ -374,10 +374,11 @@ internal fun CollapsibleMarkdown(
     onBeginEdit: () -> Unit,
     /** Seek the player to a millisecond offset. Null → anchors render as plain text. */
     onSeek: ((Int) -> Unit)? = null,
+    sessionId: String = "",
+    isStreaming: Boolean = false,
 ) {
     val pal = LocalPrimeMinutesPalette.current
-    // remember(text): a fresh summary (or each streamed partial) starts collapsed.
-    var expanded by remember(text) { mutableStateOf(false) }
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(sessionId) { mutableStateOf(isStreaming) }
     var overflowed by remember(text) { mutableStateOf(false) }
     Text(
         // Speaker names (already resolved from the model's S1, S2) in their transcript colour.

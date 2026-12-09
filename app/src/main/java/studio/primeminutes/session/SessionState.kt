@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import java.io.File
 import studio.primeminutes.core.config.TranscriptionConfig
+import studio.primeminutes.core.events.SummaryPhase
+import studio.primeminutes.core.events.SummaryRunMeta
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.llm.MeetingNotes
 import studio.primeminutes.data.SpeakerName
@@ -99,6 +101,16 @@ data class SessionState(
     val editRedo: List<TranscriptEdit> = emptyList(),
     /** What a re-summarize replaced, put back if it is stopped before a new summary arrives. */
     val resummaryUndo: ResummaryUndo? = null,
+    // --- Real-time summarization streaming & phase state ---
+    val summaryPhase: SummaryPhase = SummaryPhase.IDLE,
+    val partIndex: Int = 1,
+    val totalPartsEst: Int = 1,
+    val completedParts: List<String> = emptyList(),
+    val streamingSettledBlocks: List<String> = emptyList(),
+    val streamingTail: String = "",
+    val summaryRunMeta: SummaryRunMeta? = null,
+    val priorSummarySnapshot: String? = null,
+    val priorTitleSnapshot: String? = null,
     // --- Inline editing: which row / speaker / card is open. ---
     val editingIndex: Int = -1,
     val editingSpeakerId: Int? = null,

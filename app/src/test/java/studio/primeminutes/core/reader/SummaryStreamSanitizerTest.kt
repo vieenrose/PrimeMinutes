@@ -1,0 +1,86 @@
+package studio.primeminutes.core.reader
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import studio.primeminutes.core.events.SummaryPhase
+
+class SummaryStreamSanitizerTest {
+
+    @Test
+    fun `plan tag and partial prefix emit structuring and strip plan tokens`() {
+        val phases = mutableListOf<SummaryPhase>()
+        var now = 1000L
+        val sanitizer = SummaryStreamSanitizer(
+            clockMs = { now },
+            onPhase = { phases += it },
+        )
+        sanitizer.onToken("<p")
+        sanitizer.onToken("lan>\n- topic 1\n</plan>\n\n")
+        now += 100L
+        sanitizer.onToken("## Summary\nHello world.")
+        val snap = sanitizer.flush()
+
+        assertTrue(phases.contains(SummaryPhase.STRUCTURING))
+        assertTrue(phases.contains(SummaryPhase.WRITING_SUMMARY))
+        assertFalse(snap.fullCleanText.contains("<plan>"))
+        assertFalse(snap.fullCleanText.contains("topic 1"))
+        assertTrue(snap.fullCleanText.contains("## Summary"))
+    }
+
+    @Test
+    fun `600 char safety valve closes unclosed plan at h2 heading`() {
+        val sanitizer = SummaryStreamSanitizer()
+        sanitizer.onToken("<plan>" + "a".repeat(605) + "\n## Key Decisions\nDone.")
+        val snap = sanitizer.flush()
+        assertTrue(snap.fullCleanText.startsWith("## Key Decisions"))
+    }
+
+    @Test
+    fun `speaker refs and incomplete citations are held back and resolved`() {
+        var now = 1000L
+        val emitted = mutableListOf<String>()
+        val sanitizer = SummaryStreamSanitizer(
+            speakerRefs = mapOf(1 to "Alice"),
+            clockMs = { now },
+            onPartialBlock = { _, _, tail, _ -> emitted += tail },
+        )
+        sanitizer.onToken("Spoken by S")
+        now += 100L
+        sanitizer.onToken("1 at [12:")
+        // S1 should not flash raw, and [12: should be held back
+        assertTrue(emitted.none { it.contains("S1") })
+        assertTrue(emitted.none { it.contains("[12:") })
+
+        now += 100L
+        sanitizer.onToken("34].")
+        val snap = sanitizer.flush()
+        assertEquals("Spoken by Alice at [12:34].", snap.fullCleanText)
+    }
+
+    @Test
+    fun `unbalanced inline markdown is closed on activeTail without mutating buffer`() {
+        val closed = SummaryStreamSanitizer.closeUnbalancedInlineMarkdown("This is **bold and `code")
+        assertEquals("This is **bold and `code`**", closed)
+    }
+
+    @Test
+    fun `zh-CN clause level conversion runs on settled clauses`() {
+        val sanitizer = SummaryStreamSanitizer(
+            convertSimplified = { it.replace("會議", "会议") },
+        )
+        sanitizer.onToken("這是會議。")
+        val snap = sanitizer.flush()
+        assertEquals("這是会议。", snap.fullCleanText)
+    }
+
+    @Test
+    fun `settled blocks split on double newline`() {
+        val sanitizer = SummaryStreamSanitizer()
+        sanitizer.onToken("Para 1.\n\nPara 2.")
+        val snap = sanitizer.flush()
+        assertEquals(listOf("Para 1."), snap.settledBlocks)
+        assertEquals("Para 2.", snap.activeTail)
+    }
+}

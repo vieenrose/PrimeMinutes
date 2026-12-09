@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import studio.primeminutes.R
 import studio.primeminutes.core.config.TranscriptionConfig
+import studio.primeminutes.core.events.SummaryEngineFlavor
+import studio.primeminutes.core.events.SummaryPhase
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
@@ -202,6 +204,9 @@ internal class ReaderWorker(private val host: Host) {
                 // capture to end, and for a live task, for its transcript to be complete.
                 if (!liveReaderCapable() && (RunRegistry.recordingActive || (task.text == null && !task.final.isCompleted))) {
                     // Wait for the capture to end; never hold the reader beside it on small devices.
+                    TranscriptionService.events.tryEmit(
+                        task.gen to TranscriptEvent.PhaseChanged(SummaryPhase.DEFERRED_LOW_RAM, readerDeferred = true)
+                    )
                     readModel?.close(); readModel = null
                     delay(1000); continue
                 }
@@ -275,6 +280,7 @@ internal class ReaderWorker(private val host: Host) {
     private suspend fun readOnce(task: ReadTask): SummaryResult {
         val gen = task.gen
         TranscriptionService.events.tryEmit(gen to TranscriptEvent.Agent(AgentEvent.State(AgentState.STARTING)))
+        TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(SummaryPhase.LOADING_MODEL))
         // The model setting changed since this one was loaded (E2B ↔ E4B): load the chosen one.
         // A model being replaced keeps reading until its successor is installed (LlmRegistry.runnable).
         val wanted = readerModelId()
@@ -293,11 +299,40 @@ internal class ReaderWorker(private val host: Host) {
      * starts again).
      */
     private suspend fun readOnePass(task: ReadTask, model: ReaderModel, emit: (AgentEvent) -> Unit): SummaryResult {
-        val lane = studio.primeminutes.core.reader.OnePassLane(model.llm, model.card, model.ctx, emit,
+        val entryPath = when {
+            task.text != null -> studio.primeminutes.core.reader.JobProgressAllocator.EntryPath.RESUMMARIZE
+            !liveReaderCapable() -> studio.primeminutes.core.reader.JobProgressAllocator.EntryPath.IMPORT_LOW_RAM
+            else -> studio.primeminutes.core.reader.JobProgressAllocator.EntryPath.POST_STOP_LIVE
+        }
+        val allocator = studio.primeminutes.core.reader.JobProgressAllocator(
+            entryPath = entryPath,
+            engineFlavor = SummaryEngineFlavor.PRIME6,
+        )
+        val gen = task.gen
+        val convFn: ((String) -> String)? = task.converter?.let { c -> { s -> c.convert(s) } }
+        val lane = studio.primeminutes.core.reader.OnePassLane(
+            model.llm,
+            model.card,
+            model.ctx,
+            emit,
             // {len} as iOS: live = unknown (live_assumed_s); a finished recording / file = its duration.
             expectedSeconds = if (!task.final.isCompleted) null else task.entry?.durationSec?.takeIf { it > 0 }
                 ?: task.final.getCompleted().lastOrNull()?.endSec?.toInt()
-                ?: task.text?.lines()?.mapNotNull(ReaderProtocol::parseLine)?.lastOrNull()?.startS)
+                ?: task.text?.lines()?.mapNotNull(ReaderProtocol::parseLine)?.lastOrNull()?.startS,
+            convertSimplified = convFn,
+            onPhase = { p, part, total ->
+                TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(p, part, total))
+            },
+            onPartialBlock = { part, settled, tail, decodedChars ->
+                TranscriptionService.events.tryEmit(gen to TranscriptEvent.PartialBlock(part, settled, tail))
+                TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onDecodeProgress(part, decodedChars)))
+            },
+            onPartCompleted = { part, total, clean ->
+                val convClean = convFn?.invoke(clean) ?: clean
+                TranscriptionService.events.tryEmit(gen to TranscriptEvent.PartCompleted(part, total, convClean))
+                TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onPartCompleted(part, total)))
+            },
+        )
         // The v6 prompt and training data are Traditional Chinese: a Simplified (zh-CN) transcript is converted
         // before the model (OpenCC s2t); the minutes go back to the user's script after merge6 + the meta guard
         // (task.converter, below).
@@ -322,15 +357,30 @@ internal class ReaderWorker(private val host: Host) {
             }
             host.updateNotification(ctx.getString(R.string.svc_summarizing))
             host.emitEvent(TranscriptEvent.Status(ctx.getString(R.string.svc_summarizing)))
+            TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(SummaryPhase.PREFILLING))
+            TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onPrefillProgress(1, 1)))
             val t0 = android.os.SystemClock.elapsedRealtime()
             val res = lane.finish(fin, task.withTitle)
-            Log.i("primeminutes-reader", "one-pass: ${res.parts} part(s), ${android.os.SystemClock.elapsedRealtime() - t0} ms after the end")
+            val elapsedMs = android.os.SystemClock.elapsedRealtime() - t0
+            Log.i("primeminutes-reader", "one-pass: ${res.parts} part(s), $elapsedMs ms after the end")
             if (task.aborted || task.preempted) throw CancellationException("reading stopped")
             val conv: (String) -> String = { task.converter?.convert(it) ?: it }
             val minutes = res.minutes?.let(conv) ?: ctx.getString(R.string.summary_no_notes)
-            host.emitEvent(TranscriptEvent.SummaryComplete(minutes))
             val title = res.title?.let(conv)
-            title?.let { host.emitEvent(TranscriptEvent.Title(it)) }
+            title?.let {
+                host.emitEvent(TranscriptEvent.TitleReady(it))
+                host.emitEvent(TranscriptEvent.Title(it))
+            }
+            host.emitEvent(
+                TranscriptEvent.SummaryComplete(
+                    summary = minutes,
+                    elapsedMs = elapsedMs,
+                    partsCount = res.parts,
+                    modelLabel = model.specId,
+                )
+            )
+            TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(SummaryPhase.DONE, partIndex = res.parts, totalPartsEst = res.parts))
+            TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onDone()))
             TranscriptionService.events.emit(task.gen to TranscriptEvent.Agent(AgentEvent.State(AgentState.DONE)))
             return SummaryResult(title, minutes)
         } finally {

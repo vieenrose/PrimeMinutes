@@ -1582,9 +1582,13 @@ private fun TranscribeScreen(
             // The reading agent at work (live during recording/processing; stays after as a log).
             val shownAgent = if (s.watchingQueue) queueAgent else agent
             // Redesign: one line for the reader; 看過程 opens the full Agent panel in a sheet.
-            if (shownAgent.active || s.summary != null) AgentStatusLine(
+            if (shownAgent.active || s.running || s.summary != null || s.summaryRunMeta != null) AgentStatusLine(
                 running = s.running,
-                onOpen = if (shownAgent.active) ({ agentSheet = true }) else null,
+                onOpen = { agentSheet = true },
+                phase = s.summaryPhase,
+                partIndex = s.partIndex,
+                totalParts = s.totalPartsEst,
+                doneMeta = s.summaryRunMeta,
             )
             // Portrait: the title is in the top bar; the card only appears to edit it.
             s.title?.takeIf { twoPane || s.editingTitle }?.let { t ->
@@ -1596,25 +1600,49 @@ private fun TranscribeScreen(
             // Copy feedback: the snackbar is easy to miss on a long transcript, so the moment the text
             // is provably in the clipboard gets a light tap (iOS pairs the same moment with haptics).
             val copyHaptic = LocalHapticFeedback.current
-            s.summary?.let { sm ->
-                if (s.editingSummary) UtteranceTextEditor(initial = sm, onSave = { vm.saveSummary(it) }, onCancel = { vm.editSummary(false) }, minLines = 4)
-                else SummaryProse(studio.primeminutes.ui.LocalSpeakerRefs.current(sm), anchorSeek)
+            val hasStreamingProse = s.running && (s.completedParts.isNotEmpty() || s.streamingSettledBlocks.isNotEmpty() || s.streamingTail.isNotEmpty())
+            if (hasStreamingProse) {
+                SummaryProse(
+                    completedParts = s.completedParts,
+                    settledBlocks = s.streamingSettledBlocks,
+                    activeTail = s.streamingTail,
+                    isStreaming = true,
+                    onSeek = anchorSeek,
+                    totalPartsEst = s.totalPartsEst,
+                    currentPartIndex = s.partIndex,
+                )
+            } else {
+                s.summary?.let { sm ->
+                    if (s.editingSummary) UtteranceTextEditor(initial = sm, onSave = { vm.saveSummary(it) }, onCancel = { vm.editSummary(false) }, minLines = 4)
+                    else SummaryProse(studio.primeminutes.ui.LocalSpeakerRefs.current(sm), anchorSeek)
+                }
             }
             if (stats.perSpeaker.isNotEmpty()) SectionCard {
                 SpeakerStatsPanel(stats = stats, label = { sid ->
                     s.speakerNames[sid]?.name ?: stringResource(R.string.speaker_n, sid + 1)
                 })
             }
-            if (s.title == null && s.summary == null && stats.perSpeaker.isEmpty()) {
-                Text(
-                    stringResource(when {
-                        s.running -> R.string.summary_pending_hint
-                        utterances.isEmpty() -> R.string.status_no_speech
-                        else -> R.string.summary_missing_hint
-                    }),
-                    color = pal.Slate400,
-                    modifier = Modifier.padding(top = Spacing.xxl),
-                )
+            if (s.title == null && s.summary == null && !hasStreamingProse && stats.perSpeaker.isEmpty()) {
+                if (s.running) {
+                    Column(Modifier.fillMaxWidth().padding(top = Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        val hintId = if (s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.TRANSCRIBING) {
+                            R.string.summary_skeleton_asr_hint
+                        } else {
+                            R.string.summary_skeleton_llm_hint
+                        }
+                        Box(Modifier.fillMaxWidth(0.55f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(pal.Slate700.copy(alpha = 0.5f)))
+                        Box(Modifier.fillMaxWidth(0.92f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(pal.Slate700.copy(alpha = 0.35f)))
+                        Box(Modifier.fillMaxWidth(0.78f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(pal.Slate700.copy(alpha = 0.35f)))
+                        Spacer(Modifier.height(Spacing.xs))
+                        Text(stringResource(hintId), style = MaterialTheme.typography.labelMedium, color = pal.Slate400)
+                    }
+                } else {
+                    Text(
+                        stringResource(if (utterances.isEmpty()) R.string.status_no_speech else R.string.summary_missing_hint),
+                        color = pal.Slate400,
+                        modifier = Modifier.padding(top = Spacing.xxl),
+                    )
+                }
             }
         }
         }
@@ -1984,7 +2012,14 @@ private fun TranscribeScreen(
     ) {
         CompositionLocalProvider(studio.primeminutes.ui.LocalSpeakerRefs provides { t -> refs(t, screen = true) ?: t }) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-                studio.primeminutes.ui.AgentPanel(if (s.watchingQueue) queueAgent else agent, if (s.audioUri != null) ({ ms -> agentSheet = false; seekAndPlay(ms) }) else null)
+                studio.primeminutes.ui.AgentPanel(
+                    agent = if (s.watchingQueue) queueAgent else agent,
+                    onSeek = if (s.audioUri != null) ({ ms -> agentSheet = false; seekAndPlay(ms) }) else null,
+                    phase = s.summaryPhase,
+                    partIndex = s.partIndex,
+                    totalParts = s.totalPartsEst,
+                    runMeta = s.summaryRunMeta,
+                )
             }
         }
     }

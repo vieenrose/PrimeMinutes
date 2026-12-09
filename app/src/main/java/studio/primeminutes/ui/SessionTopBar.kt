@@ -69,6 +69,7 @@ import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
 import studio.primeminutes.ui.theme.PrimeMinutesPalette
 import studio.primeminutes.ui.theme.statusColor
 import studio.primeminutes.ui.theme.Spacing
+import studio.primeminutes.core.events.SummaryPhase
 import studio.primeminutes.ui.theme.EinkPolicy
 
 /**
@@ -118,6 +119,9 @@ fun SessionTopBar(
     onDelete: (() -> Unit)? = null,
     /** Redesign: the title lives in the content header, the bar keeps back · search · share · ⋯. */
     showTitle: Boolean = true,
+    summaryPhase: SummaryPhase = SummaryPhase.IDLE,
+    partIndex: Int = 1,
+    totalPartsEst: Int = 1,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     // statusBarsPadding: as a Scaffold topBar this composable owns its own inset — without it the
@@ -204,18 +208,44 @@ fun SessionTopBar(
                 statusVisible = false
             }
         }
-        if (status.isNotBlank() && statusVisible) {
+        val pct = (progress * 100f).toInt().coerceIn(0, 99)
+        val displayStatus = if (running && summaryPhase != SummaryPhase.IDLE) {
+            when (summaryPhase) {
+                SummaryPhase.TRANSCRIBING -> androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_transcribing, pct)
+                SummaryPhase.PREFILLING -> if (totalPartsEst > 1) {
+                    androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_prefilling_part, partIndex, totalPartsEst, pct)
+                } else {
+                    androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_prefilling, pct)
+                }
+                SummaryPhase.STRUCTURING -> androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_structuring, pct)
+                SummaryPhase.WRITING_SUMMARY -> if (totalPartsEst > 1) {
+                    androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_writing_part, partIndex, totalPartsEst, pct)
+                } else {
+                    androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_writing_single, pct)
+                }
+                SummaryPhase.GENERATING_TITLE -> androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_generating_title, pct)
+                SummaryPhase.FINALIZING -> androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_finalizing)
+                else -> status
+            }
+        } else {
+            status
+        }
+        val largeFont = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.25f
+        if (displayStatus.isNotBlank() && statusVisible) {
             val idle = !running && !statusIsError
             Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    status,
+                    displayStatus,
                     style = if (idle) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
                     color = if (idle) pal.Slate400 else statusColor(running, transcriptAvailable, statusIsError),
+                    maxLines = if (largeFont) 2 else 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                // The engines' load while this meeting is transcribed / read: on its status row, trailing,
-                // above the progress bar (iOS: the live view's status row). Not when idle.
-                if (running) studio.primeminutes.ui.HwStatusLine(Modifier.padding(start = Spacing.sm))
+                if (running && !largeFont) studio.primeminutes.ui.HwStatusLine(Modifier.padding(start = Spacing.sm))
+            }
+            if (running && largeFont) {
+                studio.primeminutes.ui.HwStatusLine(Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
             }
         } else if (!running && !statusIsError) {
             // The idle line has faded (or there is none): keep its height so the tabs below
@@ -223,8 +253,13 @@ fun SessionTopBar(
             Spacer(Modifier.height(Spacing.lg))
         }
         if (running) {
+            val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = progress.coerceIn(0f, 1f),
+                label = "top_bar_progress",
+            )
+            val barProgress = if (EinkPolicy.motionAllowed(pal)) animatedProgress else progress.coerceIn(0f, 1f)
             LinearProgressIndicator(
-                progress = { progress },
+                progress = { barProgress },
                 color = pal.Sky, trackColor = pal.Slate700,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg),
             )

@@ -1,5 +1,6 @@
 package studio.primeminutes.core.reader
 
+import studio.primeminutes.core.events.SummaryPhase
 import studio.primeminutes.core.models.ModelCard
 
 /**
@@ -10,7 +11,18 @@ import studio.primeminutes.core.models.ModelCard
  * brief's prefix, or from an outline). Scaffolding: not wired into the reading pipeline until a brief model ships
  * (docs/design/prime8-scaffold.md).
  */
-class BriefWriter(private val llm: ReaderLlm, private val card: ModelCard, private val ctx: Int) {
+class BriefWriter(
+    private val llm: ReaderLlm,
+    private val card: ModelCard,
+    private val ctx: Int,
+    private val speakerRefs: Map<Int, String> = emptyMap(),
+    private val convertSimplified: ((String) -> String)? = null,
+    private val isEink: Boolean = false,
+    private val onPhase: (SummaryPhase) -> Unit = {},
+    private val onTitleReady: (String) -> Unit = {},
+    private val onPartialBlock: (Int, List<String>, String, Int) -> Unit = { _, _, _, _ -> },
+    private val onPartCompleted: (Int, Int, String) -> Unit = { _, _, _ -> },
+) {
     private val bc = checkNotNull(card.brief) { "${card.name} has no brief section" }
 
     data class Result(val brief: String?, val title: String?)
@@ -28,7 +40,10 @@ class BriefWriter(private val llm: ReaderLlm, private val card: ModelCard, priva
             if (titleToks.size + card.title.maxTokens + 8 <= ctx) {
                 llm.resetCache()
                 try {
+                    onPhase(SummaryPhase.GENERATING_TITLE)
                     val title = runTitle(llm, card, titleToks, resetCacheAfter = false)
+                    if (!title.isNullOrBlank()) onTitleReady(title)
+                    onPhase(SummaryPhase.WRITING_SUMMARY)
                     val brief = briefWithTokens(briefToks, reuseCache = true)
                     return Result(brief, title)
                 } finally {
@@ -56,9 +71,22 @@ class BriefWriter(private val llm: ReaderLlm, private val card: ModelCard, priva
         if (llm.append(toks) < 0) return null
         val sampler = bc.sampler ?: card.sampler
         val end = llm.template.end
-        val raw = bc.guard?.let { llm.generateGuarded(bc.maxTokens, end, sampler, BriefGuard(it)) {} }
-            ?: llm.generateWith(bc.maxTokens, end, sampler) {}.substringBefore(end)
-        return raw.trim().take(bc.maxChars).trim().ifBlank { null }
+        val sanitizer = SummaryStreamSanitizer(
+            partIndex = 1,
+            totalPartsEst = 1,
+            speakerRefs = speakerRefs,
+            convertSimplified = convertSimplified,
+            isEink = isEink,
+            onPhase = onPhase,
+            onPartialBlock = onPartialBlock,
+        )
+        val raw = bc.guard?.let {
+            llm.generateGuarded(bc.maxTokens, end, sampler, BriefGuard(it)) { piece -> sanitizer.onToken(piece) }
+        } ?: llm.generateWith(bc.maxTokens, end, sampler) { piece -> sanitizer.onToken(piece) }.substringBefore(end)
+        sanitizer.flush()
+        val cleaned = raw.trim().take(bc.maxChars).trim().ifBlank { null }
+        if (cleaned != null) onPartCompleted(1, 1, cleaned)
+        return cleaned
     }
 
     /** The card's title call, filled from [transcript] or [outline] per its source (never guarded). */
