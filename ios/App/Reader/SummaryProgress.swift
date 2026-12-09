@@ -57,7 +57,7 @@ struct SummaryRunMeta: Equatable, Sendable {
 
 /// Monotonic 0.00 -> 0.99 progress allocator across all 4 entry paths.
 /// Only the final persistence commit emits 1.00.
-struct JobProgressAllocator: Sendable {
+final class JobProgressAllocator: @unchecked Sendable {
     enum EntryPath: Equatable, Sendable {
         case importNormal
         case importLowRam
@@ -99,14 +99,14 @@ struct JobProgressAllocator: Sendable {
         return 1.0 - exp(-Double(c) / (0.65 * Double(target)))
     }
 
-    private mutating func clampMonotonic(_ raw: Double) -> Double {
+    private func clampMonotonic(_ raw: Double) -> Double {
         let clamped = min(0.99, max(0.0, raw))
         maxProgress = max(maxProgress, clamped)
         return maxProgress
     }
 
     /// ASR phase progress.
-    mutating func updateAsr(fraction: Double) -> Double {
+    func updateAsr(fraction: Double) -> Double {
         let f = min(1.0, max(0.0, fraction))
         switch entryPath {
         case .importNormal:
@@ -121,7 +121,7 @@ struct JobProgressAllocator: Sendable {
     }
 
     /// Model warm-up / load phase progress.
-    mutating func updateModelLoad(fraction: Double) -> Double {
+    func updateModelLoad(fraction: Double) -> Double {
         let f = min(1.0, max(0.0, fraction))
         switch entryPath {
         case .importNormal:
@@ -136,7 +136,7 @@ struct JobProgressAllocator: Sendable {
     }
 
     /// Prefill catch-up / full prefill progress.
-    mutating func updatePrefill(fraction: Double) -> Double {
+    func updatePrefill(fraction: Double) -> Double {
         let f = min(1.0, max(0.0, fraction))
         switch entryPath {
         case .importNormal:
@@ -151,7 +151,7 @@ struct JobProgressAllocator: Sendable {
     }
 
     /// Decode progress for part `partIndex` (1-based) with `decodedChars` characters generated in that part.
-    mutating func updateDecode(partIndex: Int, decodedChars: Int) -> Double {
+    func updateDecode(partIndex: Int, decodedChars: Int) -> Double {
         let k = min(estimatedParts, max(1, partIndex))
         let fPart = Self.decodeEase(chars: decodedChars, targetReplyChars: targetReplyChars)
         let overallDecode = (Double(k - 1) + fPart) / Double(estimatedParts)
@@ -160,14 +160,14 @@ struct JobProgressAllocator: Sendable {
     }
 
     /// Title generation progress.
-    mutating func updateTitle(fraction: Double) -> Double {
+    func updateTitle(fraction: Double) -> Double {
         let f = min(1.0, max(0.0, fraction))
         let (start, end) = titleRange
         return clampMonotonic(start + (end - start) * f)
     }
 
     /// Finalizing (OpenCC + DB save) caps at 0.99.
-    mutating func markFinalizing() -> Double {
+    func markFinalizing() -> Double {
         clampMonotonic(0.99)
     }
 

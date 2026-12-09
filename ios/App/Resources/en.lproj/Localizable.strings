@@ -205,8 +205,8 @@
 "agent_show_process" = "Show the process";
 "agent_hide_process" = "Hide the process";
 "agent_state_starting" = "Loading";
-"agent_state_listening" = "Reading";
-"agent_state_reading" = "Reading";
+"agent_state_listening" = "Live reading";
+"agent_state_reading" = "Writing";
 "agent_state_restarting" = "Compacting";
 "agent_state_summarizing" = "Writing summary";
 "agent_summarizing" = "Writing the summary and title…";

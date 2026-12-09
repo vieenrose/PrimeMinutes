@@ -32,13 +32,16 @@ final class SummaryStreamSanitizer {
 
     private let resolveSpeakers: (String) -> String
     private let convertToSimplified: ((String) -> String)?
+    private let stopToken: String?
 
     init(
         resolveSpeakers: @escaping (String) -> String = { $0 },
-        convertToSimplified: ((String) -> String)? = nil
+        convertToSimplified: ((String) -> String)? = nil,
+        stopToken: String? = nil
     ) {
         self.resolveSpeakers = resolveSpeakers
         self.convertToSimplified = convertToSimplified
+        self.stopToken = (stopToken?.isEmpty == false) ? stopToken : nil
     }
 
     func reset() {
@@ -73,11 +76,15 @@ final class SummaryStreamSanitizer {
                 return state
             }
             if "<plan>".hasPrefix(s) {
-                // Partial tag prefix: `<`, `<p`, `<pl`, `<pla`, `<plan`
+                // Partial tag prefix: `<`, `<p`, `<pl`, `<pla`, `<plan` -> emit structuring early
+                state = .inPlan
+                planBuffer = s
+                rawPrefixBuffer = ""
                 return state
             }
-            // Check untagged plan line guard: wait for newline if it looks like `Plan:`
-            if s.hasPrefix("Plan:") || s.hasPrefix("plan:") || "Plan:".hasPrefix(s) || "plan:".hasPrefix(s) {
+            // Check untagged plan line guard: wait for newline if it looks like `Plan:` or `Outline:`
+            let lower = s.lowercased()
+            if lower.hasPrefix("plan:") || lower.hasPrefix("outline:") || "plan:".hasPrefix(lower) || "outline:".hasPrefix(lower) {
                 if let nl = s.firstIndex(of: "\n") {
                     let rest = String(s[s.index(after: nl)...])
                     rawPrefixBuffer = ""
@@ -104,6 +111,17 @@ final class SummaryStreamSanitizer {
 
     private func processPlan(_ chunk: String) {
         planBuffer += chunk
+        if planBuffer.count <= "<plan>".count && "<plan>".hasPrefix(planBuffer) {
+            return
+        }
+        if planBuffer.hasPrefix("<") && !planBuffer.hasPrefix("<plan>") && !"<plan>".hasPrefix(planBuffer) {
+            // False alarm (e.g. `<something` that is not `<plan>`)
+            let text = planBuffer
+            planBuffer = ""
+            state = .inBody
+            appendBody(text)
+            return
+        }
         if let closeRange = planBuffer.range(of: "</plan>") {
             let after = String(planBuffer[closeRange.upperBound...]).drop(while: { $0.isWhitespace || $0.isNewline })
             planBuffer = ""
@@ -123,6 +141,9 @@ final class SummaryStreamSanitizer {
     private func appendBody(_ chunk: String) {
         guard !chunk.isEmpty else { return }
         bodyPending += chunk
+        if let stop = stopToken, let r = bodyPending.range(of: stop) {
+            bodyPending = String(bodyPending[..<r.lowerBound])
+        }
         drainHoldback(flushAll: false)
     }
 
@@ -184,6 +205,16 @@ final class SummaryStreamSanitizer {
             hold = max(hold, tail.distance(from: range.lowerBound, to: tail.endIndex))
         }
 
+        // 3. Trailing stop-token prefix
+        if let stop = stopToken {
+            for len in stride(from: min(stop.count - 1, tail.count), through: 1, by: -1) {
+                if tail.hasSuffix(stop.prefix(len)) {
+                    hold = max(hold, len)
+                    break
+                }
+            }
+        }
+
         return min(16, hold)
     }
 
@@ -212,9 +243,15 @@ final class SummaryStreamSanitizer {
                 bodyPending += s
             }
         } else if state == .inPlan && !planBuffer.isEmpty {
-            // If plan never closed, drop it cleanly
-            planBuffer = ""
-            state = .inBody
+            if let headingRange = planBuffer.range(of: "## ") {
+                let after = String(planBuffer[headingRange.lowerBound...])
+                planBuffer = ""
+                state = .inBody
+                bodyPending += after
+            } else {
+                planBuffer = ""
+                state = .inBody
+            }
         }
         drainHoldback(flushAll: true)
         return (settledBody.trimmingCharacters(in: .whitespacesAndNewlines), decodedChars)
@@ -228,8 +265,9 @@ final class SummaryStreamSanitizer {
         if doubleStarCount % 2 == 1 {
             result += "**"
         }
-        // Check single `*` (excluding `**`)
-        let withoutDouble = result.replacingOccurrences(of: "**", with: "")
+        // Check single `*` (excluding `**` and leading list bullets `* `)
+        var withoutDouble = result.replacingOccurrences(of: "**", with: "")
+        withoutDouble = withoutDouble.replacingOccurrences(of: #"(?m)^\* "#, with: "", options: .regularExpression)
         let singleStarCount = withoutDouble.filter { $0 == "*" }.count
         if singleStarCount % 2 == 1 {
             result += "*"

@@ -42,18 +42,11 @@ import SwiftUI
     @Published var steps: [Step] = []
     @Published var log: [LogLine] = []
     var wholeTranscript = true
-    /// When this reading started listening, for the first reading's estimate (Android AgentUiState.listenSince).
-    private var listenSince: Date?
-    /// Minutes until the first reading at the transcript's pace so far (0: under a minute), nil: too early to tell.
-    @Published var firstEtaMin: Int?
-    /// Listening and no window read yet: the recording's card says when the first reading comes.
-    var beforeFirstReading: Bool { state == .listening && notes.isEmpty && !steps.contains { !$0.restart && ($0.done || $0.reading) } }
 
     var working: Bool { state != nil && state != .done }
     var windowsRead: Int { steps.filter { !$0.restart && $0.done }.count }
 
-    func reset() { state = nil; phase = .idle; partIndex = 1; totalPartsEst = 1; readerDeferred = false; prefilledChars = 0; totalChars = 0; prefillTokens = 0; liveTitle = nil; completedParts = []; streamingSettledBlocks = []; streamingTail = ""; runSummaryMeta = nil; failureReason = nil; reply = ""; ctxTokens = 0; notesSoFar = 0; notes = []; steps = []; log = []
-        listenSince = nil; firstEtaMin = nil }
+    func reset() { state = nil; phase = .idle; partIndex = 1; totalPartsEst = 1; readerDeferred = false; prefilledChars = 0; totalChars = 0; prefillTokens = 0; liveTitle = nil; completedParts = []; streamingSettledBlocks = []; streamingTail = ""; runSummaryMeta = nil; failureReason = nil; reply = ""; ctxTokens = 0; notesSoFar = 0; notes = []; steps = []; log = [] }
 
     func beginResummarize(summary: String, title: String) {
         resummarizeBackupSummary = summary
@@ -75,7 +68,6 @@ import SwiftUI
             if ctx > 0 { ctxTokens = ctx }
             if wMax > 0 { windowMax = wMax }
             if cMax > 0 { ctxMax = cMax }
-            if listenSince == nil { listenSince = Date() }
             if window > 0 && !steps.contains(where: { !$0.restart && $0.window == window }) { steps.append(Step(window: window)) }
             if s == .reading { reply = ""; edit { $0.reading = true } }
             notesSoFar = n; state = s
@@ -83,10 +75,6 @@ import SwiftUI
             if window > 0 && !steps.contains(where: { !$0.restart && $0.window == window }) { steps.append(Step(window: window)) }
             ctxTokens = ctx
             if what == "segment" { edit { $0.tokens += tokens } }
-            if listenSince == nil { listenSince = Date() }
-            if what == "segment", beforeFirstReading, let t0 = listenSince {
-                firstEtaMin = FirstReading.etaMinutes(steps.last { !$0.restart }?.tokens ?? 0, windowMax, elapsedMs: Int(Date().timeIntervalSince(t0) * 1000))
-            }
             add("▸", "\(what) · \(tokens) tok · \(String(format: "%.1f", Double(ms) / 1000)) s · ctx \(ctx)")
         case let .turnToken(_, piece): reply += piece
         case let .turnDone(window, _, kept, ms):
@@ -121,7 +109,7 @@ import SwiftUI
             partIndex = max(1, part)
             streamingSettledBlocks = settled
             streamingTail = tail
-        case let .runCompleted(elapsedMs, partsCount, modelLabel):
+        case let .runCompleted(elapsedMs, partsCount, modelLabel, isPrime8):
             phase = .done
             runSummaryMeta = SummaryRunMeta(
                 partsCount: partsCount,
@@ -129,7 +117,7 @@ import SwiftUI
                 modelLabel: modelLabel,
                 prefillTokens: prefillTokens,
                 readerDeferred: readerDeferred,
-                isPrime8: false,
+                isPrime8: isPrime8,
                 phaseTimings: []
             )
         }
@@ -140,7 +128,6 @@ import SwiftUI
     }
 }
 
-/// The first reading's estimate (Android FirstReading): the window of `windowMax` tokens fills at the pace so far.
 struct AgentPanel: View {
     @ObservedObject var agent: AgentUi
     @Environment(\.dismiss) private var dismiss
@@ -228,13 +215,32 @@ struct AgentPanel: View {
         return nil
     }
 
-    private enum StepState { case pending, active, done }
+    private enum StepState { case pending, active, done, failed }
 
     private func stepState(for step: SummaryPhase) -> StepState {
         if agent.phase == .done { return .done }
-        if agent.phase == step { return .active }
-        let order: [SummaryPhase] = [.transcribing, .prefilling, .writingSummary, .generatingTitle, .finalizing, .done]
-        guard let cur = order.firstIndex(of: agent.phase), let target = order.firstIndex(of: step) else { return .pending }
+        if agent.phase == .failed {
+            if step == .writingSummary || step == .generatingTitle { return .failed }
+            return .done
+        }
+        if agent.phase == .cancelled { return .pending }
+
+        let normalizedCurrent: SummaryPhase
+        switch agent.phase {
+        case .idle, .transcribing, .deferredLowRam: normalizedCurrent = .transcribing
+        case .loadingModel, .listeningLive, .prefilling: normalizedCurrent = .prefilling
+        case .structuring, .writingSummary: normalizedCurrent = .writingSummary
+        case .generatingTitle: normalizedCurrent = .generatingTitle
+        case .finalizing, .done: normalizedCurrent = .done
+        case .failed, .cancelled: normalizedCurrent = .transcribing
+        }
+
+        if normalizedCurrent == step { return .active }
+        let isPrime8 = agent.runSummaryMeta?.isPrime8 ?? false
+        let order: [SummaryPhase] = isPrime8
+            ? [.transcribing, .prefilling, .generatingTitle, .writingSummary, .done]
+            : [.transcribing, .prefilling, .writingSummary, .generatingTitle, .done]
+        guard let cur = order.firstIndex(of: normalizedCurrent), let target = order.firstIndex(of: step) else { return .pending }
         return cur > target ? .done : .pending
     }
 
@@ -245,6 +251,7 @@ struct AgentPanel: View {
                 case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 case .active: ProgressView().controlSize(.small)
                 case .pending: Image(systemName: "circle").foregroundStyle(.tertiary)
+                case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
                 }
             }
             .frame(width: 18, height: 18)
@@ -256,7 +263,7 @@ struct AgentPanel: View {
         }
     }
 
-    func phaseColor(_ p: SummaryPhase) -> Color {
+    static func phaseColor(_ p: SummaryPhase) -> Color {
         switch p {
         case .done: .green
         case .failed: .red
@@ -266,12 +273,15 @@ struct AgentPanel: View {
         }
     }
 
-    func isActivePhase(_ p: SummaryPhase) -> Bool {
+    static func isActivePhase(_ p: SummaryPhase) -> Bool {
         switch p {
         case .idle, .done, .failed, .cancelled: false
         default: true
         }
     }
+
+    func phaseColor(_ p: SummaryPhase) -> Color { Self.phaseColor(p) }
+    func isActivePhase(_ p: SummaryPhase) -> Bool { Self.isActivePhase(p) }
 }
 
 private struct Dot: View {
@@ -313,9 +323,8 @@ struct AgentStrip: View {
 
     var body: some View {
         if agent.phase != .idle || agent.state != nil {
-            let panel = AgentPanel(agent: agent)
             DockedStrip {
-                Dot(color: panel.phaseColor(agent.phase), pulsing: panel.isActivePhase(agent.phase))
+                Dot(color: AgentPanel.phaseColor(agent.phase), pulsing: AgentPanel.isActivePhase(agent.phase))
             } content: {
                 HStack(spacing: 6) {
                     Text(stripCopy)

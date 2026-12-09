@@ -17,7 +17,7 @@ enum SummaryStreamSanitizerTests {
     private static func testPlanGatingAndSafetyValve() {
         let s = SummaryStreamSanitizer()
         s.push("<pl")
-        assert(s.state == .awaitingStart, "Partial <plan prefix should stay awaitingStart")
+        assert(s.state == .inPlan, "Partial <plan prefix should transition to inPlan early")
         s.push("an>\n- topic 1\n</plan>\n\n## Summary\nHello")
         assert(s.state == .inBody, "Should transition to inBody after </plan>")
         let (text, _) = s.finishPart()
@@ -29,6 +29,18 @@ enum SummaryStreamSanitizerTests {
         s2.push(String(repeating: "x", count: 605))
         s2.push("## Recovered\nBody")
         assert(s2.state == .inBody, "600-char safety valve should recover at ## ")
+
+        // Outline: untagged plan guard
+        let s3 = SummaryStreamSanitizer()
+        s3.push("Outline: internal\n## Real\nText")
+        let (t3, _) = s3.finishPart()
+        assert(t3 == "## Real\nText", "Outline: should be stripped: got \(t3)")
+
+        // finishPart() ## recovery
+        let s4 = SummaryStreamSanitizer()
+        s4.push("<plan>unclosed\n## Saved\nContent")
+        let (t4, _) = s4.finishPart()
+        assert(t4 == "## Saved\nContent", "finishPart should recover ## from unclosed plan: got \(t4)")
     }
 
     private static func testHoldbackAndSpeakerResolution() {
@@ -48,6 +60,16 @@ enum SummaryStreamSanitizerTests {
     private static func testUnbalancedMarkdown() {
         let closed = SummaryStreamSanitizer.closeUnbalancedInlineMarkdown("This is **bold and `code")
         assert(closed == "This is **bold and `code**`", "Should virtually close ** and `")
+
+        let bullet = SummaryStreamSanitizer.closeUnbalancedInlineMarkdown("* bullet item")
+        assert(bullet == "* bullet item", "Bullet * should not be closed as italic: got \(bullet)")
+
+        let s = SummaryStreamSanitizer(stopToken: "<turn|>")
+        s.push("Hello world<turn")
+        assert(!s.snapshot().activeTail.contains("<turn"), "Stop token prefix should be held back")
+        s.push("|>")
+        let (finalText, _) = s.finishPart()
+        assert(finalText == "Hello world", "Stop token should be stripped: got \(finalText)")
     }
 
     private static func testSettledBlocksAndFlush() {

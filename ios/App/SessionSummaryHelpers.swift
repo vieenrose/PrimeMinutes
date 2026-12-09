@@ -23,6 +23,7 @@ struct SessionSummaryTab: View {
     /// A run is reading this meeting (LiveJobView): the status line says so and shows from the start (Android AgentStatusLine).
     var running = false
     var agent: AgentUi? = nil
+    var onRetrySummary: (() -> Void)? = nil
     var body: some View {
         VStack(spacing: 12) {
             // Redesign: one AI status line (Details opens the Summary Run Info sheet) instead of the agent card.
@@ -36,8 +37,13 @@ struct SessionSummaryTab: View {
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 .accessibilityElement(children: .combine).accessibilityHint(L("summary_action_info"))
+                .onChange(of: agent?.phase) { _, newPhase in
+                    if let newPhase, newPhase != .idle {
+                        UIAccessibility.post(notification: .announcement, argument: statusText)
+                    }
+                }
             }
-            if !session.summary.isEmpty { VStack(alignment: .leading, spacing: 10) {
+            if !session.summary.isEmpty && !running { VStack(alignment: .leading, spacing: 10) {
                 // No card, no heading: the prose sits on the page; citations are pills (seek + play). Copy / Edit are in ⋯
                 // and on long press.
                 Collapsible(lines: 14) { Text(Markdown.render(refs(session.summary), anchors: playerAvailable ? Vox.accent : nil, speakers: names)).font(Vox.fontBody).lineSpacing(6).foregroundStyle(Vox.ink) }.environment(\.openURL, OpenURLAction { u in
@@ -47,6 +53,19 @@ struct SessionSummaryTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(L("ai_disclaimer")).font(Vox.fontMeta).foregroundStyle(Vox.ink3)
             } }
+            if !running, let ag = agent, ag.phase == .failed {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    Text(L("summary_failed_banner", ag.failureReason ?? "")).font(Vox.fontMeta).foregroundStyle(Vox.ink2)
+                    Spacer(minLength: 4)
+                    if let onRetrySummary {
+                        Button(L("summary_failed_retry")) { onRetrySummary() }
+                            .font(Vox.fontGroup).buttonStyle(.borderedProminent).controlSize(.small)
+                    }
+                }
+                .padding(12)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: Vox.radiusMD))
+            }
             // Android NotesSection: what the v2 NOTES format adds to a prose summary, an empty section shows nothing.
             if let n = session.legacyNotes.flatMap(MeetingNotes.parse) {
                 notesSection(L("notes_decisions"), n.decisions)
@@ -55,7 +74,7 @@ struct SessionSummaryTab: View {
                 ForEach(n.extra) { notesSection($0.key, $0.lines) }
             }
             if !session.lines.isEmpty { SpeakerStats(lines: session.lines, names: session.speakerNames, palette: palette).id("stats") }
-            if session.summary.isEmpty {
+            if running || session.summary.isEmpty {
                 if running, let ag = agent {
                     let hasProse = !ag.completedParts.isEmpty || !ag.streamingSettledBlocks.isEmpty || !ag.streamingTail.isEmpty
                     if hasProse {
