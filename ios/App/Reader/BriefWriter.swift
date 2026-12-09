@@ -7,12 +7,23 @@ import Foundation
 /// brief's prefix, or from an outline). Scaffolding: not wired into the reading pipeline until a brief model ships.
 final class BriefWriter {
     private let llm: ReaderLlm, card: ModelCard, ctx: Int, bc: ModelCard.BriefCard
+    private let events: (AgentEvent) -> Void
+    private let sanitizerFactory: () -> SummaryStreamSanitizer
+    private let postProcessPart: (String) -> String
 
     struct Result: Equatable { let brief: String?, title: String? }
 
-    init(llm: ReaderLlm, card: ModelCard, ctx: Int) {
+    init(
+        llm: ReaderLlm,
+        card: ModelCard,
+        ctx: Int,
+        events: @escaping (AgentEvent) -> Void = { _ in },
+        sanitizerFactory: @escaping () -> SummaryStreamSanitizer = { SummaryStreamSanitizer() },
+        postProcessPart: @escaping (String) -> String = { $0 }
+    ) {
         precondition(card.brief != nil, "\(card.name) has no brief section")
         self.llm = llm; self.card = card; self.ctx = ctx; self.bc = card.brief!
+        self.events = events; self.sanitizerFactory = sanitizerFactory; self.postProcessPart = postProcessPart
     }
 
     func write(transcript: String, withTitle: Bool) -> Result {
@@ -25,7 +36,11 @@ final class BriefWriter {
                 defer {
                     if let op = llm as? OnePassLlm { op.hardReset() } else { llm.reset() }
                 }
+                events(.phase(.generatingTitle, part: 1, totalPartsEst: 1))
                 let t = Self.titleCallWithTokens(llm: llm, card: card, ctx: ctx, toks: titleToks, hardResetBefore: true, hardResetAfter: false)
+                if let t, !t.isEmpty {
+                    events(.titleReady(t))
+                }
                 let b = briefWithTokens(briefToks, hardResetBefore: false)
                 return Result(brief: b, title: t)
             }
@@ -52,9 +67,28 @@ final class BriefWriter {
         let sampler = bc.sampler ?? card.sampler
         let end = llm.template.end
         let g = bc.guard.map { BriefGuard($0) }
-        let raw = llm.generateGuarded(maxTokens: bc.maxTokens, stop: end, sampler: sampler, ban: [], guard: g) { _ in }
+        events(.phase(.writingSummary, part: 1, totalPartsEst: 1))
+        let sanitizer = sanitizerFactory()
+        var lastEmitNs: UInt64 = 0
+        let raw = llm.generateGuarded(maxTokens: bc.maxTokens, stop: end, sampler: sampler, ban: [], guard: g) { piece in
+            sanitizer.push(piece)
+            let now = DispatchTime.now().uptimeNanoseconds
+            if sanitizer.state == .inBody && now &- lastEmitNs >= 75_000_000 {
+                lastEmitNs = now
+                let snap = sanitizer.snapshot()
+                events(.streamUpdate(part: 1, settledBlocks: snap.settledBlocks, activeTail: snap.activeTail, decodedChars: snap.decodedChars))
+            }
+        }
+        let (_, finalDecodedChars) = sanitizer.finishPart()
+        let finalSnap = sanitizer.snapshot()
+        if finalSnap.state == .inBody {
+            events(.streamUpdate(part: 1, settledBlocks: finalSnap.settledBlocks, activeTail: finalSnap.activeTail, decodedChars: finalDecodedChars))
+        }
         let trimmed = raw.components(separatedBy: end)[0].trimmingCharacters(in: .whitespacesAndNewlines)
         let cut = trimmed.count > bc.maxChars ? String(trimmed.prefix(bc.maxChars)).trimmingCharacters(in: .whitespacesAndNewlines) : trimmed
+        if !cut.isEmpty {
+            events(.partReady(part: 1, totalPartsEst: 1, cleanMarkdown: postProcessPart(cut)))
+        }
         return cut.isEmpty ? nil : cut
     }
 

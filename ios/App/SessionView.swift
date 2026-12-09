@@ -138,7 +138,16 @@ struct SessionView: View {
     @State private var deletingMeeting = false
     @State private var agentOpen = false
     /// The saved reading as the Agent panel draws it (done, its notes).
-    private var savedAgent: AgentUi { let a = AgentUi(); a.state = .done; a.notes = v.notes; a.notesSoFar = v.notes.count; return a }
+    private var savedAgent: AgentUi {
+        let a = AgentUi()
+        if !v.summary.isEmpty {
+            a.state = .done
+            a.phase = .done
+        }
+        a.notes = v.notes
+        a.notesSoFar = v.notes.count
+        return a
+    }
     @Environment(\.dismiss) private var dismissMeeting
     @State private var searching = false
     @State private var match = 0
@@ -282,7 +291,10 @@ struct SessionView: View {
             onCopyActions: { if let a = v.actionItems { UIPasteboard.general.string = refs(a, screen: false); Haptics.success(); announce(L("action_items_copied")) } },
             onEditActions: { if let a = v.actionItems { draft = a; editingActions = true } },
             onToggleProcess: { agentOpen = true },   // redesign: 看過程 opens the Agent panel
-            notesSection: { AnyView(notesSection($0, $1)) }
+            notesSection: { AnyView(notesSection($0, $1)) },
+            running: busy,
+            agent: busy ? Model.shared.screen.agent : savedAgent,
+            onRetrySummary: { askRerun(false) }
         )
     }
     @ViewBuilder private func notesSection(_ header: String, _ items: [String]) -> some View {
@@ -644,7 +656,7 @@ struct SessionView: View {
             Button(L("cancel"), role: .cancel) { confirmRerun = nil }
         } message: { Text(L(confirmRerun == true ? "confirm_retranscribe_body" : "confirm_resummarize_body")) }
         .sheet(isPresented: $agentOpen) {
-            NavigationStack { ScrollView { AgentPanel(agent: savedAgent) { sec in if player.available { player.seekPlay(Double(sec)) } }.padding() } }.presentationDetents([.medium, .large])
+            AgentPanel(agent: busy ? Model.shared.screen.agent : savedAgent)
         }
         .alert(L("delete_confirm", v.title), isPresented: $deletingMeeting) {
             Button(L("delete"), role: .destructive) { player.stop(); Model.shared.library.remove(s); Haptics.destructive(); dismissMeeting() }

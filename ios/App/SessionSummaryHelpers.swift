@@ -22,21 +22,119 @@ struct SessionSummaryTab: View {
     let notesSection: (String, [String]) -> AnyView
     /// A run is reading this meeting (LiveJobView): the status line says so and shows from the start (Android AgentStatusLine).
     var running = false
+    var agent: AgentUi? = nil
+    var onRetrySummary: (() -> Void)? = nil
+    var body: some View {
+        if let agent {
+            ObservedSessionSummaryBody(
+                agent: agent,
+                session: session,
+                busy: busy,
+                palette: palette,
+                names: names,
+                refs: refs,
+                playerAvailable: playerAvailable,
+                onSeekPlay: onSeekPlay,
+                onCopySummary: onCopySummary,
+                onEditSummary: onEditSummary,
+                onToggleProcess: onToggleProcess,
+                notesSection: notesSection,
+                running: running,
+                onRetrySummary: onRetrySummary
+            )
+        } else {
+            StaticSessionSummaryBody(
+                agent: nil,
+                session: session,
+                busy: busy,
+                palette: palette,
+                names: names,
+                refs: refs,
+                playerAvailable: playerAvailable,
+                onSeekPlay: onSeekPlay,
+                onCopySummary: onCopySummary,
+                onEditSummary: onEditSummary,
+                onToggleProcess: onToggleProcess,
+                notesSection: notesSection,
+                running: running,
+                onRetrySummary: onRetrySummary
+            )
+        }
+    }
+}
+
+private struct ObservedSessionSummaryBody: View {
+    @ObservedObject var agent: AgentUi
+    let session: Session
+    let busy: Bool
+    let palette: [Color]
+    let names: [(String, Color)]
+    let refs: (String) -> String
+    let playerAvailable: Bool
+    let onSeekPlay: (Double) -> Void
+    let onCopySummary: () -> Void
+    let onEditSummary: () -> Void
+    let onToggleProcess: () -> Void
+    let notesSection: (String, [String]) -> AnyView
+    let running: Bool
+    let onRetrySummary: (() -> Void)?
+
+    var body: some View {
+        StaticSessionSummaryBody(
+            agent: agent,
+            session: session,
+            busy: busy,
+            palette: palette,
+            names: names,
+            refs: refs,
+            playerAvailable: playerAvailable,
+            onSeekPlay: onSeekPlay,
+            onCopySummary: onCopySummary,
+            onEditSummary: onEditSummary,
+            onToggleProcess: onToggleProcess,
+            notesSection: notesSection,
+            running: running,
+            onRetrySummary: onRetrySummary
+        )
+    }
+}
+
+private struct StaticSessionSummaryBody: View {
+    let agent: AgentUi?
+    let session: Session
+    let busy: Bool
+    let palette: [Color]
+    let names: [(String, Color)]
+    let refs: (String) -> String
+    let playerAvailable: Bool
+    let onSeekPlay: (Double) -> Void
+    let onCopySummary: () -> Void
+    let onEditSummary: () -> Void
+    let onToggleProcess: () -> Void
+    let notesSection: (String, [String]) -> AnyView
+    let running: Bool
+    let onRetrySummary: (() -> Void)?
+
     var body: some View {
         VStack(spacing: 12) {
-            // Redesign: one AI status line (看過程 opens the 筆記 segment) instead of the agent card.
-            if running || !session.notes.isEmpty {
+            // Redesign: one AI status line (Details opens the Summary Run Info sheet) instead of the agent card.
+            if running || agent?.phase == .failed || agent?.runSummaryMeta != nil || (!session.summary.isEmpty && (agent?.state == .done || agent?.phase == .done)) {
                 Button { onToggleProcess() } label: {
                     HStack(spacing: 8) {
-                        Circle().fill(running ? Vox.info.color : Vox.success.color).frame(width: 7, height: 7).accessibilityHidden(true)
-                        Text(L(running ? "ai_status_reading" : "ai_status_read", session.notes.count)).font(Vox.fontMeta).foregroundStyle(Vox.ink2).lineLimit(2)
+                        Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
+                        Text(statusText).font(Vox.fontMeta).foregroundStyle(Vox.ink2).lineLimit(2)
                         Spacer(minLength: 4)
-                        Text(L("see_process")).font(Vox.fontGroup).foregroundStyle(Vox.accent)
+                        Text(L("summary_action_info")).font(Vox.fontGroup).foregroundStyle(Vox.accent)
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                .accessibilityElement(children: .combine).accessibilityHint(L("see_process"))
+                .accessibilityElement(children: .combine).accessibilityHint(L("summary_action_info"))
+                .onChange(of: agent?.phase) { _, newPhase in
+                    if let newPhase, newPhase != .idle {
+                        UIAccessibility.post(notification: .announcement, argument: statusText)
+                    }
+                }
             }
-            if !session.summary.isEmpty { VStack(alignment: .leading, spacing: 10) {
+            if !session.summary.isEmpty && !running { VStack(alignment: .leading, spacing: 10) {
                 // No card, no heading: the prose sits on the page; citations are pills (seek + play). Copy / Edit are in ⋯
                 // and on long press.
                 Collapsible(lines: 14) { Text(Markdown.render(refs(session.summary), anchors: playerAvailable ? Vox.accent : nil, speakers: names)).font(Vox.fontBody).lineSpacing(6).foregroundStyle(Vox.ink) }.environment(\.openURL, OpenURLAction { u in
@@ -46,6 +144,19 @@ struct SessionSummaryTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(L("ai_disclaimer")).font(Vox.fontMeta).foregroundStyle(Vox.ink3)
             } }
+            if !running, let ag = agent, ag.phase == .failed {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    Text(L("summary_failed_banner", ag.failureReason ?? "")).font(Vox.fontMeta).foregroundStyle(Vox.ink2)
+                    Spacer(minLength: 4)
+                    if let onRetrySummary {
+                        Button(L("summary_failed_retry")) { onRetrySummary() }
+                            .font(Vox.fontGroup).buttonStyle(.borderedProminent).controlSize(.small)
+                    }
+                }
+                .padding(12)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: Vox.radiusMD))
+            }
             // Android NotesSection: what the v2 NOTES format adds to a prose summary, an empty section shows nothing.
             if let n = session.legacyNotes.flatMap(MeetingNotes.parse) {
                 notesSection(L("notes_decisions"), n.decisions)
@@ -54,8 +165,87 @@ struct SessionSummaryTab: View {
                 ForEach(n.extra) { notesSection($0.key, $0.lines) }
             }
             if !session.lines.isEmpty { SpeakerStats(lines: session.lines, names: session.speakerNames, palette: palette).id("stats") }
-            if session.summary.isEmpty { Vox.hint(L(busy ? "summary_pending_hint" : session.lines.isEmpty ? "status_no_speech" : "summary_missing_hint")).padding(.top, 12) }
+            if running || session.summary.isEmpty {
+                if running, let ag = agent {
+                    let hasProse = !ag.completedParts.isEmpty || !ag.streamingSettledBlocks.isEmpty || !ag.streamingTail.isEmpty
+                    if hasProse {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            ForEach(Array(ag.completedParts.enumerated()), id: \.offset) { _, partText in
+                                if !partText.isEmpty {
+                                    Text(Markdown.render(refs(partText), anchors: playerAvailable ? Vox.accent : nil, speakers: names))
+                                        .font(Vox.fontBody).lineSpacing(6).foregroundStyle(Vox.ink)
+                                }
+                            }
+                            ForEach(Array(ag.streamingSettledBlocks.enumerated()), id: \.offset) { _, block in
+                                Text(Markdown.render(refs(block), anchors: nil, speakers: names))
+                                    .font(Vox.fontBody).lineSpacing(6).foregroundStyle(Vox.ink)
+                            }
+                            if !ag.streamingTail.isEmpty {
+                                Text(Markdown.render(refs(ag.streamingTail + " ▍"), anchors: nil, speakers: names))
+                                    .font(Vox.fontBody).lineSpacing(6).foregroundStyle(Vox.ink)
+                            }
+                            if ag.totalPartsEst > 1 && (ag.phase == .writingSummary || ag.phase == .structuring || (ag.phase == .prefilling && !ag.completedParts.isEmpty)) {
+                                Text(L("summary_multipart_footer", min(ag.totalPartsEst, ag.completedParts.count + 1), ag.totalPartsEst))
+                                    .font(Vox.fontMeta).foregroundStyle(Vox.ink2)
+                                    .padding(.top, 4)
+                            }
+                        }
+                        .environment(\.openURL, OpenURLAction { u in
+                            if u.scheme == "vox", let t = Double(u.host ?? "") { onSeekPlay(t); return .handled }
+                            return .systemAction
+                        })
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        VStack(alignment: .leading, spacing: 10) {
+                            RoundedRectangle(cornerRadius: 4).fill(Color(.tertiarySystemFill)).frame(height: 14)
+                            RoundedRectangle(cornerRadius: 4).fill(Color(.tertiarySystemFill)).frame(height: 14)
+                            RoundedRectangle(cornerRadius: 4).fill(Color(.tertiarySystemFill)).frame(width: 220, height: 14)
+                            Text(L(ag.phase == .transcribing || ag.phase == .deferredLowRam ? "summary_skeleton_asr_hint" : "summary_skeleton_llm_hint"))
+                                .font(Vox.fontMeta).foregroundStyle(Vox.ink2).padding(.top, 4)
+                        }
+                        .padding(.top, 8)
+                    }
+                } else {
+                    Vox.hint(L(busy ? "summary_pending_hint" : session.lines.isEmpty ? "status_no_speech" : "summary_missing_hint")).padding(.top, 12)
+                }
+            }
         }.padding(.horizontal, Vox.gutter)
+    }
+
+    private var statusColor: Color {
+        guard let p = agent?.phase else { return running ? Vox.info.color : Vox.success.color }
+        switch p {
+        case .done: return Vox.success.color
+        case .failed: return .red
+        case .deferredLowRam: return .orange
+        default: return running ? Vox.info.color : Vox.success.color
+        }
+    }
+
+    private var statusText: String {
+        if let meta = agent?.runSummaryMeta, !running {
+            let sec = max(1, meta.elapsedMs / 1000)
+            return meta.partsCount > 1 ? L("summary_line_done_parts", meta.partsCount, sec) : L("summary_line_done_single", sec)
+        }
+        guard let ag = agent else { return L(running ? "summary_line_streaming" : "summary_line_done_legacy") }
+        switch ag.phase {
+        case .transcribing, .deferredLowRam: return L("summary_line_transcribing")
+        case .loadingModel, .listeningLive, .prefilling: return L("summary_line_prefilling")
+        case .structuring: return L("summary_line_structuring")
+        case .writingSummary:
+            return ag.totalPartsEst > 1 ? L("summary_line_streaming_part", ag.partIndex, ag.totalPartsEst) : L("summary_line_streaming")
+        case .generatingTitle, .finalizing:
+            return ag.isPrime8 ? L("summary_line_naming_prime8") : L("summary_line_naming")
+        case .done:
+            if let meta = ag.runSummaryMeta {
+                let sec = max(1, meta.elapsedMs / 1000)
+                return meta.partsCount > 1 ? L("summary_line_done_parts", meta.partsCount, sec) : L("summary_line_done_single", sec)
+            }
+            return L("summary_line_done_legacy")
+        case .failed: return L("phase_chip_failed")
+        case .idle, .cancelled:
+            return running ? L("summary_line_streaming") : L("summary_line_done_legacy")
+        }
     }
 }
 

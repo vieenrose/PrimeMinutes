@@ -18,6 +18,22 @@ import SwiftUI
     struct LogLine: Identifiable { let id = UUID(); let prefix: String; let text: String; let dropped: Bool }
 
     @Published var state: AgentState?
+    @Published var phase: SummaryPhase = .idle
+    @Published var partIndex: Int = 1
+    @Published var totalPartsEst: Int = 1
+    @Published var readerDeferred: Bool = false
+    @Published var prefilledChars: Int = 0
+    @Published var totalChars: Int = 0
+    @Published var prefillTokens: Int = 0
+    @Published var liveTitle: String? = nil
+    @Published var completedParts: [String] = []
+    @Published var streamingSettledBlocks: [String] = []
+    @Published var streamingTail: String = ""
+    @Published var runSummaryMeta: SummaryRunMeta? = nil
+    @Published var isPrime8: Bool = false
+    @Published var failureReason: String? = nil
+    var resummarizeBackupSummary: String? = nil
+    var resummarizeBackupTitle: String? = nil
     @Published var notesSoFar = 0
     @Published var reply = ""
     @Published var ctxTokens = 0
@@ -27,18 +43,24 @@ import SwiftUI
     @Published var steps: [Step] = []
     @Published var log: [LogLine] = []
     var wholeTranscript = true
-    /// When this reading started listening, for the first reading's estimate (Android AgentUiState.listenSince).
-    private var listenSince: Date?
-    /// Minutes until the first reading at the transcript's pace so far (0: under a minute), nil: too early to tell.
-    @Published var firstEtaMin: Int?
-    /// Listening and no window read yet: the recording's card says when the first reading comes.
-    var beforeFirstReading: Bool { state == .listening && notes.isEmpty && !steps.contains { !$0.restart && ($0.done || $0.reading) } }
 
     var working: Bool { state != nil && state != .done }
     var windowsRead: Int { steps.filter { !$0.restart && $0.done }.count }
 
-    func reset() { state = nil; reply = ""; ctxTokens = 0; notesSoFar = 0; notes = []; steps = []; log = []
-        listenSince = nil; firstEtaMin = nil }
+    func reset() { state = nil; phase = .idle; partIndex = 1; totalPartsEst = 1; readerDeferred = false; prefilledChars = 0; totalChars = 0; prefillTokens = 0; liveTitle = nil; completedParts = []; streamingSettledBlocks = []; streamingTail = ""; runSummaryMeta = nil; isPrime8 = false; failureReason = nil; resummarizeBackupSummary = nil; resummarizeBackupTitle = nil; reply = ""; ctxTokens = 0; notesSoFar = 0; notes = []; steps = []; log = [] }
+
+    func beginResummarize(summary: String, title: String) {
+        reset()
+        resummarizeBackupSummary = summary
+        resummarizeBackupTitle = title
+        phase = .loadingModel
+    }
+
+    func rollbackResummarize() -> (summary: String, title: String)? {
+        defer { resummarizeBackupSummary = nil; resummarizeBackupTitle = nil }
+        guard let s = resummarizeBackupSummary, let t = resummarizeBackupTitle else { return nil }
+        return (s, t)
+    }
 
     func apply(_ e: AgentEvent) {
         switch e {
@@ -47,18 +69,15 @@ import SwiftUI
             if ctx > 0 { ctxTokens = ctx }
             if wMax > 0 { windowMax = wMax }
             if cMax > 0 { ctxMax = cMax }
-            if listenSince == nil { listenSince = Date() }
             if window > 0 && !steps.contains(where: { !$0.restart && $0.window == window }) { steps.append(Step(window: window)) }
             if s == .reading { reply = ""; edit { $0.reading = true } }
+            if s == .starting && phase == .idle { phase = .loadingModel }
+            else if s == .listening && !readerDeferred && (phase == .idle || phase == .loadingModel) { phase = .listeningLive }
             notesSoFar = n; state = s
         case let .fed(window, what, tokens, ms, ctx):
             if window > 0 && !steps.contains(where: { !$0.restart && $0.window == window }) { steps.append(Step(window: window)) }
             ctxTokens = ctx
-            if what == "segment" { edit { $0.tokens += tokens } }
-            if listenSince == nil { listenSince = Date() }
-            if what == "segment", beforeFirstReading, let t0 = listenSince {
-                firstEtaMin = FirstReading.etaMinutes(steps.last { !$0.restart }?.tokens ?? 0, windowMax, elapsedMs: Int(Date().timeIntervalSince(t0) * 1000))
-            }
+            if what == "segment" { edit { $0.tokens += tokens }; prefilledChars += tokens; prefillTokens = max(prefillTokens, ctx) }
             add("▸", "\(what) · \(tokens) tok · \(String(format: "%.1f", Double(ms) / 1000)) s · ctx \(ctx)")
         case let .turnToken(_, piece): reply += piece
         case let .turnDone(window, _, kept, ms):
@@ -72,6 +91,44 @@ import SwiftUI
             ctxTokens = after
             steps.append(Step(window: 0, restart: true, done: true, ctxBefore: before, ctxAfter: after))
             add("↺", "#\(count) · ctx \(before) → \(after)")
+        case let .runStarted(p8):
+            isPrime8 = p8
+            phase = .loadingModel
+        case let .phase(p, part, total, deferred, prefilled, totalC, prefillTok):
+            phase = p
+            partIndex = max(1, part)
+            totalPartsEst = max(1, total)
+            if deferred { readerDeferred = true }
+            if prefilled > 0 { prefilledChars = prefilled }
+            if totalC > 0 { totalChars = totalC }
+            if prefillTok > 0 { prefillTokens = prefillTok }
+        case let .titleReady(t):
+            liveTitle = t
+        case let .partReady(part, total, cleanMarkdown):
+            totalPartsEst = max(totalPartsEst, total)
+            let idx = max(0, part - 1)
+            while completedParts.count <= idx { completedParts.append("") }
+            completedParts[idx] = cleanMarkdown
+            streamingSettledBlocks = []
+            streamingTail = ""
+        case let .streamUpdate(part, settled, tail, _):
+            partIndex = max(1, part)
+            streamingSettledBlocks = settled
+            streamingTail = tail
+        case let .runCompleted(elapsedMs, partsCount, modelLabel, p8):
+            phase = .done
+            isPrime8 = p8
+            resummarizeBackupSummary = nil
+            resummarizeBackupTitle = nil
+            runSummaryMeta = SummaryRunMeta(
+                partsCount: partsCount,
+                elapsedMs: elapsedMs,
+                modelLabel: modelLabel,
+                prefillTokens: prefillTokens,
+                readerDeferred: readerDeferred,
+                isPrime8: p8,
+                phaseTimings: []
+            )
         }
     }
     private func edit(_ f: (inout Step) -> Void) { if let i = steps.lastIndex(where: { !$0.restart }) { f(&steps[i]) } }
@@ -80,204 +137,179 @@ import SwiftUI
     }
 }
 
-/// The first reading's estimate (Android FirstReading): the window of `windowMax` tokens fills at the pace so far.
-enum FirstReading {
-    /// Under this much listening the pace is not known yet (the first lines arrive in a burst).
-    static let minElapsedMs = 45_000
-    /// Whole minutes (rounded up) until `tokens` reach `windowMax`; 0 = under a minute; nil = too early.
-    static func etaMinutes(_ tokens: Int, _ windowMax: Int, elapsedMs: Int) -> Int? {
-        guard elapsedMs >= minElapsedMs, tokens > 0, windowMax > 0 else { return nil }
-        let sec = Double(max(windowMax - tokens, 0)) * (Double(elapsedMs) / 1000) / Double(tokens)
-        return sec < 60 ? 0 : Int((sec / 60).rounded(.up))
-    }
-    /// The card's line: when the first reading comes.
-    @MainActor static func line(_ agent: AgentUi) -> String {
-        guard let eta = agent.firstEtaMin else { return L("agent_first_pending") }
-        return eta <= 0 ? L("agent_first_soon") : L(eta == 1 ? "agent_first_eta_one" : "agent_first_eta", eta)
-    }
-}
-
-private func notesCount(_ n: Int) -> String { L(n == 1 ? "agent_notes_count_one" : "agent_notes_count", String(n)) }
-private func fmt(_ n: Int) -> String { n.formatted() }
-
-/// The Agent panel: header with state chip, simple view (one bar + notes) or detailed (gauges, per-window timeline, activity log).
 struct AgentPanel: View {
     @ObservedObject var agent: AgentUi
-    var seek: (Int) -> Void = { _ in }
-    @State private var detailed = Dev.env["VOX_DETAIL"] != nil
-    @State private var showLog = false
-    @State private var opened: Set<Int> = []
-    @State private var expandedOverride: Bool? = Dev.env["VOX_NOTES"] != nil ? true : nil   // DEV: guide shots 17/18 with the notes list open
-
-    fileprivate func color(_ s: AgentState) -> Color {
-        // .restarting is drawn as text on its own 14 % tint: .secondary (gray on gray) was the app's lowest-contrast chip.
-        switch s { case .starting: return .gray; case .listening: return .blue; case .reading, .summarizing: return .orange; case .restarting: return .brown; case .done: return .green }
-    }
-    fileprivate func chip(_ s: AgentState) -> String {
-        switch s { case .starting: return L("agent_state_starting"); case .listening: return L("agent_state_listening"); case .reading: return L("agent_state_reading")
-        case .restarting: return L("agent_state_restarting"); case .summarizing: return L("agent_state_summarizing"); case .done: return L("agent_state_done") }
-    }
-    fileprivate func line(_ s: AgentState) -> String {
-        switch s { case .starting: return L("agent_starting"); case .listening: return L("agent_state_listening"); case .reading: return L("agent_reading", agent.steps.last { !$0.restart }?.window ?? 0)
-        case .restarting: return L("agent_restarting"); case .summarizing: return L("agent_state_summarizing"); case .done: return L("agent_state_done") }
-    }
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        if let st = agent.state {
-            let done = st == .done
-            let expanded = expandedOverride ?? !done
-            let hasProcess = agent.windowsRead > 0 || !agent.log.isEmpty
-            VStack(alignment: .leading, spacing: 12) {
-                Button { expandedOverride = !expanded } label: {
-                    HStack(spacing: 10) {
-                        Dot(color: color(st), pulsing: agent.working)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(L("agent_title")).font(.headline)
-                            Text(line(st)).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text(chip(st)).font(.caption.weight(.semibold)).foregroundStyle(color(st))
-                            .padding(.horizontal, 10).padding(.vertical, 4).background(color(st).opacity(0.14), in: Capsule())
-                    }
-                }.buttonStyle(.plain)
-                if !expanded {
-                    Button(L("agent_show_process")) { expandedOverride = true }.font(.subheadline)
-                } else {
-                    if detailed && hasProcess { Detailed(agent: agent, st: st, seek: seek, opened: $opened, color: color, line: line) }
-                    else { Simple(agent: agent, st: st, seek: seek, line: line) }
-                    HStack(spacing: 20) {
-                        if done { Button(L("agent_hide_process")) { expandedOverride = false } }
-                        if hasProcess { Button(L(detailed ? "agent_view_simple" : "agent_view_detailed")) { detailed.toggle(); if !detailed { showLog = false } }.foregroundStyle(.secondary) }
-                        if detailed && !agent.log.isEmpty { Button(L(showLog ? "agent_hide_log" : "agent_show_log", agent.log.count)) { showLog.toggle() }.foregroundStyle(.secondary) }
-                    }.font(.subheadline)
-                    if detailed && showLog {
-                        VStack(alignment: .leading, spacing: 2) {
-                            ForEach(agent.log.reversed().prefix(60)) { l in
-                                Text("\(l.prefix) \(l.text)").font(.system(.caption2, design: .monospaced)).lineLimit(2)   // a semantic style: it follows the text size in Settings
-                                    .foregroundStyle(l.dropped ? .secondary : .primary)
-                            }
-                        }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-                    }
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    headerCard
+                    timelineCard
                 }
-            }.animation(.default, value: expanded)
+                .padding(Vox.gutter)
+            }
+            .navigationTitle(L("summary_run_info_title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("done")) { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var headerCard: some View {
+        HStack(spacing: 10) {
+            Dot(color: phaseColor(agent.phase), pulsing: isActivePhase(agent.phase))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("summary_run_info_header")).font(.headline)
+                if let model = agent.runSummaryMeta?.modelLabel, !model.isEmpty {
+                    Text(model).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Text(L("summary_offline_badge"))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Color(.tertiarySystemFill), in: Capsule())
+        }
+        .padding(12)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: Vox.radiusMD))
+    }
+
+    private var timelineCard: some View {
+        let isPrime8 = agent.isPrime8 || (agent.runSummaryMeta?.isPrime8 ?? false)
+        return VStack(alignment: .leading, spacing: 12) {
+            timelineRow(
+                title: L("timeline_step_transcribed"),
+                detail: agent.phase == .transcribing ? L("phase_chip_transcribing") : nil,
+                state: stepState(for: .transcribing)
+            )
+            timelineRow(
+                title: L("timeline_step_prefilled"),
+                detail: prefillDetail,
+                state: stepState(for: .prefilling)
+            )
+            if isPrime8 {
+                timelineRow(title: L("timeline_step_title"), detail: nil, state: stepState(for: .generatingTitle))
+                timelineRow(title: L("timeline_step_writing"), detail: writingDetail, state: stepState(for: .writingSummary))
+            } else {
+                timelineRow(title: L("timeline_step_writing"), detail: writingDetail, state: stepState(for: .writingSummary))
+                timelineRow(title: L("timeline_step_title"), detail: nil, state: stepState(for: .generatingTitle))
+            }
+            if agent.phase == .done, let meta = agent.runSummaryMeta {
+                Divider()
+                HStack {
+                    Text(L("timeline_total_duration", max(1, meta.elapsedMs / 1000)))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: Vox.radiusMD))
+    }
+
+    private var prefillDetail: String? {
+        if agent.readerDeferred { return L("timeline_deferred_low_ram") }
+        if agent.prefillTokens > 0 { return L("timeline_prefill_meta", max(1, agent.totalPartsEst), agent.prefillTokens) }
+        return nil
+    }
+
+    private var writingDetail: String? {
+        if agent.phase == .writingSummary && agent.totalPartsEst > 1 {
+            return L("summary_line_streaming_part", agent.partIndex, agent.totalPartsEst)
+        }
+        return nil
+    }
+
+    private enum StepState { case pending, active, done, failed }
+
+    private func stepState(for step: SummaryPhase) -> StepState {
+        if agent.phase == .done || (agent.phase == .idle && agent.state == .done) { return .done }
+        if agent.phase == .failed {
+            if step == .writingSummary || step == .generatingTitle { return .failed }
+            return .done
+        }
+        if agent.phase == .cancelled { return .pending }
+
+        let normalizedCurrent: SummaryPhase
+        switch agent.phase {
+        case .idle, .transcribing, .deferredLowRam: normalizedCurrent = .transcribing
+        case .loadingModel, .listeningLive, .prefilling: normalizedCurrent = .prefilling
+        case .structuring, .writingSummary: normalizedCurrent = .writingSummary
+        case .generatingTitle: normalizedCurrent = .generatingTitle
+        case .finalizing, .done: normalizedCurrent = .done
+        case .failed, .cancelled: normalizedCurrent = .transcribing
+        }
+
+        if normalizedCurrent == step { return .active }
+        let isPrime8 = agent.isPrime8 || (agent.runSummaryMeta?.isPrime8 ?? false)
+        let order: [SummaryPhase] = isPrime8
+            ? [.transcribing, .prefilling, .generatingTitle, .writingSummary, .done]
+            : [.transcribing, .prefilling, .writingSummary, .generatingTitle, .done]
+        guard let cur = order.firstIndex(of: normalizedCurrent), let target = order.firstIndex(of: step) else { return .pending }
+        return cur > target ? .done : .pending
+    }
+
+    private func timelineRow(title: String, detail: String?, state: StepState) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Group {
+                switch state {
+                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                case .active: ProgressView().controlSize(.small)
+                case .pending: Image(systemName: "circle").foregroundStyle(.tertiary)
+                case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                }
+            }
+            .frame(width: 18, height: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(state == .active ? .semibold : .regular))
+                if let detail, !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
         }
     }
+
+    static func phaseColor(_ p: SummaryPhase) -> Color {
+        switch p {
+        case .done: .green
+        case .failed: .red
+        case .deferredLowRam: .orange
+        case .idle, .cancelled: .secondary
+        default: .accentColor
+        }
+    }
+
+    static func isActivePhase(_ p: SummaryPhase) -> Bool {
+        switch p {
+        case .idle, .done, .failed, .cancelled: false
+        default: true
+        }
+    }
+
+    func phaseColor(_ p: SummaryPhase) -> Color { Self.phaseColor(p) }
+    func isActivePhase(_ p: SummaryPhase) -> Bool { Self.isActivePhase(p) }
 }
 
 private struct Dot: View {
     let color: Color; let pulsing: Bool
-    @State private var dim = false
+    @State private var lit = false
     var body: some View {
-        Circle().fill(color).frame(width: 10, height: 10).opacity(pulsing && dim ? 0.3 : 1)
-            .onAppear { if pulsing { withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { dim = true } } }
-    }
-}
-
-private struct Bar: View {
-    let value: Int, max: Int, active: Bool
-    var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.secondary.opacity(0.2))
-                Capsule().fill(active ? Color.blue : Color.secondary).frame(width: g.size.width * CGFloat(Swift.min(1, Double(value) / Double(Swift.max(1, max)))))
-            }
-        }.frame(height: 6)
-    }
-}
-
-private struct Simple: View {
-    @ObservedObject var agent: AgentUi
-    let st: AgentState; let seek: (Int) -> Void; let line: (AgentState) -> String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            switch st {
-            case .listening:
-                Text(L(agent.wholeTranscript ? "agent_simple_reading_all" : "agent_simple_listening")).font(.subheadline)
-                Bar(value: agent.steps.last { !$0.restart }?.tokens ?? 0, max: agent.windowMax, active: true)
-            case .done: EmptyView()
-            default: Text(line(st)).font(.subheadline)
-            }
-            if agent.steps.last(where: { !$0.restart })?.reading == true, !agent.reply.isEmpty { ReplyPreview(reply: agent.reply) }
-            ForEach(agent.notes.sorted { $0.window > $1.window }) { NoteRow(n: $0, seek: seek) }
-        }
-    }
-}
-
-private struct Detailed: View {
-    @ObservedObject var agent: AgentUi
-    let st: AgentState; let seek: (Int) -> Void
-    @Binding var opened: Set<Int>
-    let color: (AgentState) -> Color; let line: (AgentState) -> String
-
-    private func gauge(_ label: String, _ v: Int, _ m: Int, active: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack { Text(label).font(.caption).foregroundStyle(.secondary); Spacer(); Text("\(fmt(Swift.min(v, m))) / \(fmt(m))").font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary) }
-            Bar(value: v, max: m, active: active)
-        }
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if st != .done {
-                gauge(L("agent_gauge_window"), agent.steps.last { !$0.restart }?.tokens ?? 0, agent.windowMax, active: st == .listening)
-                gauge(L("agent_gauge_context"), agent.ctxTokens, agent.ctxMax, active: false)
-            }
-            let steps = Array(agent.steps.reversed())
-            let writing = agent.steps.last { !$0.restart }?.reading == true
-            let latest: Int? = writing ? nil : agent.notes.map(\.window).max()
-            ForEach(Array(steps.enumerated()), id: \.element.id) { i, s in
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(spacing: 4) {
-                        Circle().fill(s.restart ? Color.orange : s.done ? .green : s.reading ? .orange : .blue).frame(width: 10, height: 10).padding(.top, 5)
-                        if i < steps.count - 1 { Rectangle().fill(Color.secondary.opacity(0.3)).frame(width: 2) }
-                    }.frame(width: 20)
-                    VStack(alignment: .leading, spacing: 4) {
-                        if s.restart { Text(L("agent_step_restart", fmt(s.ctxBefore), fmt(s.ctxAfter))).font(.subheadline) }
-                        else {
-                            Text(L(s.done ? "agent_step_done" : s.reading ? "agent_step_reading" : "agent_step_listening", s.window)).font(.subheadline.weight(.medium))
-                            let wn = agent.notes.filter { $0.window == s.window }
-                            let folded = !wn.isEmpty && s.window != latest
-                            var parts = [L("agent_step_tokens", fmt(s.tokens))]
-                            let _ = { if s.done { parts.append("\(Int((Double(s.ms) / 1000).rounded())) s"); if s.dropped > 0 { parts.append(L("agent_step_dropped", s.dropped)) } } }()
-                            HStack(spacing: 0) {
-                                Text(parts.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                                if s.done {
-                                    Text(" · ").font(.caption).foregroundStyle(.secondary)
-                                    Button(L("agent_step_kept", notesCount(s.kept))) { if opened.contains(s.window) { opened.remove(s.window) } else { opened.insert(s.window) } }
-                                        .font(.caption).foregroundStyle(folded ? Color.blue : .secondary).disabled(!folded).buttonStyle(.plain)
-                                }
-                            }
-                            if s.reading && i == 0 && !agent.reply.isEmpty { ReplyPreview(reply: agent.reply) }
-                            if !wn.isEmpty && (s.window == latest || opened.contains(s.window)) { ForEach(wn.reversed()) { NoteRow(n: $0, seek: seek) } }
-                        }
-                    }.padding(.bottom, i < steps.count - 1 ? 10 : 0)
+        Circle().fill(color).frame(width: 8, height: 8)
+            .opacity(pulsing ? (lit ? 0.35 : 1) : 1)
+            .onChange(of: pulsing, initial: true) { _, active in
+                if active {
+                    withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { lit = true }
+                } else {
+                    withAnimation(.default) { lit = false }
                 }
             }
-            if steps.isEmpty { Text(line(st)).font(.subheadline) }
-        }
+            .accessibilityHidden(true)
     }
 }
 
-/// The reply being written, as plain lines (last 5, newest on top with a caret).
-private struct ReplyPreview: View {
-    let reply: String
-    private var rows: [String] {
-        reply.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.suffix(5).reversed()
-    }
-    var body: some View {
-        let r = rows
-        if !r.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(r.enumerated()), id: \.offset) { i, l in
-                    Text(l + (i == 0 ? " ▍" : "")).font(.footnote).lineLimit(2).foregroundStyle(i == 0 ? .primary : .secondary)
-                }
-            }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-        }
-    }
-}
-
-/// A full-width strip docked between a screen's content and its bottom controls (it takes its own layout space,
-/// never floats over content): a leading glyph, one line of status, optional trailing actions, the chevron; a hairline
-/// on top. Tapping it opens a sheet (the caller's). Shared by the capture screen's AI notes and the library's queue.
 struct DockedStrip<Leading: View, Content: View, Trailing: View>: View {
     @ViewBuilder var leading: Leading
     @ViewBuilder var content: Content
@@ -303,46 +335,56 @@ struct DockedStrip<Leading: View, Content: View, Trailing: View>: View {
 /// the latest three (one line each). Tapping it opens the full Agent panel.
 struct AgentStrip: View {
     @ObservedObject var agent: AgentUi
-    @Environment(\.speakerRefs) private var refs
+
     var body: some View {
-        // New notes are announced once, when the card first appears (not on every later note).
-        content.onChange(of: agent.notes.isEmpty) { _, empty in
-            if !empty { AccessibilityNotification.Announcement(notesCount(agent.notes.count)).post() } }
-    }
-    @ViewBuilder private var content: some View {
-        if let st = agent.state {
-            let p = AgentPanel(agent: agent)
-            if agent.notes.isEmpty {
-                DockedStrip {
-                    Image(systemName: "sparkles").foregroundStyle(.tint).accessibilityHidden(true)
-                } content: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("agent_title")).font(.subheadline.weight(.semibold))
-                        + Text(" · ") + Text(agent.beforeFirstReading ? FirstReading.line(agent) : p.line(st)).font(.subheadline).foregroundColor(.secondary)
-                        if agent.beforeFirstReading { Text(L("agent_first_short")).font(.caption).foregroundStyle(.secondary) }
+        if agent.phase != .idle || agent.state != nil {
+            DockedStrip {
+                Dot(color: AgentPanel.phaseColor(agent.phase), pulsing: AgentPanel.isActivePhase(agent.phase))
+            } content: {
+                HStack(spacing: 6) {
+                    Text(stripCopy)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    if agent.totalPartsEst > 1 && (agent.phase == .writingSummary || agent.phase == .listeningLive) {
+                        Text(L("capture_part_pill", agent.partIndex, agent.totalPartsEst))
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color(.tertiarySystemFill), in: Capsule())
                     }
                 }
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Dot(color: p.color(st), pulsing: agent.working)
-                        Text(L("agent_title")).font(.subheadline.weight(.semibold))
-                        Text(notesCount(agent.notes.count) + (st == .reading ? " · " + p.chip(st) : "")).font(.caption).foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
-                    }
-                    ForEach(agent.notes.suffix(3)) { n in
-                        HStack(spacing: 8) {
-                            Text(n.ts).font(.caption2.monospaced()).foregroundStyle(.secondary)
-                            Text(refs(n.text)).font(.footnote).lineLimit(1)
-                        }
-                    }
-                }
-                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: Vox.radiusMD))
-                .padding(.horizontal, Vox.gutterWide).padding(.top, 6)
-                .contentShape(Rectangle())
             }
+        }
+    }
+
+    private var stripCopy: String {
+        switch agent.phase {
+        case .loadingModel:
+            return L("capture_strip_loading")
+        case .deferredLowRam:
+            return L("capture_strip_low_ram")
+        case .listeningLive:
+            if agent.partIndex > 1 { return L("capture_strip_listening_part", agent.partIndex) }
+            return agent.prefilledChars > 0 ? L("capture_strip_listening") : L("capture_strip_ready")
+        case .writingSummary:
+            return L("capture_strip_writing_part", agent.partIndex)
+        case .transcribing:
+            return agent.readerDeferred ? L("capture_strip_low_ram") : L("capture_strip_ready")
+        case .prefilling:
+            return L("summary_line_prefilling")
+        case .structuring:
+            return L("summary_line_structuring")
+        case .generatingTitle:
+            return L("summary_line_naming")
+        case .finalizing:
+            return L("top_status_finalizing")
+        case .done:
+            return L("phase_chip_done")
+        case .failed:
+            return L("phase_chip_failed")
+        case .idle, .cancelled:
+            return L("capture_strip_ready")
         }
     }
 }
