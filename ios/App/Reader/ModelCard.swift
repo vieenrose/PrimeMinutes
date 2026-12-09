@@ -75,17 +75,48 @@ struct ModelCard {
         var maxChars: Int = 36, minChars: Int = 4, excludeChars: String = "\n#[]「」\""
         var source: Source = .outline
         var stop: String? = nil
+        var longPrompt: String? = nil
+        var maxWords: Int? = nil
 
-        /// The reply as a title: first non-empty line, label off, excluded characters removed, cut to `maxChars`;
+        private static let quotePairs: [(Character, Character)] = [
+            ("\"", "\""), ("'", "'"), ("「", "」"), ("『", "』"), ("《", "》"), ("“", "”"), ("‘", "’")
+        ]
+        private static let tsPattern = rx(#"\[\d{1,2}:\d{2}(?::\d{2})?\]"#)
+        private static let headingPattern = rx(#"^#+\s*"#)
+
+        /// The reply as a title: first non-empty line, `<turn|>`/`stop` trimmed, label off, timestamps & `##`
+        /// headings stripped, wrapping quote pairs unwrapped, excluded characters removed, cut to `maxWords` / `maxChars`;
         /// nil under `minChars`.
         func clean(_ reply: String) -> String? {
-            let lines = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+            var raw = reply.components(separatedBy: "<turn|>")[0]
+            if let stop, !stop.isEmpty {
+                let trimmed = String(raw.drop(while: \.isWhitespace))
+                raw = trimmed.contains(stop) ? trimmed.components(separatedBy: stop)[0] : trimmed
+            }
+            let lines = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 .split(whereSeparator: \.isNewline)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
             guard var t = lines.first(where: { !$0.isEmpty }) else { return nil }
             if let label { t = replace(label, t, "") }
+            t = replace(Self.tsPattern, t, "")
+            t = replace(Self.headingPattern, t, "").trimmingCharacters(in: .whitespaces)
+            var unwrapped = true
+            while unwrapped && t.count >= 2 {
+                unwrapped = false
+                if let first = t.first, let last = t.last,
+                   Self.quotePairs.contains(where: { $0.0 == first && $0.1 == last }) {
+                    t = String(t.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+                    unwrapped = true
+                }
+            }
             let ex = Set(excludeChars)
             t = String(t.filter { !ex.contains($0) }).trimmingCharacters(in: .whitespaces)
+            if let maxWords, maxWords > 0 {
+                let words = t.split(whereSeparator: \.isWhitespace)
+                if words.count > maxWords {
+                    t = words.prefix(maxWords).joined(separator: " ")
+                }
+            }
             if t.count > maxChars { t = String(t.prefix(maxChars)).trimmingCharacters(in: .whitespaces) }
             return t.count >= minChars ? t : nil
         }
@@ -189,6 +220,7 @@ struct ModelCard {
             let prompt: String, max_tokens: Int, label: String?
             let max_chars: Int?, min_chars: Int?, exclude_chars: String?
             let source: String?, stop: String?
+            let long_prompt: String?, max_words: Int?
         }
         struct A: Decodable {
             let answer_tokens: Int, no_excerpts: String, system: [String: String], answer_in: [String: String]?, speaker_line: String?
@@ -233,7 +265,9 @@ struct ModelCard {
             prompt: ti.prompt, maxTokens: ti.max_tokens, label: ti.label.flatMap { $0.isEmpty ? nil : rx($0) },
             maxChars: ti.max_chars ?? 36, minChars: ti.min_chars ?? 4,
             excludeChars: ti.exclude_chars ?? "\n#[]「」\"",
-            source: titleSrc, stop: ti.stop.flatMap { $0.isEmpty ? nil : $0 })
+            source: titleSrc, stop: ti.stop.flatMap { $0.isEmpty ? nil : $0 },
+            longPrompt: ti.long_prompt.flatMap { $0.isEmpty ? nil : $0 },
+            maxWords: ti.max_words)
         let a = j.ask
         guard let askOrder = AskCard.Order(rawValue: a.order ?? "rank") else {
             throw ReaderError(description: "ask order \(a.order ?? "")")

@@ -53,9 +53,11 @@
  "title": {
   "source": "transcript",
   "prompt": "[逐字稿]\n{transcript}\n[任務: 全場會議標題 — 僅輸出一行不超過20字純文字標題，不含時間碼或#號]",
+  "long_prompt": "[會議摘要彙整]\n{outline}\n[任務: 全場會議標題 — 僅輸出一行不超過20字純文字標題，不含時間碼或#號]",
   "max_tokens": 35,
   "stop": "\n",
   "max_chars": 20,
+  "max_words": 10,
   "min_chars": 4,
   "label": "^(會議|会议|標題|标题|主題|主题|Title|Meeting)\\s*[:：]\\s*",
   "exclude_chars": "\n#[]「」\""

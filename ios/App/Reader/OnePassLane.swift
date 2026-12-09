@@ -227,9 +227,10 @@ final class OnePassLane: LineReader {
     /// temperature 0, the card's title grammar applied (excluded chars banned while sampling, then `TitleCard.clean`).
     private func title(_ minutes: String) -> String? {
         let outline = Self.titleOutline(minutes)
+        let fallbackOutline = outline.isEmpty ? BriefWriter.briefOutline(minutes) : outline
         let tx = card.title.source == .transcript ? replies.flatMap(\.lines).map { $0.render() }.joined(separator: "\n") : nil
         if card.title.source == .outline && outline.isEmpty { return nil }
-        return BriefWriter.titleCall(llm: llm, card: card, ctx: op.context, transcript: tx, outline: outline)
+        return BriefWriter.titleCall(llm: llm, card: card, ctx: op.context, transcript: tx, outline: fallbackOutline)
     }
 
     // MARK: post-processing (pure, Android `OnePass`)
