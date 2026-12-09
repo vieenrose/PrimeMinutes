@@ -1,4 +1,5 @@
 import UIKit
+import PDFKit
 
 /// Session export (share v2): the summary + transcript PDF with internal links, and the helpers it shares with the
 /// screen (clocks, speaker turns, the notes and action-items sections).
@@ -423,3 +424,40 @@ extension ScreenScript {
     /// A library title as shown.
     static func title(_ t: String) -> String { of(AppLanguage.current.script).gen(t) }
 }
+
+#if VOX_DEV
+/// DEV (VOX_PDFCHECK=1, Simulator): renders the share-v2 PDF of a meeting with cites and reads it back with PDFKit
+/// (the same parser Quick Look and Files use), so the internal links are checked on the PDF as a viewer sees it and not
+/// on bytes: the summary cites each link to their transcript turn, every turn has a back link, the link targets sit on
+/// pages with the transcript. One line in status.log: `pdfcheck: PASS pages=… links=… …` (or FAIL …).
+enum PdfCheck {
+    /// 60 alternating-speaker turns over several pages; the summary cites 4 times: 4 cite links + 60 back links = 64.
+    static func session() -> Session {
+        var lines: [Utterance] = []
+        for i in 0..<60 { lines.append(Utterance(speaker: i % 2, start: Double(i * 6), end: Double(i * 6 + 5), text: "第\(i + 1)句：我們繼續討論預算與時程的安排，並確認下週的待辦事項。")) }
+        return Session(title: "PDF check", summary: "開始 [0:00]。中段 [3:00, 4:30]。結尾 [5:54]。", seconds: 360, lines: lines, notes: [])
+    }
+    struct Result { var pages = 0, links = 0, cites = 0, backs = 0, withTarget = 0, targetPages = Set<Int>(), bytesLinks = 0 }
+    static func inspect(_ data: Data) -> Result {
+        var r = Result()
+        guard let doc = PDFDocument(data: data) else { return r }
+        r.pages = doc.pageCount
+        for i in 0..<doc.pageCount {
+            guard let page = doc.page(at: i) else { continue }
+            for a in page.annotations where a.type == PDFAnnotationSubtype.link.rawValue || a.type == "Link" {
+                r.links += 1
+                let target = a.destination?.page ?? a.action.flatMap { ($0 as? PDFActionGoTo)?.destination.page }
+                if let target { r.withTarget += 1; r.targetPages.insert(doc.index(for: target)) }
+                if (a.bounds.width) < 40 && a.bounds.height < 16 && a.bounds.minX > 400 { r.backs += 1 } else { r.cites += 1 }
+            }
+        }
+        r.bytesLinks = String(decoding: data, as: UTF8.self).components(separatedBy: "/Subtype /Link").count - 1
+        return r
+    }
+    @MainActor static func run() {
+        let r = inspect(Export.pdf(session()))
+        let ok = r.pages >= 2 && r.links == 64 && r.withTarget == r.links && r.targetPages.count >= 2
+        StatusLog.add("pdfcheck: \(ok ? "PASS" : "FAIL") pages=\(r.pages) links=\(r.links) cites=\(r.cites) backs=\(r.backs) withTarget=\(r.withTarget) targetPages=\(r.targetPages.sorted()) rawLinkTags=\(r.bytesLinks)")
+    }
+}
+#endif

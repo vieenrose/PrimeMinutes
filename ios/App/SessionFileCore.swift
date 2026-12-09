@@ -88,15 +88,18 @@ enum SessionFile {
         }
         return out
     }
-    private static func shift(_ d: inout Data, _ r: Range<Int>, by delta: Int) {
+    private static func shift(_ d: inout Data, _ r: Range<Int>, by delta: Int, depth: Int = 0) {
+        guard depth < 8 else { return }   // moov > trak > mdia > minf > stbl is 5 deep: a deeper chain is not a real file
         for (t, _, c) in children(d, r) {
             switch t {
-            case "trak", "mdia", "minf", "stbl": shift(&d, c, by: delta)
+            case "trak", "mdia", "minf", "stbl": shift(&d, c, by: delta, depth: depth + 1)
             case "stco":
-                let n = u32(d, c.lowerBound + 4)
+                guard c.count >= 8 else { continue }
+                let n = u32(d, c.lowerBound + 4); guard n <= (c.count - 8) / 4 else { continue }   // a count past the box would read out of range
                 for i in 0..<n { let o = c.lowerBound + 8 + i * 4; let v = u32(d, o) + delta; d.replaceSubrange(o..<o + 4, with: be32(v)) }
             case "co64":
-                let n = u32(d, c.lowerBound + 4)
+                guard c.count >= 8 else { continue }
+                let n = u32(d, c.lowerBound + 4); guard n <= (c.count - 8) / 8 else { continue }
                 for i in 0..<n {
                     let o = c.lowerBound + 8 + i * 8; var v = 0; for k in 0..<8 { v = v << 8 | Int(d[o + k]) }
                     v += delta; d.replaceSubrange(o..<o + 8, with: (0..<8).map { UInt8(v >> (56 - 8 * $0) & 255) })
@@ -106,8 +109,12 @@ enum SessionFile {
         }
     }
 
+    /// Largest ftyp / moov read into memory (Android Mp4Tags: 64 MB): the tables of a multi-hour recording are far smaller.
+    static let maxMoov = 64 << 20
+
     /// Copy `src` (m4a) to `dest` as ftyp + moov(+udta) + mdat with the session tags injected. False on any structural surprise.
-    static func write(src: URL, dest: URL, title: String, summary: String, lrc: String, blob: String, tag: (String, String) = (mean, field)) -> Bool {
+    /// `cover` (JPEG or PNG bytes) becomes the `covr` atom so ordinary players show it; nil keeps the one `src` already has.
+    static func write(src: URL, dest: URL, title: String, summary: String, lrc: String, blob: String, tag: (String, String) = (mean, field), cover: Data? = nil) -> Bool {
         guard let rh = try? FileHandle(forReadingFrom: src) else { return false }
         defer { try? rh.close() }
         guard let size = try? rh.seekToEnd() else { return false }
@@ -122,6 +129,7 @@ enum SessionFile {
             guard len >= hdr, o + len <= size else { return false }
             let t = String(decoding: h[4..<8], as: UTF8.self)
             if t == "ftyp" || t == "moov" {
+                guard len <= UInt64(maxMoov) else { return false }
                 try? rh.seek(toOffset: o)
                 guard let d = try? rh.read(upToCount: Int(len)), d.count == Int(len) else { return false }
                 if t == "ftyp" { ftyp = d } else { moov = d }
@@ -130,12 +138,19 @@ enum SessionFile {
         }
         guard let ftyp, let moov, let mdat else { return false }
 
-        var kept = Data()
-        for (t, r, _) in children(moov, 8..<moov.count) where t != "udta" { kept += moov[r] }
+        // Dropped from moov: the old udta (rebuilt below) and a moov-level `meta`. Android's MediaMuxer writes a QuickTime
+        // `mdta` meta there that is not a FullBox; strict tag readers (AVFoundation, TagLib, mutagen) misparse it and
+        // stop before our udta.meta.ilst, so players would show no title or cover.
+        var kept = Data(), oldCover: Data?
+        for (t, r, c) in children(moov, 8..<moov.count) {
+            if t == "udta" { oldCover = cover == nil ? coverAtom(in: moov, udta: c) : nil }
+            else if t != "meta" { kept += moov[r] }
+        }
         let hdlr = box("hdlr", Data(be32(0) + be32(0) + Array("mdir".utf8) + Array("appl".utf8) + [UInt8](repeating: 0, count: 9)))
         let free = box("----", box("mean", Data(be32(0) + Array(tag.0.utf8))) + box("name", Data(be32(0) + Array(tag.1.utf8))) + dataBox(Data(blob.utf8)))
         var ilst = free + text([A9, 0x6e, 0x61, 0x6d], title) + text([A9, 0x63, 0x6d, 0x74], summary)
         if !lrc.isEmpty { ilst += text([A9, 0x6c, 0x79, 0x72], lrc) }
+        if let cover { ilst += box("covr", dataBox(cover, type: coverType(cover))) } else if let oldCover { ilst += oldCover }
         let udta = box("udta", box("meta", Data(be32(0)) + hdlr + box("ilst", ilst)))
         var newMoov = box("moov", kept + udta)
         shift(&newMoov, 8..<newMoov.count, by: ftyp.count + newMoov.count - Int(mdat.off))
@@ -154,13 +169,13 @@ enum SessionFile {
     }
 
     // MARK: open
-    /// The embedded manifest of an .m4a, or nil (plain audio / unreadable).
-    static func read(_ url: URL) -> Manifest? {
+    /// The moov box of an MPEG-4 file (size bounded by `maxMoov`); nil for anything else, unreadable, or cut before the moov ends.
+    private static func moovBytes(_ url: URL) -> Data? {
         guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? h.close() }
         guard let size = try? h.seekToEnd(), size >= 12 else { return nil }
         try? h.seek(toOffset: 0)
-        guard let head = try? h.read(upToCount: 12), String(decoding: head[4..<8], as: UTF8.self) == "ftyp" else { return nil }
+        guard let head = try? h.read(upToCount: 12), head.count == 12, String(decoding: head[4..<8], as: UTF8.self) == "ftyp" else { return nil }
         var o: UInt64 = 0
         while o + 8 <= size {
             try? h.seek(toOffset: o)
@@ -168,21 +183,53 @@ enum SessionFile {
             var len = UInt64(u32(hd, 0))
             if len == 1 { guard hd.count == 16 else { return nil }; len = hd[8..<16].reduce(0) { $0 << 8 | UInt64($1) } }
             if len == 0 { len = size - o }
-            guard len >= 8, o + len <= size else { return nil }
+            guard len >= 8, o + len <= size else { return nil }   // a box that runs past the end: the file was cut here
             if String(decoding: hd[4..<8], as: UTF8.self) == "moov" {
-                guard len < 64 << 20 else { return nil }
+                guard len < UInt64(maxMoov) else { return nil }
                 try? h.seek(toOffset: o)
-                guard let m = try? h.read(upToCount: Int(len)) else { return nil }
-                return blob(in: m)
+                guard let m = try? h.read(upToCount: Int(len)), m.count == Int(len) else { return nil }
+                return m
             }
             o += len
         }
         return nil
     }
 
+    /// The embedded manifest of an .m4a, or nil (plain audio / unreadable). A copy cut short after the moov (the tags
+    /// are written before the audio) still reads: an interrupted transfer or copy recovers its session.
+    static func read(_ url: URL) -> Manifest? { moovBytes(url).flatMap { blob(in: $0) } }
+
+    /// The `covr` data type for `d`: 14 for PNG, 13 (JPEG) otherwise.
+    static func coverType(_ d: Data) -> Int { d.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? 14 : 13 }
+
+    /// The ilst items (type, whole atom range, content range) of a `moov.udta.meta` (a FullBox: 4 bytes of version/flags first).
+    private static func ilstItems(in moov: Data, udta c: Range<Int>) -> [(String, Range<Int>, Range<Int>)] {
+        var out: [(String, Range<Int>, Range<Int>)] = []
+        for (t2, _, c2) in children(moov, c) where t2 == "meta" && c2.count >= 4 {
+            for (t3, _, c3) in children(moov, (c2.lowerBound + 4)..<c2.upperBound) where t3 == "ilst" { out += children(moov, c3) }
+        }
+        return out
+    }
+    private static func coverBytes(in moov: Data, _ c: Range<Int>) -> Data? {
+        for (t, _, d) in children(moov, c) where t == "data" && d.count > 8 { return Data(moov[d.lowerBound + 8..<d.upperBound]) }
+        return nil
+    }
+    /// The whole `covr` atom of a udta (carried over when a file is rewritten without a new cover), nil when there is none.
+    private static func coverAtom(in moov: Data, udta c: Range<Int>) -> Data? {
+        ilstItems(in: moov, udta: c).first { $0.0 == "covr" && coverBytes(in: moov, $0.2) != nil }.map { Data(moov[$0.1]) }
+    }
+    /// The embedded cover image (JPEG / PNG bytes) of an .m4a / .pmin; nil when it has none or is unreadable.
+    static func readCover(_ url: URL) -> Data? {
+        guard let moov = moovBytes(url) else { return nil }
+        for (t, _, c) in children(moov, 8..<moov.count) where t == "udta" {
+            for it in ilstItems(in: moov, udta: c) where it.0 == "covr" { if let b = coverBytes(in: moov, it.2) { return b } }
+        }
+        return nil
+    }
+
     private static func blob(in moov: Data) -> Manifest? {
         for (t, _, c) in children(moov, 8..<moov.count) where t == "udta" {
-            for (t2, _, c2) in children(moov, c) where t2 == "meta" {
+            for (t2, _, c2) in children(moov, c) where t2 == "meta" && c2.count >= 4 {   // < 4: no FullBox header (hostile; the range below would trap)
                 for (t3, _, c3) in children(moov, (c2.lowerBound + 4)..<c2.upperBound) where t3 == "ilst" {
                     for (t4, _, c4) in children(moov, c3) where t4 == "----" {
                         var mn = "", nm = "", val: Data?

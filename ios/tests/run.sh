@@ -8,6 +8,7 @@ swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/Summa
 VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/guard-tests
 swiftc -parse-as-library -O $R/MfaCompute.swift $R/ResumePlan.swift $D/EngineAndResumeTests.swift -o $O/engine-tests && $O/engine-tests
 swiftc -parse-as-library -O $D/../App/AskSelect.swift $R/ReaderProtocol.swift $D/AskSelectTests.swift -o $O/ask-select-tests && $O/ask-select-tests
+swiftc -parse-as-library -O $D/../App/AskSelect.swift $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $D/AskAbstentionTests.swift -o $O/ask-abstention-tests && VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/ask-abstention-tests
 swiftc -parse-as-library -O $D/../App/People.swift $D/PeopleTests.swift -o $O/people-tests && $O/people-tests
 swiftc -parse-as-library -O $D/../App/AsrRegistry.swift $D/AsrRegistryTests.swift -o $O/asr-registry-tests && $O/asr-registry-tests
 swiftc -parse-as-library -O $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $D/BoundaryEditsTests.swift -o $O/boundary-tests && $O/boundary-tests
@@ -28,6 +29,7 @@ swiftc -parse-as-library -O $D/../App/Subscriptions.swift $D/SubscriptionsTests.
 swiftc -parse-as-library -O $D/../App/UserEdits.swift $D/UserEditsTests.swift -o $O/user-edits-tests && $O/user-edits-tests
 swiftc -parse-as-library -O $D/../App/SessionFileCore.swift $D/../App/OpenCC.swift $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $D/SessionShareTests.swift -o $O/session-share-tests
 VOX_OPENCC_DIR=$D/../App/Resources/opencc $O/session-share-tests $D/golden_share
+swiftc -parse-as-library -O $D/../App/SessionFileCore.swift $D/SessionRobustnessTests.swift -o $O/session-robust-tests && $O/session-robust-tests $D/golden_share
 swiftc -parse-as-library -O $D/../App/VideoLinks.swift $D/VideoLinksTests.swift -o $O/video-links-tests && $O/video-links-tests
 swiftc -parse-as-library -O $D/../App/LibrarySources.swift $D/LibrarySourcesTests.swift -o $O/library-sources-tests && $O/library-sources-tests
 swiftc -parse-as-library -O $D/../App/LibrarySources.swift $D/../App/LibraryCollections.swift $D/LibraryCollectionsTests.swift -o $O/library-collections-tests && $O/library-collections-tests

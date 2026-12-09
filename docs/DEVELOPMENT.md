@@ -85,3 +85,16 @@ Appareil de référence : iPhone 14 Pro Max (6 Go, iOS 27). L'iPhone XR (3 Go, A
 - Puis `xcodebuild … SKIP_NATIVE_BUILD=1 clean build` (sinon la phase de script Xcode recompile sans `DEV=1`).
 - Les modèles se téléchargent dans l'app (`VOX_DOWNLOAD=reader` pour le lecteur ; ASR au premier job).
 - Journal : `Documents/status.log` (`devicectl device copy from --domain-type appDataContainer`).
+
+## iOS QA: what runs where
+
+| Layer | Command | Covers | Needs |
+|---|---|---|---|
+| Host (macOS, Swift toolchain only) | `bash ios/tests/run.sh` | reader protocol, Ask selection / citation window / **abstention prompts** (`AskAbstentionTests`), share + export core, session container incl. **truncated / hostile `.pmin`** and **`covr` cover art** (`SessionRobustnessTests`), OpenCC, queue, people, sampler (`SamplerTests.cpp`) | a Mac |
+| Simulator, XCUITest | `zsh ios/uitests/sim.zsh [Test\|all]` (`BUILD=1` rebuilds the DEV app) | Settings sheet, Light / Dark / E-ink, library → meeting, **PDF internal links read back with PDFKit** (`VOX_PDFCHECK`, verdict in `status.log`) | a Mac, an iOS simulator, the DEV simulator build |
+| Physical device | `ios/uitests/run.zsh`, `devhooks.zsh`, `share.zsh`, `airdrop.zsh` | real taps, Quick Look, Mail, AirDrop, models, speed, **the LLM's answers** (Ask abstention wording, recall, citations) | the owner's phone, UI Automation authorised |
+
+`sim.zsh` is simulator-only (it refuses a physical id, and `SimQAUITests` skips unless `targetEnvironment(simulator)`).
+Scripted runs set `VOX_UITEST=1` (or the older `VOX_SHOTS` / `VOX_NONOTIF`): `Dev.quiet` then keeps the app from raising its
+own system permission alerts (notifications, contacts), which `simctl privacy` cannot grant and which used to cover the
+Settings sheet. Microphone, contacts and photos are granted with `simctl privacy`.
