@@ -76,4 +76,33 @@ class SuggestFileNameTest {
         assertFalse(stemSurrogate.any { Character.isHighSurrogate(it) || Character.isLowSurrogate(it) })
         assertTrue(stemSurrogate.toByteArray(Charsets.UTF_8).size <= 180)
     }
+
+    @Test
+    fun nfdLatinAndJapaneseVoicedKanaNormalizeToNfc() {
+        assertEquals("Café_résumé.pdf", PrimeMinutesSession.suggestFileName("Cafe\u0301 re\u0301sume\u0301", "pdf"))
+        assertEquals("ブログ.pdf", PrimeMinutesSession.suggestFileName("フ\u3099ロク\u3099", "pdf"))
+    }
+
+    @Test
+    fun thaiCombiningMarksPreserved() {
+        assertEquals("ประชุมสวัสดี.pdf", PrimeMinutesSession.suggestFileName("ประชุมสวัสดี", "pdf"))
+    }
+
+    @Test
+    fun pureAndOrphanCombiningMarksHandledSafely() {
+        assertEquals("primeminutes_session.pdf", PrimeMinutesSession.suggestFileName("\u0301\u0301", "pdf"))
+        assertEquals("abc.pdf", PrimeMinutesSession.suggestFileName(":\u0301abc", "pdf"))
+    }
+
+    @Test
+    fun graphemeClusterBoundaryTruncationNeverSplitsBaseAndCombiningMark() {
+        // Thai "วั" (U+0E27 + U+0E31 = 2 UTF-16 chars, 6 UTF-8 bytes) straddling 60-char cap
+        val prefix59 = "a".repeat(59)
+        val thaiCluster = "\u0E27\u0E31"
+        val out = PrimeMinutesSession.suggestFileName(prefix59 + thaiCluster + "tail", "pdf")
+        val stem = out.removeSuffix(".pdf")
+        assertEquals(prefix59, stem)
+        assertTrue(stem.length <= 60)
+        assertTrue(stem.toByteArray(Charsets.UTF_8).size <= 180)
+    }
 }

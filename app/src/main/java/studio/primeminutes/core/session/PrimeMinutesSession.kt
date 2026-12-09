@@ -344,54 +344,59 @@ object PrimeMinutesSession {
         }.getOrNull()
     }
 
-    private val SAFE_NAME = Regex("[^\\p{L}\\p{N}._-]")        // keep letters (incl. CJK), digits, . _ -
+    private val SAFE_NAME = Regex("[^\\p{L}\\p{M}\\p{N}._-]")        // keep letters (incl. CJK), combining marks, digits, . _ -
+    private val ORPHAN_MARKS = Regex("(?<=^|[_.-])\\p{M}+")
     private val MULTI_DOT = Regex("\\.{2,}")
     private val MULTI_UNDERSCORE = Regex("_{2,}")
+    private val HAS_ALNUM = Regex("[\\p{L}\\p{N}]")
     private val RESERVED = Regex("(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])$")
     private const val MAX_FILENAME_CHARS = 60
     private const val MAX_FILENAME_UTF8_BYTES = 180
 
     /**
      * Truncate [s] to at most [maxChars] UTF-16 code units and [maxUtf8Bytes] UTF-8 bytes
-     * without ever splitting a UTF-16 surrogate pair / Unicode code point.
+     * on grapheme-cluster boundaries so we never split a UTF-16 surrogate pair, a
+     * base+combining mark cluster, or a multi-codepoint cluster.
      */
     private fun truncateUtf8Safe(s: String, maxChars: Int, maxUtf8Bytes: Int): String {
-        var i = 0
+        val it = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
+        it.setText(s)
+        var end = 0
         var bytes = 0
-        while (i < s.length) {
-            val cp = Character.codePointAt(s, i)
-            val charCount = Character.charCount(cp)
-            val cpBytes = when {
-                cp <= 0x7F -> 1
-                cp <= 0x7FF -> 2
-                cp <= 0xFFFF -> 3
-                else -> 4
-            }
-            if (i + charCount > maxChars || bytes + cpBytes > maxUtf8Bytes) break
-            i += charCount
-            bytes += cpBytes
+        var next = it.next()
+        while (next != java.text.BreakIterator.DONE) {
+            val clusterBytes = s.substring(end, next).toByteArray(Charsets.UTF_8).size
+            if (next > maxChars || bytes + clusterBytes > maxUtf8Bytes) break
+            end = next
+            bytes += clusterBytes
+            next = it.next()
         }
-        return s.substring(0, i)
+        return s.substring(0, end)
     }
 
     /**
-     * Derive a *secure*, portable filename from the session [title]. Whitelist approach:
-     * only letters (incl. CJK), digits and `. _ -` survive; everything else — whitespace, path
-     * separators, Prime6/Prime8 clause punctuation (`；`, `：`, etc.), shell metacharacters,
-     * control chars — becomes `_`. Neutralizes path traversal (`/`, `\`, `..`, leading/trailing
-     * dots), dodges Windows reserved names, and caps length to <= 60 chars and <= 180 UTF-8 bytes
-     * without splitting surrogate pairs. Falls back to `primeminutes_session` when nothing usable remains.
+     * Derive a *secure*, portable filename from the session [title]. Normalizes NFD to NFC,
+     * preserves letters (incl. CJK), combining marks (e.g. Thai/Vietnamese), digits and `. _ -`;
+     * strips orphan combining marks; replaces everything else with `_`. Neutralizes path traversal
+     * (`/`, `\`, `..`, leading/trailing dots), dodges Windows reserved names, and caps length on
+     * grapheme-cluster boundaries to <= 60 UTF-16 chars and <= 180 UTF-8 bytes. Falls back to
+     * `primeminutes_session` when nothing usable remains.
      */
     fun suggestFileName(title: String?, ext: String = EXT): String {
-        var s = (title ?: "")
+        val normalized = java.text.Normalizer.normalize(title ?: "", java.text.Normalizer.Form.NFC)
+        var s = normalized
             .replace(SAFE_NAME, "_")
+            .replace(ORPHAN_MARKS, "")
             .replace(MULTI_DOT, "_")
             .replace(MULTI_UNDERSCORE, "_")
+            .replace(ORPHAN_MARKS, "")
             .trim('_', '.', '-')
         if (s.length > MAX_FILENAME_CHARS || s.toByteArray(Charsets.UTF_8).size > MAX_FILENAME_UTF8_BYTES) {
             s = truncateUtf8Safe(s, MAX_FILENAME_CHARS, MAX_FILENAME_UTF8_BYTES).trim('_', '.', '-')
         }
-        if (s.isBlank() || RESERVED.matches(s.substringBefore('.'))) s = "primeminutes_session"
+        if (s.isBlank() || !HAS_ALNUM.containsMatchIn(s) || RESERVED.matches(s.substringBefore('.'))) {
+            s = "primeminutes_session"
+        }
         return "$s.$ext"
     }
 
