@@ -16,17 +16,44 @@ class BriefWriter(private val llm: ReaderLlm, private val card: ModelCard, priva
     data class Result(val brief: String?, val title: String?)
 
     fun write(transcript: String, withTitle: Boolean): Result {
-        val brief = brief(transcript)
-        val title = if (withTitle) title(transcript = transcript, outline = brief?.let(::briefOutline) ?: "") else null
+        val trimmed = transcript.trim()
+        val briefToks = if (trimmed.isNotEmpty()) {
+            promptTokens(llm, card, bc.prompt.replace(ModelCard.OnePassCard.TRANSCRIPT, trimmed))
+        } else {
+            IntArray(0)
+        }
+        val briefFits = trimmed.isNotEmpty() && briefToks.size + bc.maxTokens + 8 <= ctx
+        if (withTitle && card.title.source == ModelCard.TitleCard.Source.TRANSCRIPT && briefFits) {
+            val titleToks = promptTokens(llm, card, card.title.prompt.replace(ModelCard.OnePassCard.TRANSCRIPT, trimmed))
+            if (titleToks.size + card.title.maxTokens + 8 <= ctx) {
+                llm.resetCache()
+                try {
+                    val title = runTitle(llm, card, titleToks, resetCacheAfter = false)
+                    val brief = briefWithTokens(briefToks, reuseCache = true)
+                    return Result(brief, title)
+                } finally {
+                    llm.resetCache()
+                }
+            }
+        }
+        val brief = if (briefFits) briefWithTokens(briefToks, reuseCache = false) else null
+        val title = if (withTitle && brief != null) title(transcript = trimmed, outline = briefOutline(brief)) else null
+        if (brief != null && title == null) llm.resetCache()
         return Result(brief, title)
     }
 
     /** The brief, at most the card's max chars; null when the prompt does not fit or the reply is blank. */
-    fun brief(transcript: String): String? {
-        llm.resetCache()
-        val prompt = card.withHeader(bc.prompt.replace(ModelCard.OnePassCard.TRANSCRIPT, transcript.trim()))
-        val toks = llm.tokenize(llm.template.userFirst, true) + llm.tokenize(prompt, false) + llm.tokenize(llm.template.p2, true)
-        if (toks.size + bc.maxTokens + 8 > ctx || llm.append(toks) < 0) return null
+    fun brief(transcript: String, reuseCache: Boolean = false): String? {
+        val trimmed = transcript.trim()
+        if (trimmed.isEmpty()) return null
+        val toks = promptTokens(llm, card, bc.prompt.replace(ModelCard.OnePassCard.TRANSCRIPT, trimmed))
+        if (toks.size + bc.maxTokens + 8 > ctx) return null
+        return briefWithTokens(toks, reuseCache)
+    }
+
+    private fun briefWithTokens(toks: IntArray, reuseCache: Boolean): String? {
+        if (reuseCache) llm.reset() else llm.resetCache()
+        if (llm.append(toks) < 0) return null
         val sampler = bc.sampler ?: card.sampler
         val end = llm.template.end
         val raw = bc.guard?.let { llm.generateGuarded(bc.maxTokens, end, sampler, BriefGuard(it)) {} }
@@ -38,39 +65,71 @@ class BriefWriter(private val llm: ReaderLlm, private val card: ModelCard, priva
     fun title(transcript: String, outline: String): String? = titleCall(llm, card, ctx, transcript, outline)
 
     companion object {
-        /** A brief as an outline (its anchors and headings dropped), for a card titling from an outline. */
+        private val OUTLINE_HEADING = Regex("""^\s*(?:#{2,6}\s*|#\s+)""")
+        private val OUTLINE_HASH_RUN = Regex("""#{2,}""")
+
+        /** A brief as an outline (its anchors and headings dropped, preserving `#1` and `C#`), for a card titling from an outline. */
         fun briefOutline(brief: String): String =
-            brief.lines().map { BriefGuard.TS.replace(it, "").replace(Regex("^#+\\s*"), "").trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+            brief.lines().map {
+                BriefGuard.TS.replace(it, "")
+                    .replace(OUTLINE_HEADING, "")
+                    .replace(OUTLINE_HASH_RUN, "")
+                    .trim()
+            }.filter { it.isNotEmpty() }.joinToString("\n")
+
+        private fun promptTokens(llm: ReaderLlm, card: ModelCard, filledPrompt: String): IntArray =
+            llm.tokenize(llm.template.userFirst, true) + llm.tokenize(card.withHeader(filledPrompt), false) + llm.tokenize(llm.template.p2, true)
+
+        private fun runTitle(llm: ReaderLlm, card: ModelCard, toks: IntArray, resetCacheAfter: Boolean): String? {
+            val tc = card.title
+            if (llm.append(toks) < 0) return null
+            val ban = if (tc.excludeChars.isEmpty()) emptySet() else llm.idsContaining(tc.excludeChars) - llm.template.stopIds
+            val end = llm.template.end
+            val raw = if (ban.isEmpty()) llm.generateContinue(tc.maxTokens, end, 0f) {}
+                else llm.generateWith(tc.maxTokens, end, GREEDY, ban) {}
+            if (resetCacheAfter) llm.resetCache()
+            var reply = raw.substringBefore(end)
+            tc.stop?.let { s -> reply.trimStart().let { t -> reply = if (t.contains(s)) t.substringBefore(s) else t } }
+            return tc.clean(reply)
+        }
 
         /**
          * One title call (shared by the one-pass lane and the brief): the card's title prompt with `{outline}` (/`{notes}`)
          * or `{transcript}` filled per [ModelCard.TitleCard.source], after the card's header, temperature 0, the title
          * grammar from the card (excluded characters banned, the reply cut by [ModelCard.TitleCard.clean]); the reply
-         * also ends at the card's `stop` string.
+         * also ends at the card's `stop` string. When `source == TRANSCRIPT` and the transcript prompt exceeds [ctx],
+         * falls back to [ModelCard.TitleCard.longPrompt] filled with [outline].
          */
         fun titleCall(llm: ReaderLlm, card: ModelCard, ctx: Int, transcript: String?, outline: String): String? {
             val tc = card.title
-            val filled = when (tc.source) {
+            when (tc.source) {
                 ModelCard.TitleCard.Source.OUTLINE -> {
                     if (outline.isBlank()) return null
-                    tc.prompt.replace("{outline}", outline).replace("{notes}", outline)
+                    val filled = tc.prompt.replace("{outline}", outline).replace("{notes}", outline)
+                    llm.resetCache()
+                    val toks = promptTokens(llm, card, filled)
+                    if (toks.size + tc.maxTokens + 8 > ctx) return null
+                    return runTitle(llm, card, toks, resetCacheAfter = true)
                 }
                 ModelCard.TitleCard.Source.TRANSCRIPT -> {
-                    if (transcript.isNullOrBlank()) return null
-                    tc.prompt.replace(ModelCard.OnePassCard.TRANSCRIPT, transcript.trim())
+                    val trimmed = transcript?.trim().orEmpty()
+                    if (trimmed.isNotEmpty()) {
+                        val filled = tc.prompt.replace(ModelCard.OnePassCard.TRANSCRIPT, trimmed)
+                        val toks = promptTokens(llm, card, filled)
+                        if (toks.size + tc.maxTokens + 8 <= ctx) {
+                            llm.reset()
+                            return runTitle(llm, card, toks, resetCacheAfter = true)
+                        }
+                    }
+                    val lp = tc.longPrompt ?: return null
+                    if (outline.isBlank()) return null
+                    val filled = lp.replace("{outline}", outline).replace("{notes}", outline)
+                    llm.resetCache()
+                    val toks = promptTokens(llm, card, filled)
+                    if (toks.size + tc.maxTokens + 8 > ctx) return null
+                    return runTitle(llm, card, toks, resetCacheAfter = true)
                 }
             }
-            if (tc.source == ModelCard.TitleCard.Source.TRANSCRIPT) llm.reset() else llm.resetCache()
-            val toks = llm.tokenize(llm.template.userFirst, true) + llm.tokenize(card.withHeader(filled), false) + llm.tokenize(llm.template.p2, true)
-            if (toks.size + tc.maxTokens + 8 > ctx || llm.append(toks) < 0) return null
-            val ban = if (tc.excludeChars.isEmpty()) emptySet() else llm.idsContaining(tc.excludeChars) - llm.template.stopIds
-            val end = llm.template.end
-            val raw = if (ban.isEmpty()) llm.generateContinue(tc.maxTokens, end, 0f) {}
-                else llm.generateWith(tc.maxTokens, end, GREEDY, ban) {}
-            llm.resetCache()
-            var reply = raw.substringBefore(end)
-            tc.stop?.let { s -> reply.trimStart().let { t -> reply = if (t.contains(s)) t.substringBefore(s) else t } }
-            return tc.clean(reply)
         }
 
         /** The title call's sampler: greedy, no penalties (upstream T 0). */

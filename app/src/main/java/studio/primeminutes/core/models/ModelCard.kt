@@ -52,6 +52,7 @@ data class ModelCard(
         val maxChars: Int = 500,
         val sampler: SamplerProfile? = null,
         val guard: BriefGuardCard? = null,
+        val swaSnapshots: Int = 0,
     ) {
         init { require(prompt.contains(OnePassCard.TRANSCRIPT)) { "brief prompt has no ${OnePassCard.TRANSCRIPT} slot" } }
     }
@@ -136,14 +137,74 @@ data class ModelCard(
         val source: Source = Source.OUTLINE,
         /** A string that ends the title reply besides the template's end (Prime8: `\n`); null: none. */
         val stop: String? = null,
+        /** Fallback prompt when `source == TRANSCRIPT` and the transcript exceeds `ctx` (Prime8 `> 32k`). */
+        val longPrompt: String? = null,
+        /** Optional word cap (e.g. EN `<= 10` words) applied alongside [maxChars]. */
+        val maxWords: Int? = null,
     ) {
         enum class Source { OUTLINE, TRANSCRIPT }
-        /** The reply as a title: label off, excluded characters removed, first line, at most [maxChars]; null under [minChars]. */
+        /** The reply as a title: headings/timestamps/label/wrapping quotes off, excluded characters removed, first line, at most [maxWords] / [maxChars]; null under [minChars]. */
         fun clean(reply: String): String? {
-            var t = reply.trim().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
-            label?.let { t = it.replaceFirst(t, "") }
-            t = t.filter { it !in excludeChars }.trim().take(maxChars).trim()
+            var t = reply.substringBefore("<turn|>").let { s ->
+                stop?.let { st -> s.trimStart().let { tr -> if (tr.contains(st)) tr.substringBefore(st) else tr } } ?: s
+            }
+            t = t.trim().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
+            do {
+                val prev = t
+                t = HEADING_PREFIX.replace(t, "").trim()
+                t = TS_REGEX.replace(t, "").trim()
+                label?.let { t = it.replaceFirst(t, "").trim() }
+                for ((open, close) in QUOTE_PAIRS) {
+                    if (hasWrappingQuotes(t, open, close)) {
+                        t = t.substring(1, t.length - 1).trim()
+                        break
+                    }
+                }
+            } while (t != prev)
+            t = t.filter { it !in excludeChars }.trim()
+            if (maxWords != null && maxWords > 0) {
+                val cjk = t.count { it in '\u4e00'..'\u9fff' }
+                val latin = t.count { it in 'A'..'Z' || it in 'a'..'z' }
+                if (cjk == 0 || latin > cjk * 3) {
+                    val words = t.split(WHITESPACE).filter { it.isNotEmpty() }
+                    if (words.size > maxWords) t = words.take(maxWords).joinToString(" ")
+                } else {
+                    t = takeCodePoints(t, maxChars).trim()
+                }
+            } else {
+                t = takeCodePoints(t, maxChars).trim()
+            }
             return t.takeIf { it.length >= minChars }
+        }
+
+        companion object {
+            private val HEADING_PREFIX = Regex("""^#+\s*""")
+            private val TS_REGEX = Regex("""[\[［]\s*\d{1,2}:\d{2}(?::\d{2})?\s*[\]］]""")
+            private val WHITESPACE = Regex("""\s+""")
+            private val QUOTE_PAIRS = setOf(
+                '"' to '"', '\'' to '\'', '「' to '」', '『' to '』',
+                '《' to '》', '“' to '”', '‘' to '’',
+            )
+
+            private fun hasWrappingQuotes(t: String, open: Char, close: Char): Boolean {
+                if (t.length < 2 || t.first() != open || t.last() != close) return false
+                if (open == close) return !t.substring(1, t.length - 1).contains(open)
+                var depth = 0
+                for (i in 0 until t.length) {
+                    when (t[i]) {
+                        open -> depth++
+                        close -> depth--
+                    }
+                    if (i < t.lastIndex && depth <= 0) return false
+                }
+                return depth == 0
+            }
+
+            private fun takeCodePoints(s: String, maxCodePoints: Int): String {
+                if (maxCodePoints <= 0) return ""
+                if (s.codePointCount(0, s.length) <= maxCodePoints) return s
+                return s.substring(0, s.offsetByCodePoints(0, maxCodePoints))
+            }
         }
     }
 
@@ -225,6 +286,8 @@ data class ModelCard(
                         else -> error("title source '$src'")
                     },
                     stop = ti.optString("stop").ifEmpty { null },
+                    longPrompt = if (!ti.isNull("long_prompt")) ti.optString("long_prompt").ifEmpty { null } else null,
+                    maxWords = if (!ti.isNull("max_words")) ti.getInt("max_words") else null,
                 ),
                 ask = AskCard(a.getInt("answer_tokens"), a.getString("no_excerpts"), sys.keys().asSequence().associateWith { sys.getString(it) },
                     a.optJSONObject("answer_in")?.let { ai -> ai.keys().asSequence().associateWith { ai.getString(it) } } ?: emptyMap(),
@@ -256,6 +319,7 @@ data class ModelCard(
                                 sentenceEnds = g.optString("sentence_ends").ifEmpty { "。！？!?" },
                             )
                         },
+                        swaSnapshots = b.optInt("swa_snapshots", 0).coerceIn(0, 16),
                     )
                 },
                 onePass = j.optJSONObject("one_pass")?.let { o ->

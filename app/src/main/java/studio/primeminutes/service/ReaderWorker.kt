@@ -260,7 +260,7 @@ internal class ReaderWorker(private val host: Host) {
         // full re-prefill instead of a corrupt SWA ring (512 = the Prime6 SWA ring, as iOS ReaderFactory).
         engine.setSwaGuard(ONE_PASS_SWA_WINDOW)
         // SWA ring snapshots (card): the title call forks from the minutes' cache instead of a full re-prefill.
-        spec.card.onePass?.swaSnapshots?.takeIf { it > 0 }?.let(engine::setSwaSnapshots)
+        (spec.card.onePass?.swaSnapshots ?: spec.card.brief?.swaSnapshots)?.takeIf { it > 0 }?.let(engine::setSwaSnapshots)
         val tok = studio.primeminutes.core.llm.SpTokenizer.load(File(dir, spec.tokenizerFile).path)
         val session = studio.primeminutes.core.llm.MfaSession(engine, tok, spec.sampler.topK, spec.sampler.topP, template = spec.template)
         return ReaderModel(
