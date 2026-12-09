@@ -324,8 +324,7 @@ internal class ReaderWorker(private val host: Host) {
         )
         val gen = task.gen
         TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onModelWarm(1f)))
-        val isEink = ctx.getSharedPreferences("primeminutes_prefs", android.content.Context.MODE_PRIVATE)
-            .getString("theme_mode", null) == "EINK"
+        val isEink = studio.primeminutes.core.config.ThemeStore.load(ctx) == studio.primeminutes.core.config.ThemeMode.EINK
         val convFn: ((String) -> String)? = task.converter?.let { c -> { s -> c.convert(s) } }
         val lane = studio.primeminutes.core.reader.OnePassLane(
             model.llm,

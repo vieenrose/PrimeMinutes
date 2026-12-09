@@ -188,9 +188,6 @@ private fun CaptureTopBar(
     status: String?,
     metersPinned: Boolean,
     onBack: () -> Unit,
-    summaryPhase: studio.primeminutes.core.events.SummaryPhase = studio.primeminutes.core.events.SummaryPhase.IDLE,
-    partIndex: Int = 1,
-    readerDeferred: Boolean = false,
     onToggleMeters: () -> Unit,
 ) {
     val pal = LocalPrimeMinutesPalette.current
