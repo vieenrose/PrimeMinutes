@@ -61,17 +61,56 @@ enum ShareCore {
         switch w { case .session: return session; case .pdf: return pdf + (attachAudio ? audio : 0); case .audio: return audio }
     }
 
-    /// The shared files' base name: `2026-10-29 Weekly sync`, characters Files / mail / FAT refuse replaced, at most
-    /// 60 title characters; no title → `2026-10-29 Prime Minutes`.
+    private static let windowsReservedNames: Set<String> = [
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    ]
+
+    /// The shared files' base name: `2026-10-29 Weekly sync`, characters Files / mail / FAT / APFS refuse replaced,
+    /// at most 60 title characters and 180 UTF-8 bytes total; no title → `2026-10-29 Prime Minutes`.
     static func fileBase(title: String, date: Date?, timeZone: TimeZone = .current) -> String {
-        var t = title.map { "/\\:*?\"<>|\n\r\t".contains($0) ? " " : $0 }.reduce("") { $0 + String($1) }
-        t = t.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: " ."))
-        t = String(t.prefix(60)).trimmingCharacters(in: .whitespaces)
-        if t.isEmpty { t = "Prime Minutes" }
-        guard let date else { return t }
-        var c = Calendar(identifier: .gregorian); c.timeZone = timeZone
-        let d = c.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d ", d.year ?? 0, d.month ?? 0, d.day ?? 0) + t
+        let illegal: Set<Character> = Set("/\\:*?\"<>|;\u{FF1A}\u{FF1B}\u{FF1F}\n\r\t")
+        var t = ""
+        t.reserveCapacity(title.count)
+        for ch in title {
+            let isControl = ch.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+            t.append((illegal.contains(ch) || isControl) ? " " : ch)
+        }
+        t = t.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+
+        let hasAlnum = t.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
+        if t.isEmpty || !hasAlnum { t = "Prime Minutes" }
+
+        let stem = t.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? t
+        if windowsReservedNames.contains(stem.uppercased()) {
+            t = "_\(t)"
+        }
+
+        let prefix: String
+        if let date {
+            var c = Calendar(identifier: .gregorian); c.timeZone = timeZone
+            let d = c.dateComponents([.year, .month, .day], from: date)
+            prefix = String(format: "%04d-%02d-%02d ", d.year ?? 0, d.month ?? 0, d.day ?? 0)
+        } else {
+            prefix = ""
+        }
+
+        let maxBytes = max(1, 180 - prefix.utf8.count)
+        var clipped = ""
+        var byteCount = 0
+        var charCount = 0
+        for ch in t {
+            let chBytes = String(ch).utf8.count
+            if charCount >= 60 || byteCount + chBytes > maxBytes { break }
+            clipped.append(ch)
+            byteCount += chBytes
+            charCount += 1
+        }
+        clipped = clipped.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        if clipped.isEmpty { clipped = "Prime Minutes" }
+        return prefix + clipped
     }
 
     // MARK: PDF internal links
