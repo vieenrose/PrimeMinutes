@@ -345,22 +345,52 @@ object PrimeMinutesSession {
     }
 
     private val SAFE_NAME = Regex("[^\\p{L}\\p{N}._-]")        // keep letters (incl. CJK), digits, . _ -
+    private val MULTI_DOT = Regex("\\.{2,}")
+    private val MULTI_UNDERSCORE = Regex("_{2,}")
     private val RESERVED = Regex("(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])$")
+    private const val MAX_FILENAME_CHARS = 60
+    private const val MAX_FILENAME_UTF8_BYTES = 180
 
     /**
-     * Derive a *secure*, portable `.ogg` filename from the session [title]. Whitelist approach:
+     * Truncate [s] to at most [maxChars] UTF-16 code units and [maxUtf8Bytes] UTF-8 bytes
+     * without ever splitting a UTF-16 surrogate pair / Unicode code point.
+     */
+    private fun truncateUtf8Safe(s: String, maxChars: Int, maxUtf8Bytes: Int): String {
+        var i = 0
+        var bytes = 0
+        while (i < s.length) {
+            val cp = Character.codePointAt(s, i)
+            val charCount = Character.charCount(cp)
+            val cpBytes = when {
+                cp <= 0x7F -> 1
+                cp <= 0x7FF -> 2
+                cp <= 0xFFFF -> 3
+                else -> 4
+            }
+            if (i + charCount > maxChars || bytes + cpBytes > maxUtf8Bytes) break
+            i += charCount
+            bytes += cpBytes
+        }
+        return s.substring(0, i)
+    }
+
+    /**
+     * Derive a *secure*, portable filename from the session [title]. Whitelist approach:
      * only letters (incl. CJK), digits and `. _ -` survive; everything else — whitespace, path
-     * separators, shell metacharacters, control chars — becomes `_`. This neutralizes path traversal
-     * (`/`, `\` and leading dots are stripped, so a malicious title can't escape the target dir when
-     * the name is used as `File(dir, name)` for sharing), dodges Windows reserved names, and caps
-     * length. Falls back to `primeminutes_session` when nothing usable remains.
+     * separators, Prime6/Prime8 clause punctuation (`；`, `：`, etc.), shell metacharacters,
+     * control chars — becomes `_`. Neutralizes path traversal (`/`, `\`, `..`, leading/trailing
+     * dots), dodges Windows reserved names, and caps length to <= 60 chars and <= 180 UTF-8 bytes
+     * without splitting surrogate pairs. Falls back to `primeminutes_session` when nothing usable remains.
      */
     fun suggestFileName(title: String?, ext: String = EXT): String {
         var s = (title ?: "")
             .replace(SAFE_NAME, "_")
-            .replace(Regex("_{2,}"), "_")
+            .replace(MULTI_DOT, "_")
+            .replace(MULTI_UNDERSCORE, "_")
             .trim('_', '.', '-')
-        if (s.length > 60) s = s.take(60).trim('_', '.', '-')
+        if (s.length > MAX_FILENAME_CHARS || s.toByteArray(Charsets.UTF_8).size > MAX_FILENAME_UTF8_BYTES) {
+            s = truncateUtf8Safe(s, MAX_FILENAME_CHARS, MAX_FILENAME_UTF8_BYTES).trim('_', '.', '-')
+        }
         if (s.isBlank() || RESERVED.matches(s.substringBefore('.'))) s = "primeminutes_session"
         return "$s.$ext"
     }
