@@ -94,6 +94,21 @@ struct ModelCard {
             return cjk == 0 || latin > cjk * 3
         }
 
+        private static func hasWrappingQuotes(_ s: String, open: Character, close: Character) -> Bool {
+            guard s.count >= 2, s.first == open, s.last == close else { return false }
+            if open == close {
+                return !s.dropFirst().dropLast().contains(open)
+            }
+            var depth = 0
+            let chars = Array(s)
+            for (i, ch) in chars.enumerated() {
+                if ch == open { depth += 1 }
+                else if ch == close { depth -= 1 }
+                if i < chars.count - 1 && depth <= 0 { return false }
+            }
+            return depth == 0
+        }
+
         /// The reply as a title: first non-empty line, `<turn|>`/`stop` trimmed, label/timestamps/headings/wrapping quotes
         /// stripped in a loop, excluded characters removed, cut to `maxWords` (EN) or `maxChars` (CJK/default); nil under `minChars`.
         func clean(_ reply: String) -> String? {
@@ -113,8 +128,7 @@ struct ModelCard {
                 if let label { t = replace(label, t, "") }
                 t = replace(Self.tsPattern, t, "")
                 t = replace(Self.headingPattern, t, "").trimmingCharacters(in: .whitespaces)
-                if t.count >= 2, let first = t.first, let last = t.last,
-                   Self.quotePairs.contains(where: { $0.0 == first && $0.1 == last }) {
+                if Self.quotePairs.contains(where: { Self.hasWrappingQuotes(t, open: $0.0, close: $0.1) }) {
                     t = String(t.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
                 }
                 if t != prev { changed = true }

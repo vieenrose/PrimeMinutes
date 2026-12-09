@@ -16,29 +16,38 @@ final class BriefWriter {
     }
 
     func write(transcript: String, withTitle: Bool) -> Result {
-        if withTitle && card.title.source == .transcript
-            && Self.transcriptTitleFits(llm: llm, card: card, ctx: ctx, transcript: transcript)
-            && briefFits(transcript) {
-            let t = Self.titleCall(llm: llm, card: card, ctx: ctx, transcript: transcript, outline: "", hardResetBefore: true, hardResetAfter: false)
-            let b = brief(transcript, hardResetBefore: false)
-            return Result(brief: b, title: t)
+        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let briefToks = Self.tokenizePrompt(llm: llm, card: card, prompt: bc.prompt.replacingOccurrences(of: OnePassCard.transcript, with: trimmed))
+        let briefFits = !trimmed.isEmpty && briefToks.count + bc.maxTokens + 8 <= ctx
+        if withTitle && card.title.source == .transcript && briefFits {
+            let titleToks = Self.tokenizePrompt(llm: llm, card: card, prompt: card.title.prompt.replacingOccurrences(of: OnePassCard.transcript, with: trimmed))
+            if titleToks.count + card.title.maxTokens + 8 <= ctx {
+                defer {
+                    if let op = llm as? OnePassLlm { op.hardReset() } else { llm.reset() }
+                }
+                let t = Self.titleCallWithTokens(llm: llm, card: card, ctx: ctx, toks: titleToks, hardResetBefore: true, hardResetAfter: false)
+                let b = briefWithTokens(briefToks, hardResetBefore: false)
+                return Result(brief: b, title: t)
+            }
         }
-        let b = brief(transcript, hardResetBefore: true)
-        let t = withTitle ? title(transcript: transcript, outline: b.map(Self.briefOutline) ?? "") : nil
+        let b = briefFits ? briefWithTokens(briefToks, hardResetBefore: true) : nil
+        let t = (withTitle && b != nil) ? title(transcript: trimmed, outline: Self.briefOutline(b!)) : nil
+        if b != nil && t == nil {
+            if let op = llm as? OnePassLlm { op.hardReset() } else { llm.reset() }
+        }
         return Result(brief: b, title: t)
-    }
-
-    private func briefFits(_ transcript: String) -> Bool {
-        let prompt = card.withHeader(bc.prompt.replacingOccurrences(of: OnePassCard.transcript, with: transcript.trimmingCharacters(in: .whitespacesAndNewlines)))
-        let toks = llm.tokenize(llm.template.userFirst, special: true) + llm.tokenize(prompt, special: false) + llm.tokenize(llm.template.p2, special: true)
-        return toks.count + bc.maxTokens + 8 <= ctx
     }
 
     /// The brief, at most the card's max chars; nil when the prompt does not fit or the reply is blank.
     func brief(_ transcript: String, hardResetBefore: Bool = true) -> String? {
+        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let toks = Self.tokenizePrompt(llm: llm, card: card, prompt: bc.prompt.replacingOccurrences(of: OnePassCard.transcript, with: trimmed))
+        guard !trimmed.isEmpty && toks.count + bc.maxTokens + 8 <= ctx else { return nil }
+        return briefWithTokens(toks, hardResetBefore: hardResetBefore)
+    }
+
+    private func briefWithTokens(_ toks: [Int], hardResetBefore: Bool) -> String? {
         if hardResetBefore, let op = llm as? OnePassLlm { op.hardReset() } else { llm.reset() }
-        let prompt = card.withHeader(bc.prompt.replacingOccurrences(of: OnePassCard.transcript, with: transcript.trimmingCharacters(in: .whitespacesAndNewlines)))
-        let toks = llm.tokenize(llm.template.userFirst, special: true) + llm.tokenize(prompt, special: false) + llm.tokenize(llm.template.p2, special: true)
         guard toks.count + bc.maxTokens + 8 <= ctx, llm.append(toks) >= 0 else { return nil }
         let sampler = bc.sampler ?? card.sampler
         let end = llm.template.end
@@ -54,61 +63,60 @@ final class BriefWriter {
         Self.titleCall(llm: llm, card: card, ctx: ctx, transcript: transcript, outline: outline)
     }
 
+    private static let headingLineRx = rx(#"^\s*(?:#{2,6}\s*|#\s+)"#)
+    private static let inlineHashesRx = rx(#"#{2,}"#)
+
     /// A brief as an outline (its anchors and headings dropped), for a card titling from an outline.
     static func briefOutline(_ brief: String) -> String {
-        brief.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+        brief.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { line -> String in
             var s = replace(BriefGuard.ts, String(line), "")
-            s = replace(rx(#"^\s*#{1,6}\s*"#), s, "")
-            s = replace(rx(#"#{2,}"#), s, "")
-            return s.trimmingCharacters(in: .whitespaces)
+            s = replace(headingLineRx, s, "")
+            s = replace(inlineHashesRx, s, "")
+            return s.trimmingCharacters(in: .whitespacesAndNewlines)
         }.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    static func transcriptTitleFits(llm: ReaderLlm, card: ModelCard, ctx: Int, transcript: String) -> Bool {
-        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        let filled = card.title.prompt.replacingOccurrences(of: OnePassCard.transcript, with: trimmed)
-        let toks = llm.tokenize(llm.template.userFirst, special: true) + llm.tokenize(card.withHeader(filled), special: false) + llm.tokenize(llm.template.p2, special: true)
-        return toks.count + card.title.maxTokens + 8 <= ctx
+    private static func tokenizePrompt(llm: ReaderLlm, card: ModelCard, prompt: String) -> [Int] {
+        llm.tokenize(llm.template.userFirst, special: true)
+            + llm.tokenize(card.withHeader(prompt), special: false)
+            + llm.tokenize(llm.template.p2, special: true)
     }
 
     /// One title call (shared by the one-pass lane and the brief): the card's title prompt with `{outline}` (/`{notes}`)
     /// or `{transcript}` filled per `ModelCard.TitleCard.source`, after the card's header, temperature 0, the title
     /// grammar from the card (excluded characters banned, the reply cut by `ModelCard.TitleCard.clean`); the reply
     /// also ends at the card's `stop` string. When `source == .transcript` exceeds `ctx`, falls back to `longPrompt`
-    /// (or `prompt`) filled with `outline`.
+    /// filled with `outline` (returning `nil` if `longPrompt` is nil).
     static func titleCall(llm: ReaderLlm, card: ModelCard, ctx: Int, transcript: String?, outline: String, hardResetBefore: Bool = false, hardResetAfter: Bool = true) -> String? {
         let tc = card.title
-        let filled: String
+        let toks: [Int]
         var usedTranscript = false
         switch tc.source {
         case .outline:
-            guard !outline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            filled = tc.prompt.replacingOccurrences(of: "{outline}", with: outline).replacingOccurrences(of: "{notes}", with: outline)
+            let cleanOutline = outline.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanOutline.isEmpty else { return nil }
+            let filled = tc.prompt.replacingOccurrences(of: "{outline}", with: cleanOutline).replacingOccurrences(of: "{notes}", with: cleanOutline)
+            toks = tokenizePrompt(llm: llm, card: card, prompt: filled)
         case .transcript:
             let tx = transcript?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let txFilled = tc.prompt.replacingOccurrences(of: OnePassCard.transcript, with: tx)
-            let txToks = tx.isEmpty ? [] : llm.tokenize(llm.template.userFirst, special: true) + llm.tokenize(card.withHeader(txFilled), special: false) + llm.tokenize(llm.template.p2, special: true)
+            let txToks = tx.isEmpty ? [] : tokenizePrompt(llm: llm, card: card, prompt: txFilled)
             if !tx.isEmpty && txToks.count + tc.maxTokens + 8 <= ctx {
-                filled = txFilled
+                toks = txToks
                 usedTranscript = true
             } else {
                 let cleanOutline = outline.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !cleanOutline.isEmpty else { return nil }
-                let fallback = tc.longPrompt ?? tc.prompt
-                filled = fallback.replacingOccurrences(of: "{outline}", with: cleanOutline).replacingOccurrences(of: "{notes}", with: cleanOutline)
+                guard !cleanOutline.isEmpty, let fallback = tc.longPrompt else { return nil }
+                let filled = fallback.replacingOccurrences(of: "{outline}", with: cleanOutline).replacingOccurrences(of: "{notes}", with: cleanOutline)
+                toks = tokenizePrompt(llm: llm, card: card, prompt: filled)
             }
         }
-        if hardResetBefore, let op = llm as? OnePassLlm {
-            op.hardReset()
-        } else if usedTranscript {
-            llm.reset()
-        } else if let op = llm as? OnePassLlm {
-            op.hardReset()
-        } else {
-            llm.reset()
-        }
-        let toks = llm.tokenize(llm.template.userFirst, special: true) + llm.tokenize(card.withHeader(filled), special: false) + llm.tokenize(llm.template.p2, special: true)
+        return titleCallWithTokens(llm: llm, card: card, ctx: ctx, toks: toks, hardResetBefore: hardResetBefore || !usedTranscript, hardResetAfter: hardResetAfter)
+    }
+
+    private static func titleCallWithTokens(llm: ReaderLlm, card: ModelCard, ctx: Int, toks: [Int], hardResetBefore: Bool, hardResetAfter: Bool) -> String? {
+        let tc = card.title
+        if hardResetBefore, let op = llm as? OnePassLlm { op.hardReset() } else { llm.reset() }
         guard toks.count + tc.maxTokens + 8 <= ctx, llm.append(toks) >= 0 else { return nil }
         let ban = tc.excludeChars.isEmpty ? Set<Int>() : llm.idsContaining(tc.excludeChars).subtracting(llm.template.stopIds)
         let end = llm.template.end
@@ -118,7 +126,9 @@ final class BriefWriter {
         } else {
             raw = llm.generateGuarded(maxTokens: tc.maxTokens, stop: end, sampler: greedy, ban: ban, guard: nil) { _ in }
         }
-        if hardResetAfter, let op = llm as? OnePassLlm { op.hardReset() } else { llm.reset() }
+        if hardResetAfter {
+            if let op = llm as? OnePassLlm { op.hardReset() } else { llm.reset() }
+        }
         var reply = raw.components(separatedBy: end)[0]
         if let s = tc.stop {
             let trimmed = String(reply.drop(while: \.isWhitespace))

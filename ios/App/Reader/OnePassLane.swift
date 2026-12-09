@@ -111,6 +111,7 @@ final class OnePassLane: LineReader {
         events(.state(.summarizing, ctxMax: op.context))
         let minutes = Self.compose(replies.map { ($0.raw, $0.lines) }, card: op)
         let title = minutes.isEmpty ? nil : self.title(minutes)
+        if card.title.source == .transcript && title == nil { llm.hardReset() }
         events(.state(.done))
         return OnePassResult(minutes: minutes, title: title, parts: replies.count)
     }
