@@ -300,7 +300,14 @@ private fun WaveformStrip(micLevel: Float, active: Boolean) {
 
 /** The agent's line (then card of latest notes), pinned above the controls; tap opens the Agent panel. */
 @Composable
-private fun AgentLine(agent: AgentUiState, utterances: List<TranscriptEvent.Utterance>, onOpen: () -> Unit) {
+private fun AgentLine(
+    agent: AgentUiState,
+    utterances: List<TranscriptEvent.Utterance>,
+    onOpen: () -> Unit,
+    phase: studio.primeminutes.core.events.SummaryPhase = studio.primeminutes.core.events.SummaryPhase.IDLE,
+    partIndex: Int = 1,
+    readerDeferred: Boolean = false,
+) {
     // The live notes name speakers as the booth does (S2 → 語者 2 / 说话人 2 / Speaker 2).
     val ctx = LocalContext.current
     val known = utterances.mapNotNull { u -> u.speaker }.toSet().ifEmpty { null }
@@ -312,6 +319,9 @@ private fun AgentLine(agent: AgentUiState, utterances: List<TranscriptEvent.Utte
             agent = agent,
             onOpen = onOpen,
             modifier = if (EinkPolicy.motionAllowed(pal)) Modifier.animateContentSize() else Modifier,
+            phase = phase,
+            partIndex = maxOf(partIndex, agent.state?.window ?: 1),
+            readerDeferred = readerDeferred,
             hasUtterances = utterances.isNotEmpty(),
         )
     }

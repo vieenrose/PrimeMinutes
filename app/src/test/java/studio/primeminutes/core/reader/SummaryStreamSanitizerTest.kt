@@ -128,4 +128,35 @@ class SummaryStreamSanitizerTest {
         assertFalse(snap.fullCleanText.contains("Plan:"))
         assertTrue(snap.fullCleanText.startsWith("## Final Summary"))
     }
+
+    @Test
+    fun `resumeContinuation streams continuation tokens after stopToken`() {
+        val sanitizer = SummaryStreamSanitizer(stopToken = "<end>")
+        sanitizer.onToken("Part 1.<end>")
+        sanitizer.onToken("ignored")
+        sanitizer.resumeContinuation()
+        sanitizer.onToken(" Part 2.")
+        val snap = sanitizer.flush()
+        assertEquals("Part 1. Part 2.", snap.fullCleanText)
+    }
+
+    @Test
+    fun `isEink dedups unchanged bodyBuffer across holdback tokens`() {
+        var now = 1000L
+        var emitCount = 0
+        val sanitizer = SummaryStreamSanitizer(
+            speakerRefs = mapOf(1 to "Alice"),
+            isEink = true,
+            clockMs = { now },
+            onPartialBlock = { _, _, _, _ -> emitCount++ },
+        )
+        sanitizer.onToken("Hello.")
+        now += 1300L
+        // " " flushes, "S" is held back -> 2 emits
+        sanitizer.onToken(" S")
+        now += 1300L
+        // "1" is still held back -> bodyBuffer.length unchanged -> still 2 emits
+        sanitizer.onToken("1")
+        assertEquals(2, emitCount)
+    }
 }

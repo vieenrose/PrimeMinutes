@@ -51,8 +51,16 @@ class BriefWriter(
                 }
             }
         }
-        val brief = if (briefFits) briefWithTokens(briefToks, reuseCache = false) else null
-        val title = if (withTitle && brief != null) title(transcript = trimmed, outline = briefOutline(brief)) else null
+        val brief = if (briefFits) {
+            onPhase(SummaryPhase.WRITING_SUMMARY)
+            briefWithTokens(briefToks, reuseCache = false)
+        } else null
+        val title = if (withTitle && brief != null) {
+            onPhase(SummaryPhase.GENERATING_TITLE)
+            title(transcript = trimmed, outline = briefOutline(brief))?.also { t ->
+                if (t.isNotBlank()) onTitleReady(t)
+            }
+        } else null
         if (brief != null && title == null) llm.resetCache()
         return Result(brief, title)
     }
@@ -77,6 +85,7 @@ class BriefWriter(
             speakerRefs = speakerRefs,
             convertSimplified = convertSimplified,
             isEink = isEink,
+            stopToken = end,
             onPhase = onPhase,
             onPartialBlock = onPartialBlock,
         )

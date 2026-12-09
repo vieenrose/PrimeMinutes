@@ -730,8 +730,9 @@ object SessionReducer {
             }
             is TranscriptEvent.TitleReady -> {
                 if (!s.titleEdited && e.title.isNotBlank()) {
+                    val inFlightResummary = s.running && (s.priorSummarySnapshot != null || s.resummaryUndo != null)
                     s = s.copy(title = e.title)
-                    if (s.libraryDir != null && !s.watchingQueue) s = s.copy(sessionDirty = true)
+                    if (!inFlightResummary && s.libraryDir != null && !s.watchingQueue) s = s.copy(sessionDirty = true)
                 }
             }
             is TranscriptEvent.PartialBlock -> if (s.running) {
@@ -836,16 +837,28 @@ object SessionReducer {
                 val msg = str(R.string.status_error, e.error)
                 // pendingNextTalk: the capture wasn't saved → don't roll into a new recording.
                 s = s.copy(pendingNextTalk = false, pendingAutoProcess = false, isRecording = false)
-                // Option A Re-summarize Rollback: restore prior summary/title if a re-summarize failed.
-                if (s.priorSummarySnapshot != null) {
+                // Option A Re-summarize Rollback: restore resummaryUndo first, then priorSummarySnapshot.
+                val undo = s.resummaryUndo
+                if (undo != null) {
+                    s = s.copy(
+                        summary = undo.summary,
+                        meetingNotes = undo.notes,
+                        title = undo.title,
+                        titleEdited = undo.titleEdited,
+                        summaryEdited = undo.summaryEdited,
+                    )
+                    emit(SessionEffect.AgentReset(whole = null))
+                    undo.journal?.let { emit(SessionEffect.AgentRestore(it)) }
+                } else if (s.priorSummarySnapshot != null) {
                     s = s.copy(
                         summary = s.priorSummarySnapshot,
-                        title = s.priorTitleSnapshot ?: s.title,
-                        priorSummarySnapshot = null,
-                        priorTitleSnapshot = null,
+                        title = s.priorTitleSnapshot,
                     )
                 }
                 s = s.copy(
+                    resummaryUndo = null,
+                    priorSummarySnapshot = null,
+                    priorTitleSnapshot = null,
                     summaryPhase = SummaryPhase.FAILED,
                     completedParts = emptyList(),
                     streamingSettledBlocks = emptyList(),

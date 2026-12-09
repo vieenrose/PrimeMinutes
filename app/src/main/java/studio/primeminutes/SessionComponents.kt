@@ -378,7 +378,7 @@ internal fun CollapsibleMarkdown(
     isStreaming: Boolean = false,
 ) {
     val pal = LocalPrimeMinutesPalette.current
-    var expanded by androidx.compose.runtime.saveable.rememberSaveable(sessionId) { mutableStateOf(isStreaming) }
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(sessionId.ifEmpty { text }, isStreaming) { mutableStateOf(isStreaming) }
     var overflowed by remember(text) { mutableStateOf(false) }
     Text(
         // Speaker names (already resolved from the model's S1, S2) in their transcript colour.

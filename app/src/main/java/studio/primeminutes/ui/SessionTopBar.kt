@@ -214,6 +214,7 @@ fun SessionTopBar(
         val pct = (progress * 100f).toInt().coerceIn(0, 99)
         val displayStatus = if (running && summaryPhase != SummaryPhase.IDLE) {
             when (summaryPhase) {
+                SummaryPhase.LOADING_MODEL -> androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.capture_strip_loading)
                 SummaryPhase.TRANSCRIBING -> androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_transcribing, pct)
                 SummaryPhase.PREFILLING -> if (totalPartsEst > 1) {
                     androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.top_status_prefilling_part, partIndex, totalPartsEst, pct)

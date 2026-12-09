@@ -71,12 +71,14 @@ internal class ImportPipeline(private val host: PipelineHost) {
 
         host.emitEvent(TranscriptEvent.Status(ctx.getString(R.string.svc_transcribing)))
         host.emitEvent(TranscriptEvent.Progress(0f, reset = true))   // restart the bar for the recognition phase
-        host.emitEvent(
-            TranscriptEvent.PhaseChanged(
-                studio.primeminutes.core.events.SummaryPhase.TRANSCRIBING,
-                readerDeferred = !host.reader.liveReaderCapable(),
+        if (summarizeAfter) {
+            host.emitEvent(
+                TranscriptEvent.PhaseChanged(
+                    studio.primeminutes.core.events.SummaryPhase.TRANSCRIBING,
+                    readerDeferred = !host.reader.liveReaderCapable(),
+                )
             )
-        )
+        }
         // Generated text (summary/title/actions) and the transcript both follow the Chinese-script
         // setting; the transcript keeps the conservative s2t — see [transcriptConverter].
         val converter = host.outputConverter(cfg)

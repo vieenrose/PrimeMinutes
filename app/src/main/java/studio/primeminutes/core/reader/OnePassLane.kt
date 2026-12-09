@@ -50,7 +50,7 @@ class OnePassLane(
     private val onPhase: (SummaryPhase, Int, Int) -> Unit = { _, _, _ -> },
     private val onPartialBlock: (Int, List<String>, String, Int) -> Unit = { _, _, _, _ -> },
     private val onPartCompleted: (Int, Int, String) -> Unit = { _, _, _ -> },
-    private val onPrefillTokens: (Int) -> Unit = {},
+    private val onPrefillTokens: (Int, Int) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private val op = checkNotNull(card.onePass) { "${card.name} is not a one-pass card" }
     private val dispatcher = executor.asCoroutineDispatcher()
@@ -221,20 +221,21 @@ class OnePassLane(
     /** The part's tail, then its reply with the min-length rule, cleaned. */
     private fun closePart(last: Boolean, keepCache: Boolean = false) {
         val partIdx = parts.size + 1
-        onPhase(SummaryPhase.PREFILLING, partIdx, totalPartsEst)
+        val total = maxOf(totalPartsEst, partIdx)
+        onPhase(SummaryPhase.PREFILLING, partIdx, total)
         feedSlice()
         feed(tailTokens, "tail")
-        onPrefillTokens(llm.seqLength())
+        onPrefillTokens(partIdx, llm.seqLength())
         events(AgentEvent.State(AgentState.READING, window = partIdx, ctxTokens = llm.seqLength(), ctxMax = ctx))
         val chars = cur.joinToString("\n") { it.render() }.length
         val sanitizer = SummaryStreamSanitizer(
             partIndex = partIdx,
-            totalPartsEst = totalPartsEst,
+            totalPartsEst = total,
             speakerRefs = speakerRefs,
             convertSimplified = convertSimplified,
             isEink = isEink,
             stopToken = llm.template.end,
-            onPhase = { p -> onPhase(p, partIdx, totalPartsEst) },
+            onPhase = { p -> onPhase(p, partIdx, total) },
             onPartialBlock = onPartialBlock,
         )
         val raw = generatePart(op.minReplyChars(chars), sanitizer)
@@ -245,7 +246,7 @@ class OnePassLane(
         plan?.let(plans::add)
         minutes.takeIf { it.isNotBlank() }?.let { clean ->
             parts += clean
-            onPartCompleted(partIdx, totalPartsEst, clean)
+            onPartCompleted(partIdx, total, clean)
         }
         partLines += cur.toList()
         cur.clear()
@@ -278,6 +279,7 @@ class OnePassLane(
                 val full = OnePass.sectionCount(raw) >= OnePass.planItems(raw)
                 val ids = (if (ban) op.banUntilMin else emptySet()) + (if (full) op.banSectionAfterPlan else emptySet())
                 val n = if (ban) maxOf(48, (1.1 * (minChars - OnePass.bodyChars(raw))).toInt()) else 300
+                sanitizer.resumeContinuation()
                 val new = llm.generateWith(n, end, card.sampler, ids, seed0 + 1000 * it + (if (ban) 1 else 0)) { piece ->
                     sanitizer.onToken(piece)
                 }.substringBefore(end)

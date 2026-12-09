@@ -144,6 +144,7 @@ internal fun AgentStatusLine(
             SummaryPhase.FINALIZING -> stringResource(R.string.top_status_finalizing)
             else -> stringResource(R.string.agent_status_reading)
         }
+        phase == SummaryPhase.FAILED -> stringResource(R.string.phase_chip_failed)
         doneMeta != null && doneMeta.elapsedMs > 0L -> {
             val sec = (doneMeta.elapsedMs / 1000L).coerceAtLeast(1L).toInt()
             if (doneMeta.partsCount > 1) {

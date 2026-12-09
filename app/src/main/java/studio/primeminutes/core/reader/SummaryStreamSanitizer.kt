@@ -58,6 +58,11 @@ class SummaryStreamSanitizer(
     private var writingEmitted = false
     private var stoppedAtEndToken = false
     private var lastEmitMs = 0L
+    private var lastEmittedBodyLen = 0
+
+    fun resumeContinuation() {
+        stoppedAtEndToken = false
+    }
 
     fun onToken(piece: String) {
         if (piece.isEmpty() || stoppedAtEndToken) return
@@ -300,6 +305,7 @@ class SummaryStreamSanitizer(
 
     private fun maybeEmit(force: Boolean) {
         if (bodyBuffer.isEmpty()) return
+        if (!force && bodyBuffer.length == lastEmittedBodyLen) return
         val now = clockMs()
         val throttleMs = if (isEink) EINK_THROTTLE_MS else OLED_THROTTLE_MS
         val elapsed = now - lastEmitMs
@@ -307,6 +313,7 @@ class SummaryStreamSanitizer(
         if (!force && elapsed < throttleMs && !hasSentenceBoundary) return
 
         lastEmitMs = now
+        lastEmittedBodyLen = bodyBuffer.length
         val snap = buildSnapshot()
         onPartialBlock(partIndex, snap.settledBlocks, snap.activeTail, decodedChars)
     }

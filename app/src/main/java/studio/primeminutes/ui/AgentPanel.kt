@@ -156,7 +156,8 @@ fun AgentPanel(
         else -> SummaryPhase.LOADING_MODEL
     }
 
-    Column(modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+    val colMod = if (EinkPolicy.motionAllowed(pal)) modifier.fillMaxWidth().animateContentSize() else modifier.fillMaxWidth()
+    Column(colMod, verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             StatusDot(
                 color = if (isDone) PrimeMinutesPalette.Success else st?.let { stateColor(it.state) } ?: pal.Sky,
@@ -199,7 +200,8 @@ fun AgentPanel(
         )
         val prefillDetail = buildString {
             if (runMeta != null && runMeta.prefillTokens > 0) {
-                append("${runMeta.partsCount} part(s) · ${runMeta.prefillTokens} tokens")
+                val parts = maxOf(totalParts, runMeta.partsCount)
+                append("$parts part(s) · ${runMeta.prefillTokens} tokens")
             }
             if (runMeta?.readerDeferred == true || activePhase == SummaryPhase.DEFERRED_LOW_RAM) {
                 if (isNotEmpty()) append(" · ")

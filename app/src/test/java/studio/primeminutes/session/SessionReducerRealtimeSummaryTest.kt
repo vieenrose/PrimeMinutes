@@ -98,4 +98,47 @@ class SessionReducerRealtimeSummaryTest {
         assertFalse(cancelledSteps.asrDone)
         assertFalse(cancelledSteps.prefillDone)
     }
+
+    @Test
+    fun `titleReady during in-flight resummarize does not mark sessionDirty`() {
+        var s = SessionState(
+            config = TranscriptionConfig(),
+            running = true,
+            sessionGen = 1,
+            libraryDir = java.io.File("/tmp/session1"),
+            priorSummarySnapshot = "Old summary",
+            sessionDirty = false,
+        )
+        s = SessionReducer.onEvent(s, env, 1, TranscriptEvent.TitleReady("New Title"), null).state
+        assertEquals("New Title", s.title)
+        assertFalse(s.sessionDirty)
+    }
+
+    @Test
+    fun `failed restores full resummaryUndo including notes and null title`() {
+        val undo = ResummaryUndo(
+            summary = "Old summary",
+            notes = null,
+            title = null,
+            titleEdited = false,
+            journal = null,
+            summaryEdited = true,
+        )
+        var s = SessionState(
+            config = TranscriptionConfig(),
+            running = true,
+            sessionGen = 1,
+            title = "Partial Title",
+            resummaryUndo = undo,
+            priorSummarySnapshot = "Old summary",
+            priorTitleSnapshot = null,
+        )
+        s = SessionReducer.onEvent(s, env, 1, TranscriptEvent.Failed("Err"), null).state
+        assertEquals("Old summary", s.summary)
+        assertNull(s.title)
+        assertTrue(s.summaryEdited)
+        assertNull(s.resummaryUndo)
+        assertNull(s.priorSummarySnapshot)
+        assertEquals(SummaryPhase.FAILED, s.summaryPhase)
+    }
 }
