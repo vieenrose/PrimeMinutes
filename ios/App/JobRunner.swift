@@ -139,7 +139,26 @@ import os
             guard let onePassLlm = r.llm as? OnePassLlm else {
                 await MainActor.run { self.screen.status = L("reader_error", "one-pass session required") }; return
             }
-            let onePass = OnePassLane(llm: onePassLlm, card: rm.card, expectedSeconds: live ? nil : Int(seconds), events: { e in Task { @MainActor in agentUi.apply(e) } })
+            let lowRam = ReaderGate.readsAfterTranscription(physical: ProcessInfo.processInfo.physicalMemory, liveMinPhysical: rm.liveMinPhysicalBytes)
+            let entryPath: JobProgressAllocator.EntryPath = cached != nil ? .resummarize : (live ? .postStopLive : (lowRam ? .importLowRam : .importNormal))
+            let isPrime8 = rm.card.mode == .brief
+            let runStartedAt = Date()
+            var allocator = JobProgressAllocator(entryPath: entryPath, isPrime8: isPrime8)
+            let onePass = OnePassLane(llm: onePassLlm, card: rm.card, expectedSeconds: live ? nil : Int(seconds), events: { e in
+                Task { @MainActor in
+                    agentUi.apply(e)
+                    switch e {
+                    case .phase(let p, _, _, _, _, _, _):
+                        if p == .generatingTitle { self.jobProgress = allocator.updateTitle(fraction: 0.2) }
+                        else if p == .finalizing { self.jobProgress = allocator.markFinalizing() }
+                    case .streamUpdate(let part, _, _, let decodedChars):
+                        self.jobProgress = allocator.updateDecode(partIndex: part, decodedChars: decodedChars)
+                    case .titleReady:
+                        self.jobProgress = allocator.updateTitle(fraction: 1.0)
+                    default: break
+                    }
+                }
+            })
             let llm = r.llm; await MainActor.run { self.readerCancel = { llm.cancel() } }
             do { try onePass.start() } catch { Prefs.reportReadFailure(); await MainActor.run { self.screen.status = L("reader_error", "\(error)") }; return }
             Storage.reclaimReplaced()   // the chosen model loads: a model it replaced (kept during a migration) can go
@@ -151,7 +170,9 @@ import os
                 guard let t = s2t.utterances([u]).first else { return nil }
                 return ReaderProtocol.toLine(start: t.start, speaker: t.speaker, text: t.text)
             }
-            let lowRam = ReaderGate.readsAfterTranscription(physical: ProcessInfo.processInfo.physicalMemory, liveMinPhysical: rm.liveMinPhysicalBytes)
+            if lowRam && cached == nil {
+                await MainActor.run { agentUi.apply(.phase(.deferredLowRam, readerDeferred: true)) }
+            }
             let worker = ReaderWorker(onePass, paused: lowRam && cached == nil)
             defer { worker.stop() }
             let sk = skipper ?? SilenceSkipper()   // nothing skipped → identity
@@ -187,7 +208,8 @@ import os
                         guard live || !self.recording else { return }
                         self.screen.lines = conv.utterances(all)
                         if live { if self.recording { self.screen.status = L("recording_s", Int(fed)) }; return }
-                        self.jobProgress = 0.8 * min(1, (max(0, fed - en.length) + offset) / max(seconds, 1))
+                        let asrFrac = min(1, (max(0, fed - en.length) + offset) / max(seconds, 1))
+                        self.jobProgress = allocator.updateAsr(fraction: asrFrac)
                         self.screen.status = L("transcribing_s", Int(max(0, fed - en.length) + offset), Int(seconds))
                     }
                     Stage.set("idle")
@@ -224,7 +246,7 @@ import os
             // No speech (silence, fillers, noise tags): the AI notes model is not run on it (Android SpeechCheck).
             let silent = !SpeechCheck.hasSpeech(final.map(\.text))
             if silent { worker.stop(); StatusLog.add("trace no speech: AI notes model not run") }
-            else { worker.drain { d, t in Task { @MainActor in self.jobProgress = 0.8 + 0.2 * Double(d) / Double(max(t, 1)); guard live || !self.recording else { return }; self.screen.status = L("reading_s", d, t) } } }
+            else { worker.drain { d, t in Task { @MainActor in self.jobProgress = allocator.updatePrefill(fraction: Double(d) / Double(max(t, 1))); agentUi.apply(.phase(.prefilling, part: 1, totalPartsEst: max(1, onePass.estimatedParts))); guard live || !self.recording else { return }; self.screen.status = L("reading_s", d, t) } } }
             // Stopped while reading: no title, prose or archive; the complete transcript checkpoint stays, so Resume
             // runs the reader alone (ResumePlan.readerOnly). Its session is cancelled and dropped with this run.
             func stoppedReading() -> Bool { guard StopFlag.on else { return false }; StatusLog.add("trace stop while reading: transcript kept, the reader reruns on resume"); return true }
@@ -243,6 +265,16 @@ import os
             let why = readError.map { String(String(describing: $0).split(separator: "\n").first ?? "").prefix(120) }
             await MainActor.run { guard live || !self.recording else { return }; self.screen.lines = fl; self.screen.notes = []; self.screen.title = ft; self.screen.summary = summaryText; let ns = Set(fl.map(\.speaker)).count; self.screen.status = why.map { L("summary_failed") + " [\($0)]" } ?? (ns > 1 ? L("status_transcript_lines_speakers", fl.count, ns) : L("status_transcript_lines", fl.count)); self.screen.agent.apply(.state(.done, notes: 0)) }
             await self.archive(lines: fl, notes: [], title: ft, summary: summaryText, seconds: live ? (eng?.fedSeconds ?? 0) : seconds, job: job)
+            await MainActor.run {
+                self.jobProgress = 1.0
+                let elapsedMs = Int(Date().timeIntervalSince(runStartedAt) * 1000)
+                if let why {
+                    agentUi.apply(.phase(.failed))
+                    agentUi.failureReason = String(why)
+                } else {
+                    agentUi.apply(.runCompleted(elapsedMs: elapsedMs, partsCount: onePassOut?.parts ?? 1, modelLabel: rm.card.name))
+                }
+            }
             if let job { Checkpoint.remove(job.id); await self.queue.remove(job.id) }
             Stage.set("idle")
         }.value

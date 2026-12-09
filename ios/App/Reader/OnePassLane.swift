@@ -43,6 +43,8 @@ final class OnePassLane: LineReader {
     private let card: ModelCard
     private let op: OnePassCard
     private let events: (AgentEvent) -> Void
+    private let sanitizerFactory: () -> SummaryStreamSanitizer
+    var estimatedParts: Int = 1
     private let clock: () -> UInt64
     /// The meeting's expected length (a file's duration), for the head's length range; nil = live (`liveAssumedS`).
     private let expectedSeconds: Int?
@@ -70,9 +72,10 @@ final class OnePassLane: LineReader {
     private var started = false
 
     init(llm: OnePassLlm, card: ModelCard, expectedSeconds: Int? = nil, events: @escaping (AgentEvent) -> Void = { _ in },
+         sanitizerFactory: @escaping () -> SummaryStreamSanitizer = { SummaryStreamSanitizer() },
          clock: @escaping () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }) {
         precondition(card.mode == .onePass && card.onePass != nil, "OnePassLane needs a one_pass card")
-        self.llm = llm; self.card = card; self.op = card.onePass!; self.events = events; self.clock = clock; self.expectedSeconds = expectedSeconds
+        self.llm = llm; self.card = card; self.op = card.onePass!; self.events = events; self.sanitizerFactory = sanitizerFactory; self.clock = clock; self.expectedSeconds = expectedSeconds
     }
 
     /// Tokens a part may hold before its tail and reply: context − reply − slack − tail, and at most the head plus the
@@ -110,8 +113,14 @@ final class OnePassLane: LineReader {
         if !partLines.isEmpty { try closePart(last: true) }
         events(.state(.summarizing, ctxMax: op.context))
         let minutes = Self.compose(replies.map { ($0.raw, $0.lines) }, card: op)
+        let totalParts = max(estimatedParts, replies.count)
+        events(.phase(.generatingTitle, part: replies.count, totalPartsEst: totalParts))
         let title = minutes.isEmpty ? nil : self.title(minutes)
+        if let title, !title.isEmpty {
+            events(.titleReady(title))
+        }
         if card.title.source == .transcript && title == nil { llm.hardReset() }
+        events(.phase(.finalizing, part: replies.count, totalPartsEst: totalParts))
         events(.state(.done))
         return OnePassResult(minutes: minutes, title: title, parts: replies.count)
     }
@@ -185,8 +194,38 @@ final class OnePassLane: LineReader {
         try feed(tailToks, "tail")
         let minChars = op.minReplyChars(partChars: partLines.map { $0.render() }.joined(separator: "\n").count)
         let k = replies.count + 1, t0 = clock()
+        let totalParts = max(estimatedParts, k)
         events(.state(.reading, window: k, ctxTokens: llm.seqLength, ctxMax: op.context))
-        let raw = generatePart(minChars: minChars) { events(.turnToken(window: k, piece: $0)) }
+        let sanitizer = sanitizerFactory()
+        var lastEmitNs: UInt64 = 0
+        var emittedPhase: SummaryPhase? = nil
+        let raw = generatePart(minChars: minChars) { piece in
+            events(.turnToken(window: k, piece: piece))
+            let prevState = sanitizer.state
+            let nextState = sanitizer.push(piece)
+            if nextState != prevState {
+                if nextState == .inPlan && emittedPhase != .structuring {
+                    emittedPhase = .structuring
+                    events(.phase(.structuring, part: k, totalPartsEst: totalParts))
+                } else if nextState == .inBody && emittedPhase != .writingSummary {
+                    emittedPhase = .writingSummary
+                    events(.phase(.writingSummary, part: k, totalPartsEst: totalParts))
+                }
+            }
+            let now = DispatchTime.now().uptimeNanoseconds
+            if nextState == .inBody && now &- lastEmitNs >= 75_000_000 {
+                lastEmitNs = now
+                let snap = sanitizer.snapshot()
+                events(.streamUpdate(part: k, settledBlocks: snap.settledBlocks, activeTail: snap.activeTail, decodedChars: snap.decodedChars))
+            }
+        }
+        let (_, finalDecodedChars) = sanitizer.finishPart()
+        let finalSnap = sanitizer.snapshot()
+        if finalSnap.state == .inBody {
+            events(.streamUpdate(part: k, settledBlocks: finalSnap.settledBlocks, activeTail: finalSnap.activeTail, decodedChars: finalDecodedChars))
+        }
+        let cleanedPart = Self.cleanPart(raw, known: partLines.map { ReaderProtocol.formatTs($0.startS) }, card: op, turnEnd: card.template.end).minutes
+        events(.partReady(part: k, totalPartsEst: totalParts, cleanMarkdown: cleanedPart))
         events(.turnDone(window: k, reply: raw, kept: 0, ms: Int((clock() - t0) / 1_000_000)))
         replies.append((raw, partLines))
         partLines = []; partChars = 0

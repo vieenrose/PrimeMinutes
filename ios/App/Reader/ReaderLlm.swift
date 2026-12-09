@@ -84,6 +84,11 @@ enum AgentEvent {
     case noteKept(Note)
     case noteDropped(window: Int, line: String, reason: DropReason)
     case restart(count: Int, ctxBefore: Int, ctxAfter: Int)
+    case phase(SummaryPhase, part: Int = 1, totalPartsEst: Int = 1, readerDeferred: Bool = false, prefilledChars: Int = 0, totalChars: Int = 0, prefillTokens: Int = 0)
+    case titleReady(String)
+    case partReady(part: Int, totalPartsEst: Int, cleanMarkdown: String)
+    case streamUpdate(part: Int, settledBlocks: [String], activeTail: String, decodedChars: Int)
+    case runCompleted(elapsedMs: Int, partsCount: Int, modelLabel: String)
 }
 
 struct ReaderError: Error, CustomStringConvertible { let description: String }

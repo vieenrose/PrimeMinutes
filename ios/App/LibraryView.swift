@@ -530,7 +530,14 @@ struct LiveJobView: View {
     }
     private func tint(_ k: Int) -> Color { Self.palette[max(0, k) % Self.palette.count] }
     /// The run as the finished meeting shows it: its lines, names and the reader's notes so far.
-    private var shownSession: Session { var s = liveSession; s.notes = m.screen.agent.notes; return s }
+    private var shownSession: Session {
+        var s = liveSession
+        s.notes = m.screen.agent.notes
+        if let liveTitle = m.screen.agent.liveTitle, !liveTitle.isEmpty {
+            s.title = liveTitle
+        }
+        return s
+    }
     /// The run's screen: the finished meeting's layout (SessionView) fed from the live run — meta line + 摘要 / 筆記 n /
     /// 逐字稿, the pinned run status, the summary layout with the reader's status line, the same transcript rows.
     /// Edits wait for the saved meeting, except naming a speaker (Android: one meeting screen, running or done).
@@ -541,7 +548,7 @@ struct LiveJobView: View {
         let seekPlay: (Double) -> Void = { if player.available { player.seekPlay($0) } }
         let summary = SessionSummaryTab(session: v, busy: true, showActions: false, showProcess: false, palette: Self.palette, names: names, refs: refs,
             playerAvailable: player.available, onSeekPlay: seekPlay, onCopySummary: {}, onEditSummary: {}, onCopyActions: {}, onEditActions: {},
-            onToggleProcess: { agentOpen = true }, notesSection: { _, _ in AnyView(EmptyView()) }, running: true)
+            onToggleProcess: { agentOpen = true }, notesSection: { _, _ in AnyView(EmptyView()) }, running: true, agent: m.screen.agent)
         let transcript = LazyVStack(alignment: .leading, spacing: 8) {
             if v.lines.isEmpty { Vox.fine(L("capture_live_waiting")).padding(.top, 8) }
             else {
