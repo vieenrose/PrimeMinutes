@@ -8,6 +8,16 @@ The harness is model-agnostic: everything model-specific lives in the registry e
 model card. If a step below needs a code change outside those two places, stop and fix the harness
 first.
 
+> **Prime6-era note (2026-12):** the v4 note reader was removed — `MeetingReader`, `ReaderLane`,
+> `ReaderGuard`, `ReaderParityTest` and `tools/reader-parity/` no longer exist on Android, and new
+> summarizers are one-pass (`one_pass`) or brief (`brief`) cards, not note readers. Steps below that
+> name the reader parity golden, the reader guard or `system_prompt.txt` are the v4 record and do
+> not apply to a Prime6/Prime8 candidate: use `OnePassTest` / `OnePassCardTest` (host, no model) and
+> the §4 regression gate instead. Naming: "E4B mobile-v2" is now displayed as **Prime4** (internal
+> id and HF slug unchanged); Prime8 is still a scaffold (`pendingArtifacts`), not a shippable
+> candidate. Ask runs on the 4k `ASK_MODELS` in a separate engine (`auxCtx` = 4096), not on the
+> 32k summarizer (`askOnV6` off).
+
 | Where | Android | iOS |
 |---|---|---|
 | Registry (files, sizes, sha256, revision) | `app/src/main/java/studio/primeminutes/core/models/LlmRegistry.kt` | `ios/App/ModelStore.swift` (`ReaderModel.e2b` / `.e4b`) |
@@ -75,7 +85,8 @@ first.
 ## 6. Device: memory, lag, Ask latency
 
 On the reference phones (Android: Note10+ test app; iOS: iPhone 14 Pro Max; plus the smallest
-supported RAM class for the model, E4B only on 8 GB phones):
+supported RAM class for the model — Prime4, the Ask model, only on phones from `E4B_MIN_RAM`
+(7 GiB) that have it installed):
 
 - [ ] Peak RSS of ASR + diarizer + reader during a live recording leaves the phone usable (no
       low-memory kill over a 60-minute meeting). Settings → AI benchmark (debug builds,

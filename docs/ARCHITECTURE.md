@@ -18,8 +18,8 @@ as a `Flow` from a **foreground service** and collected by Compose. Incremental 
 | `server/routers/api.py` (HTTP) | `service/TranscriptionService.kt` | foreground service, not a router |
 | NDJSON events | `core/events/TranscriptEvent.kt` | sealed Flow events; `AgentEvent`s ride inside for the Agent panel |
 | `asr.py::transcribe_file` + `diarization.py` | `core/asr/NemoStreamEngine.kt` + `cpp/nemo/` | ONE streaming pass: X-ASR (CrispASR) + Nemotron-3 diarization (audio.cpp) on one timeline |
-| `summarization.py::summarize_transcript` | `core/reader/` (`MeetingReader`, `ReaderLane`, `ReaderProtocol`) | live reading agent on the mobile LiteRT engine (prefix-reusing) |
-| `get_llm` (lru_cache) | `core/llm/MfaEngine.kt` + `MfaSession.kt` + `cpp/mfa/` | one model resident |
+| `summarization.py::summarize_transcript` | `core/reader/` (`OnePassLane`, `OnePass`) driven by `service/ReaderWorker.kt` | v6 one-pass summarizer: the transcript is prefilled append-only (live or post-hoc), each part's minutes are written in one reply, then merged and titled |
+| `get_llm` (lru_cache) | `core/llm/MfaEngine.kt` + `MfaSession.kt` + `cpp/mfa/` | one model resident per engine instance (the summarizer and Ask each have their own) |
 | `utils.py` registry + lazy download | `core/models/ModelManager.kt`, `LlmRegistry.kt` | revision- and SHA-256-pinned |
 | `get_speaker_color` | `data/Session.kt::speakerColor` | same palette idea |
 | global `state` (app.js) | `data/Session.kt` | reset on new audio source |
@@ -29,10 +29,14 @@ as a `Flow` from a **foreground service** and collected by Compose. Incremental 
 
 - **LangChain is dropped.** It was used only for chunking + prompt templates; both are a
   few lines of Kotlin. Inference runs on a fork of the LiteRT-LM CPU engine (`cpp/mfa/`).
-- **The summarizer is an agent, not a map-reduce.** The model reads the transcript as it
-  arrives and writes typed, cited notes (see "Meeting reader"); the summary is written from
-  those notes. The old chunked summarizer, verifier and action-item extractor are gone —
-  action items are the reader's `ACTION` notes.
+- **The summarizer is one-pass, not a reading agent.** The v6 models (`service/ReaderWorker.kt`,
+  `core/reader/OnePassLane.kt`) prefill the transcript append-only, write each part's minutes in a
+  single reply (with a min-length rule and a meta guard), merge the parts and write one title. The
+  v4 note reader (`MeetingReader`/`ReaderLane`, typed notes, action items) was removed in 2026-12;
+  meetings saved by it keep their notes in the file but they are not shown any more.
+- **Ask is a separate engine, not the summarizer.** Ask runs in its own `MfaEngine` on the 4k Gemma
+  `ASK_MODELS` (`auxCtx` = 4096; `LlmRegistry.askSpec`, `askOnV6` off by default), never co-resident
+  with a Prime6 summary. See "Ask" below.
 - **ffmpeg is dropped.** `ffmpeg-kit` was archived in 2025; MediaCodec covers decode and
   removes a native dependency and a license question.
 - **Podcasts are optional.** Network ingestion (`online/`: podcast search, episodes and
@@ -40,18 +44,25 @@ as a `Flow` from a **foreground service** and collected by Compose. Incremental 
   removed for legal reasons; a link of theirs shared to the app gets an explanation only; the only other network traffic is the model download and a daily
   update check. Releases are GitHub APKs only (`.github/workflows/release.yml`).
 - **Models are openly licensed.** ASR: X-ASR zh-en (Apache-2.0); diarization: Nemotron-3
-  Diarization (OpenMDW-1.1); summarizer: the Gemma-4-E2B meeting agent (Apache-2.0).
+  Diarization (OpenMDW-1.1); summarizers: Prime6-3.5GB and Prime6-2GB, the v6 one-pass models
+  (Prime6-3.5GB is built on Nvidia Nemotron 3.5 Bolt 4GB); Ask: Prime4 (the fine-tuned Gemma 4 E4B
+  mobile-v2; the display name is **Prime4**, the internal id and Hugging Face slug are unchanged)
+  or the E2B mobile-v1 agent. Prime8 is a scaffold entry only (`pendingArtifacts = true` in
+  `LlmRegistry`): listed in code, never offered, downloaded or run.
 
 ## Three concurrent lanes
 
-With 5 GB of RAM or more (`LIVE_READER_MIN_RAM` = 4 GiB of `totalMem`), recording and imports run three
-lanes at once:
+The live gate is the maximum of the generic `LIVE_READER_MIN_RAM` (4 GiB of `totalMem`, in
+`service/ReaderWorker.kt`) and the selected model's own `liveMinRam`, and the phone also needs
+`HwInfo.liveCapable()` (at least 6 cores): Prime6-3.5GB reads live from `PRIME6_MIN_RAM` = 7 GiB
+(an "8 GB" phone; `PRIME6_MIN_RAM_GB` = 8), Prime6-2GB from `PRIME6_2GB_MIN_RAM` = 5 GiB. Below
+its gate a model still summarizes — after transcription, post-hoc (same protocol):
 
 ```
 mic/decode → [NemoStreamEngine: ASR + diarization] → UtteranceSnapshot (stable prefix)
-                                                        ↓ ReaderLane (low-priority thread)
-                              MeetingReader: prefill segments while people talk → every ~2k tokens
-                              a reading turn writes typed, cited notes → prose summary at stop
+                                                        ↓ OnePassLane (low-priority thread)
+              prefill settled turns append-only → at a part close, feed op.tail + turn suffix,
+              write the part's minutes in one reply → merge parts + one title call
 ```
 
 ASR keeps priority — it is the only lane that loses data when late; the reader queues lines and
@@ -74,43 +85,68 @@ Speakers are always produced: there is no switch to turn diarization off, and re
 same audio gives the same tags. The *live* speaker delay (5–30 s) changes when the booth freezes a line's speaker,
 not the saved transcript; the transcription latency changes the words (live and saved).
 
-Two ggml copies share the process (CrispASR's, audio.cpp's). audio.cpp builds as
-`libaudiocpp.so` with its ggml hidden behind a version script; CrispASR and its ggml link
-statically into `libprimeminutes-nemo.so`, which exports only JNI symbols. Both are CMake
-ExternalProjects from the `native/audiocpp`, `native/crispasr` and `native/crispasr-ggml`
-submodules, compiled for `armv8.2-a+dotprod` (ARMv8.0 devices are unsupported,
-checked by `core/power/CpuSupport.kt`).
+By default the engine runs without ggml (`NEMO_NO_GGML` is ON in `app/src/main/cpp/CMakeLists.txt`):
+LiteRT graphs plus plain C++ host parts (`nemo/xasr_host.cc`, `diar_host.cc`), and `libaudiocpp.so`
+is not built. With it OFF (the legacy ggml path) two ggml copies share the process — audio.cpp's
+hidden in `libaudiocpp.so`, CrispASR's static inside `libprimeminutes-nemo.so` (JNI-only exports);
+never make them share symbols. Everything native is built for `armv8.2-a+dotprod` (ARMv8.0 devices
+are refused at launch, `core/power/CpuSupport.kt`). No i8mm: the reference phones lack it.
 
 `tools/nemo-eval/` drives the same engine on the host for accuracy runs.
 
-## Meeting reader (`core/reader/`)
+## One-pass summarizer (`core/reader/`, `service/ReaderWorker.kt`)
 
-The summarizer is a Gemma-4 model fine-tuned as a reading agent, in Google's mobile graph format:
-E2B mobile-v1 by default, E4B mobile-v2 on 8 GB phones (E4B mobile-v1 is `replacedBy` v2: a saved v1
-choice reads as v2, v1 keeps running until v2 is installed, then its files are reclaimed; pinned in `LlmRegistry`; the weights and
-`system_prompt.txt` are pinned together and must stay paired).
+The summarizer is a v6 one-pass model in Google's mobile graph format, picked by RAM in
+`LlmRegistry` (`v6For(totalMem)`): **Prime6-3.5GB** (Nvidia Nemotron 3.5 Bolt 4GB family;
+`PRIME6_MIN_RAM` = 7 GiB, an "8 GB" phone) or **Prime6-2GB** (the default on every other phone;
+offered with no lower RAM gate, live-reading from `PRIME6_2GB_MIN_RAM` = 5 GiB). Both run at
+32k context (`maxCtx` 32768) with their model card (`model_cards/prime6-*.json`: template,
+sampler, one-pass prompt, title grammar, Ask section). **Prime8** (`prime8-d4e`, brief mode) is a
+scaffold: `pendingArtifacts` keeps it out of Settings, downloads and the pipeline until its
+weights are published (see `docs/design/prime8-scaffold.md`).
 
 - **Engine.** `cpp/mfa/` is the forked LiteRT-LM CPU engine (vieenrose/LiteRT-LM, branch
   `mobile-fused-attention`) on the stock `libLiteRt.so`, with the attention fused into one int8
-  op. It keeps no sessions: it reuses the longest prompt prefix already in its KV cache, so
-  `MfaSession` (the `ReaderLlm`) keeps the token list and resends it. Context is 4k, so the
-  reader runs `ReaderBudget.MOBILE` (window 1,500 tokens, journal compacted to 1,200) and the
-  title/prose calls read the notes compacted to 3,900 characters (`compactNotes`).
-- **Protocol.** `ReaderProtocol` + `MeetingReader` are a port of upstream `eval/phone_live.py`
-  (vieenrose/meeting-summarizer): journal header, ~20 s segments, a window closed at ~2,000 tokens,
-  a reading turn of up to 400 tokens writing `NOTE [m:ss] (TYPE) text` lines (DECISION, ACTION,
-  NUMBER, OPEN-ISSUE, PROPOSAL), a guard that files suggestions as PROPOSAL (`reclassify`), and a
-  restart with a compacted journal when the 8,192-token budget would be passed. The model was
-  trained on this exact text, so deviations cost quality.
-- **Parity.** `ReaderParityTest` replays a golden produced by running the real `phone_live.py`
-  (`tools/reader-parity/make_golden.py`); the Kotlin output must stay byte-identical.
-- **After reading.** `ReaderLane.prose` writes the summary as prose from the notes with one extra
-  call (not part of the upstream protocol; fallback: the notes grouped by type), then the title.
-  Action items are the journal's `ACTION` notes.
-- **UI.** `AgentEvent`s (state, fed segments, streamed reply tokens, kept/dropped notes) drive the
-  Agent strip in the booth and the Agent panel on the session screen (`ui/AgentPanel.kt`). Notes
-  are working notes, not minutes: decisions, actions and numbers carry a "check" chip that jumps
-  to the quoted line.
+  op and a split int8 KV cache. It keeps no sessions: `MfaSession` (the `ReaderLlm`) keeps the
+  token list and reuses the longest prompt prefix already in the cache. The engine also enforces
+  the SWA-512 append-only guard (`ONE_PASS_SWA_WINDOW` = 512); the cards' `swa_snapshots` (4) let
+  the title call fork from the minutes' cache instead of a full re-prefill.
+- **Protocol (`OnePassLane` + `OnePass`).** The prompt is split at `{transcript}` into a head
+  (prefilled first) and `op.tail` (the prompt after the transcript slot, fed only at a part's
+  close, together with the template's turn suffix). Parts are planned at speaker changes
+  (`OnePass.planParts`): whole turns while they fit the token budget, a monologue cut inside at
+  the last line that fits. A part's reply is made into minutes by the meta guard, timestamp
+  repair, **merge6** and list stripping (`OnePass.cleanPart`): merge6 is the *intra-part* merge —
+  while a part has more than `maxTopics` (6) `##` sections, the adjacent pair with the smallest
+  combined length (whitespace and `[m:ss]` anchors excluded) becomes one section titled `A；B`.
+  The parts are then joined in order by `OnePass.mergeParts` (`"\n\n"`, blank parts dropped) —
+  that join is not merge6. The reply's end-of-turn ids are banned until it reaches
+  `minReplyChars(partChars)` = min(`minChars`, `minFraction` × part characters) (1500 and 0.07 in
+  the shipped Prime6 cards; `ModelCard.OnePassCard.minReplyChars`), with up to `minRounds`
+  continuation rounds. One title call follows (card grammar: at most 36 characters).
+- **Tests.** The pure protocol is unit-tested on the JVM (`OnePassTest`, `OnePassCardTest`);
+  there is no `ReaderParityTest`/`tools/reader-parity` any more — the v4 reader they replayed was
+  removed with the v6 migration (see `docs/design/prime6-migration.md` §8).
+- **Live or post-hoc.** `ReaderWorker.liveReaderCapable()` gates the live lane (see "Three
+  concurrent lanes"); below the gate the same `OnePassLane` runs over the finished transcript.
+  Live prefill takes only settled utterances (a watermark at least ~10 s behind the live edge,
+  `OnePass.Watermark`), in slices of at least `feedSliceTokens` (512).
+- **UI.** `AgentEvent`s (loading, prefilling/reading part k, writing part k, summary, done, and
+  the context fill) drive the reading-state panel (`ui/AgentPanel.kt`). There are no typed notes
+  any more: a session has a summary and a title. Meetings saved by the v4 reader keep their
+  journal in the file (written back on save) but it is not shown.
+
+## Ask (`core/ask/AskEngine.kt`)
+
+Ask (in-meeting and library Q&A over retrieved excerpts) does **not** run on Prime6. It loads a
+separate `MfaEngine` with a Gemma model from `LlmRegistry.ASK_MODELS` at that model's 4k context:
+`auxCtx` = min(`maxCtx`, `AUX_CTX` = 4096) — so a 32k summarizer never allocates a 32k cache for
+Ask, the benchmark or backend probes. Which Ask model: **Prime4** (display name for the fine-tuned
+E4B mobile-v2, id `gemma4-e4b-meeting-agent-zh-mobile-v2`, HF `Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT`
+— slug and `mobile-v2/…` paths unchanged) on a phone that fits it (`E4B_MIN_RAM` = 7 GiB) **and**
+has it installed, else the E2B mobile-v1 agent (`LlmRegistry.askSpec`). The `askOnV6` flag (off by
+default, no UI) is the only path that runs Ask on the summarizer at its 4k aux context. Ask is
+refused while a recording, transcription or summary runs, so it is never co-resident with Prime6.
 
 ## Sessions, library and queue
 
@@ -120,8 +156,9 @@ choice reads as v2, v1 keeps running until v2 is installed, then its files are r
   batches work so each model loads once per batch. "Next talk" saves and starts the next
   recording while the previous one waits in the queue.
 - **Session files** (`core/session/PrimeMinutesSession.kt`): a finished session embeds transcript,
-  speakers, summary, action items and notes into the `.m4a`, which plays anywhere and reopens in
-  Prime Minutes (legacy `.ogg` sessions still open, but are no longer written). Autosave (`SessionAutosave`) keeps edits.
+  speakers, summary and title into the `.m4a`, which plays anywhere and reopens in Prime Minutes
+  (legacy `.ogg` sessions still open, but are no longer written; a v4-era notes journal in an old
+  file is preserved on save but not shown). Autosave (`SessionAutosave`) keeps edits.
 - **Exports** (`core/export/`): PDF, Markdown, plain text and SRT/VTT/LRC subtitles.
 - **Edits** (`data/SpeakerEdits.kt`): reassign a line to another speaker, merge two speakers,
   rename; these are pure relabels, the saved file round-trips them.

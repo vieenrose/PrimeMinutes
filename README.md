@@ -28,7 +28,7 @@
 
 Android 安裝時如果被擋：Play 安全防護跳出警告，點「更多詳細資料 → 仍要安裝」；小米／HyperOS 在安全提示中選擇允許即可（[#6](https://github.com/vieenrose/PrimeMinutes/issues/6)）。
 
-第一次開啟會先下載模型（Prime6-2GB 約 3.4 GB；8 GB 以上 RAM 可改用 Prime6-3.5GB 約 4.4 GB，可設定只用 Wi‑Fi）。開啟「向會議提問」時另會使用 Prime4/E2B 模型。
+第一次開啟會先下載模型（Prime6-2GB 約 3.4 GB；8 GB 以上 RAM 可改用 Prime6-3.5GB 約 4.4 GB，可設定只用 Wi‑Fi）。開啟「向會議提問」時另會使用 Prime4/E2B 模型（獨立的 4k 引擎，不是 Prime6；Prime4 只在 RAM 達 7 GiB 以上且已安裝時使用，其餘使用 E2B）。
 
 ## 能做什麼
 

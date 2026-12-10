@@ -1,5 +1,12 @@
 # Reader weights mobile-v2 vs mobile-v1 (E2B, E4B) — evaluation 2026-10-17, follow-up 2026-10-18
 
+> Naming/status note (docs sync): this is the historical 2026-10 evaluation; its result tables keep
+> the era's labels. "E4B mobile-v2" is the model now displayed as **Prime4** (internal id
+> `gemma4-e4b-meeting-agent-zh-mobile-v2` and HF slug `Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT`
+> unchanged — those references below are kept verbatim so downloads/links do not break). The v4
+> reader it evaluated was retired in 2026-12 (summarizer: Prime6-3.5GB / Prime6-2GB); Prime4 now
+> serves Ask only.
+
 **Updated verdict (2026-10-18, after the model developer's feedback, §5–§8): switch E4B to mobile-v2
 with the prose budget lifted to 1600 tokens; keep E2B on mobile-v1; lift the prose budget for the v1
 cards too.** Two findings of the first report are withdrawn: the E2B "11–16 % slower" on the Note10+

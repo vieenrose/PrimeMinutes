@@ -6,6 +6,20 @@ The maintainer publishes both on HF with a manifest (sizes, SHA-256, revision) a
 engine. Until then `LlmRegistry` holds TODO placeholders (`pendingArtifacts = true`) and the v4 readers
 stay. Nothing below is deleted yet.
 
+## 0. Outcome (read first — the plan below is the 2026-12-04 record, kept as history)
+
+Done: both v6 models are published and shipped (Prime6-3.5GB @33c54830, Prime6-2GB @c740721f; no
+`pendingArtifacts`). The v4 reader was removed (§8, 2026-12-06) — including `tools/reader-parity`
+and `ReaderParityTest` — and the Gemma cards are gone as *reader* cards (the two Ask cards returned
+as Ask-only specs, §7). Display naming: the Ask model formerly called "E4B mobile-v2" is now
+**Prime4** (same internal id `gemma4-e4b-meeting-agent-zh-mobile-v2` and HF slug
+`Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT`; only the display name changed). **Prime8** remains a
+scaffold (`pendingArtifacts = true`, never offered/downloaded/run; `docs/design/prime8-scaffold.md`).
+Shipped gates (code, `LlmRegistry`): Prime6-3.5GB offered and live from `PRIME6_MIN_RAM` = 7 GiB;
+Prime6-2GB offered on every phone (`minRam` = 0) and live from `PRIME6_2GB_MIN_RAM` = 5 GiB.
+Ask (§7, superseding §4): separate engine on the 4k `ASK_MODELS` (`auxCtx` = 4096), Prime4 when the
+phone reaches `E4B_MIN_RAM` (7 GiB) and has it installed else E2B; `askOnV6` off.
+
 ## 1. Already in place (branch prime6-v6-android)
 
 - Engine: per-token int8 KV, full sampler (repeat, DRY, bias, min-length EOS ban), SWA-512 append-only guard
@@ -24,8 +38,10 @@ stay. Nothing below is deleted yet.
 | Prime6-2GB | ≥ 5 GiB | 6 GB | ~3.1 GB / ~4.4 GB |
 | none | < 5 GiB | 4 GB | no on-device summary (open question below) |
 
-The live-reading gate is the model's gate (`ReaderWorker.liveReaderCapable`). If 6 GB phones fail at 32k,
-lower Prime6-2GB's `maxCtx` to 16k before raising the gate.
+The live-reading gate is the model's gate (`ReaderWorker.liveReaderCapable`: the generic
+4 GiB floor and the model's `liveMinRam`, plus at least 6 cores). If 6 GB phones fail at 32k,
+lower Prime6-2GB's `maxCtx` to 16k before raising the gate. (As shipped, §0: the table's ≥ 5 GiB
+row is Prime6-2GB's *live* gate — it is offered below 5 GiB too, and summarizes post-hoc there.)
 
 ## 3. What goes in the migration version
 
@@ -65,7 +81,8 @@ Commit order (each one builds and passes `testDebugUnitTest`):
   only writing them stops. Keep the readers of the notes sidecar and `ExportNotes` (old meetings export as before).
 - **Provenance.** Old meetings keep their model id (`LlmRegistry.byId` must still resolve v4 ids to a name:
   keep a tiny "retired" table of id → display name when the specs go).
-- **Ask / RAG.** Today Ask loads the reader spec with the Gemma card's Ask prompts (`AskEngine.open`). After the
+- **Ask / RAG.** *(Superseded by §7: Ask keeps the Gemma models in a separate engine; it does not
+  run on Prime6 unless `askOnV6` is set.)* Today Ask loads the reader spec with the Gemma card's Ask prompts (`AskEngine.open`). After the
   removal it runs on the phone's v6 model at `auxCtx` = 4096 with the v6 card's `ask` section (today a copy of
   the mobile-v2 prompts). **Maintainer question:** is Prime6 trained / acceptable for citation-tagged Q&A with
   those prompts, or does it ship its own Ask prompt (or a separate small Ask model)? Ask retrieval
@@ -113,7 +130,7 @@ maintainer's 3.12 GB (VmHWM, 3,600-token prompt) to confirm the 7 GiB gate.
 - Live prefill in `feed_slice_tokens` (512) slices; the tail + turn suffix only at Stop.
 - zh-CN: OpenCC s2t on the transcript before the model; the minutes go back to the user's script after merge6.
 - Ask (owner decision 2026-12-06, supersedes the line below): Ask keeps the Gemma meeting agent until Prime8 —
-  E4B mobile-v2 on phones from `E4B_MIN_RAM` that have it installed, else E2B mobile-v1 (`LlmRegistry.askSpec`,
+  Prime4 (display name; id `gemma4-e4b-meeting-agent-zh-mobile-v2`, HF slug unchanged) on phones from `E4B_MIN_RAM` (7 GiB) that have it installed, else E2B mobile-v1 (`LlmRegistry.askSpec`,
   `ASK_MODELS`: outside `ALL`, never offered as summarizer; cards `gemma4-meeting-agent-zh{,-v2}.json` restored
   byte-identical, mode `reader` read for template/sampler/Ask only). Ask is on by default (key `askOn`); the
   Gemma model is fetched in the background only when Ask is on (`ModelPrefetch.maybeFetchAsk`). Their folders are
