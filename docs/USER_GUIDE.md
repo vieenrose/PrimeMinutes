@@ -462,6 +462,8 @@ scripts/test-on-device.sh <實機序號> -- -e class studio.primeminutes.AddSour
 
 Compose 介面測試需在實機上執行（x86_64 模擬器上會出現 “Unable to resolve activity”，見腳本開頭說明）。
 
+要在「經過 R8 壓縮的 APK」上跑同一批測試（與正式版相同的壓縮設定），加 `--minify`：腳本會先編譯一份未壓縮的基準 APK，再用 `scripts/r8-test-refs-check.py` 比對壓縮後是否仍留有測試需要的類別，通過後才安裝到手機（這一層檢查之前沒有，Compose 測試類別整個死在 `InfiniteAnimationPolicy$DefaultImpls` 而 App 本身正常）。
+
 ---
 
 ## 附錄 A. 示範影片與更多畫面

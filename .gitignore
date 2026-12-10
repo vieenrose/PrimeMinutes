@@ -21,3 +21,6 @@ local.properties
 /shared/
 tools/nemo-eval/build/
 tools/nemo-eval/build-android/
+
+# Python helpers under scripts/ and tools/ run from the repo root; importing one leaves this.
+__pycache__/
