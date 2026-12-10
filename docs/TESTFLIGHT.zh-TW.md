@@ -57,7 +57,7 @@
 - 每次上傳新版本都必須提高建置號碼（`ios/App/Info.plist` 的 `CFBundleVersion`），例如 `11` 的下一版是 `12`。同一個號碼上傳過一次，就不能再用。
 - TestFlight 建置版本有效期為 **90 天**。
 - 裝置需求：
-  - 建議使用 6 GB 以上記憶體的 iPhone，例如 iPhone 14 Pro Max；iPhone XR（3 GB）無法執行摘要模型。
+  - 需要 4 GB 以上記憶體的 iPhone（6 GB 以上最順，例如 iPhone 14 Pro Max）；3 GB 機型（如 iPhone XR）無法執行摘要模型。
   - 背景處理需要 iOS 26 以上。
 - 選用（讓之後可以自動上傳）：在「使用者與存取權限 → 整合 → App Store Connect API」建立金鑰，角色選「App 管理」。
   - 下載 `.p8` 檔並放到 Mac 上。

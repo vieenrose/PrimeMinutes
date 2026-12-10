@@ -142,7 +142,7 @@ flowchart TD
 **分享內容**
 
 1. **整場會議**：錄音、逐字稿、說話者、摘要與你的修改合成一個 `.pmin` 檔（相容匯入舊版含筆記的 `.pmin`），對方用 Prime Minutes（iPhone 或 Android）打開就還原，不必重新處理。
-2. **摘要＋逐字稿**：選 **PDF** 或 **Word**（記得上次的選擇）。文件依序是標題（日期、長度、說話者）、摘要、逐字稿；摘要裡的每個時間都連到它引用的那段逐字稿，那段旁邊有「↑ 摘要」可跳回。開啟 **附上錄音** 會另外附一個 `.m4a`；錄音很大或來自 Podcast 等線上來源時預設關閉。
+2. **摘要＋逐字稿**：選 **PDF** 或 **Word**（記得上次的選擇）。文件依序是標題（日期、長度、說話者）、摘要、待辦事項、逐字稿；摘要裡的每個時間都連到它引用的那段逐字稿，那段旁邊有「↑ 摘要」可跳回。開啟 **附上錄音** 會另外附一個 `.m4a`；錄音很大或來自 Podcast 等線上來源時預設關閉。
 3. **只有錄音**：`.m4a`。
 
 含錄音的選項會提醒「含所有與會者的聲音」；線上來源的場次提醒版權。
@@ -162,7 +162,7 @@ App 不登入任何帳號，也不直接上傳到雲端。
 | 節點 | 預期結果 | 驗證 |
 |---|---|---|
 | 分享面板 | 三種內容（含大小）、PDF／Word、附上錄音、分享到三類 | ✅ 手動（iPhone 14 Pro Max，ShareUITests） |
-| PDF／Word | 標題、摘要、逐字稿；時間連到逐字稿、「↑ 摘要」連回 | ✅ 自動（ShareCoreTests）、✅ 模擬器（Quick Look） |
+| PDF／Word | 標題、摘要、待辦事項、逐字稿；時間連到逐字稿、「↑ 摘要」連回 | ✅ 自動（ShareCoreTests）、✅ 模擬器（Quick Look） |
 | 電子郵件 | 新郵件，檔案已附上；無郵件帳號時改用分享面板 | ⬜（ShareUITests testMail 有自動流程，本次未執行） |
 | 收到 .pmin | 還原、標示「收到」、重複時詢問 | ✅ 手動 |
 
@@ -239,7 +239,7 @@ App 不登入任何帳號，也不直接上傳到雲端。
 | 原話預覽 | 點時間點後，播放器上方跳出被引用的那幾句：引用的那句反白，後面的句子跟著播放捲動；**在逐字稿中查看** 跳到逐字稿分頁的同一句，✕ 或一陣子沒操作就收起 | ✅ 手動（iPhone 14 Pro Max） |
 | 沒有摘要 | 顯示「沒有偵測到語音」或「尚無摘要」說明 | ⬜ |
 | 沒有可記的內容 | 摘要只有一行「這段錄音沒有需要記下的事項」 | ⬜ |
-| 很長的會議 | 筆記多到一次寫不完時（約 40–75 分鐘以上，依討論密度而定），摘要分成最多四段依時間順序撰寫，涵蓋開頭到結尾，摘要較長、撰寫也較久；較短的會議仍一次寫成 | ✅ 自動（ProseTests） |
+| 很長的會議 | 逐字稿超過 Prime6 的上下文（32k，扣掉回覆與提示後）時，摘要依說話者分界切成多段、每段各寫一次再依序接合，涵蓋開頭到結尾，摘要較長、撰寫也較久；較短的會議仍一次寫成 | ⬜ |
 | 模型已更換 | 開啟以舊模型摘要的場次時，提示重新摘要 | ⬜ |
 
 <p><img src="guide/10b-long-summary.png" width="200" alt="60 分鐘會議的分段摘要（開頭）"> <img src="guide/10c-long-summary-later.png" width="200" alt="分段摘要的後段"></p>
@@ -376,7 +376,7 @@ App 不登入任何帳號，也不直接上傳到雲端。
 | <img src="screenshots/search.gif" width="260" alt="語意搜尋"> | <img src="screenshots/ask.gif" width="260" alt="向會議提問"> |
 | 輸入「大家的車要停哪裡」：用詞不同也找得到停車的段落；點段落就從該處開始播放。 | 輸入「誰負責聯絡遊覽車公司？」再點「提問」：摘錄標有語者，回答指出「語者 3」並附上出處（等待段 ×4）。 |
 
-iPhone 17e，E4B 行動版 v2。搜尋在輸入時先比對關鍵字，一兩秒後補上語意相近的結果；提問約 15 秒完成，作答時面板顯示目前的階段與秒數。
+iPhone 17e，Prime4。搜尋在輸入時先比對關鍵字，一兩秒後補上語意相近的結果；提問約 15 秒完成，作答時面板顯示目前的階段與秒數。
 
 <p><img src="screenshots/agent-live.gif" width="280" alt="錄音與 Prime6 即時處理進度"><br><sub>錄音進行中即時轉錄與閱讀，停下後由 Prime6 一次寫出主題摘要（iPhone 13，Prime6‑2GB）。</sub></p>
 
@@ -393,8 +393,8 @@ iPhone 17e，E4B 行動版 v2。搜尋在輸入時先比對關鍵字，一兩秒
 ## 附錄 C. 運作方式
 
 - **聽寫**：[nemo-x-asr-diarizer](https://github.com/vieenrose/nemo-x-asr-diarizer.cpp)：語音辨識（X-ASR）與語者分離（Nemotron-3）在同一條時間軸上的串流引擎，以 C 介面接到 Swift；換人的位置會對齊語者分離偵測到的起點（不重疊時）。
-- **主題摘要**：Prime6‑2GB（4–6 GB RAM 的 iPhone）或 Prime6‑3.5GB（8 GB 以上 RAM 的 iPhone），在 LiteRT 上執行（[自訂引擎](https://github.com/vieenrose/LiteRT-LM/tree/mobile-fused-attention)，`CLiteRTLM.xcframework`），停下後一次讀完整場逐字稿，寫出附 `[m:ss]` 時間引用的主題摘要與 36 字以內的標題。
-- **搜尋與提問**：[EmbeddingGemma 2 270M](https://huggingface.co/Luigi/primeminutes-embed-litert)（LiteRT，動態 int8）把每段逐字稿與摘要轉成向量，查詢時與關鍵字比對的結果融合（RRF）；「提問」先找出最相關的兩場會議，把分數最高的段落交給 Prime4 / E2B 提問模型作答。
+- **主題摘要**：Prime6‑2GB（4–6 GB RAM 的 iPhone）或 Prime6‑3.5GB（8 GB 以上 RAM 的 iPhone，底層為 Nvidia Nemotron 3.5 Bolt 4GB），在 LiteRT 上執行（[自訂引擎](https://github.com/vieenrose/LiteRT-LM/tree/mobile-fused-attention)，`CLiteRTLM.xcframework`），停下後讀完整場逐字稿（過長時依上下文分段），寫出附 `[m:ss]` 時間引用的主題摘要與 36 字以內的標題。Prime8 仍是未發布的 scaffold（模型卡與 brief 流程已就位，但未固定版本、不提供下載），不在目前的摘要模型選項中。
+- **搜尋與提問**：[EmbeddingGemma 2 270M](https://huggingface.co/Luigi/primeminutes-embed-litert)（LiteRT，動態 int8）把每段逐字稿與摘要轉成向量，查詢時與關鍵字比對的結果融合（RRF）；「提問」先找出最相關的兩場會議，把分數最高的段落交給提問模型作答：6 GB 以上且已下載時用 Prime4，否則用 E2B（Prime6 摘要模型僅在內部開關開啟時才用於提問）。
 - **辨識聲音**：[CAM++ zh-en](https://huggingface.co/Luigi/primeminutes-speaker-litert)（3D-Speaker）在 CPU 上執行（約 8 分鐘的會議約 3 秒），只在沒有錄音、轉錄或摘要時，且電量高於 20% 或充電中才在背景計算。
 
 ## 附錄 D. 已知限制

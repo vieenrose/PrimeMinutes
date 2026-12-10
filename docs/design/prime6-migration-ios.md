@@ -1,9 +1,21 @@
 # Prime6 migration on iOS: removing the Gemma note readers
 
-Status: plan only (2026-12-04, branch `prime6-v6-ios`). Nothing below is deleted yet.
+Status: plan (2026-12-04, branch `prime6-v6-ios`), implemented on `origin/ios` — the plan below is kept as
+the historical record. Current state, verified against `ios/App`:
 
-Owner decision: the next Prime Minutes version replaces every earlier summarizer (Gemma-4 E2B / E4B mobile-v1/v2
-note readers) with two v6 one-pass models, chosen by RAM:
+- Both Prime6 models are pinned (repo, revision, sizes, sha256) and offered by RAM gate (`ReaderModel.offered`);
+  the Settings summarizer choices are Prime6-3.5GB and Prime6-2GB only.
+- The Gemma note-reader lane is gone: `JobRunner` requires a one-pass session (`OnePassLlm`), and the former
+  `Reader/MeetingReader.swift` / `Reader/ReaderSummarizer.swift` no longer exist. New meetings get minutes
+  (no notes); old notes stay readable.
+- The Gemma meeting-agent cards stay, for Ask only: Ask runs on Prime4 (internal id `E4B-v2`) on a phone that
+  fits it (≥ 5 GiB) and has it installed, else E2B — unless the internal `askOnV6` switch is on, when it runs
+  on the Prime6 summarizer. (So §2's Ask-on-Prime6 proposal was not adopted as the default.)
+- Prime8 is still a scaffold: its `prime8-d4e` card and brief lane exist, but the model is unpinned
+  (revision `TODO`, no files) and is neither offered nor run.
+
+Owner decision: the next Prime Minutes version replaces every earlier summarizer (Gemma-4 E2B, E4B mobile-v1
+and Prime4 note readers) with two v6 one-pass models, chosen by RAM:
 
 | Model | Offered on | Live (beside ASR) | Card |
 |---|---|---|---|
@@ -13,8 +25,9 @@ note readers) with two v6 one-pass models, chosen by RAM:
 All gates are estimates (ModelStore.swift comments) and need device validation on a 4 GB, a 6 GB and an 8 GB iPhone.
 3 GB phones (below `ReaderGate.readAfterTranscriptionBelow`) get no summarizer: transcript only (open question below).
 
-Blocked on the maintainer: Hugging Face repos, revisions, file layout, sizes and sha256 of both models, the manifest
-format, and the custom LiteRT engine (today `ReaderModel.pinned` is false for both, so neither is offered).
+Pinned (see the status note above): both models' Hugging Face repos, revisions, file layout, sizes and sha256
+live in `ModelStore.swift` (`prime6Artifacts` / `prime6SmallArtifacts`, `engineReady: true`), so
+`ReaderModel.pinned` is true and both are offered on the phones their gates allow.
 
 ## 1. What goes
 
