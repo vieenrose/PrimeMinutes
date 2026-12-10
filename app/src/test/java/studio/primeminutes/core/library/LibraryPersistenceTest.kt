@@ -12,6 +12,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.robolectric.RobolectricTestRunner
 import studio.primeminutes.core.events.TranscriptEvent
 import java.io.File
@@ -114,4 +116,40 @@ class LibraryPersistenceTest {
         assertEquals(listOf("b"), ProcessingQueue.ids(ctx))
         assertNotNull(SessionLibrary.root(ctx))
     }
+    @Test fun pendingTranscriptReportsFailureForUnserializableUtterances() {
+        val e = SessionLibrary.promoteRecording(ctx, wav(), 5)!!
+        // Out-of-range ASR timestamps: the write reports false (QueueRunner fails the item
+        // cleanly) and no sidecar residue is left to resume from.
+        val bad = TranscriptEvent.Utterance(0, "bad", Double.NaN, 1.0, 0)
+        assertFalse(SessionLibrary.savePendingTranscript(e, listOf(bad), "fp-A"))
+        assertNull(SessionLibrary.loadPendingTranscript(e, "fp-A"))
+        val neg = TranscriptEvent.Utterance(0, "bad", -1.0, 1.0, 0)
+        assertFalse(SessionLibrary.savePendingTranscript(e, listOf(neg), "fp-A"))
+        assertTrue(SessionLibrary.savePendingTranscript(e, listOf(utt(0, "ok")), "fp-A"))
+        assertEquals(listOf("ok"), SessionLibrary.loadPendingTranscript(e, "fp-A")!!.map { it.text })
+    }
+
+    @Test fun importSharedRejectsHostileManifestWithoutOrphanDirOrJournal() {
+        val src = File(ctx.cacheDir, "received.m4a").apply { writeBytes(ByteArray(64)) }
+        val hostile = JSONObject(
+            """{"primeminutes_version":2,"utterances":[{"index":0,"start":"NaN","end":1.0,"text":"x"}],"speaker_names":{}}"""
+        )
+        assertNull(SessionLibrary.importShared(ctx, src, hostile, convert = null, keepId = true))
+        assertFalse("received temp file cleaned up", src.exists())
+        val leftovers = SessionLibrary.root(ctx).listFiles()?.toList() ?: emptyList()
+        assertTrue("no orphan library dir left behind: $leftovers", leftovers.isEmpty())
+        assertTrue(SessionLibrary.pendingEdits(ctx).isEmpty())
+    }
+
+    @Test fun foldEditsDropsUnparseableJournalInsteadOfKeepingItForever() {
+        val e = SessionLibrary.promoteRecording(ctx, wav(), 5)!!
+        val bad = JSONObject(
+            """{"primeminutes_version":2,"utterances":[{"index":0,"start":"Infinity","end":1.0,"text":"x"}],"speaker_names":{}}"""
+        ).put(EditJournal.REV, EditJournal.nextRev(e.dir))
+        EditJournal.write(e.dir, bad)
+        assertTrue(EditJournal.exists(e.dir))
+        runBlocking { SessionLibrary.foldEdits(ctx, e.id) }
+        assertFalse("unparseable journal dropped, not kept shadowing the session", EditJournal.exists(e.dir))
+    }
+
 }

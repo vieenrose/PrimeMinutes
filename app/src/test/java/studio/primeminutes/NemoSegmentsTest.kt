@@ -62,4 +62,21 @@ class NemoSegmentsTest {
         val out = conv.apply(UtteranceSnapshot(listOf(Utterance(0, "a", 0.0, 1.0, speaker = 3))))
         assertEquals(3, out.utterances[0].speaker)
     }
+    @Test
+    fun skipsSegmentsWithOutOfRangeTimestamps() {
+        // ASR boundary guard: non-finite, negative and absurd segment times are dropped,
+        // valid segments survive with renumbered indexes.
+        val raw = rec(0, Double.NaN, 2.5, "nan start") +
+            rec(0, 0.0, Double.POSITIVE_INFINITY, "inf end") +
+            rec(0, -1.0, 2.5, "negative start") +
+            rec(0, 0.0, 1e300, "oversized end") +
+            rec(1, 2.5, 3.0, "good")
+        val u = NemoStreamEngine.parseSegments(raw)
+        assertEquals(1, u.size)
+        assertEquals("good", u[0].text)
+        assertEquals(0, u[0].index)
+        assertEquals(2.5, u[0].startSec, 0.0)
+        assertEquals(3.0, u[0].endSec, 0.0)
+    }
+
 }

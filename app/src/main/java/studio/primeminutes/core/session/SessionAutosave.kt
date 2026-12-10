@@ -56,7 +56,7 @@ object SessionAutosave {
             for (u in snapshot.utterances) {
                 val o = JSONObject()
                 o.put("index", u.index); o.put("text", u.text)
-                o.put("startSec", u.startSec); o.put("endSec", u.endSec)
+                o.put("startSec", PrimeMinutesSession.finiteSeconds(u.startSec, "start")); o.put("endSec", PrimeMinutesSession.finiteSeconds(u.endSec, "end"))
                 u.speaker?.let { o.put("speaker", it) }
                 utts.put(o)
             }
@@ -90,8 +90,8 @@ object SessionAutosave {
                 TranscriptEvent.Utterance(
                     index = o.getInt("index"),
                     text = o.getString("text"),
-                    startSec = o.getDouble("startSec"),
-                    endSec = o.getDouble("endSec"),
+                    startSec = PrimeMinutesSession.finiteSeconds(o.getDouble("startSec"), "start"),
+                    endSec = PrimeMinutesSession.finiteSeconds(o.getDouble("endSec"), "end"),
                     speaker = if (o.has("speaker")) o.getInt("speaker") else null,
                 )
             }

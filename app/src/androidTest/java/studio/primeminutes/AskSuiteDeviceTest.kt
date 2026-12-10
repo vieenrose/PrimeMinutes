@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,8 +30,9 @@ import java.io.File
  * the whole library, one fresh conversation each, with the shipped reader.
  *
  * Skipped unless the corpus is pushed (`/data/local/tmp/asksuite/<meeting>.asr.json` +
- * `<meeting>.summary.json` {title, summary}) and skipped outright on the real app id: it WIPES the
- * library of the package it runs in.
+ * `<meeting>.summary.json` {title, summary}), skipped outright on the real app id (it WIPES the
+ * library of the package it runs in), and skipped via `Assume` — before any wipe — when
+ * `AskEngine.available` reports the embedder/reader models absent.
  *
  *   am instrument -w -e class studio.primeminutes.AskSuiteDeviceTest \
  *     [-e suite heldout|v1|both] [-e limit N] [-e lang zh|en] [-e tag run1] ...
@@ -73,10 +75,19 @@ class AskSuiteDeviceTest {
             val j = JSONObject(inst.context.assets.open("ask_suite/ask_suite_$s.json").use { String(it.readBytes()) })
             val qs = j.getJSONArray("questions")
             List(qs.length()) { qs.getJSONObject(it) }
-        }.filter { langOnly == null || it.getString("lang") == langOnly || it.isNull("meeting") }.take(limit)
+        }.filter { langOnly == null || it.getString("lang") == langOnly }.take(limit)
         assertTrue("suite is empty", suites.isNotEmpty())
 
+        // Availability BEFORE the wipe: a missing-model run must skip cleanly, not destroy the
+        // seeded library and then fail on the model check halfway through.
+        assumeTrue("Ask models not ready (embedder + reader)", AskEngine.available(ctx))
+
         // ---- the library: one entry per meeting, indexed
+        // Hoisted out of the try below: the summary/asserts after the finally still read these.
+        val results = JSONArray()
+        var seedSec = 0.0
+        var minAvailKb = Long.MAX_VALUE; var peakRssKb = 0L; var peakPssKb = 0L
+        try {
         SessionLibrary.root(ctx).deleteRecursively()
         val src = inst.context.assets.open("en.wav").use { it.readBytes() }
         val ids = LinkedHashMap<String, String>()
@@ -98,12 +109,11 @@ class AskSuiteDeviceTest {
             assertTrue("$name not indexed", LibraryIndexer.index(ctx, SessionLibrary.byId(ctx, built.id)!!))
             ids[name] = built.id
         }
-        val seedSec = (System.nanoTime() - tSeed) / 1e9
+        seedSec = (System.nanoTime() - tSeed) / 1e9
         val entries = ids.values.map { SessionLibrary.byId(ctx, it)!! }
         val nameOf = ids.entries.associate { it.value to it.key }
         val hans = OpenCcConverter.get(ctx, ChineseScript.SIMPLIFIED)
         android.util.Log.i("AskSuite", "seeded ${entries.size} meetings in ${"%.1f".format(seedSec)} s; ${suites.size} questions; Ask model ${AskEngine.askSpec(ctx).id}")
-        assertTrue("Ask models not ready (embedder + reader)", AskEngine.available(ctx))
 
         fun has(text: String, groups: JSONArray): Boolean {
             val t = text.lowercase().replace(Regex("""(?<=\d)[ ,](?=\d)"""), "")
@@ -112,11 +122,11 @@ class AskSuiteDeviceTest {
             }
         }
 
-        val results = JSONArray()
-        var minAvailKb = Long.MAX_VALUE; var peakRssKb = 0L; var peakPssKb = 0L
         for ((qi, q) in suites.withIndex()) {
             AskEngine.reset(); delay(300)
             var tFirst = 0L
+            var timedOut = false
+            var refusedBusy = false
             val t0 = System.nanoTime()
             coroutineScope {
                 val watch = launch(Dispatchers.Default) {
@@ -126,8 +136,15 @@ class AskSuiteDeviceTest {
                 delay(200)
                 while (true) {
                     val t = AskEngine.turns.value.lastOrNull(); val p = AskEngine.phase.value
-                    if (t != null && t.done && (p is AskEngine.Phase.Idle || p is AskEngine.Phase.Failed || p is AskEngine.Phase.Busy)) break
-                    if ((System.nanoTime() - t0) / 1e9 > 600) break
+                    // Phase.Busy means the ask was refused (a job is running): record it and stop
+                    // waiting, but the explicit asserts below fail the run on it — never pass silently.
+                    if (p is AskEngine.Phase.Busy) { refusedBusy = true; break }
+                    // Failed first, unconditionally: a retrieve() failure sets Failed before any
+                    // turn exists (t == null), so waiting for t.done would stall the full 600 s.
+                    // AskEngine publishes done=true before setting Failed, so this is safe.
+                    if (p is AskEngine.Phase.Failed) break
+                    if (t != null && t.done && p is AskEngine.Phase.Idle) break
+                    if ((System.nanoTime() - t0) / 1e9 > 600) { timedOut = true; break }
                     delay(100)
                 }
                 watch.cancel()
@@ -147,6 +164,7 @@ class AskSuiteDeviceTest {
             results.put(
                 JSONObject().put("id", q.getString("id")).put("lang", q.getString("lang")).put("q", q.getString("q"))
                     .put("unanswerable", unanswerable).put("correct_kw", correct).put("retrieved", retrieved)
+                    .put("timed_out", timedOut).put("refused_busy", refusedBusy).put("unfinished", turn?.done != true)
                     .put("phase", AskEngine.phase.value.toString()).put("answer", ans)
                     .put("total_sec", total).put("first_token_sec", if (tFirst == 0L) -1.0 else (tFirst - t0) / 1e9)
                     .put("retrieval_ms", AskEngine.lastRetrievalMs).put("prompt_tokens", AskEngine.lastPromptTokens)
@@ -155,7 +173,12 @@ class AskSuiteDeviceTest {
             android.util.Log.i("AskSuite", "[${qi + 1}/${suites.size}] ${q.getString("id")} ${if (correct) "OK" else "MISS"} ${"%.1f".format(total)} s prompt ${AskEngine.lastPromptTokens} avail ${avail / 1024} MiB")
             File(ctx.getExternalFilesDir(null), "ask_suite_$tagName.json").writeText(results.toString(1))
         }
-        AskEngine.release(); delay(500)
+        } finally {
+            // Deterministic cleanup on every path (seed failure, question failure, success):
+            // the reader model is freed and the engine released before the test returns/throws.
+            // NonCancellable so an external cancellation can't skip the release wait.
+            withContext(kotlinx.coroutines.NonCancellable) { AskEngine.release(); delay(500) }
+        }
 
         fun pct(pred: (JSONObject) -> Boolean, sel: (JSONObject) -> Boolean): String {
             val xs = (0 until results.length()).map { results.getJSONObject(it) }.filter(sel)
@@ -170,8 +193,12 @@ class AskSuiteDeviceTest {
             "min_avail_mib=${minAvailKb / 1024} peak_vmhwm_mib=${peakRssKb / 1024} peak_pss_mib=${peakPssKb / 1024} seed_sec=${"%.0f".format(seedSec)}"
         android.util.Log.i("AskSuite", summary)
         File(ctx.getExternalFilesDir(null), "ask_suite_$tagName.summary.txt").writeText(summary + "\n")
-        assertTrue("some question hit the 600 s cap / failed: see ask_suite_$tagName.json",
-            (0 until results.length()).none { results.getJSONObject(it).getString("phase").startsWith("Failed") })
+        assertTrue("some question hit the 600 s timeout, was refused (Phase.Busy), failed or stayed unfinished: see ask_suite_$tagName.json",
+            (0 until results.length()).none { idx ->
+                val o = results.getJSONObject(idx)
+                o.optBoolean("timed_out") || o.optBoolean("refused_busy") || o.optBoolean("unfinished") ||
+                    o.getString("phase").contains("Failed") || o.getString("phase").contains("Busy")
+            })
         Unit
     }
 }
