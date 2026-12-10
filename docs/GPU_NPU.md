@@ -2,6 +2,13 @@
 
 **Verdict (2026-10-10): the GPU works for Gemma 4 E2B on Android (ML Drift OpenCL) and iOS (ML Drift Metal), with its own graph, and is offered in Settings once its correctness test passed. The CPU stays the default: on the phones measured the GPU is not faster at writing. The NPU stays hidden (no runtime ships).**
 
+> **Current status (verified against `core/hw/Backend.kt`): only the CPU is offered today**
+> (`Backend.offered` = CPU only, decision 2026-10-13: neither GPU nor NPU gave a gain, so both are
+> hidden from users; a GPU choice saved by an older build falls back to the CPU). The GPU/NPU
+> probe code and crash guard remain, and this study below is kept as the record of the measured
+> 2026-10 results. "E4B" in the measurements below is the v4-era reader now displayed as **Prime4**
+> (internal id and Hugging Face slug unchanged).
+
 ## The GPU path (2026-10-10)
 - **Graph**: `mobile-v1/mfa-gpu/prefill_decode_fused.tflite` in `Luigi/gemma-4-E2B-meeting-agent-zh-GGUF` (~800 MB, E2B only), without the custom CPU attention op. Downloaded only when the user tests the GPU.
 - **KV cache in GPU buffers**: the cache tensors are created from the compiled model's output requirements and left bound as outputs (as LiteRT-LM does); with the cache in host memory the GPU got the first token right and then wrote garbage.
@@ -31,7 +38,7 @@
 - **Choice**: CPU is the default. GPU / NPU chips are greyed until their test passed on this phone and app version; a failed load later falls back to the CPU on its own.
 - **Crash guard**: a GPU / NPU probe that kills the process is recorded as "crashed" on the next launch and stays off.
 - **Status line**: the GPU gauge appears only while the reader runs on the GPU; an NPU tag only while it runs on the NPU (no app-readable NPU load exists).
-- Measured on the Note10+: CPU 6.0 tokens/s written, 36 tokens/s read (E4B); GPU and NPU not usable.
+- Measured on the Note10+: CPU 6.0 tokens/s written, 36 tokens/s read (Prime4); GPU and NPU not usable.
 
 ## To make it work on a Snapdragon 8 Elite Gen 5
 1. A reader graph without the custom attention op (Google's stock graph) for the GPU, or an NPU-compiled graph (AOT for SM8850) from the LiteRT-LM NPU flow.

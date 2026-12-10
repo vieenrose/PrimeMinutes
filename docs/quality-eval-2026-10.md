@@ -1,5 +1,10 @@
 # Quality evaluation on public meetings — 2026-10
 
+> Naming/status note (docs sync): historical evaluation, tables unchanged. The v4 reader it
+> measured (`ReaderLane`, E2B/E4B) was retired in 2026-12; the summarizer is now Prime6-3.5GB /
+> Prime6-2GB (32k, one-pass). "E4B mobile-v2" below is now displayed as **Prime4** (internal id
+> and HF slug unchanged). Ask still runs the 4k Gemma models (Prime4/E2B) in a separate engine.
+
 Prime Minutes measured end to end on public multi-speaker meetings, on a Linux host, with the shipped
 models and the app's own code paths: AISHELL-4 (Mandarin, 6 test meetings, 229 min) and AMI (English,
 4 meetings, 149 min). Scope: transcription + speakers, the reader's notes, and Ask over the library.

@@ -67,11 +67,12 @@ answer-language words all come from the model card as for the global Ask
    threshold), 20 passages max; chunks map to their first line, notes to their time.
 3. **Ask retrieval** — same `Retrieval` knobs (800 excerpt tokens, 8 excerpts); routing skipped; each
    list (dense, BM25) gives up to 16 candidates (the global `routeDepth`) of this meeting. A named
-   person's lines keep the note bonus. The reader model is loaded on demand as for the global Ask.
+   person's lines keep the note bonus. The Ask model (Prime4 / E2B, in its own engine at 4k
+   `auxCtx` — not the Prime6 summarizer) is loaded on demand as for the global Ask.
 4. **Not indexed yet** (no search model, or the index is still being built): Ask still works with the
    keyword half only, on chunks cut on the fly with the index's own chunker (`SessionIndex.units`,
    token count estimated); the index is requested in the background. Search by meaning is hidden.
-   In-meeting Ask therefore needs only the AI notes model; the search model makes it better.
+   In-meeting Ask therefore needs only the Ask model; the search model makes it better.
 5. **Still processing** (queued, transcribing, reading): search works on the lines and notes shown so
    far (keyword only — the index is built after the reading). Ask follows the global rule: it waits
    until no job runs (the pipeline always wins on CPU and memory) and says so.
