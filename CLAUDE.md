@@ -12,10 +12,13 @@ git submodule update --init          # NOT --recursive: audio.cpp's nested submo
 ./gradlew testDebugUnitTest          # JVM unit tests (app/src/test)
 ./gradlew testDebugUnitTest --tests 'studio.primeminutes.core.llm.SummarizerTest'   # single class/method
 scripts/test-on-device.sh [serial]   # instrumented tests on a device — use this, NOT connectedAndroidTest
+scripts/test-on-device.sh [serial] --minify   # same suite against the R8-minified app (proguard-debug-tests.pro keeps)
+scripts/r8-test-refs-check.py <unminified.apk> <minified.apk> <androidTest.apk>   # R8 took a class the tests name?
 ./gradlew assembleRelease -PreleaseSmoke   # true release-R8 build as studio.primeminutes.androidtest, debug-signed: launch-smoke before every release
 ```
 
 - `connectedAndroidTest` uninstalls the release-signed app first, wiping the user's sessions and ~1.7 GB of models. `scripts/test-on-device.sh` installs under `-PisolatedTestId` (`studio.primeminutes.androidtest`) so it coexists; read its header for known "Unable to resolve activity" pitfalls.
+- `-PminifyDebug` runs the debug app through the release R8 rules plus `app/proguard-debug-tests.pro` (test-only keeps; never in release, never in `-PreleaseSmoke`). The instrumented APK is minified too — but only when `assembleDebug` and `assembleDebugAndroidTest` run in ONE invocation. The test APK links against the app's copy of Compose/collection/tracing and the Kotlin stdlib, so those are kept by name; `scripts/r8-test-refs-check.py` proves R8 did not remove a class the suite references (it killed the whole Compose UI suite on device before the keeps, items 124/140).
 - `tools/nemo-eval/build_host.sh` builds a host driver of the ASR+diarization engine (see `tools/nemo-eval/README.md` for the AMI/AISHELL-4 accuracy run); `tools/validate_llm.py`, `tools/faithfulness.py` — offline LLM/summary quality checks.
 - Only `:app` is in the Gradle build; `shared/` and `desktop/` are not included modules.
 

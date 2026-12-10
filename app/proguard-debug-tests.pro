@@ -13,6 +13,11 @@
 #   run in ONE invocation under `-PminifyDebug`; AGP then applies `testProguardFiles`
 #   (proguard-android-test.pro, which only adds a `-dontwarn` for androidx.test's compile-time
 #   errorprone annotations) to the test APK. This file never applies to the test APK.
+#   Measured again while wiring the item-140 check: what decides it is the PROPERTY, not how the
+#   tasks are grouped — `:app:assembleDebugAndroidTest -PminifyDebug --dry-run` puts BOTH
+#   minifyDebugWithR8 and minifyDebugAndroidTestWithR8 in the graph (and the test APK shrinks from
+#   3202 classes to 2445); without the property neither task exists. So that -dontwarn is needed for
+#   any `-PminifyDebug` invocation that builds the test APK, not just the combined one.
 # - The keeps below therefore only have to stop R8 from renaming/stripping, in the APP apk, the
 #   classes the test runtime reaches by real name (our own classes, the shared Kotlin stdlib the
 #   test APK links against, and the Compose/support classes Compose tests call into).
@@ -33,3 +38,12 @@
 -keep class androidx.compose.** { *; }
 -keep class androidx.collection.** { *; }
 -keep class androidx.tracing.** { *; }
+
+# Checked by scripts/r8-test-refs-check.py, which compares this app APK against the same debug build
+# without R8 and fails if a class the instrumented APK references by name disappeared — i.e. exactly
+# the device-only failure above, caught before the phone is wired up (scripts/test-on-device.sh
+# --minify runs it). Read it as the budget for these three keeps: dropping all three costs 5 classes
+# (InfiniteAnimationPolicy$DefaultImpls, PlatformTextInputInterceptor, ui.unit.DpRect,
+# ui.viewinterop.AndroidView_androidKt, ui.window.DialogWindowProvider) and ~40 member references, so
+# the blanket package keeps are wider than that floor; widening the shrink back would need a device
+# run per class, which is why the check and not a narrower rule is what guards this file.

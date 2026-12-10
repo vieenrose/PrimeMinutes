@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the instrumented suite on a real device WITHOUT touching an installed release build.
 #
-#   scripts/test-on-device.sh [adb-serial] [-- extra am instrument args]
+#   scripts/test-on-device.sh [adb-serial] [--minify] [-- extra am instrument args]
 #
 # The problem this solves: instrumented tests need a debug-signed studio.primeminutes, and Android
 # refuses to install that over a release-signed one. Gradle's connectedAndroidTest resolves the
@@ -20,6 +20,31 @@
 # own code. Before a release, also launch-smoke `./gradlew assembleRelease -PreleaseSmoke` (the
 # real release R8 rules, same .androidtest id, debug-signed; not instrumentable).
 #
+# --minify closes that gap for the instrumented suite: the app APK goes through R8 with the RELEASE
+# keep rules plus the test-only keeps in app/proguard-debug-tests.pro, so an R8 bug that only shows
+# up once names are rewritten is caught on the phone instead of in the release. Three things about
+# it, two of which are already paid for with a device run:
+#   * -PminifyDebug minifies the TEST APK as well as the app: both minifyDebugWithR8 and
+#     minifyDebugAndroidTestWithR8 are in the task graph for any invocation carrying the property
+#     (./gradlew :app:assembleDebugAndroidTest -PminifyDebug --dry-run shows them). The fix for the
+#     build that died on androidx.test's compile-time-only errorprone annotations (item 124 §6) is
+#     therefore app/proguard-android-test.pro via testProguardFiles — not a way of grouping tasks.
+#   * R8 shrinks classes the app itself never uses that the tests do reach by name — the test APK
+#     links against the app's copy of Compose, the Kotlin stdlib, androidx.collection and
+#     androidx.tracing. app/proguard-debug-tests.pro keeps those; when they were missing, every
+#     createComposeRule() class died with NoClassDefFoundError …InfiniteAnimationPolicy$DefaultImpls
+#     on both test phones while the app itself ran fine (items 124 / 140).
+#   * so the build is checked BEFORE the phone is touched: scripts/r8-test-refs-check.py compares the
+#     minified app against the same debug build without R8 and fails if a class the suite references
+#     disappeared. The unminified build below exists only to give it that baseline.
+# The route deliberately NOT taken: "run the UI classes unminified" (build the app with
+# -PminifyDebug, then assembleDebugAndroidTest WITHOUT the property, which leaves the test APK
+# unminified — 3202 classes instead of 2445). That is the fallback if a keep rule is ever shown to
+# hide a real failure, because it stops testing the shipping shrink at all; here the keeps are debug-
+# only and the check above bounds what they may hide, so the minified run is worth having.
+# Whether the suite actually passes minified still needs the phone: this machine has no device, so
+# the ClassNotFound fix is verified as far as "the app still supplies what the tests name".
+#
 # "Unable to resolve activity …" — two DIFFERENT causes, do not confuse them:
 #
 #   1. On the x86_64 EMULATOR, createComposeRule() tests (AddSourceSheetTest, SourceSheetsTest,
@@ -33,6 +58,13 @@
 #      the FileProvider fails the same way — a cascade with nothing wrong in those classes. The
 #      loop below clears the flag by launching the app after a crash.
 set -euo pipefail
+
+# --minify can sit anywhere before the "--" separator; everything after "--" goes to am instrument.
+MINIFY=0 ARGS=()
+for arg in "$@"; do
+  if [ "$arg" = --minify ]; then MINIFY=1; else ARGS+=("$arg"); fi
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
 
 SERIAL="${1:-}"
 [ $# -gt 0 ] && shift || true
@@ -54,11 +86,26 @@ fi
 ABI="$("$ADB" -s "$SERIAL" shell getprop ro.product.cpu.abi | tr -d '\r')"
 echo ">> device $SERIAL ($ABI)"
 
-"$ROOT/gradlew" -p "$ROOT" :app:assembleDebug :app:assembleDebugAndroidTest \
-  -PisolatedTestId -PprimeminutesAbi="$ABI"
-
 APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
 TEST_APK="$ROOT/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+if [ "$MINIFY" = 1 ]; then
+  # Baseline first: the same debug variant without R8, kept only so the check below can tell "R8
+  # removed it" apart from "nothing ever provided it". A failing check stops here — before anything
+  # is installed, so a phone is never wired up to find out.
+  WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+  echo ">> building the unminified baseline (input for the R8 reference check)"
+  "$ROOT/gradlew" -p "$ROOT" :app:assembleDebug -PisolatedTestId -PprimeminutesAbi="$ABI"
+  cp "$APK" "$WORK/app-debug-unminified.apk"
+  echo ">> building the R8-minified app and instrumentation APKs (-PminifyDebug minifies both)"
+  "$ROOT/gradlew" -p "$ROOT" :app:assembleDebug :app:assembleDebugAndroidTest \
+    -PisolatedTestId -PminifyDebug -PprimeminutesAbi="$ABI"
+  echo ">> checking the minified app still supplies every class the suite references"
+  python3 "$ROOT/scripts/r8-test-refs-check.py" "$WORK/app-debug-unminified.apk" "$APK" "$TEST_APK"
+else
+  "$ROOT/gradlew" -p "$ROOT" :app:assembleDebug :app:assembleDebugAndroidTest \
+    -PisolatedTestId -PprimeminutesAbi="$ABI"
+fi
+
 # The isolated app may already be in use for manual testing (its sessions and ~1.7 GB of models):
 # keep it afterwards if it was there before this run.
 had_app=$("$ADB" -s "$SERIAL" shell pm list packages studio.primeminutes.androidtest | grep -cx 'package:studio.primeminutes.androidtest' || true)
