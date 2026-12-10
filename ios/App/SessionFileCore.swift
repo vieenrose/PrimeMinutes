@@ -82,31 +82,42 @@ enum SessionFile {
             var sz = u32(d, o); var hdr = 8
             if sz == 1 { guard o + 16 <= r.upperBound else { break }; sz = u32(d, o + 12); hdr = 16 }   // 64-bit size (low word; moov never exceeds 4 GB)
             if sz == 0 { sz = r.upperBound - o }
-            guard sz >= hdr, o + sz <= r.upperBound else { break }
+            guard sz >= hdr, sz <= r.upperBound - o else { break }   // subtraction: o + sz cannot wrap
             let t = String(decoding: d[o + 4..<o + 8], as: UTF8.self)
             out.append((t == "\u{FFFD}" ? "?" : t, o..<o + sz, o + hdr..<o + sz)); o += sz
         }
         return out
     }
-    private static func shift(_ d: inout Data, _ r: Range<Int>, by delta: Int, depth: Int = 0) {
-        guard depth < 8 else { return }   // moov > trak > mdia > minf > stbl is 5 deep: a deeper chain is not a real file
+    /// Adds `delta` to every chunk offset (stco 32-bit, co64 64-bit) under `r`. False when a table is truncated, a chunk
+    /// offset would leave its field (stco: 0…UInt32.max, co64: 0…UInt64.max) or the nesting is not a real moov: the caller
+    /// writes nothing then, since offsets left unshifted would point into the wrong bytes.
+    private static func shift(_ d: inout Data, _ r: Range<Int>, by delta: Int, depth: Int = 0) -> Bool {
+        guard depth < 8 else { return false }   // moov > trak > mdia > minf > stbl is 5 deep
         for (t, _, c) in children(d, r) {
             switch t {
-            case "trak", "mdia", "minf", "stbl": shift(&d, c, by: delta, depth: depth + 1)
+            case "trak", "mdia", "minf", "stbl": guard shift(&d, c, by: delta, depth: depth + 1) else { return false }
             case "stco":
-                guard c.count >= 8 else { continue }
-                let n = u32(d, c.lowerBound + 4); guard n <= (c.count - 8) / 4 else { continue }   // a count past the box would read out of range
-                for i in 0..<n { let o = c.lowerBound + 8 + i * 4; let v = u32(d, o) + delta; d.replaceSubrange(o..<o + 4, with: be32(v)) }
-            case "co64":
-                guard c.count >= 8 else { continue }
-                let n = u32(d, c.lowerBound + 4); guard n <= (c.count - 8) / 8 else { continue }
+                guard c.count >= 8 else { return false }
+                let n = u32(d, c.lowerBound + 4); guard n <= (c.count - 8) / 4 else { return false }   // a count past the box would read out of range
                 for i in 0..<n {
-                    let o = c.lowerBound + 8 + i * 8; var v = 0; for k in 0..<8 { v = v << 8 | Int(d[o + k]) }
-                    v += delta; d.replaceSubrange(o..<o + 8, with: (0..<8).map { UInt8(v >> (56 - 8 * $0) & 255) })
+                    let o = c.lowerBound + 8 + i * 4, v = u32(d, o) + delta
+                    guard v >= 0, v <= Int(UInt32.max) else { return false }   // be32 would wrap modulo 2^32
+                    d.replaceSubrange(o..<o + 4, with: be32(v))
+                }
+            case "co64":
+                guard c.count >= 8 else { return false }
+                let n = u32(d, c.lowerBound + 4); guard n <= (c.count - 8) / 8 else { return false }
+                let mag = UInt64(delta.magnitude)
+                for i in 0..<n {
+                    let o = c.lowerBound + 8 + i * 8; var u: UInt64 = 0; for k in 0..<8 { u = u << 8 | UInt64(d[o + k]) }
+                    let v: UInt64
+                    if delta >= 0 { guard u <= UInt64.max - mag else { return false }; v = u + mag } else { guard u >= mag else { return false }; v = u - mag }
+                    d.replaceSubrange(o..<o + 8, with: (0..<8).map { UInt8(v >> UInt64(56 - 8 * $0) & 255) })
                 }
             default: break
             }
         }
+        return true
     }
 
     /// Largest ftyp / moov read into memory (Android Mp4Tags: 64 MB): the tables of a multi-hour recording are far smaller.
@@ -120,13 +131,13 @@ enum SessionFile {
         guard let size = try? rh.seekToEnd() else { return false }
         var ftyp: Data?, moov: Data?, mdat: (off: UInt64, len: UInt64)?
         var o: UInt64 = 0
-        while o + 8 <= size {
+        while size >= 8, o <= size - 8 {   // subtraction, never o + len: a 64-bit size field near UInt64.max would wrap
             try? rh.seek(toOffset: o)
             guard let h = try? rh.read(upToCount: 16), h.count >= 8 else { return false }
             var len = UInt64(u32(h, 0)); var hdr: UInt64 = 8
             if len == 1 { guard h.count == 16 else { return false }; len = h[8..<16].reduce(0) { $0 << 8 | UInt64($1) }; hdr = 16 }
             if len == 0 { len = size - o }
-            guard len >= hdr, o + len <= size else { return false }
+            guard len >= hdr, len <= size - o else { return false }
             let t = String(decoding: h[4..<8], as: UTF8.self)
             if t == "ftyp" || t == "moov" {
                 guard len <= UInt64(maxMoov) else { return false }
@@ -143,7 +154,7 @@ enum SessionFile {
         // stop before our udta.meta.ilst, so players would show no title or cover.
         var kept = Data(), oldCover: Data?
         for (t, r, c) in children(moov, 8..<moov.count) {
-            if t == "udta" { oldCover = cover == nil ? coverAtom(in: moov, udta: c) : nil }
+            if t == "udta" { if cover == nil, oldCover == nil { oldCover = coverAtom(in: moov, udta: c) } }   // the first udta that has a cover (readCover's rule)
             else if t != "meta" { kept += moov[r] }
         }
         let hdlr = box("hdlr", Data(be32(0) + be32(0) + Array("mdir".utf8) + Array("appl".utf8) + [UInt8](repeating: 0, count: 9)))
@@ -153,7 +164,8 @@ enum SessionFile {
         if let cover { ilst += box("covr", dataBox(cover, type: coverType(cover))) } else if let oldCover { ilst += oldCover }
         let udta = box("udta", box("meta", Data(be32(0)) + hdlr + box("ilst", ilst)))
         var newMoov = box("moov", kept + udta)
-        shift(&newMoov, 8..<newMoov.count, by: ftyp.count + newMoov.count - Int(mdat.off))
+        guard newMoov.count <= maxMoov else { return false }   // what we write must stay readable (moovBytes has the same cap)
+        guard shift(&newMoov, 8..<newMoov.count, by: ftyp.count + newMoov.count - Int(mdat.off)) else { return false }
 
         FileManager.default.createFile(atPath: dest.path, contents: nil)
         guard let wh = try? FileHandle(forWritingTo: dest) else { return false }
@@ -177,15 +189,15 @@ enum SessionFile {
         try? h.seek(toOffset: 0)
         guard let head = try? h.read(upToCount: 12), head.count == 12, String(decoding: head[4..<8], as: UTF8.self) == "ftyp" else { return nil }
         var o: UInt64 = 0
-        while o + 8 <= size {
+        while o <= size - 8 {   // size >= 12 here; subtraction so a huge 64-bit box size cannot wrap o + len
             try? h.seek(toOffset: o)
             guard let hd = try? h.read(upToCount: 16), hd.count >= 8 else { return nil }
             var len = UInt64(u32(hd, 0))
             if len == 1 { guard hd.count == 16 else { return nil }; len = hd[8..<16].reduce(0) { $0 << 8 | UInt64($1) } }
             if len == 0 { len = size - o }
-            guard len >= 8, o + len <= size else { return nil }   // a box that runs past the end: the file was cut here
+            guard len >= 8, len <= size - o else { return nil }   // a box that runs past the end: the file was cut here
             if String(decoding: hd[4..<8], as: UTF8.self) == "moov" {
-                guard len < UInt64(maxMoov) else { return nil }
+                guard len <= UInt64(maxMoov) else { return nil }
                 try? h.seek(toOffset: o)
                 guard let m = try? h.read(upToCount: Int(len)), m.count == Int(len) else { return nil }
                 return m

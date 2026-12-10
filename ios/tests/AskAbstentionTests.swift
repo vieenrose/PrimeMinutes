@@ -63,8 +63,13 @@ import Foundation
         let tok: (String) -> Int = { max(1, $0.count / 2) }
         check(AskSelect.select([], r, tokens: tok, src: nil).isEmpty, "nothing retrieved: nothing selected")
         let big = AskSelect.Item(meeting: "A", sec: 0, at: 0, text: String(repeating: "預算", count: 1500), score: 1)
-        var small = r; small.budgetTokens = 10
-        check(AskSelect.select([big], small, tokens: tok, src: nil).count <= 1, "an excerpt over the budget does not overflow it: \(AskSelect.select([big], small, tokens: tok, src: nil).count)")
+        let fits = AskSelect.Item(meeting: "B", sec: 9, at: 9, text: "預算維持不變", score: 0.5)
+        var small = r; small.budgetTokens = 100
+        check(AskSelect.select([big], small, tokens: tok, src: nil).isEmpty, "an excerpt over the budget is dropped, not squeezed in")
+        let kept = AskSelect.select([big, fits], small, tokens: tok, src: nil)
+        check(kept.count == 1 && kept[0].meeting == "B" && kept[0].text == fits.text, "over-budget first, small second: only the small one is kept (\(kept.map(\.meeting)))")
+        small.budgetTokens = 0
+        check(AskSelect.select([fits], small, tokens: tok, src: nil).isEmpty, "a zero budget keeps nothing")
         var one = r; one.maxExcerpts = 1
         let two = [AskSelect.Item(meeting: "A", sec: 5, at: 5, text: "預算維持不變", score: 0.9), AskSelect.Item(meeting: "B", sec: 9, at: 9, text: "Launch is in March", score: 0.8)]
         check(AskSelect.select(two, one, tokens: tok, src: nil).map(\.meeting) == ["A"], "maxExcerpts caps the prompt")

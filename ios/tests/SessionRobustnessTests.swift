@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 
 /// E6 (hostile / truncated input) and cover-art round trips for the session container (SessionFileCore).
 /// Host-only (Foundation): a truncated, cut-and-pasted or hand-crafted .m4a / .pmin must never crash the importer,
@@ -34,6 +35,15 @@ import Foundation
     static let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0] + (0..<600).map { UInt8($0 * 7 & 255) } + [0xFF, 0xD9])
     static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] + (0..<300).map { UInt8($0 * 13 & 255) })
 
+    /// The rewritten file must still decode as audio (chunk offsets point at the moved mdat): AVAudioFile opens it and has frames.
+    static func plays(_ u: URL) -> Bool { (try? AVAudioFile(forReading: u)).map { $0.length > 0 } ?? false }
+    /// Adds `by` to every stco entry of `d` (the moov grew in front of the mdat by that much).
+    static func bumpStco(_ d: inout [UInt8], by: Int) {
+        guard let at = (0..<d.count - 16).first(where: { d[$0] == 0x73 && d[$0 + 1] == 0x74 && d[$0 + 2] == 0x63 && d[$0 + 3] == 0x6F }) else { return }   // "stco"
+        let n = Int(d[at + 8]) << 24 | Int(d[at + 9]) << 16 | Int(d[at + 10]) << 8 | Int(d[at + 11])
+        for i in 0..<n { let o = at + 12 + i * 4; let v = (Int(d[o]) << 24 | Int(d[o + 1]) << 16 | Int(d[o + 2]) << 8 | Int(d[o + 3])) + by; d.replaceSubrange(o..<o + 4, with: be32(v)) }
+    }
+
     static func main() {
         let dir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "golden_share"
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pm-robust-\(getpid())", isDirectory: true)
@@ -49,6 +59,8 @@ import Foundation
 
         // ---- cover art -------------------------------------------------------------------------------------------
         guard let plain = write(tone, "plain.m4a"), let withJpeg = write(tone, "jpeg.m4a", cover: jpeg), let withPng = write(tone, "png.m4a", cover: png) else { print("FAIL write fixtures"); exit(1) }
+        ok(plays(tone), "the source fixture decodes (AVAudioFile)")
+        for (n, u) in [("plain", plain), ("jpeg", withJpeg), ("png", withPng)] { ok(plays(u), "\(n) rewrite still decodes (chunk offsets follow the mdat)") }
         ok(SessionFile.readCover(plain) == nil, "no cover when none given")
         ok(SessionFile.readCover(withJpeg) == jpeg, "jpeg cover round trip (\(SessionFile.readCover(withJpeg)?.count ?? -1) bytes)")
         ok(SessionFile.readCover(withPng) == png, "png cover round trip")
@@ -59,11 +71,11 @@ import Foundation
         ok(raw[covrAt + 8..<covrAt + 12] == Data("data".utf8) && raw[covrAt + 12..<covrAt + 16] == Data(be32(13)), "covr > data type 13")
         // a rewrite without a new cover keeps the one the file has; a new cover replaces it; the manifest is replaced either way
         if let again = write(withJpeg, "again.m4a", title: "改名") {
-            ok(SessionFile.readCover(again) == jpeg, "cover kept by a rewrite without one")
+            ok(SessionFile.readCover(again) == jpeg, "cover kept by a rewrite without one"); ok(plays(again), "again decodes")
             ok(SessionFile.read(again)?.title == "預算會議", "rewrite carries the new blob")
             ok(raw.range(of: Data("改名".utf8)) == nil && (try! Data(contentsOf: again)).range(of: Data("改名".utf8)) != nil, "rewrite carries the new ©nam")
         } else { ok(false, "rewrite of a covered file") }
-        if let swapped = write(withJpeg, "swapped.m4a", cover: png) { ok(SessionFile.readCover(swapped) == png, "new cover replaces the old") } else { ok(false, "rewrite with new cover") }
+        if let swapped = write(withJpeg, "swapped.m4a", cover: png) { ok(SessionFile.readCover(swapped) == png, "new cover replaces the old"); ok(plays(swapped), "swapped decodes") } else { ok(false, "rewrite with new cover") }
         // the container still plays: ftyp, moov, mdat, the mdat bytes untouched, chunk offsets shifted to the new mdat
         let a = try! Data(contentsOf: tone), b = raw
         let ta = top(a), tb = top(b)
@@ -71,17 +83,29 @@ import Foundation
         if let ma = ta.first(where: { $0.0 == "mdat" }), let mb = tb.first(where: { $0.0 == "mdat" }) { ok(a[ma.1..<ma.1 + ma.2] == b[mb.1..<mb.1 + mb.2], "mdat copied byte for byte") }
         // Android's MediaMuxer writes a QuickTime mdta `meta` (not a FullBox) under moov: dropped, so strict readers reach our udta
         if let moovT = ta.first(where: { $0.0 == "moov" }) {
-            var moov = Array(a[moovT.1..<moovT.1 + moovT.2]); moov += box("meta", box("hdlr", [UInt8](repeating: 0, count: 33)))
-            let patched = Array(a[0..<moovT.1]) + box("moov", Array(moov[8...])) + Array(a[(moovT.1 + moovT.2)...])
+            let metaBox = box("meta", box("hdlr", [UInt8](repeating: 0, count: 33)))
+            var moov = Array(a[moovT.1..<moovT.1 + moovT.2]); moov += metaBox
+            var patched = Array(a[0..<moovT.1]) + box("moov", Array(moov[8...])) + Array(a[(moovT.1 + moovT.2)...])
+            bumpStco(&patched, by: metaBox.count)   // the moov grew in front of the mdat: its chunk offsets move with it
             try! Data(patched).write(to: t("muxer.m4a"))
+            ok(plays(t("muxer.m4a")), "the muxer-style source decodes")
             if let w = write(t("muxer.m4a"), "muxer_out.m4a", cover: jpeg) {
                 let o = try! Data(contentsOf: w), mt = top(o).first { $0.0 == "moov" }!
                 let moovBytes = o[mt.1..<mt.1 + mt.2]
+                ok(plays(w), "muxer_out decodes")
                 ok(moovBytes.range(of: Data("hdlr".utf8), options: [], in: moovBytes.startIndex + 8..<moovBytes.endIndex) != nil && SessionFile.readCover(w) == jpeg && SessionFile.read(w) != nil, "muxer file rewritten, tags + cover read")
                 // the only `meta` left is inside udta: count the type tags
                 var count = 0, from = moovBytes.startIndex; while let r = moovBytes.range(of: Data("meta".utf8), in: from..<moovBytes.endIndex) { count += 1; from = r.upperBound }
                 ok(count == 1, "moov-level meta dropped (\(count) meta atoms)")
             } else { ok(false, "rewrite of a muxer-style file") }
+        }
+        // two udta boxes in one moov (a muxer plus a tagger): the cover of the first that has one survives a rewrite, as readCover finds it
+        if let moovT = top(raw).first(where: { $0.0 == "moov" }) {
+            let extra = box("udta", box("meta", be32(0) + box("ilst", [])))   // a later udta without a cover
+            var two = Array(raw[0..<moovT.1]) + box("moov", Array(raw[moovT.1 + 8..<moovT.1 + moovT.2]) + extra) + Array(raw[(moovT.1 + moovT.2)...])
+            bumpStco(&two, by: extra.count); try! Data(two).write(to: t("two_udta.m4a"))
+            ok(SessionFile.readCover(t("two_udta.m4a")) == jpeg, "two udta: readCover finds the cover of the first")
+            if let w = write(t("two_udta.m4a"), "two_udta_out.m4a") { ok(SessionFile.readCover(w) == jpeg && plays(w), "two udta: the cover survives a rewrite and the file decodes") } else { ok(false, "rewrite of a two-udta file") }
         }
         // Android's own golden files: whatever they carry reads without a crash, and re-writing keeps the cover if there is one
         for g in ["android_v2.m4a", "android_v1.m4a", "voxsum_v1.m4a", "ios_v2.m4a"] {
@@ -90,7 +114,7 @@ import Foundation
         }
 
         // ---- E6: truncated copies ---------------------------------------------------------------------------------
-        let ios = URL(fileURLWithPath: dir + "/ios_v2.m4a"), full = try! Data(contentsOf: withJpeg)
+        let full = try! Data(contentsOf: withJpeg)
         let tf = top(full), moovEnd = tf.first { $0.0 == "moov" }.map { $0.1 + $0.2 }!
         let cutFile = t("cut.m4a")
         var recovered = 0, lost = 0
@@ -111,18 +135,27 @@ import Foundation
             if !r { ok(!FileManager.default.fileExists(atPath: d.path), "no dest left after a failed write (cut \(len))") }
         }
         // ---- E6: hostile structure --------------------------------------------------------------------------------
-        func probe(_ name: String, _ bytes: [UInt8]) {
+        /// A hostile file: nothing is read out of it, and writing it either fails (and leaves no output) or gives a readable file.
+        /// `writes`: the outcome write must have, when the structure leaves no doubt (an offset that would overflow its field).
+        func probe(_ name: String, _ bytes: [UInt8], writes: Bool? = nil) {
             let u = t("h.m4a"); try! Data(bytes).write(to: u)
-            _ = SessionFile.read(u); _ = SessionFile.readCover(u)
+            ok(SessionFile.read(u) == nil && SessionFile.readCover(u) == nil, "\(name): nothing read")
             let d = t("h_out.m4a"); try? FileManager.default.removeItem(at: d)
-            _ = SessionFile.write(src: u, dest: d, title: "t", summary: "s", lrc: "", blob: blob); ok(true, name)
+            let w = SessionFile.write(src: u, dest: d, title: "t", summary: "s", lrc: "", blob: blob)
+            if let writes { ok(w == writes, "\(name): write \(writes ? "succeeds" : "refuses") (got \(w))") }
+            if w { ok(SessionFile.read(d) != nil, "\(name): what was written reads back") }
         }
+        func chunkMoov(_ stbl: [UInt8]) -> [UInt8] { box("moov", box("trak", box("mdia", box("minf", box("stbl", stbl))))) }
+        func be64(_ v: UInt64) -> [UInt8] { (0..<8).map { UInt8(v >> UInt64(56 - 8 * $0) & 255) } }
         let ftyp = box("ftyp", Array("M4A ".utf8) + be32(0) + Array("M4A mp42isom".utf8))
         probe("empty", []); probe("11 bytes", Array(ftyp[0..<11])); probe("ftyp only", ftyp)
         probe("all 0xFF", [UInt8](repeating: 0xFF, count: 4096)); probe("all zero", [UInt8](repeating: 0, count: 4096))
         probe("moov size 4 GB", ftyp + be32(0xFFFFFFFF) + Array("moov".utf8) + [UInt8](repeating: 0, count: 64))
         probe("moov size 0 (to the end)", ftyp + be32(0) + Array("moov".utf8) + box("udta", box("meta", [1, 2, 3])))
         probe("64-bit size, cut header", ftyp + be32(1) + Array("moov".utf8) + [0, 0])
+        probe("64-bit size UInt64.max after ftyp", ftyp + be32(1) + Array("moov".utf8) + [UInt8](repeating: 0xFF, count: 8), writes: false)
+        probe("64-bit size UInt64.max - 20 (o + len wraps)", ftyp + be32(1) + Array("mdat".utf8) + be64(UInt64.max - 20), writes: false)
+        probe("64-bit size UInt64.max after moov", ftyp + box("moov", []) + be32(1) + Array("mdat".utf8) + be64(UInt64.max), writes: false)
         probe("64-bit size past the end", ftyp + be32(1) + Array("moov".utf8) + [0, 0, 0, 1, 0, 0, 0, 0])
         probe("size below header", ftyp + be32(3) + Array("moov".utf8))
         for k in 0...12 { probe("udta.meta with \(k) payload bytes", ftyp + box("moov", box("udta", box("meta", [UInt8](repeating: 0, count: k))))) }   // < 4: no FullBox header
@@ -132,6 +165,12 @@ import Foundation
               + box("mdat", [1, 2, 3]))
         probe("stco count past the box", ftyp + box("moov", box("trak", box("mdia", box("minf", box("stbl", box("stco", be32(0) + be32(0x7FFFFFFF) + be32(100))))))) + box("mdat", [1, 2, 3]))
         probe("co64 with a short box", ftyp + box("moov", box("trak", box("mdia", box("minf", box("stbl", box("co64", [0, 0, 0, 0, 0])))))) + box("mdat", [1]))
+        for (n, v) in [("Int.max", UInt64(Int.max)), ("Int.min", UInt64(1) << 63), ("UInt64.max", UInt64.max), ("UInt64.max - 1", UInt64.max - 1)] {
+            probe("co64 entry \(n)", ftyp + chunkMoov(box("co64", be32(0) + be32(1) + be64(v))) + box("mdat", [1, 2, 3]), writes: v >= UInt64.max - 1 ? false : nil)   // the moov grows: a positive shift past UInt64.max is refused
+        }
+        probe("stco entry 0xFFFFFFF0 (shift past 32 bits)", ftyp + chunkMoov(box("stco", be32(0) + be32(1) + be32(0xFFFF_FFF0))) + box("mdat", [1, 2, 3]), writes: false)
+        probe("stco table cut short", ftyp + chunkMoov(box("stco", be32(0) + be32(2) + be32(100))) + box("mdat", [1]), writes: false)
+        probe("co64 table cut short", ftyp + chunkMoov(box("co64", be32(0) + be32(2) + be64(100))) + box("mdat", [1]), writes: false)
         var deep: [UInt8] = box("stco", be32(0) + be32(0)); for _ in 0..<2000 { deep = box("trak", deep) }
         probe("trak nested 2000 deep", ftyp + box("moov", deep) + box("mdat", [1]))
         // the blob: not base64, not gzip, a gzip bomb, a lying size field, valid gzip of non-JSON

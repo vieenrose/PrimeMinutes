@@ -161,6 +161,7 @@ struct ContentView: View {
             .onAppear { SubDev.run(m) { id in subsId = id; showSubs = true } }
             // A tapped new-episodes notification (M4): the channel page, on top of the library.
             .onReceive(NotificationRoute.shared.$channel) { id in guard let id else { return }; NotificationRoute.shared.channel = nil; showSettings = false; showSubs = false; path = [.channel(id)] }
+            .overlay(alignment: .bottomLeading) { PdfCheckBadge() }
             .sheet(isPresented: $showSettings) { SettingsView(m: m, language: $language, theme: $theme) { s, t in
                 // The People screen opens a meeting at the person's first line: Settings closes, the meeting opens.
                 showSettings = false; LibraryView.markSeen(s.id); m.openAt = (s.id, t); path = [.session(s)]

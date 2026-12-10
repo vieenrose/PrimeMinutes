@@ -23,7 +23,7 @@ xcrun simctl terminate $SIM $B 2>/dev/null
 xcrun simctl install $SIM $APP || exit 1
 xcrun simctl privacy $SIM grant all $B >/dev/null 2>&1   # microphone, contacts, photos…; notifications: Dev.quiet
 # One launch makes the data container, then the demo meeting goes into its library.
-xcrun simctl launch $SIM $B >/dev/null 2>&1; sleep 4; xcrun simctl terminate $SIM $B 2>/dev/null
+SIMCTL_CHILD_VOX_UITEST=1 xcrun simctl launch $SIM $B >/dev/null 2>&1; sleep 4; xcrun simctl terminate $SIM $B 2>/dev/null
 D=$(xcrun simctl get_app_container $SIM $B data); mkdir -p "$D/Library/Application Support/sessions"
 cp ${0:A:h}/fixtures/*.json "$D/Library/Application Support/sessions/" && echo "seeded $(ls ${0:A:h}/fixtures | wc -l | tr -d ' ') meeting(s)"
 rm -f "$D/Documents/status.log"
@@ -36,5 +36,7 @@ RC=$?
 echo "xcodebuild exit $RC"
 grep -a -E "error:|Test Case .*(passed|failed|skipped)|XCTAssert|failed -|\*\* TEST|Executed [0-9]+ test" $OUT/xcb-$T.log | head -40
 cp "$D/Documents/status.log" $OUT/status-$T.log 2>/dev/null; grep -a "pdfcheck:" $OUT/status-$T.log 2>/dev/null | tail -2
+# the PDF links verdict is part of the run: a missing or FAIL line fails it even when XCTest was happy
+if [[ $T == all || $T == testPdfCheckHook ]]; then grep -a -q "pdfcheck: PASS" $OUT/status-$T.log 2>/dev/null || { echo "FAIL: no 'pdfcheck: PASS' in status.log"; RC=1; }; fi
 O=$OUT/att-$T; rm -rf $O; mkdir -p $O; xcrun xcresulttool export attachments --path $R --output-path $O >/dev/null 2>&1 && echo "attachments: $O ($(ls $O | wc -l | tr -d ' '))"
 exit $RC

@@ -47,6 +47,7 @@ final class SimQAUITests: XCTestCase {
         if !now.isEmpty { shot("alert-" + when) }
         XCTAssertTrue(now.isEmpty, "a system permission alert opened \(when): \(now)", file: file, line: line)
         for a in springboard.alerts.allElementsBoundByIndex { for l in ["Don’t Allow", "Don't Allow", "Not Now", "OK"] where a.buttons[l].exists { a.buttons[l].tap(); break } }
+        alertsSeen.removeAll()   // one alert fails the check that saw it, not every check after it
     }
 
     /// Mean luminance (0…255) of the screen: the light, e-ink and dark appearances are told apart by it.
@@ -109,6 +110,10 @@ final class SimQAUITests: XCTestCase {
         // the picker in Settings shows the one in use
         launch(["VOX_THEME": "eink", "VOX_SETTINGS": "1"]); shot("settings-eink")
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 20)); assertNoAlerts("in the e-ink Settings")
+        let einkButton = app.buttons["E-ink"]
+        XCTAssertTrue(einkButton.waitForExistence(timeout: 10), "E-ink in the appearance picker")
+        XCTAssertTrue(einkButton.isSelected, "the picker shows E-ink as the one in use")
+        XCTAssertFalse(app.buttons["Light"].isSelected, "and not Light")
     }
 
     // MARK: Library → meeting (demo meeting seeded by sim.zsh)
@@ -125,5 +130,11 @@ final class SimQAUITests: XCTestCase {
     }
 
     // MARK: PDF (F9): VOX_PDFCHECK renders the PDF and inspects it with PDFKit; sim.zsh reads the verdict from status.log.
-    func testPdfCheckHook() { launch(["VOX_PDFCHECK": "1"]); sleep(6); assertNoAlerts("during the PDF check") }
+    func testPdfCheckHook() {
+        launch(["VOX_PDFCHECK": "1"])
+        let v = app.staticTexts["vox-pdfcheck"]
+        XCTAssertTrue(v.waitForExistence(timeout: 30), "PdfCheck published its verdict"); shot("pdfcheck")
+        XCTAssertTrue(v.label.hasPrefix("PASS"), "PDF links: \(v.label)")
+        assertNoAlerts("during the PDF check")
+    }
 }
