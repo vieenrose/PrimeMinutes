@@ -118,7 +118,8 @@ class HostileEdgePipelineTest {
         assertEquals("00:00", TranscriptExport.clock(Double.NaN))
         assertEquals("00:29", TranscriptExport.clock(29.9))
         assertEquals("01:00:00", TranscriptExport.clock(3600.0))
-        assertTrue(Regex("""\d+:\d{2}(:\d{2})?""").matches(TranscriptExport.clock(Double.POSITIVE_INFINITY)))
+        assertEquals("00:00", TranscriptExport.clock(Double.POSITIVE_INFINITY))
+        assertEquals("00:00", TranscriptExport.clock(Double.NEGATIVE_INFINITY))
     }
 
     @Test fun titleCleanFirstLineHeadingAndLabelOnShortReplies() {

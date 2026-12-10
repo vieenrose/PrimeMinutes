@@ -31,7 +31,7 @@ object TranscriptExport {
 
     /** Zero-padded `mm:ss`, or `hh:mm:ss` when [width] is 8 — still matches `\d+:\d{2}(?::\d{2})?`. */
     internal fun clock(sec: Double, width: Int = 5): String {
-        val t = if (sec > 0) sec.toInt() else 0
+        val t = if (sec.isFinite() && sec > 0) sec.toInt() else 0
         val h = t / 3600; val m = (t % 3600) / 60; val s = t % 60
         return if (h > 0 || width >= 8) String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
         else String.format(Locale.US, "%02d:%02d", m, s)

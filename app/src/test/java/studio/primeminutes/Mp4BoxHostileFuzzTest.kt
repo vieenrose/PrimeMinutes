@@ -112,6 +112,38 @@ class Mp4BoxHostileFuzzTest {
         return concat(ftyp, moov, mdat)
     }
 
+    /** Assert dest's single stco/co64 entry was shifted to land exactly on the mdat payload. */
+    private fun assertTablePointsAtPayload(out: ByteArray, fourcc: String) {
+        val at = indexOf(out, ascii(fourcc))
+        assertTrue(at >= 0)
+        val shifted = if (fourcc == "co64") readBe64(out, at + 12) else readBe32(out, at + 12).toLong() and 0xFFFFFFFFL
+        assertTrue(shifted >= 0)
+        assertTrue(shifted + 63 < out.size)
+        assertEquals(0, out[shifted.toInt()].toInt())
+        assertEquals(63, out[shifted.toInt() + 63].toInt())
+    }
+
+    /** ftyp [+free pad] + moov(trak>...>stco/co64 with one raw [entry]) + mdat. */
+    private fun fileWithTableEntry(co64: Boolean, entry: Long, freePad: Int = 0): ByteArray {
+        val table = if (co64) box("co64", be32(0) + be32(1) + be64(entry)) else box("stco", be32(0) + be32(1) + be32(entry.toInt()))
+        val trak = box("trak", box("mdia", box("minf", box("stbl", table))))
+        val moov = box("moov", box("mvhd", ByteArray(8)) + trak)
+        val free = if (freePad > 0) box("free", ByteArray(freePad)) else ByteArray(0)
+        return concat(ftyp, free, moov, mdat)
+    }
+
+    private fun covrItem(jpeg: ByteArray, junkChild: Boolean = false): ByteArray {
+        val junk = if (junkChild) box("junk", ByteArray(3)) else ByteArray(0)
+        return box("covr", junk + box("data", be32(13) + be32(0) + jpeg))
+    }
+
+    private fun fileWithUdtas(udtaIlstItems: List<ByteArray>): ByteArray {
+        val udtas = udtaIlstItems.fold(ByteArray(0)) { acc, items ->
+            acc + box("udta", box("meta", be32(0) + box("ilst", items)))
+        }
+        return concat(ftyp, box("moov", box("mvhd", ByteArray(8)) + udtas), mdat)
+    }
+
     // ---------- valid files still round-trip ----------
 
     @Test fun validFileRoundTripsBlobAndCover() {
@@ -135,6 +167,8 @@ class Mp4BoxHostileFuzzTest {
             try {
                 assertTrue(Mp4Tags.write(src, dest, "LATE_MOOV_BLOB", "T", null, null, null))
                 assertEquals("LATE_MOOV_BLOB", Mp4Tags.readSessionBlob(dest))
+                // The rewritten stco must land on the mdat payload, not merely exist.
+                assertTablePointsAtPayload(dest.readBytes(), "stco")
             } finally {
                 dest.delete()
             }
@@ -164,6 +198,7 @@ class Mp4BoxHostileFuzzTest {
             be32(1) + ascii("moov") + be64(8),                                   // largesize < its own header
             be32(1) + ascii("moov") + be64(0),                                   // largesize zero
             be32(1) + ascii("moov") + be64(-1),                                  // largesize all-ones
+            concat(ftyp, be32(1) + ascii("moov") + be64(Long.MAX_VALUE)),        // largesize Long.MAX_VALUE at pos > 0 (end wraps)
             be32(-1) + ascii("moov") + ByteArray(16),                            // size 0xFFFFFFFF (unsigned huge)
             be32(4) + ascii("moov") + ByteArray(16),                             // size < header
             be32(10_000) + ascii("moov") + ByteArray(8),                         // moov claims past EOF
@@ -215,80 +250,149 @@ class Mp4BoxHostileFuzzTest {
     }
 
     // ---------- chunk-offset tables: hostile counts, truncation, shift correctness ----------
+    // A table that cannot be adjusted exactly must refuse the rewrite (false), never emit an
+    // unplayable file with unshifted/wrapped offsets and report success.
 
-    @Test(timeout = 15_000) fun stcoWithHugeClaimedCountAdjustsOnlyRealEntries() {
-        val bytes = mp4WithChunkTable(co64 = false, claimedCount = Int.MAX_VALUE)
-        withTemp(bytes) { src ->
-            val dest = File.createTempFile("hostile_dest", ".m4a")
-            try {
-                assertTrue(Mp4Tags.write(src, dest, "STCO_BLOB", "T", null, null, null))
-                val out = dest.readBytes()
-                val at = indexOf(out, ascii("stco"))
-                assertTrue(at >= 0)
-                val shifted = readBe32(out, at + 12)
-                assertTrue(shifted >= 0)
-                assertTrue(shifted + 63 < out.size)
-                assertEquals(0, out[shifted].toInt())
-                assertEquals(63, out[shifted + 63].toInt())
-                assertEquals("STCO_BLOB", Mp4Tags.readSessionBlob(dest))
-            } finally {
-                dest.delete()
-            }
+    @Test(timeout = 15_000) fun stcoWithHostileClaimedCountsIsRefused() {
+        // 0x7FFFFFFF, 0x80000000 and 0xFFFFFFFF: the high-bit counts must not become negative
+        // Int counts that shift zero entries and still report success.
+        for (claimed in listOf(Int.MAX_VALUE, Int.MIN_VALUE, -1)) {
+            assertTrue(
+                "stco count $claimed",
+                !writeResult(mp4WithChunkTable(co64 = false, claimedCount = claimed)),
+            )
         }
     }
 
-    @Test(timeout = 15_000) fun co64WithHugeClaimedCountAdjustsOnlyRealEntries() {
-        val bytes = mp4WithChunkTable(co64 = true, claimedCount = Int.MAX_VALUE)
-        withTemp(bytes) { src ->
-            val dest = File.createTempFile("hostile_dest", ".m4a")
-            try {
-                assertTrue(Mp4Tags.write(src, dest, "CO64_BLOB", "T", null, null, null))
-                val out = dest.readBytes()
-                val at = indexOf(out, ascii("co64"))
-                assertTrue(at >= 0)
-                val shifted = readBe64(out, at + 12)
-                assertTrue(shifted >= 0)
-                assertTrue(shifted + 63 < out.size)
-                assertEquals(0, out[shifted.toInt()].toInt())
-                assertEquals(63, out[shifted.toInt() + 63].toInt())
-            } finally {
-                dest.delete()
-            }
+    @Test(timeout = 15_000) fun co64WithHostileClaimedCountsIsRefused() {
+        for (claimed in listOf(Int.MAX_VALUE, Int.MIN_VALUE, -1)) {
+            assertTrue(
+                "co64 count $claimed",
+                !writeResult(mp4WithChunkTable(co64 = true, claimedCount = claimed)),
+            )
         }
     }
 
-    @Test fun truncatedStcoAtEndOfMoovDoesNotAbortWrite() {
+    @Test fun truncatedStcoAtEndOfMoovIsRefused() {
         // stco of size 12 (no entry count) as the very last bytes of moov: reading the count
-        // would step past the buffer in the old code.
+        // would step past the buffer in the old code; now the rewrite is refused outright.
         val truncatedStco = be32(12) + ascii("stco") + be32(0)
         val trak = box("trak", box("mdia", box("minf", box("stbl", truncatedStco))))
         val moov = box("moov", trak)
-        withTemp(concat(ftyp, moov, mdat)) { src ->
-            val dest = File.createTempFile("hostile_dest", ".m4a")
-            try {
-                assertTrue(Mp4Tags.write(src, dest, "TRUNC_STCO_BLOB", "T", null, null, null))
-                assertEquals("TRUNC_STCO_BLOB", Mp4Tags.readSessionBlob(dest))
-            } finally {
-                dest.delete()
-            }
-        }
+        assertTrue(!writeResult(concat(ftyp, moov, mdat)))
     }
 
-    @Test(timeout = 15_000) fun deeplyNestedContainersDoNotOverflowStack() {
+    @Test(timeout = 15_000) fun deeplyNestedContainersAreRefusedWithoutStackOverflow() {
         var inner: ByteArray = box("stbl", box("stco", be32(0) + be32(1) + be32(0)))
         repeat(5000) { inner = box("trak", inner) }
         val bytes = concat(ftyp, box("moov", inner), mdat)
-        // Must terminate promptly; whether the hostile file is written or refused is not asserted.
-        writeResult(bytes)
+        // Must terminate promptly AND refuse: depth-capped tables stay unshifted, so a
+        // "successful" rewrite would be unplayable.
+        assertTrue(!writeResult(bytes))
     }
 
-    @Test(timeout = 15_000) fun zeroSizeChildBoxInsideMoovDoesNotHang() {
+    @Test(timeout = 15_000) fun zeroSizeChildBoxInsideMoovIsRefused() {
         val zeroChild = be32(0) + ascii("trak")
         val moov = box("moov", zeroChild + box("mvhd", ByteArray(8)))
         withTemp(concat(ftyp, moov, mdat)) { f ->
             assertNull(Mp4Tags.readSessionBlob(f))
         }
-        writeResult(concat(ftyp, moov, mdat))
+        assertTrue(!writeResult(concat(ftyp, moov, mdat)))
+    }
+
+    // ---------- P0-1/P0-2 overflow fixtures ----------
+
+    @Test fun largesizeLongMaxAtNonzeroOffsetIsRejected() {
+        // offset + size would wrap signed Long negative at pos = ftyp.size; subtraction
+        // validation rejects it instead of letting a negative end slip past the guards.
+        val bytes = concat(ftyp, be32(1) + ascii("moov") + be64(Long.MAX_VALUE))
+        withTemp(bytes) { f ->
+            assertNull(Mp4Tags.readSessionBlob(f))
+            assertNull(Mp4Tags.readCover(f))
+        }
+        assertTrue(!writeResult(bytes))
+    }
+
+    @Test fun intMaxChildSizeAtNonzeroOffsetIsRejected() {
+        // ilst item at p > 0 claiming Int.MAX_VALUE bytes: p + sz would wrap signed Int.
+        val hostileItem = be32(Int.MAX_VALUE) + ascii("----") + ByteArray(16)
+        withTemp(fileWithIlstInUdtaMeta(be32(0) + hostileItem)) { f ->
+            assertNull(Mp4Tags.readSessionBlob(f))
+            assertNull(Mp4Tags.readCover(f))
+        }
+        // Same lie as a moov child on the write path: strict framing refuses the rewrite.
+        val moov = box("moov", box("mvhd", ByteArray(8)) + be32(Int.MAX_VALUE) + ascii("trak") + ByteArray(8))
+        assertTrue(!writeResult(concat(ftyp, moov, mdat)))
+    }
+
+    @Test fun stcoEntryOverflowInBothDirectionsIsRefused() {
+        // 0xFFFFFFF0 + positive shift (grown moov) wraps past 0xFFFFFFFF.
+        assertTrue(!writeResult(fileWithTableEntry(co64 = false, entry = 0xFFFF_FFF0L)))
+        // 8 + negative shift (dropped 512-byte free pad) wraps below zero.
+        assertTrue(!writeResult(fileWithTableEntry(co64 = false, entry = 8L, freePad = 512)))
+        // Control: the same negative-shift layout with a mid-range entry still rewrites fine.
+        val ok = fileWithTableEntry(co64 = false, entry = 5000L, freePad = 512)
+        withTemp(ok) { src ->
+            val dest = File.createTempFile("hostile_dest", ".m4a")
+            try {
+                assertTrue(Mp4Tags.write(src, dest, "NEG_SHIFT_BLOB", "T", null, null, null))
+                assertEquals("NEG_SHIFT_BLOB", Mp4Tags.readSessionBlob(dest))
+            } finally {
+                dest.delete()
+            }
+        }
+    }
+
+    @Test fun co64EntryOverflowInBothDirectionsIsRefused() {
+        // 0xFFFFFFFFFFFFFFFC + positive shift wraps past ULong.MAX_VALUE.
+        assertTrue(!writeResult(fileWithTableEntry(co64 = true, entry = -4L)))
+        // 8 + negative shift wraps below zero.
+        assertTrue(!writeResult(fileWithTableEntry(co64 = true, entry = 8L, freePad = 512)))
+    }
+
+    // ---------- P1-1 multi-udta reads, cover preservation, PNG labelling ----------
+
+    @Test fun multiUdtaReadCoverPreservationAndPngLabelling() {
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 9, 8, 0xFF.toByte(), 0xD9.toByte())
+        // First udta carries an ilst without our tags (encoder-style); the tags live in the second.
+        // The covr's data atom is NOT the first child (junk child precedes it).
+        val multi = fileWithUdtas(
+            listOf(
+                box("free", ByteArray(4)),
+                freeformItem("SECOND_BLOB") + covrItem(jpeg, junkChild = true),
+            ),
+        )
+        withTemp(multi) { f ->
+            assertEquals("SECOND_BLOB", Mp4Tags.readSessionBlob(f))
+            assertTrue(jpeg.contentEquals(Mp4Tags.readCover(f)))
+        }
+        // Re-tagging with coverJpeg == null (the session edit path) preserves the old cover.
+        withTemp(multi) { src ->
+            val dest = File.createTempFile("hostile_dest", ".m4a")
+            try {
+                assertTrue(Mp4Tags.write(src, dest, "RETAGGED", "T", null, null, null))
+                assertEquals("RETAGGED", Mp4Tags.readSessionBlob(dest))
+                assertTrue(jpeg.contentEquals(Mp4Tags.readCover(dest)))
+            } finally {
+                dest.delete()
+            }
+        }
+        // A PNG cover is written with covr data type 14 (PNG), not 13 (JPEG), and round-trips.
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3)
+        withTemp(multi) { src ->
+            val dest = File.createTempFile("hostile_dest", ".m4a")
+            try {
+                assertTrue(Mp4Tags.write(src, dest, "PNG_BLOB", "T", null, png, null))
+                assertTrue(png.contentEquals(Mp4Tags.readCover(dest)))
+                val out = dest.readBytes()
+                val covrAt = indexOf(out, ascii("covr"))
+                assertTrue(covrAt >= 0)
+                // covr[data[size]["data"][type=14]...]: type field sits 12 bytes past 'covr'.
+                assertEquals(14, readBe32(out, covrAt + 12))
+            } finally {
+                dest.delete()
+            }
+        }
     }
 
     // ---------- sweeps: every truncation point and seeded mutations ----------
