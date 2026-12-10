@@ -4,6 +4,8 @@
 Android 在 `android` 分支、iOS 在 `ios` 分支，兩邊是獨立的樹，版本號要各自同步。
 流程的原始出處是程式本身（`.github/workflows/release.yml`、`.github/workflows/ci.yml`、
 `scripts/`、`ios/` 底下腳本與 `docs/TESTFLIGHT.zh-TW.md`），如果這份文件和那些檔案不一致，以檔案為準並回來修這份文件。
+注意：所有 `ios/...` 路徑與 `docs/TESTFLIGHT.zh-TW.md` 都只存在於 `ios` 分支，不在 `android` 分支上；
+在任何分支上都可以這樣讀它們：`git show origin/ios:docs/TESTFLIGHT.zh-TW.md`、`git show origin/ios:ios/App/Info.plist`。
 
 ## 1. 版本同步（先做，髒工作樹不要動）
 
@@ -11,7 +13,9 @@ Android 在 `android` 分支、iOS 在 `ios` 分支，兩邊是獨立的樹，�
   （例如 `0.58.2` 時 `versionCode` 必須比上一版大）。
 - iOS 改 `ios/App/Info.plist` 的 `CFBundleShortVersionString`（版本號，必須與 Android 相同）與
   `CFBundleVersion`（build 號，必須比 TestFlight 上已上傳過的號碼大，同一個號碼不能重用，見
-  `docs/TESTFLIGHT.zh-TW.md` 第五節）。
+  `docs/TESTFLIGHT.zh-TW.md` 第五節）。提醒：`ios/App/Info.plist` 與 `docs/TESTFLIGHT.zh-TW.md`
+  只存在於 `ios` 分支，`android` 分支上沒有 `ios/` 目錄；從 `android` 讀它們用
+  `git show origin/ios:ios/App/Info.plist`（詳見第 6 節開頭的說明）。
 - 這兩步做完之前不要 tag：`.github/workflows/release.yml` 有「Tag matches versionName」守衛，
   tag `v<版本>` 與 `versionName` 不一致會直接失敗；而且 tag 若不等於 `versionName`，
   App 每天檢查更新時會永遠看到「有新版」。
@@ -57,6 +61,10 @@ Android 在 `android` 分支、iOS 在 `ios` 分支，兩邊是獨立的樹，�
   `CHANGELOG.md` 已在同一個 PR 補上這版的條目（最好在 tag 之前就完成，不要事後補）。
 
 ## 6. TestFlight（iOS，在 Mac 上）
+
+> 注意：本節的所有 iOS 步驟與路徑（`ios/...`、`docs/TESTFLIGHT.zh-TW.md`）都活在 `ios` 分支，不在 `android` 分支上。
+> 在任何分支上都可以這樣讀取它們，不需要切換分支：`git show origin/ios:docs/TESTFLIGHT.zh-TW.md`、
+> `git show origin/ios:ios/App/Info.plist`、`git show origin/ios:ios/tests/run.sh`。
 
 - 依 `docs/TESTFLIGHT.zh-TW.md` 第二節：Xcode → Window → Organizer → 選最新那筆 PrimeMinutes 封存
   → Distribute App → App Store Connect → Upload（Automatically manage signing）。
