@@ -21,6 +21,7 @@ object Mp4Tags {
     /** Session files written before the rename to Prime Minutes: still read, never written. */
     private const val LEGACY_FIELD = "VOXSUM"
     private const val MAX_BLOB_CHARS = 32 * 1024 * 1024   // sanity bound on the freeform value
+    private const val MAX_CONTAINER_DEPTH = 16            // real nesting is moov>trak>mdia>minf>stbl (5)
     private val REPLACED_BOXES = setOf("ftyp", "moov", "free", "mdat")  // written/dropped explicitly in write()
 
     // iTunes text-tag fourccs begin with the byte 0xA9 ('©') — NOT ASCII; encoding it as ASCII would
@@ -99,26 +100,35 @@ object Mp4Tags {
     }.getOrElse { android.util.Log.w("primeminutes-m4a", "mp4 tag write failed", it); dest.delete(); false }
 
     /** Recurse the known container boxes and add [shift] to every stco (32-bit) / co64 (64-bit) entry. */
-    private fun adjustChunkOffsets(buf: ByteArray, start: Int, end: Int, shift: Long) {
+    private fun adjustChunkOffsets(buf: ByteArray, start: Int, end: Int, shift: Long, depth: Int = 0) {
         var p = start
         while (p + 8 <= end) {
             val sz = be32(buf, p); if (sz < 8 || p + sz > end) break
             when (str(buf, p + 4)) {
                 "stco" -> {
-                    val count = be32(buf, p + 12); var e = p + 16
-                    repeat(count) {
-                        if (e + 4 > p + sz) return@repeat
-                        putBe32(buf, e, ((be32(buf, e).toLong() and 0xFFFFFFFFL) + shift).toInt()); e += 4
+                    if (sz >= 16) {   // version/flags + entry count must fit inside the box
+                        val count = (be32(buf, p + 12).toLong() and 0xFFFFFFFFL).toInt()
+                        // Never iterate a hostile count past the entries the box actually holds:
+                        // a claimed count of billions in a tiny box must not become a busy loop.
+                        val entries = minOf(count, (sz - 16) / 4)
+                        var e = p + 16
+                        repeat(entries) {
+                            putBe32(buf, e, ((be32(buf, e).toLong() and 0xFFFFFFFFL) + shift).toInt()); e += 4
+                        }
                     }
                 }
                 "co64" -> {
-                    val count = be32(buf, p + 12); var e = p + 16
-                    repeat(count) {
-                        if (e + 8 > p + sz) return@repeat
-                        putBe64(buf, e, be64(buf, e) + shift); e += 8
+                    if (sz >= 16) {
+                        val count = (be32(buf, p + 12).toLong() and 0xFFFFFFFFL).toInt()
+                        val entries = minOf(count, (sz - 16) / 8)
+                        var e = p + 16
+                        repeat(entries) {
+                            putBe64(buf, e, be64(buf, e) + shift); e += 8
+                        }
                     }
                 }
-                "moov", "trak", "mdia", "minf", "stbl", "edts" -> adjustChunkOffsets(buf, p + 8, p + sz, shift)
+                "moov", "trak", "mdia", "minf", "stbl", "edts" ->
+                    if (depth < MAX_CONTAINER_DEPTH) adjustChunkOffsets(buf, p + 8, p + sz, shift, depth + 1)
             }
             p += sz
         }
@@ -162,8 +172,10 @@ object Mp4Tags {
                     while (q + 8 <= p + sz) {
                         val isz = be32(ilst, q); if (isz < 8 || q + isz > p + sz) break
                         when (str(ilst, q + 4)) {
-                            "name" -> name = String(ilst, q + 12, isz - 12, Charsets.UTF_8)
-                            "data" -> value = ilst.copyOfRange(q + 16, q + isz)   // skip 4 type + 4 locale
+                            // 'name' needs its 4-byte FullBox prefix inside the box; 'data' needs
+                            // type+locale (8 more) — a hostile tiny atom must not read/copy past it.
+                            "name" -> if (isz >= 12) name = String(ilst, q + 12, isz - 12, Charsets.UTF_8)
+                            "data" -> if (isz >= 16) value = ilst.copyOfRange(q + 16, q + isz)   // skip 4 type + 4 locale
                         }
                         q += isz
                     }
@@ -181,11 +193,13 @@ object Mp4Tags {
             var p = 0
             while (p + 8 <= ilst.size) {
                 val sz = be32(ilst, p); if (sz < 8 || p + sz > ilst.size) break
-                if (str(ilst, p + 4) == key) {
+                if (str(ilst, p + 4) == key && sz >= 16) {
                     // first child should be a 'data' atom: [size]['data'][4 type][4 locale][value]
-                    val dsz = be32(ilst, p + 8)
-                    if (str(ilst, p + 12) == "data" && p + 8 + dsz <= p + sz) {
-                        return ilst.copyOfRange(p + 8 + 16, p + 8 + dsz)
+                    // Bounds are checked in unsigned space: a data size >= 2GB is a hostile huge
+                    // box, not a licence to copy with wrap-around arithmetic.
+                    val dsz = be32(ilst, p + 8).toLong() and 0xFFFFFFFFL
+                    if (str(ilst, p + 12) == "data" && dsz >= 16 && p + 8L + dsz <= p + sz.toLong()) {
+                        return ilst.copyOfRange(p + 8 + 16, (p + 8L + dsz).toInt())
                     }
                 }
                 p += sz
@@ -199,8 +213,15 @@ object Mp4Tags {
         val moov = topBoxes(raf, 0, raf.length()).firstOrNull { it.type == "moov" } ?: return null
         val udta = childBox(raf, moov, "udta") ?: return null
         val meta = childBox(raf, udta, "meta") ?: return null
-        // meta is a FullBox: its children start 4 bytes (version/flags) after the header.
-        val ilst = childBoxFrom(raf, meta.contentOffset + 4, meta.end, "ilst") ?: return null
+        // meta is a FullBox: its children start 4 bytes (version/flags) after the header. Some
+        // writers emit a bare QuickTime meta (children immediately): try that shape too, so a
+        // hostile/foreign bare meta degrades to "no ilst found" instead of a misparse.
+        val ilst = childBoxFrom(raf, meta.contentOffset + 4, meta.end, "ilst")
+            ?: childBoxFrom(raf, meta.contentOffset, meta.end, "ilst") ?: return null
+        // childBoxFrom already rejects boxes extending past their parent, but the top-level walk
+        // can still surface a moov that claims more than the file holds: never allocate against
+        // a claimed size the file itself cannot back.
+        if (ilst.size < ilst.headerLen || ilst.end > raf.length()) return null
         return ByteArray((ilst.size - ilst.headerLen).toInt()).also { raf.seek(ilst.contentOffset); raf.readFully(it) }
     }
 
@@ -211,8 +232,10 @@ object Mp4Tags {
         var pos = start
         while (pos + 8 <= end) {
             val b = boxAt(raf, pos) ?: break
+            // A box smaller than its own header, or claiming past the container/file end, ends
+            // the walk: it is not a box the caller may act on (allocate/copy against) at all.
+            if (b.size < b.headerLen || b.end > end) break
             out.add(b)
-            if (b.size <= 0 || b.end > end) break
             pos = b.end
         }
         return out
@@ -225,8 +248,8 @@ object Mp4Tags {
         var pos = start
         while (pos + 8 <= end) {
             val b = boxAt(raf, pos) ?: return null
+            if (b.size < b.headerLen || b.end > end) return null
             if (b.type == type) return b
-            if (b.size <= 0 || b.end > end) return null
             pos = b.end
         }
         return null
@@ -244,10 +267,13 @@ object Mp4Tags {
             s32 == 1 -> {                       // 64-bit largesize follows the header
                 val big = ByteArray(8); if (raf.read(big) != 8) return null
                 var v = 0L; for (x in big) v = (v shl 8) or (x.toLong() and 0xFF)
+                if (v < 16) return null         // largesize must at least cover its own 16-byte header
                 Box(type, pos, 16, v)
             }
             s32 == 0 -> Box(type, pos, 8, raf.length() - pos)   // extends to EOF
-            else -> Box(type, pos, 8, s32.toLong())
+            // The 32-bit size is UNSIGNED: >= 2GB must not become a negative Long that slips
+            // past the `size <= 0` / bounds guards downstream.
+            else -> Box(type, pos, 8, s32.toLong() and 0xFFFFFFFFL)
         }
     }
 
