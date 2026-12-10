@@ -230,7 +230,7 @@ object PrimeMinutesSession {
             for (u in utterances) {
                 val t = u.text.replace('\n', ' ').trim()
                 if (t.isEmpty()) continue
-                val cs = (if (u.startSec > 0) u.startSec * 100 else 0.0).toLong()   // centiseconds
+                val cs = (if (u.startSec.isFinite() && u.startSec > 0) u.startSec * 100 else 0.0).toLong()   // centiseconds; non-finite would saturate toLong()
                 append(String.format(java.util.Locale.US, "[%02d:%02d.%02d]", cs / 6000, (cs / 100) % 60, cs % 100))
                 append(t).append('\n')
             }
@@ -402,14 +402,28 @@ object PrimeMinutesSession {
 
     // --- session (de)serialization: lossless JSON, gzip+base64 into one comment ---
 
+    /**
+     * Finite-second guard: utterance timestamps (start/end/token times) must be finite.
+     * `+Inf` saturates `toLong()`/`toInt()` timestamp conversions, and `NaN` formats as a
+     * bogus lyric/export time, so a hostile or hand-edited session blob (or a broken ASR
+     * result on the write path) is rejected here instead. Rejection style matches
+     * [parseManifest]: it throws, and the guarded callers (`open`/`peek`) already degrade
+     * an unreadable manifest to plain audio / null rather than crashing.
+     */
+    internal fun finiteSeconds(value: Double, field: String): Double {
+        require(value.isFinite()) { "non-finite $field seconds: $value" }
+        return value
+    }
+
     /** One utterance → JSON — shared by the session blob and the queue's pending-transcript
      *  sidecar ([studio.primeminutes.core.library.SessionLibrary.savePendingTranscript]), so both
      *  round-trip bit-exact (including per-token tokens/tokenTimes used by the diarization split). */
     fun utteranceToJson(u: TranscriptEvent.Utterance): JSONObject = JSONObject().apply {
-        put("index", u.index); put("start", u.startSec); put("end", u.endSec); put("text", u.text)
+        put("index", u.index)
+        put("start", finiteSeconds(u.startSec, "start")); put("end", finiteSeconds(u.endSec, "end")); put("text", u.text)
         u.speaker?.let { put("speaker", it) }
         u.tokens?.let { put("tokens", JSONArray(it)) }
-        u.tokenTimes?.let { put("token_times", JSONArray(it)) }
+        u.tokenTimes?.let { put("token_times", JSONArray(it.map { t -> finiteSeconds(t, "token_time") })) }
     }
 
     /** JSON → utterance (inverse of [utteranceToJson]); [fallbackIndex] when "index" is absent. */
@@ -417,11 +431,11 @@ object PrimeMinutesSession {
         TranscriptEvent.Utterance(
             index = o.optInt("index", fallbackIndex),
             text = o.optString("text", ""),
-            startSec = o.optDouble("start", 0.0),
-            endSec = o.optDouble("end", 0.0),
+            startSec = finiteSeconds(o.optDouble("start", 0.0), "start"),
+            endSec = finiteSeconds(o.optDouble("end", 0.0), "end"),
             speaker = if (o.has("speaker")) o.getInt("speaker") else null,
             tokens = o.optJSONArray("tokens")?.let { t -> List(t.length()) { t.getString(it) } },
-            tokenTimes = o.optJSONArray("token_times")?.let { t -> List(t.length()) { t.getDouble(it) } },
+            tokenTimes = o.optJSONArray("token_times")?.let { t -> List(t.length()) { finiteSeconds(t.getDouble(it), "token_time") } },
         )
 
     /** The session manifest: the JSON the m4a embeds (gzip+base64) and [EditJournal] holds as is. */
@@ -526,8 +540,9 @@ object PrimeMinutesSession {
     /** LRC lyrics so music players show synced, karaoke-style transcript lines. */
     internal fun lrc(utts: List<TranscriptEvent.Utterance>): String =
         utts.joinToString("\n") { u ->
-            val m = (u.startSec / 60).toInt()
-            val s = u.startSec - m * 60
+            val start = finiteSeconds(u.startSec, "start")
+            val m = (start / 60).toInt()
+            val s = start - m * 60
             // Locale.ROOT: players parse "[mm:ss.xx]" (a French default wrote "05,20")
             "[%02d:%05.2f]%s".format(java.util.Locale.ROOT, m, s, u.text.replace('\n', ' '))
         }
