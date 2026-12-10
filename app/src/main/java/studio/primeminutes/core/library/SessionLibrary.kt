@@ -262,7 +262,12 @@ object SessionLibrary {
             return@withBuildLock null
         }
         val c = runCatching { Content.of(PrimeMinutesSession.loaded(pending, entry.sessionFile)) }
-            .onFailure { Log.w(TAG, "unreadable edits of $entryId, kept", it) }.getOrNull() ?: return@withBuildLock null
+            .onFailure {
+                // An unparseable journal must not shadow the intact session.m4a forever: drop
+                // it (readers fall back to the embedded manifest) instead of keeping it.
+                Log.w(TAG, "unreadable edits of $entryId, dropping journal", it)
+                EditJournal.deleteUpTo(entry.dir, rev)
+            }.getOrNull() ?: return@withBuildLock null
         val src = rebuildSource(entry, fallbackAudio) ?: return@withBuildLock null
         val t0 = System.currentTimeMillis()
         attachLocked(context, entry, c, src, rev)?.also {
@@ -354,19 +359,29 @@ object SessionLibrary {
     fun importShared(
         context: Context, file: File, manifest: JSONObject,
         convert: ((JSONObject) -> JSONObject)?, keepId: Boolean,
-    ): Entry? = runCatching {
+    ): Entry? {
+        var createdDir: File? = null
+        return runCatching {
         val share = studio.primeminutes.core.session.SessionShare
+        // Convert + fully validate the manifest BEFORE creating the library directory, moving
+        // the audio into it, or writing any EditJournal: a hostile/corrupt manifest (e.g.
+        // "NaN"/"Infinity" timestamps rejected by finiteSeconds) must fail here, with no
+        // invisible orphan dir (session.m4a + session_edits.json, no meta.json, no UI path to
+        // delete it) left behind in filesDir/library.
+        val m = convert?.invoke(manifest) ?: manifest
+        PrimeMinutesSession.loaded(m, file)
+        val converted = m.toString() != manifest.toString()
         val createdAt = System.currentTimeMillis()
         val base = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(createdAt))
         var dir = File(root(context), base)
         var n = 2
         while (dir.exists()) dir = File(root(context), "$base-${n++}")
         dir.mkdirs()
+        createdDir = dir
         val dest = File(dir, SESSION_NAME)
         if (!file.renameTo(dest)) { file.copyTo(dest, overwrite = true); file.delete() }
-        val m = convert?.invoke(manifest) ?: manifest
         // Text in another script: the converted manifest is the entry's pending edit, folded into its m4a later.
-        if (m.toString() != manifest.toString()) EditJournal.write(dir, JSONObject(m.toString()).put(EditJournal.REV, EditJournal.nextRev(dir, manifest.optLong(EditJournal.REV, 0L))))
+        if (converted) EditJournal.write(dir, JSONObject(m.toString()).put(EditJournal.REV, EditJournal.nextRev(dir, manifest.optLong(EditJournal.REV, 0L))))
         val loaded = PrimeMinutesSession.loaded(m, dest)
         val sec = loaded.utterances.maxOfOrNull { it.endSec }?.toInt() ?: 0
         val entry = Entry(
@@ -384,7 +399,14 @@ object SessionLibrary {
         studio.primeminutes.core.embed.LibraryIndexer.request(context, entry.id)
         Log.i(TAG, "received meeting ${entry.sessionId} restored as ${entry.id} ($sec s)")
         entry
-    }.onFailure { Log.w(TAG, "could not restore the received meeting", it) }.getOrNull()
+        }.onFailure {
+            Log.w(TAG, "could not restore the received meeting", it)
+            // Clean up anything materialized after mkdirs (and the received temp file): no
+            // orphan library dir or pending journal may outlive a failed import.
+            createdDir?.deleteRecursively()
+            file.delete()
+        }.getOrNull()
+    }
 
     /** Builds [entry]'s session file from [c] at revision [rev] (caller holds the entry's build lock). */
     private suspend fun attachLocked(context: Context, entry: Entry, c: Content, audio: Uri, rev: Long): Entry? {
@@ -444,14 +466,19 @@ object SessionLibrary {
     // sidecar written under settings the user has since changed — pass 1 then re-transcribes.
     private const val PENDING_TRANSCRIPT = "pending_transcript.json"
 
-    fun savePendingTranscript(entry: Entry, utterances: List<TranscriptEvent.Utterance>, fingerprint: String) {
+    /**
+     * Persists the pass-1 transcript sidecar. Returns whether it was written: callers that must
+     * not lose the transcript (the queue drain) treat false as a terminal item failure instead
+     * of wedging on a missing sidecar forever.
+     */
+    fun savePendingTranscript(entry: Entry, utterances: List<TranscriptEvent.Utterance>, fingerprint: String): Boolean =
         runCatching {
             val arr = org.json.JSONArray()
             utterances.forEach { arr.put(PrimeMinutesSession.utteranceToJson(it)) }
             val o = JSONObject().put("fingerprint", fingerprint).put("utterances", arr)
             File(entry.dir, PENDING_TRANSCRIPT).writeTextAtomic(o.toString())
-        }.onFailure { Log.w(TAG, "could not persist pending transcript for ${entry.id}", it) }
-    }
+            true
+        }.onFailure { Log.w(TAG, "could not persist pending transcript for ${entry.id}", it) }.getOrDefault(false)
 
     /** The sidecar's utterances, or null when absent, corrupt, or written under different settings
      *  ([fingerprint] mismatch — the stale file is deleted so pass 1 re-transcribes). */

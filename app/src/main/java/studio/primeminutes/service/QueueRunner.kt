@@ -81,7 +81,14 @@ internal class QueueRunner(
                     }
                     // The user may have DELETED this entry while it processed — don't resurrect it.
                     if (SessionLibrary.byId(ctx, id) != null) {
-                        SessionLibrary.savePendingTranscript(entry, res.first, fingerprint)
+                        if (!SessionLibrary.savePendingTranscript(entry, res.first, fingerprint)) {
+                            // Unserializable transcript (e.g. out-of-range ASR timestamps): a
+                            // terminal failure, like the catch below — notify + dequeue instead
+                            // of wedging silently in the queue on a sidecar that never lands.
+                            Log.w("TranscriptionService", "queue item $id: could not persist transcript, failing it")
+                            host.notifyItemFailed(entry.title ?: SessionLibrary.defaultTitle(ctx, entry.createdAt))
+                            ProcessingQueue.remove(ctx, id)
+                        }
                     } else ProcessingQueue.remove(ctx, id)
                 } catch (ce: CancellationException) {
                     throw ce   // superseded/stopped: keep the item queued for the next drain

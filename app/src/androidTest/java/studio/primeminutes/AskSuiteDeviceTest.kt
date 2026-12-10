@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
@@ -138,7 +139,11 @@ class AskSuiteDeviceTest {
                     // Phase.Busy means the ask was refused (a job is running): record it and stop
                     // waiting, but the explicit asserts below fail the run on it — never pass silently.
                     if (p is AskEngine.Phase.Busy) { refusedBusy = true; break }
-                    if (t != null && t.done && (p is AskEngine.Phase.Idle || p is AskEngine.Phase.Failed)) break
+                    // Failed first, unconditionally: a retrieve() failure sets Failed before any
+                    // turn exists (t == null), so waiting for t.done would stall the full 600 s.
+                    // AskEngine publishes done=true before setting Failed, so this is safe.
+                    if (p is AskEngine.Phase.Failed) break
+                    if (t != null && t.done && p is AskEngine.Phase.Idle) break
                     if ((System.nanoTime() - t0) / 1e9 > 600) { timedOut = true; break }
                     delay(100)
                 }
@@ -171,7 +176,8 @@ class AskSuiteDeviceTest {
         } finally {
             // Deterministic cleanup on every path (seed failure, question failure, success):
             // the reader model is freed and the engine released before the test returns/throws.
-            AskEngine.release(); delay(500)
+            // NonCancellable so an external cancellation can't skip the release wait.
+            withContext(kotlinx.coroutines.NonCancellable) { AskEngine.release(); delay(500) }
         }
 
         fun pct(pred: (JSONObject) -> Boolean, sel: (JSONObject) -> Boolean): String {

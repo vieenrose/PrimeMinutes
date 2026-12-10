@@ -112,6 +112,15 @@ class NemoStreamEngine(
                 val text = AsrEngine.cleanTranscript(f[3]).trim()
                 if (text.isEmpty()) continue
                 val start = f[1].toDouble()
+                val end = f[2].toDouble()
+                // ASR boundary guard: a broken native segment must not poison the transcript
+                // with non-finite, negative or absurd timestamps (finiteSeconds rejects them);
+                // skip the segment instead of letting it wedge the session/queue writers.
+                val timesOk = runCatching {
+                    studio.primeminutes.core.session.PrimeMinutesSession.finiteSeconds(start, "start")
+                    studio.primeminutes.core.session.PrimeMinutesSession.finiteSeconds(end, "end")
+                }.isSuccess
+                if (!timesOk) continue
                 // Optional 5th field (final pass): each raw codepoint's start, ms after start -> per-token times.
                 val times = f.getOrNull(4)?.takeIf { it.isNotEmpty() }?.let { ms ->
                     runCatching { ms.split(',').map { start + it.toLong() / 1000.0 } }.getOrNull()
@@ -120,9 +129,11 @@ class NemoStreamEngine(
                     index = firstIndex + out.size,
                     text = text,
                     startSec = start,
-                    endSec = f[2].toDouble(),
+                    endSec = end,
                     speaker = f[0].toInt().takeIf { it >= 0 },
-                    tokenTimes = times?.let { TokenTimes.relative(it, start) },
+                    tokenTimes = times?.let { TokenTimes.relative(it, start) }?.takeIf { ts ->
+                        ts.all { runCatching { studio.primeminutes.core.session.PrimeMinutesSession.finiteSeconds(it, "token_time", allowNegative = true) }.isSuccess }
+                    },
                 )
             }
             return LongUtteranceSplitter.split(out).mapIndexed { i, u -> u.copy(index = firstIndex + i) }

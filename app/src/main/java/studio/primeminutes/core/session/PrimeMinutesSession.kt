@@ -176,6 +176,23 @@ object PrimeMinutesSession {
     ): Built? = withContext(Dispatchers.IO) {
         if (audioUri == null) return@withContext null
         dir.mkdirs()
+        // Validate + serialize the manifest FIRST, before any transcoding: a transcript with
+        // out-of-range timestamps (see finiteSeconds) must fail the build cleanly here —
+        // returning null so save() reports FAILED and attachResults' caller runs its failure
+        // handler — instead of throwing after `.audio_tmp.<ext>` was already transcoded (which
+        // leaked the temp audio and skipped every caller's failure path).
+        val m0 = runCatching {
+            manifest(utterances, speakerNames, summary, actionItems, title, notes, asrModelId, asrBackend, llmModelId, editRev)
+        }.getOrElse {
+            android.util.Log.w("primeminutes-session", "unserializable transcript, not building session", it)
+            return@withContext null
+        }
+        val blob = runCatching {
+            encodeSession(share?.let { SessionShare.forShare(m0, it.sessionId, it.createdAtMs, it.script, it.userEdited) } ?: m0)
+        }.getOrElse {
+            android.util.Log.w("primeminutes-session", "session blob encode failed, not building session", it)
+            return@withContext null
+        }
         // Already one of OUR session files (an edit re-save of a library entry — opened through a
         // cache copy named session.bin, hence the content check — or sharing one): the AAC audio is
         // unchanged, so only the tags are rewritten. Decoding and re-encoding the whole meeting for
@@ -183,7 +200,8 @@ object PrimeMinutesSession {
         val srcFile = audioUri.takeIf { it.scheme == "file" }?.path?.let(::File)
         val retagSource = srcFile != null && srcFile.isFile && isMp4(srcFile) &&
             runCatching { Mp4Tags.readSessionBlob(srcFile) != null }.getOrDefault(false)
-        val plain: File
+        var plain: File? = null
+        try {
         if (retagSource) {
             plain = srcFile!!
         } else {
@@ -204,19 +222,19 @@ object PrimeMinutesSession {
             }
             // Dot-prefixed temp name so it can never collide with a suggestFileName() output (which is
             // trimmed of leading dots), avoiding deleting the very file we return in the share flow.
-            plain = File(dir, ".audio_tmp.${format.ext}")
-            val transcoded = AudioTranscoder.wavToM4aAac(workWav, plain)
+            val plainTmp = File(dir, ".audio_tmp.${format.ext}")
+            plain = plainTmp
+            val transcoded = AudioTranscoder.wavToM4aAac(workWav, plainTmp)
             if (!reuseSource) workWav.delete()   // never delete the reused SOURCE (the library capture)
             if (!transcoded) {
                 android.util.Log.w("primeminutes-session", "wav->${format.ext} transcode returned false")
                 return@withContext null
             }
         }
+        val p = plain!!
         // No generated cover art: the per-session identicon read as a random logo and was removed.
         // [coverEnabled] is kept for call-site compatibility and ignored.
         val coverJpeg: ByteArray? = null; val coverW = 0; val coverH = 0
-        val m0 = manifest(utterances, speakerNames, summary, actionItems, title, notes, asrModelId, asrBackend, llmModelId, editRev)
-        val blob = encodeSession(share?.let { SessionShare.forShare(m0, it.sessionId, it.createdAtMs, it.script, it.userEdited) } ?: m0)
         val cleanTitle = title?.replace('\n', ' ')?.trim()?.ifBlank { null }
         val cleanSummary = summary?.trim()?.ifBlank { null }
         // Player-facing lyrics (©lyr / LYRICS) = LRC-style SYNCHRONIZED lyrics: an `[mm:ss.xx]` timestamp
@@ -230,7 +248,7 @@ object PrimeMinutesSession {
             for (u in utterances) {
                 val t = u.text.replace('\n', ' ').trim()
                 if (t.isEmpty()) continue
-                val cs = (if (u.startSec.isFinite() && u.startSec > 0) u.startSec * 100 else 0.0).toLong()   // centiseconds; non-finite would saturate toLong()
+                val cs = Math.round(finiteSeconds(u.startSec, "start") * 100.0)   // centiseconds, bounded Long; manifest() above already validated every startSec
                 append(String.format(java.util.Locale.US, "[%02d:%02d.%02d]", cs / 6000, (cs / 100) % 60, cs % 100))
                 append(t).append('\n')
             }
@@ -243,20 +261,20 @@ object PrimeMinutesSession {
         // A null blob (too large to round-trip) → embed a playable file with just player metadata,
         // no PRIMEMINUTES session; transcriptEmbedded=false so the caller reports PARTIAL, not FULL.
         var embedded: Boolean = if (blob == null) {
-                if (!Mp4Tags.write(plain, tagged, primeminutes = null, title = cleanTitle, description = cleanSummary, coverJpeg = coverJpeg, lyrics = null)) plain.copyTo(tagged, overwrite = true)
+                if (!Mp4Tags.write(p, tagged, primeminutes = null, title = cleanTitle, description = cleanSummary, coverJpeg = coverJpeg, lyrics = null)) p.copyTo(tagged, overwrite = true)
             false
         } else {
-            if (Mp4Tags.write(plain, tagged, primeminutes = blob, title = cleanTitle, description = cleanSummary, coverJpeg = coverJpeg, lyrics = lyrics)) true
-            else { plain.copyTo(tagged, overwrite = true); false }   // fallback: playable m4a, no session
+            if (Mp4Tags.write(p, tagged, primeminutes = blob, title = cleanTitle, description = cleanSummary, coverJpeg = coverJpeg, lyrics = lyrics)) true
+            else { p.copyTo(tagged, overwrite = true); false }   // fallback: playable m4a, no session
         }
         // Belt-and-braces: whatever the tag writer reported, a session file must exist and be
         // non-empty before the caller may mark the entry DONE — a phantom success here strands a
         // library entry as DONE with no session file behind it.
         if (!tagged.exists() || tagged.length() == 0L) {
-            if (plain != tagged && plain.exists()) { plain.copyTo(tagged, overwrite = true); embedded = false }
+            if (p != tagged && p.exists()) { p.copyTo(tagged, overwrite = true); embedded = false }
             else { android.util.Log.w("primeminutes-session", "session build produced no file"); return@withContext null }
         }
-        if (!retagSource) plain.delete()   // never the re-tagged SOURCE: it is the library's only audio
+        if (!retagSource) p.delete()   // never the re-tagged SOURCE: it is the library's only audio
         // POSIX rename overwrites the target atomically — never pre-delete finalOut (a failure
         // after that would lose the previous good session file).
         if (!tagged.renameTo(finalOut)) {
@@ -264,6 +282,13 @@ object PrimeMinutesSession {
             tagged.delete()
         }
         Built(finalOut, embedded)
+        } finally {
+            // Never leak the transcoded temp audio (or the tagged temp) on any failure path
+            // above; on success both were already renamed/deleted, so these are no-ops. The
+            // re-tagged SOURCE is the library's only audio and is never deleted.
+            if (!retagSource) plain?.delete()
+            runCatching { File(dir, ".tagged_tmp.${format.ext}").delete() }
+        }
     }
 
     /** Write a self-describing session file to [out]; the return distinguishes full vs partial vs failed. */
@@ -303,7 +328,8 @@ object PrimeMinutesSession {
         val coverJpeg = if (isM4a) Mp4Tags.readCover(audio) else null
         val src0 = src.takeIf { it.scheme == "file" }?.path?.let(::File)
         // A library meeting's pending edits ([EditJournal]) over what its m4a embeds.
-        val json = effectiveManifest(src0, if (isM4a) embeddedManifest(audio) else null)
+        val embedded = if (isM4a) embeddedManifest(audio) else null
+        val json = effectiveManifest(src0, embedded)
             // No embedded session (or an implausibly large blob) — load as plain audio.
             ?: return@withContext Loaded(audio, emptyList(), emptyMap(), null, null, null, null, null, null, recovered = false, coverJpeg = coverJpeg)
         // Parse under one guard: 'Open session'/share-in accept arbitrary files, so a blob that is
@@ -317,9 +343,15 @@ object PrimeMinutesSession {
             val m = parseManifest(json, audio, coverJpeg)
             // A library meeting: its speaker sidecar and the people directory name its speakers.
             if (src0 != null) m.copy(speakerNames = studio.primeminutes.core.people.PeopleStore.overlay(src0, m.speakerNames)) else m
-        }.getOrElse {
-            android.util.Log.w("primeminutes-session", "unreadable embedded session, opening as plain audio", it)
-            Loaded(audio, emptyList(), emptyMap(), null, null, null, null, null, null, recovered = false, coverJpeg = coverJpeg)
+        }.getOrElse { e ->
+            android.util.Log.w("primeminutes-session", "unreadable session manifest, opening as plain audio", e)
+            // A semantically invalid EditJournal (valid JSON, unparseable manifest) must not
+            // permanently shadow the intact embedded session: fall back to the embedded copy.
+            val fallback = if (embedded != null && json !== embedded) runCatching {
+                val m = parseManifest(embedded, audio, coverJpeg)
+                if (src0 != null) m.copy(speakerNames = studio.primeminutes.core.people.PeopleStore.overlay(src0, m.speakerNames)) else m
+            }.onFailure { android.util.Log.w("primeminutes-session", "embedded session also unreadable, opening as plain audio", it) }.getOrNull() else null
+            fallback ?: Loaded(audio, emptyList(), emptyMap(), null, null, null, null, null, null, recovered = false, coverJpeg = coverJpeg)
         }
     }
 
@@ -337,11 +369,18 @@ object PrimeMinutesSession {
      *  [file] itself, not a cache copy): for callers that only merge names and edits. Null when
      *  the file embeds nothing readable. */
     suspend fun peek(file: File): Loaded? = withContext(Dispatchers.IO) {
+        val embedded = embeddedManifest(file)
+        val json = effectiveManifest(file, embedded) ?: return@withContext null
         runCatching {
-            val json = effectiveManifest(file, embeddedManifest(file)) ?: return@runCatching null
             val m = parseManifest(json, file)
             m.copy(speakerNames = studio.primeminutes.core.people.PeopleStore.overlay(file, m.speakerNames))
-        }.getOrNull()
+        }.getOrElse { e ->
+            // Same fallback as open(): an unparseable EditJournal must not hide the embedded session.
+            if (embedded != null && json !== embedded) {
+                android.util.Log.w("primeminutes-session", "unreadable edits, falling back to embedded session", e)
+                runCatching { val m = parseManifest(embedded, file); m.copy(speakerNames = studio.primeminutes.core.people.PeopleStore.overlay(file, m.speakerNames)) }.getOrNull()
+            } else null
+        }
     }
 
     private val SAFE_NAME = Regex("[^\\p{L}\\p{M}\\p{N}._-]")        // keep letters (incl. CJK), combining marks, digits, . _ -
@@ -403,16 +442,46 @@ object PrimeMinutesSession {
     // --- session (de)serialization: lossless JSON, gzip+base64 into one comment ---
 
     /**
-     * Finite-second guard: utterance timestamps (start/end/token times) must be finite.
-     * `+Inf` saturates `toLong()`/`toInt()` timestamp conversions, and `NaN` formats as a
-     * bogus lyric/export time, so a hostile or hand-edited session blob (or a broken ASR
-     * result on the write path) is rejected here instead. Rejection style matches
-     * [parseManifest]: it throws, and the guarded callers (`open`/`peek`) already degrade
-     * an unreadable manifest to plain audio / null rather than crashing.
+     * Upper bound for an utterance timestamp in seconds: 1,000,000 s (~11.5 days) is well above
+     * any real recording, and < Int.MAX_VALUE / 1000 so ms/centisecond `Int` math downstream
+     * (citations, search park times) can never overflow or saturate `toLong()`/`toInt()`.
      */
-    internal fun finiteSeconds(value: Double, field: String): Double {
-        require(value.isFinite()) { "non-finite $field seconds: $value" }
+    internal const val MAX_UTTERANCE_SECONDS = 1_000_000.0
+
+    /**
+     * Finite-second guard: utterance timestamps (start/end/token times) must be finite AND in
+     * range. `+Inf` saturates `toLong()`/`toInt()` timestamp conversions, `NaN` formats as a
+     * bogus lyric/export time, a negative absolute time produces invalid LRC tags and negative
+     * Ask citations (`[[id@-75]]` no regex matches), and a huge finite value (e.g. `1e300`,
+     * legal JSON) overflows 32-bit minute math — so a hostile or hand-edited session blob (or a
+     * broken ASR result on the write path) is rejected here instead. [allowNegative] is only
+     * for relative token times ([studio.primeminutes.core.asr.TokenTimes.relative] can
+     * legitimately be slightly negative, e.g. -0.02). Rejection style matches [parseManifest]:
+     * it throws, and the guarded callers (`open`/`peek`) degrade an unreadable manifest to
+     * plain audio / null rather than crashing.
+     */
+    internal fun finiteSeconds(value: Double, field: String, allowNegative: Boolean = false): Double {
+        val min = if (allowNegative) -MAX_UTTERANCE_SECONDS else 0.0
+        require(value.isFinite() && value >= min && value <= MAX_UTTERANCE_SECONDS) {
+            "out-of-range $field seconds: $value"
+        }
         return value
+    }
+
+    /**
+     * `optDouble` that also parses string-encoded numbers instead of falling back: desktop
+     * org.json returns the fallback for `"NaN"`/`"Infinity"` strings while Android parses
+     * them to the non-finite doubles — parse strictly here so [finiteSeconds] rejects them
+     * identically everywhere (an unparseable string throws, like the other strict reads in
+     * [parseManifest] whose callers already guard).
+     */
+    private fun optSeconds(o: JSONObject, key: String): Double {
+        val v = o.opt(key) ?: return 0.0
+        return when (v) {
+            is Number -> v.toDouble()
+            is String -> v.toDouble()
+            else -> 0.0
+        }
     }
 
     /** One utterance → JSON — shared by the session blob and the queue's pending-transcript
@@ -423,7 +492,7 @@ object PrimeMinutesSession {
         put("start", finiteSeconds(u.startSec, "start")); put("end", finiteSeconds(u.endSec, "end")); put("text", u.text)
         u.speaker?.let { put("speaker", it) }
         u.tokens?.let { put("tokens", JSONArray(it)) }
-        u.tokenTimes?.let { put("token_times", JSONArray(it.map { t -> finiteSeconds(t, "token_time") })) }
+        u.tokenTimes?.let { put("token_times", JSONArray(it.map { t -> finiteSeconds(t, "token_time", allowNegative = true) })) }
     }
 
     /** JSON → utterance (inverse of [utteranceToJson]); [fallbackIndex] when "index" is absent. */
@@ -431,11 +500,11 @@ object PrimeMinutesSession {
         TranscriptEvent.Utterance(
             index = o.optInt("index", fallbackIndex),
             text = o.optString("text", ""),
-            startSec = finiteSeconds(o.optDouble("start", 0.0), "start"),
-            endSec = finiteSeconds(o.optDouble("end", 0.0), "end"),
+            startSec = finiteSeconds(optSeconds(o, "start"), "start"),
+            endSec = finiteSeconds(optSeconds(o, "end"), "end"),
             speaker = if (o.has("speaker")) o.getInt("speaker") else null,
             tokens = o.optJSONArray("tokens")?.let { t -> List(t.length()) { t.getString(it) } },
-            tokenTimes = o.optJSONArray("token_times")?.let { t -> List(t.length()) { finiteSeconds(t.getDouble(it), "token_time") } },
+            tokenTimes = o.optJSONArray("token_times")?.let { t -> List(t.length()) { finiteSeconds(t.getDouble(it), "token_time", allowNegative = true) } },
         )
 
     /** The session manifest: the JSON the m4a embeds (gzip+base64) and [EditJournal] holds as is. */
@@ -540,11 +609,11 @@ object PrimeMinutesSession {
     /** LRC lyrics so music players show synced, karaoke-style transcript lines. */
     internal fun lrc(utts: List<TranscriptEvent.Utterance>): String =
         utts.joinToString("\n") { u ->
-            val start = finiteSeconds(u.startSec, "start")
-            val m = (start / 60).toInt()
-            val s = start - m * 60
+            // Long centiseconds: no 32-bit minute overflow, no negative/huge malformed tags
+            // (finiteSeconds bounds the value to [0, MAX_UTTERANCE_SECONDS] first).
+            val cs = Math.round(finiteSeconds(u.startSec, "start") * 100.0)
             // Locale.ROOT: players parse "[mm:ss.xx]" (a French default wrote "05,20")
-            "[%02d:%05.2f]%s".format(java.util.Locale.ROOT, m, s, u.text.replace('\n', ' '))
+            "[%02d:%02d.%02d]%s".format(java.util.Locale.ROOT, cs / 6000, (cs / 100) % 60, cs % 100, u.text.replace('\n', ' '))
         }
 
     /** True when [f] is an MP4/M4A container ("ftyp" at offset 4), vs an OGG ("OggS" at 0). */
