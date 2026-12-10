@@ -28,7 +28,7 @@ D=$(xcrun simctl get_app_container $SIM $B data); mkdir -p "$D/Library/Applicati
 cp ${0:A:h}/fixtures/*.json "$D/Library/Application Support/sessions/" && echo "seeded $(ls ${0:A:h}/fixtures | wc -l | tr -d ' ') meeting(s)"
 rm -f "$D/Documents/status.log"
 R=$OUT/sim-$T-$(date +%H%M%S).xcresult; rm -rf $R
-only=(); [[ $T != all ]] && only=(-only-testing:PrimeMinutesUITests/SimQAUITests/$T)
+only=(-only-testing:PrimeMinutesUITests/SimQAUITests); [[ $T != all ]] && only=(-only-testing:PrimeMinutesUITests/SimQAUITests/$T)   # the other classes drive a phone (AirDrop, Mail, Contacts): run.zsh
 cd ${0:A:h} && xcodebuild test -project PrimeMinutesUITests.xcodeproj -scheme PrimeMinutesUITests -destination "id=$SIM" $only \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 240 -maximum-test-execution-time-allowance 360 \
   -resultBundlePath $R > $OUT/xcb-$T.log 2>&1

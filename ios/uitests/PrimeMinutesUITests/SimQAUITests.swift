@@ -33,7 +33,7 @@ final class SimQAUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "app in the foreground")
         sleep(3)
-        let later = app.buttons["Later"]; if later.exists { later.tap(); sleep(1) }   // the model-download prompt
+        let later = app.buttons["Later"]; if later.exists { later.tap(); sleep(1) }   // the model-download prompt (not shown while VOX_UITEST is set; kept for a run without it)
     }
 
     func shot(_ name: String) {
@@ -73,10 +73,10 @@ final class SimQAUITests: XCTestCase {
         let bg = app.switches["settings-sub-bg-check"]
         scrollTo(bg); XCTAssertTrue(bg.waitForExistence(timeout: 10), "background check toggle")
         let was = bg.value as? String
-        bg.tap(); sleep(2); app.tap()   // `app.tap()` gives the interruption monitor an interaction to react to
+        bg.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap(); sleep(2); app.tap()   // the knob, at the row's trailing edge   // `app.tap()` gives the interruption monitor an interaction to react to
         assertNoAlerts("after turning the background check on")
         XCTAssertNotEqual(bg.value as? String, was, "the toggle moved")
-        if bg.isHittable { bg.tap(); sleep(1) }
+        if bg.isHittable { bg.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap(); sleep(1) }
         assertNoAlerts("after turning it back")
         shot("settings-after-toggle")
         app.swipeDown(); app.swipeDown(); app.swipeDown()
@@ -90,8 +90,7 @@ final class SimQAUITests: XCTestCase {
         let gear = app.buttons["Settings"]
         XCTAssertTrue(gear.waitForExistence(timeout: 20), "gear button in the library"); gear.tap()
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 15), "Settings sheet up after the tap"); shot("settings-tap")
-        let picker = app.segmentedControls.firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 10), "appearance picker"); XCTAssertGreaterThanOrEqual(picker.buttons.count, 4, "Auto, Light, Dark, E-ink")
+        for t in ["Auto", "Light", "Dark", "E-ink"] { XCTAssertTrue(app.buttons[t].waitForExistence(timeout: 10), "appearance picker offers \(t)") }
         assertNoAlerts("in Settings")
         app.buttons["Done"].tap()
     }

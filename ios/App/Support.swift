@@ -117,8 +117,8 @@ enum Dev {
     static let env: [String: String] = [:]
     #endif
     /// A scripted run (README shots, XCUITest, `simctl launch` over ssh) that nobody can answer a system permission
-    /// alert for: every permission request the app makes on its own (notifications, contacts) stands down, so no alert
-    /// opens over the screen under test. VOX_NONOTIF / VOX_SHOTS were the two older switches; VOX_UITEST is the test target's.
+    /// alert for: every permission request the app makes on its own (notifications, contacts) and the download-size prompt
+    /// stand down, so no alert opens over the screen under test. VOX_NONOTIF / VOX_SHOTS were the two older switches; VOX_UITEST is the test target's.
     static var quiet: Bool { env["VOX_UITEST"] != nil || env["VOX_SHOTS"] != nil || env["VOX_NONOTIF"] != nil }
 }
 

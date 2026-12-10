@@ -437,7 +437,7 @@ enum PdfCheck {
         for i in 0..<60 { lines.append(Utterance(speaker: i % 2, start: Double(i * 6), end: Double(i * 6 + 5), text: "第\(i + 1)句：我們繼續討論預算與時程的安排，並確認下週的待辦事項。")) }
         return Session(title: "PDF check", summary: "開始 [0:00]。中段 [3:00, 4:30]。結尾 [5:54]。", seconds: 360, lines: lines, notes: [])
     }
-    struct Result { var pages = 0, links = 0, cites = 0, backs = 0, withTarget = 0, targetPages = Set<Int>(), bytesLinks = 0 }
+    struct Result { var pages = 0, links = 0, withTarget = 0, targetPages = Set<Int>(), bytesLinks = 0 }
     static func inspect(_ data: Data) -> Result {
         var r = Result()
         guard let doc = PDFDocument(data: data) else { return r }
@@ -448,7 +448,6 @@ enum PdfCheck {
                 r.links += 1
                 let target = a.destination?.page ?? a.action.flatMap { ($0 as? PDFActionGoTo)?.destination.page }
                 if let target { r.withTarget += 1; r.targetPages.insert(doc.index(for: target)) }
-                if (a.bounds.width) < 40 && a.bounds.height < 16 && a.bounds.minX > 400 { r.backs += 1 } else { r.cites += 1 }
             }
         }
         r.bytesLinks = String(decoding: data, as: UTF8.self).components(separatedBy: "/Subtype /Link").count - 1
@@ -457,7 +456,7 @@ enum PdfCheck {
     @MainActor static func run() {
         let r = inspect(Export.pdf(session()))
         let ok = r.pages >= 2 && r.links == 64 && r.withTarget == r.links && r.targetPages.count >= 2
-        StatusLog.add("pdfcheck: \(ok ? "PASS" : "FAIL") pages=\(r.pages) links=\(r.links) cites=\(r.cites) backs=\(r.backs) withTarget=\(r.withTarget) targetPages=\(r.targetPages.sorted()) rawLinkTags=\(r.bytesLinks)")
+        StatusLog.add("pdfcheck: \(ok ? "PASS" : "FAIL") pages=\(r.pages) links=\(r.links) withTarget=\(r.withTarget) targetPages=\(r.targetPages.sorted()) rawLinkTags=\(r.bytesLinks)")
     }
 }
 #endif
