@@ -395,6 +395,90 @@ class Mp4BoxHostileFuzzTest {
         }
     }
 
+    // ---------- Round-2 P0-1: non-classic containers are refused, source untouched ----------
+
+    @Test fun nonClassicContainersAreRefusedAndSourceUnchanged() {
+        val moov = box("moov", box("mvhd", ByteArray(8)))
+        val fixtures = listOf(
+            concat(ftyp, moov, mdat, mdat),                                        // multi-mdat
+            concat(ftyp, moov, moov, mdat),                                        // multi-moov
+            concat(ftyp, ftyp, moov, mdat),                                        // multi-ftyp
+            concat(ftyp, moov, box("moof", ByteArray(16)), mdat),                 // fragmented: moof
+            concat(ftyp, box("sidx", ByteArray(8)), moov, mdat),                  // fragmented: sidx
+        )
+        for (bytes in fixtures) {
+            withTemp(bytes) { src ->
+                val before = src.readBytes()
+                val dest = File.createTempFile("hostile_dest", ".m4a")
+                try {
+                    assertTrue(
+                        "write must refuse non-classic container",
+                        !Mp4Tags.write(src, dest, "BLOB", "T", null, null, null),
+                    )
+                    assertTrue(
+                        "source must be byte-for-byte unchanged",
+                        before.contentEquals(src.readBytes()),
+                    )
+                } finally {
+                    dest.delete()
+                }
+            }
+        }
+    }
+
+    // ---------- Round-2 P1-1: mdat rewrite planning (no 4GB fixture needed) ----------
+
+    @Test fun mdatPlanUpgradesEofHeaderPast4GbExactly() {
+        // EOF-sized mdat in source: 8-byte header, total size just past 4GB. Rewriting with an
+        // explicit largesize header grows the box by 8: payload 0x1_0000_0000, total 0x1_0000_0010.
+        val plan = Mp4Tags.planMdatRewrite(headerLen = 8, size = 0x1_0000_0008L)!!
+        assertEquals(16, plan.headerLen)
+        assertEquals(0x1_0000_0000L, plan.payloadLen)
+        assertEquals(0x1_0000_0010L, plan.boxSize)
+        val expected = byteArrayOf(0, 0, 0, 1) + ascii("mdat") + byteArrayOf(0, 0, 0, 1, 0, 0, 0, 0x10)
+        assertTrue(expected.contentEquals(Mp4Tags.mdatHeader(plan)))
+        // Ordinary small mdat keeps an 8-byte explicit header and its exact size.
+        val small = Mp4Tags.planMdatRewrite(headerLen = 8, size = 1000L)!!
+        assertEquals(8, small.headerLen)
+        assertEquals(992L, small.payloadLen)
+        assertEquals(1000L, small.boxSize)
+        assertTrue((be32(1000) + ascii("mdat")).contentEquals(Mp4Tags.mdatHeader(small)))
+        // Already-largesize source keeps 16 bytes and its exact size.
+        val large = Mp4Tags.planMdatRewrite(headerLen = 16, size = 0x1_0000_0010L)!!
+        assertEquals(16, large.headerLen)
+        assertEquals(0x1_0000_0000L, large.payloadLen)
+        assertEquals(0x1_0000_0010L, large.boxSize)
+    }
+
+    @Test fun mdatPlanRefusesOverflowInsteadOfWrapping() {
+        // Payload that cannot fit a rewritten box inside Long.MAX_VALUE: refuse, never wrap.
+        assertNull(Mp4Tags.planMdatRewrite(headerLen = 8, size = Long.MAX_VALUE))
+        assertNull(Mp4Tags.planMdatRewrite(headerLen = 8, size = Long.MAX_VALUE - 7))
+        // A 16-byte header never grows, so even Long.MAX_VALUE sizes exactly (no upgrade, no wrap).
+        assertTrue(Mp4Tags.planMdatRewrite(headerLen = 16, size = Long.MAX_VALUE - 14) != null)
+        assertTrue(Mp4Tags.planMdatRewrite(headerLen = 8, size = Long.MAX_VALUE - 8) != null) // upgrade lands exactly on MAX
+        // Boundary that exactly fits stays plannable; nonsense inputs are refused too.
+        assertTrue(Mp4Tags.planMdatRewrite(headerLen = 16, size = Long.MAX_VALUE) != null)
+        assertNull(Mp4Tags.planMdatRewrite(headerLen = 8, size = 7L))
+        assertNull(Mp4Tags.planMdatRewrite(headerLen = 12, size = 1000L))
+    }
+
+    @Test fun mdatContentDeltaUsesRewrittenHeaderLength() {
+        // Source mdat content starts at 208 (box at 200 with an 8-byte header). Output layout
+        // [ftyp=24][moov=100][mdat]: with the upgraded 16-byte header the new content starts
+        // at 140, i.e. delta includes the +8 header growth (an 8-byte header would give -76).
+        val plan = Mp4Tags.planMdatRewrite(headerLen = 8, size = 0x1_0000_0008L)!!
+        val delta = Mp4Tags.mdatContentDelta(ftypSize = 24L, newMoovSize = 100L, plan = plan, oldContentOffset = 208L)
+        assertEquals(24L + 100L + 16L - 208L, delta)
+        assertEquals(-68L, delta)
+        // Control: no upgrade (8-byte header kept) — delta has no +8.
+        val smallPlan = Mp4Tags.planMdatRewrite(headerLen = 8, size = 1000L)!!
+        assertEquals(
+            -76L,
+            Mp4Tags.mdatContentDelta(ftypSize = 24L, newMoovSize = 100L, plan = smallPlan, oldContentOffset = 208L),
+        )
+    }
+
     // ---------- sweeps: every truncation point and seeded mutations ----------
 
     @Test(timeout = 60_000) fun everyTruncationPointOfAValidFileIsSafe() {

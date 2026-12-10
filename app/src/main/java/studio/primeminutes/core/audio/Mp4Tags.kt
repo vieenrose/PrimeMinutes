@@ -56,6 +56,16 @@ object Mp4Tags {
             // The top-level walk must land exactly on EOF: a corrupt/trailing partial box means
             // this file's layout is not one we may rewrite (and an EOF-sized mdat must be last).
             if ((top.lastOrNull()?.end ?: -1L) != fileLen) return@use false
+            // Classic single-movie containers only: extra ftyp/moov/mdat boxes would be silently
+            // dropped by the rewrite below, and fragmented files (moof/sidx) address their media
+            // through trun/tfhd tables this rewrite does not shift — refuse instead of emitting
+            // a file that reports success but lost tracks or mispoints its chunk offsets. With
+            // this check in place the firstOrNull lookups below are the only such boxes.
+            if (top.count { it.type == "ftyp" } > 1 ||
+                top.count { it.type == "moov" } != 1 ||
+                top.count { it.type == "mdat" } != 1 ||
+                top.any { it.type == "moof" || it.type == "sidx" }
+            ) return@use false
             val ftyp = top.firstOrNull { it.type == "ftyp" }
             if (ftyp != null && ftyp.size > MAX_MOOV_BYTES) return@use false
             val moov = top.firstOrNull { it.type == "moov" } ?: return@use false
@@ -101,9 +111,10 @@ object Mp4Tags {
             val newMoovSize = newMoovSizeLong.toInt()
             // mdat is rewritten below with an explicit size header; its content may therefore
             // start a few bytes later/earlier than in src (an EOF-sized or >4GB mdat gains a
-            // largesize header). The shift is content-start to content-start, computed in Long.
-            val newMdatHeaderLen = if (mdat.headerLen == 16 || mdat.size > 0xFFFFFFFFL) 16 else 8
-            val shift = (ftyp?.size ?: 0L) + newMoovSizeLong + newMdatHeaderLen - (mdat.offset + mdat.headerLen)
+            // largesize header). The shift is content-start to content-start, computed in Long
+            // from the REWRITTEN header length, not the source one.
+            val mdatPlan = planMdatRewrite(mdat.headerLen, mdat.size) ?: return@use false
+            val shift = mdatContentDelta(ftyp?.size ?: 0L, newMoovSizeLong, mdatPlan, mdat.contentOffset)
             if (!adjustChunkOffsets(body, 0, body.size, shift)) return@use false
             val newMoov = be32(newMoovSize) + ascii("moov") + body + udta
 
@@ -111,10 +122,11 @@ object Mp4Tags {
                 ftyp?.let { copyRange(raf, it.offset, it.size, out) }
                 out.write(newMoov)
                 // Explicit mdat header (never the raw s32==0 "to EOF" header: boxes written
-                // after mdat below would otherwise be swallowed by it), then the payload.
-                if (newMdatHeaderLen == 16) out.write(be32(1) + ascii("mdat") + be64(mdat.size))
-                else out.write(be32(mdat.size.toInt()) + ascii("mdat"))
-                copyRange(raf, mdat.contentOffset, mdat.size - mdat.headerLen, out)
+                // after mdat below would otherwise be swallowed by it), then the payload. The
+                // declared box size is the REWRITTEN total (new header + payload): upgrading an
+                // 8-byte EOF header past 4GB to a 16-byte largesize header grows the box by 8.
+                out.write(mdatHeader(mdatPlan))
+                copyRange(raf, mdat.contentOffset, mdatPlan.payloadLen, out)
                 // Preserve any OTHER top-level boxes, dropping the ones we've replaced/relocated:
                 // ftyp + mdat (written above), the original moov (replaced by newMoov, and it may sit
                 // AFTER mdat — MediaMuxer's layout varies by file), and the free pad (absorbed).
@@ -127,6 +139,36 @@ object Mp4Tags {
             true
         }
     }.getOrElse { android.util.Log.w("primeminutes-m4a", "mp4 tag write failed", it); dest.delete(); false }
+
+    /**
+     * How the source `mdat` box ([headerLen]-byte header, [size] bytes total) is rewritten:
+     * an explicit-size box of [boxSize] bytes = [headerLen]-byte new header + [payloadLen]
+     * payload bytes. Pure planning, split out so the >4GB header-upgrade arithmetic is unit
+     * testable without a 4GB fixture. Null when the rewrite cannot be sized without wrapping.
+     */
+    internal data class MdatPlan(val headerLen: Int, val payloadLen: Long, val boxSize: Long)
+
+    internal fun planMdatRewrite(headerLen: Int, size: Long): MdatPlan? {
+        if ((headerLen != 8 && headerLen != 16) || size < headerLen) return null
+        val payloadLen = size - headerLen
+        val newHeaderLen = if (headerLen == 16 || size > 0xFFFFFFFFL) 16 else 8
+        if (payloadLen > Long.MAX_VALUE - newHeaderLen) return null
+        return MdatPlan(newHeaderLen, payloadLen, newHeaderLen.toLong() + payloadLen)
+    }
+
+    /** The explicit `mdat` header bytes for a [plan]: largesize form iff the new header is 16. */
+    internal fun mdatHeader(plan: MdatPlan): ByteArray =
+        if (plan.headerLen == 16) be32(1) + ascii("mdat") + be64(plan.boxSize)
+        else be32(plan.boxSize.toInt()) + ascii("mdat")
+
+    /**
+     * Chunk-offset shift for a rewrite: the new mdat content offset in the output layout
+     * `[ftyp][moov][mdat]` — `(ftypSize + newMoovSize + plan.headerLen)` — minus the source
+     * mdat content offset. Uses the REWRITTEN header length, so an 8-to-16-byte upgrade past
+     * 4GB shifts every chunk by the extra 8 bytes as well.
+     */
+    internal fun mdatContentDelta(ftypSize: Long, newMoovSize: Long, plan: MdatPlan, oldContentOffset: Long): Long =
+        ftypSize + newMoovSize + plan.headerLen - oldContentOffset
 
     /**
      * Recurse the known container boxes and add [shift] to every stco (32-bit) / co64 (64-bit)
