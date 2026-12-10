@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -54,6 +55,8 @@ class SettingsContentTest {
     @Test fun selectingChineseScriptReportsIt() {
         var changed: TranscriptionConfig? = null
         host(onChange = { changed = it })
+        // Settings is a list of rows; the Chinese-script chips live on the Language page.
+        compose.onNodeWithTag("settings-row-language").performScrollTo().performClick()
         compose.onNodeWithText(SummaryScript.SIMPLIFIED.autonym).performScrollTo().performClick()
         assertEquals(SummaryScript.SIMPLIFIED.id, changed?.summaryScript)
     }
@@ -66,6 +69,8 @@ class SettingsContentTest {
 
     @Test fun aboutSectionShowsTheAppVersion() {
         host()
+        // The version is on the About page, one row down the Settings list.
+        compose.onNodeWithTag("settings-row-about").performScrollTo().performClick()
         compose.onNodeWithText("Prime Minutes v${BuildConfig.VERSION_NAME}").performScrollTo().assertIsDisplayed()
     }
 }

@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,7 +18,9 @@ import java.io.File
 /**
  * End-to-end proof that an .m4a session FULLY recovers everything a .ogg session does: build a real
  * .m4a (AAC audio + embedded session) from a wav, reopen it, and confirm the transcript, speakers,
- * summary, action items, title, model ids AND cover art all come back — and the file still plays.
+ * summary, action items, title and model ids all come back — and the file still plays. No cover art is
+ * generated any more (the per-session identicon was dropped 2026-09-30, see buildSession), so none is
+ * expected back; the covr atom's own round trip is Mp4M4aRoundTripTest's job.
  */
 @RunWith(AndroidJUnit4::class)
 class PrimeMinutesSessionM4aTest {
@@ -55,8 +58,7 @@ class PrimeMinutesSessionM4aTest {
         assertEquals("• a key point", loaded.summary)
         assertEquals("- Alice to follow up", loaded.actionItems)
         assertEquals("x-asr", loaded.asrModelId)
-        assertNotNull("cover art recovered", loaded.coverJpeg)
-        assertTrue("cover is a JPEG", loaded.coverJpeg!!.size > 2 && loaded.coverJpeg!![0] == 0xFF.toByte())
+        assertNull("no generated cover art is embedded", loaded.coverJpeg)
 
         // Structural checks: exactly one moov (no duplicated original), and the player-visible iTunes
         // atoms written with the correct 0xA9 '©' byte (a previous ASCII bug corrupted it to '?').

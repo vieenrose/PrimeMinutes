@@ -212,13 +212,14 @@ object PdfExport {
             val layout = StaticLayout.Builder.obtain(body, 0, body.length, paint, (CW - left - backW).toInt())
                 .setLineSpacing(3f, 1f).build()
             val ranges = if (cites) CITE.findAll(text).map { it.range }.toList() else emptyList()
-            // Each cite's sentence: [start, cite end] → the turn of the cite's first time.
-            class Span(val from: Int, val to: Int, val turn: Int?)
+            // Each cite's sentence: [start, cite end] → the turn of the cite's first time (the sentence
+            // link) and every turn the cite's times point at (each gets its "↑ back" link).
+            class Span(val from: Int, val to: Int, val turn: Int?, val turns: List<Int>)
             val spans = ArrayList<Span>()
             var floor = 0
             for (r in ranges) {
-                val t = TIME.find(text.substring(r.first, r.last + 1))?.value
-                spans += Span(Cites.sentenceStart(text, r.first, floor), r.last + 1, t?.let { turnOf(ExportNotes.seconds(it)) })
+                val turns = TIME.findAll(text.substring(r.first, r.last + 1)).mapNotNull { turnOf(ExportNotes.seconds(it.value)) }.toList()
+                spans += Span(Cites.sentenceStart(text, r.first, floor), r.last + 1, turns.firstOrNull(), turns)
                 floor = r.last + 1
             }
             for (i in 0 until layout.lineCount) {
@@ -262,7 +263,7 @@ object PdfExport {
                     val x1 = x + paint.measureText(text, ls, a)
                     val x2 = x + paint.measureText(text, ls, b)
                     forward.add(0, Rect(num - 1, x1, y, x2, y + lineH) to sp.turn)
-                    if (a == sp.from) firstCite.getOrPut(sp.turn) { Spot(num - 1, y) }
+                    if (a == sp.from) for (t in sp.turns) firstCite.getOrPut(t) { Spot(num - 1, y) }
                 }
                 y += lineH
             }
