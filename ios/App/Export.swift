@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 #if VOX_DEV
 import PDFKit
 #endif
@@ -477,7 +478,7 @@ enum PdfCheck {
 #endif
 
 /// The PdfCheck verdict as a (nearly invisible) accessibility element for XCUITest; nothing in a build without VOX_DEV.
-struct PdfCheckBadge: View {
+@MainActor struct PdfCheckBadge: View {
     #if VOX_DEV
     @ObservedObject private var state = PdfCheckState.shared
     var body: some View {
