@@ -71,15 +71,18 @@ answer-language words all come from the model card as for the global Ask
 4. **Not indexed yet** (no search model, or the index is still being built): Ask still works with the
    keyword half only, on chunks cut on the fly with the index's own chunker (`SessionIndex.units`,
    token count estimated); the index is requested in the background. Search by meaning is hidden.
-   In-meeting Ask therefore needs only the AI notes model; the search model makes it better.
+   In-meeting Ask therefore needs only the Ask model (Prime4 / E2B by default — Prime4 on a phone that fits it
+   and has it installed, else E2B; the Prime6 summarizer only behind the internal `askOnV6` switch); the search
+   model makes it better.
 5. **Still processing** (queued, transcribing, reading): search works on the lines and notes shown so
    far (keyword only — the index is built after the reading). Ask follows the global rule: it waits
    until no job runs (the pipeline always wins on CPU and memory) and says so.
    iOS: the live capture/processing view has no transcript search (it never had one); the in-meeting
    search and Ask live in the meeting screen, as the global ones do. iOS stores the history as
    `sessions/<id>.askhistory` (not `.json`: the library reads every `.json` there as a meeting).
-6. **History per meeting** — answered questions are kept in `ask-history.json` next to the meeting
-   (last 20; question, answer with its citations, the cited times). The sheet shows them under
+6. **History per meeting** — answered questions are kept next to the meeting (`ask-history.json` on
+   Android; `sessions/<id>.askhistory` on iOS) (last 20; question, answer with its citations, the cited times).
+   The sheet shows them under
    "Earlier"; ↺ clears the conversation and this meeting's history. Not exported, deleted with the
    meeting, never sent anywhere. A follow-up after reopening starts a fresh model conversation.
 7. **Citations** open the time in the meeting already on screen (no reload), player parked there.
@@ -108,4 +111,5 @@ takes in the test library) cannot take the excerpt slots of the meeting on scree
 
 - Ask during a run (memory/CPU contention with ASR + reader).
 - Cross-meeting follow-ups from the in-meeting sheet (use the library Ask).
-- Search inside the summary prose (it is generated from the notes, which are searched).
+- Search inside the summary prose (it is now written by Prime6 directly from the transcript, whose lines
+  and any old notes are searched).

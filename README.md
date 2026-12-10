@@ -48,7 +48,7 @@ RAM 4 GB 以上的機型（iOS 17 以上）：
 
 - **一鍵開始錄音**：對 Siri 說「用 Prime Minutes 錄音」，或用控制中心、鎖定畫面、動作按鈕、主畫面小工具，直接打開錄音室開錄。
 - **邊錄邊出字**：說完話大約兩秒，文字就上螢幕，還標好是誰說的。
-- **主題摘要與精簡標題**：停下後由 Prime6 一次讀完整場逐字稿，寫出附 `[m:ss]` 時間引用的主題摘要與 36 字以內的標題。
+- **主題摘要與精簡標題**：停下後由 Prime6 讀完整場逐字稿（過長時依上下文分段讀寫），寫出附 `[m:ss]` 時間引用的主題摘要與 36 字以內的標題。
 - **摘要點了就聽原話**：每個時間點都能直接播放，播放器上方同時跳出那幾句原話，對照原本怎麼說；文字、說話者、換人位置都能修正，也能復原。
 - **搜尋和提問**：用意思找遍所有會議，直接問問題，回答會附上出處。
 - **合集**：同一個專案的會議收進一個合集（例如「尾牙籌備」），可以只針對這幾場提問；標題開頭一樣的會議，App 會主動問要不要建成合集。
@@ -76,13 +76,13 @@ RAM 4 GB 以上的機型（iOS 17 以上）：
 
 ```bash
 bash ios/native/build_app.sh iphoneos arm64        # 原生引擎 + App bundle
-xcodebuild -project "ios/Xcode/Prime Minutes.xcodeproj" -scheme "Prime Minutes" -configuration Release \
+xcodebuild -project "ios/Xcode/PrimeMinutes.xcodeproj" -scheme "PrimeMinutes" -configuration Release \
   -destination "id=<裝置>" DEVELOPMENT_TEAM=<ID> -allowProvisioningUpdates SKIP_NATIVE_BUILD=1 build
 bash ios/tests/run.sh                               # 與 Android 黃金資料比對
 python3 tools/uiparity/check.py                     # 介面字串與 Android 的對齊程度
 ```
 
-也可以開啟 `ios/Xcode/Prime Minutes.xcodeproj`，選好 Team 和 iPhone 直接 Run。更多見 [開發說明](docs/DEVELOPMENT.md)。
+也可以開啟 `ios/Xcode/PrimeMinutes.xcodeproj`，選好 Team 和 iPhone 直接 Run。更多見 [開發說明](docs/DEVELOPMENT.md)。
 
 ## 授權
 
