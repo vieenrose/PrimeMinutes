@@ -344,6 +344,7 @@ internal class ReaderWorker(private val host: Host) {
                 ?: task.final.getCompleted().lastOrNull()?.endSec?.toInt()
                 ?: task.text?.lines()?.mapNotNull(ReaderProtocol::parseLine)?.lastOrNull()?.startS,
             convertSimplified = convFn,
+            partConverter = scriptPolicy::converter,
             isEink = isEink,
             totalPartsEst = allocator.estimatedParts,
             onPhase = { p, part, total ->
@@ -362,8 +363,7 @@ internal class ReaderWorker(private val host: Host) {
             },
             onPartCompleted = { part, total, clean ->
                 val clampedTotal = maxOf(total, part)
-                val convClean = convFn(clean)
-                TranscriptionService.events.tryEmit(gen to TranscriptEvent.PartCompleted(part, clampedTotal, convClean))
+                TranscriptionService.events.tryEmit(gen to TranscriptEvent.PartCompleted(part, clampedTotal, clean))
                 TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onPartCompleted(part, clampedTotal)))
             },
             onPrefillTokens = { partIdx, toks ->
@@ -394,16 +394,15 @@ internal class ReaderWorker(private val host: Host) {
                 if (task.fromRecording) {
                     TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(SummaryPhase.LISTENING_LIVE))
                 }
-                var observed = -1
                 while (!task.final.isCompleted) {
                     if (task.aborted || task.preempted) throw CancellationException("reading stopped")
                     task.latest?.let {
-                        if (it.utterances.size != observed) { observed = it.utterances.size; scriptPolicy.observe(it.utterances.map { u -> u.text }) }
+                        scriptPolicy.observeLive(it)
                         lane.feed(it.copy(utterances = trad(it.utterances)))
                     }
                     delay(LIVE_FEED_MS)
                 }
-                task.latest?.let { lane.feed(it.copy(utterances = trad(it.utterances))) }
+                task.latest?.let { scriptPolicy.observeLive(it); lane.feed(it.copy(utterances = trad(it.utterances))) }
                 val rawFinal = task.final.await()
                 scriptPolicy.observe(rawFinal.map { it.text })
                 fin = trad(rawFinal)

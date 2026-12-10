@@ -45,6 +45,9 @@ class OnePassLane(
     },
     private val speakerRefs: Map<Int, String> = emptyMap(),
     private val convertSimplified: ((String) -> String)? = null,
+    /** The script converter in force, asked ONCE per part at the start of [closePart] and used for that part's streamed
+     *  blocks and its completed minutes alike, so a part never mixes scripts; null = [convertSimplified]. */
+    private val partConverter: (() -> ((String) -> String)?)? = null,
     private val isEink: Boolean = false,
     private val totalPartsEst: Int = 1,
     private val onPhase: (SummaryPhase, Int, Int) -> Unit = { _, _, _ -> },
@@ -222,6 +225,7 @@ class OnePassLane(
     private fun closePart(last: Boolean, keepCache: Boolean = false) {
         val partIdx = parts.size + 1
         val total = maxOf(totalPartsEst, partIdx)
+        val conv = partConverter?.invoke() ?: convertSimplified
         onPhase(SummaryPhase.PREFILLING, partIdx, total)
         feedSlice()
         feed(tailTokens, "tail")
@@ -232,7 +236,7 @@ class OnePassLane(
             partIndex = partIdx,
             totalPartsEst = total,
             speakerRefs = speakerRefs,
-            convertSimplified = convertSimplified,
+            convertSimplified = conv,
             isEink = isEink,
             stopToken = llm.template.end,
             onPhase = { p -> onPhase(p, partIdx, total) },
@@ -246,7 +250,7 @@ class OnePassLane(
         plan?.let(plans::add)
         minutes.takeIf { it.isNotBlank() }?.let { clean ->
             parts += clean
-            onPartCompleted(partIdx, total, clean)
+            onPartCompleted(partIdx, total, conv?.invoke(clean) ?: clean)
         }
         partLines += cur.toList()
         cur.clear()

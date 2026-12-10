@@ -93,4 +93,40 @@ class TranscriptLanguageDetectorTest {
         val d = TranscriptLanguageDetector().apply { lines.forEach(::add) }
         assertEquals(TranscriptLanguageDetector.detect(lines.joinToString("\n")), d.language)
     }
+
+    @Test fun `stamp then multi-word or bare speaker labels are stripped`() {
+        assertEquals("我們討論", TranscriptLanguageDetector.clean("[0:05] Speaker 2: 我們討論").trim())
+        assertEquals("好", TranscriptLanguageDetector.clean("[0:05] Alex Chen: 好").trim())
+        assertEquals("好", TranscriptLanguageDetector.clean("[0:05] 王小明：好").trim())
+        assertEquals("好", TranscriptLanguageDetector.clean("[1:02:03] David Wang: 好").trim())
+        // a Chinese meeting with English contact names stays Chinese
+        assertEquals(ZH_TW, lang("[0:05] Alex Chen: 好", "[0:09] David Wang: 對", "[0:12] Speaker 2: 我們開始吧大家"))
+    }
+
+    @Test fun `URL right after a stamp is stripped whole`() {
+        val c = TranscriptLanguageDetector.clean("[0:05] https://example.com/very/long/english/path 看一下")
+        assertEquals("看一下", c.trim())
+        assertEquals("看一下", TranscriptLanguageDetector.clean("[0:05] www.example.com/a/b 看一下").trim())
+    }
+
+    @Test fun `non-speech tags do not count as words`() {
+        assertEquals("好", TranscriptLanguageDetector.clean("[0:05] [Music] [Applause] 好").trim())
+        assertEquals(ZH_TW, lang("[0:05] [Music] [Applause] [Laughter] 我們開始今天的會議吧大家"))
+    }
+
+    @Test fun `single utterance growing in place is observed`() {
+        val d = TranscriptLanguageDetector()
+        d.add("你好")
+        assertFalse(d.isConfident)
+        d.add("，今天我们讨论这个项目的进度和下一步计划安排")
+        assertTrue(d.isConfident)
+        assertEquals(ZH_CN, d.language)
+    }
+
+    @Test fun `copy is independent`() {
+        val base = TranscriptLanguageDetector().apply { add("今天我們討論這個專案的進度和下一步計畫安排") }
+        val tail = base.copy().apply { add("后端接口已经完成。".repeat(10)) }
+        assertEquals(ZH_TW, base.language)
+        assertEquals(ZH_CN, tail.language)
+    }
 }

@@ -1178,11 +1178,19 @@ private fun TranscribeScreen(
     var dupImport by remember { mutableStateOf<Triple<File, org.json.JSONObject, SessionLibrary.Entry>?>(null) }
     fun restoreShared(local: File, man: org.json.JSONObject, keepId: Boolean, fromOutside: Boolean) {
         scope.launch {
-            val script = SummaryScript.scriptFor(vm.now.config.summaryScript, context)
+            val configured = SummaryScript.scriptFor(vm.now.config.summaryScript, context)
+            val uiLang = studio.primeminutes.core.config.AppLanguage.load(context)
             val entry = withContext(Dispatchers.IO) {
-                val gen = OpenCcConverter.get(context, script)
-                val tr = if (script == ChineseScript.TRADITIONAL) OpenCcConverter.getTranscriptTraditional(context) else OpenCcConverter.getTranscriptSimplified(context)
-                SessionLibrary.importShared(context, local, man, { SessionShare.convertScript(it, gen::convert, tr::convert) }, keepId)
+                SessionLibrary.importShared(context, local, man, { m ->
+                    // A Simplified-Chinese meeting stays Simplified unless the user explicitly chose 繁體中文.
+                    val texts = m.optJSONArray("utterances")?.let { us -> List(us.length()) { us.optJSONObject(it)?.optString("text").orEmpty() } }.orEmpty()
+                    val script = studio.primeminutes.core.reader.SummaryScriptPolicy.scriptFor(
+                        configured, uiLang, studio.primeminutes.core.reader.TranscriptLanguageDetector.detect(texts),
+                    )
+                    val gen = OpenCcConverter.get(context, script)
+                    val tr = if (script == ChineseScript.TRADITIONAL) OpenCcConverter.getTranscriptTraditional(context) else OpenCcConverter.getTranscriptSimplified(context)
+                    SessionShare.convertScript(m, gen::convert, tr::convert)
+                }, keepId)
             }
             vm.setStatus("")
             if (entry == null) { vm.notify(context.getString(R.string.import_failed)); return@launch }
@@ -1920,13 +1928,23 @@ private fun TranscribeScreen(
                 if (withContext(Dispatchers.IO) { studio.primeminutes.online.LibrarySources.upkeepOnce(context) }) vm.bumpRecents()
             }
             // Titles saved in the other script read in the chosen one (the file itself is untouched).
+            // A title that is itself Simplified Chinese is kept as is unless the user explicitly chose 繁體中文
+            // (the title of a Simplified meeting, see SummaryScriptPolicy.scriptFor).
+            val listUiLang = LocalLanguageController.current.code
             val titleConv by produceState<OpenCcConverter?>(null, s.config.summaryScript) {
                 value = withContext(Dispatchers.IO) {
                     runCatching { OpenCcConverter.get(context, SummaryScript.scriptFor(s.config.summaryScript, context)) }.getOrNull()
                 }
             }
-            val shownEntries = remember(studioEntries, titleConv) {
-                titleConv?.let { c -> studioEntries.map { e -> e.copy(title = e.title?.let(c::convert)) } } ?: studioEntries
+            val shownEntries = remember(studioEntries, titleConv, listUiLang) {
+                val keepSimplified = SummaryScript.scriptFor(s.config.summaryScript, context) == ChineseScript.TRADITIONAL && listUiLang != studio.primeminutes.core.config.AppLanguage.ZH_TW
+                titleConv?.let { c ->
+                    studioEntries.map { e ->
+                        val t = e.title
+                        if (t == null || (keepSimplified && studio.primeminutes.core.reader.TranscriptLanguageDetector.detect(t) == studio.primeminutes.core.reader.TranscriptLanguage.ZH_CN)) e
+                        else e.copy(title = c.convert(t))
+                    }
+                } ?: studioEntries
             }
             val peopleVersion by studio.primeminutes.core.people.PeopleStore.version.collectAsState()
             val peopleDoc by studio.primeminutes.core.people.PeopleStore.doc.collectAsState()
@@ -2384,9 +2402,17 @@ private fun TranscribeScreen(
     }
     // A session saved in the other script (or by an older build) reads in the chosen one as soon as
     // it is opened. A no-op, and no rewrite of the file, when it already matches.
+    // A Simplified-Chinese session stays Simplified unless the user explicitly chose 繁體中文 (SummaryScriptPolicy.scriptFor).
     LaunchedEffect(s.sessionGen) {
         if (s.utterances.isNotEmpty() && !s.running) {
-            vm.applyChineseScript(SummaryScript.scriptFor(s.config.summaryScript, context))
+            val configured = SummaryScript.scriptFor(s.config.summaryScript, context)
+            val script = withContext(Dispatchers.Default) {
+                studio.primeminutes.core.reader.SummaryScriptPolicy.scriptFor(
+                    configured, uiLangCode,
+                    studio.primeminutes.core.reader.TranscriptLanguageDetector.detect(s.utterances.map { it.text }),
+                )
+            }
+            vm.applyChineseScript(script)
         }
     }
     // When Settings closes after a change that needs the LLM (and a summary exists), offer a one-tap
