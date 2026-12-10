@@ -1,7 +1,7 @@
 {
  "name": "ami_is1009c",
  "lang": "en",
- "source": "AMI Meeting Corpus IS1009c (Mix-Headset, CC BY 4.0, https://groups.inf.ed.ac.uk/ami/corpus/), transcribed by the app's ASR on the host (docs/quality-eval-2026-10.md); facts = tools/quality-eval/refs/IS1009c.json key points (AMI abstractive annotation)",
+ "source": "AMI Meeting Corpus IS1009c (Mix-Headset, CC BY 4.0, https://groups.inf.ed.ac.uk/ami/corpus/), transcribed by the app's ASR on the host (docs/quality-eval-2026-10.md); facts = tools/quality-eval/refs/IS1009c.json key points (AMI abstractive annotation); each fact's \"all\" groups also carry Traditional-Chinese equivalents: the v6 cards prompt in Traditional Chinese, so an English meeting is summarised in Chinese (issue #11) and the gate measures cross-lingual fact recall; the gate converts the output to Traditional before matching, so the equivalents are Traditional forms",
  "threshold": 0.63,
  "baseline": {
   "measured": "2026-10-17, Note10+, model card with languages.en (notes in English: checked)",
@@ -17,11 +17,15 @@
     [
      "channel",
      "volume",
-     "subtitle"
+     "subtitle",
+     "頻道",
+     "音量",
+     "字幕"
     ],
     [
      "button",
-     "function"
+     "function",
+     "按鈕"
     ]
    ]
   },
@@ -30,13 +34,18 @@
    "all": [
     [
      "infrared",
-     "infra-red"
+     "infra-red",
+     "紅外線"
     ],
     [
      "transistor",
      "chip",
      "LED",
-     "signal"
+     "signal",
+     "電晶體",
+     "晶體管",
+     "晶片",
+     "訊號"
     ]
    ]
   },
@@ -46,12 +55,17 @@
     [
      "strong",
      "durable",
-     "break"
+     "break",
+     "堅固",
+     "耐用"
     ],
     [
      "case",
      "shell",
-     "plastic"
+     "plastic",
+     "外殼",
+     "硬塑膠",
+     "塑膠"
     ]
    ]
   },
@@ -60,10 +74,13 @@
    "all": [
     [
      "rechargeable",
-     "recharge"
+     "recharge",
+     "可充電",
+     "充電式"
     ],
     [
-     "batter"
+     "batter",
+     "電池"
     ]
    ]
   },
@@ -71,13 +88,19 @@
    "id": "no_scroll_wheel",
    "all": [
     [
-     "scroll"
+     "scroll",
+     "滾輪"
     ],
     [
      "chip",
      "cost",
      "expensive",
-     "price"
+     "price",
+     "晶片",
+     "成本",
+     "昂貴",
+     "價格",
+     "高價"
     ]
    ]
   },
@@ -85,13 +108,20 @@
    "id": "small_simple_cute",
    "all": [
     [
-     "small"
+     "small",
+     "小型",
+     "小巧",
+     "小尺寸"
     ],
     [
      "simple",
      "eye-catching",
      "cute",
-     "appealing"
+     "appealing",
+     "簡單",
+     "簡潔",
+     "可愛",
+     "吸引人"
     ]
    ]
   },
@@ -100,12 +130,18 @@
    "all": [
     [
      "fruit",
-     "vegetable"
+     "vegetable",
+     "水果",
+     "蔬菜"
     ],
     [
      "soft",
      "spongy",
-     "cloth"
+     "cloth",
+     "軟質",
+     "柔軟",
+     "海綿感",
+     "海綿"
     ]
    ]
   },
@@ -114,12 +150,16 @@
    "all": [
     [
      "speech",
-     "voice"
+     "voice",
+     "語音"
     ],
     [
      "cost",
      "expensive",
-     "price"
+     "price",
+     "成本",
+     "昂貴",
+     "價格"
     ]
    ]
   },
@@ -129,12 +169,19 @@
     [
      "bright",
      "colorful",
-     "colourful"
+     "colourful",
+     "亮麗",
+     "亮色",
+     "彩色"
     ],
     [
      "trendy",
      "compact",
-     "strong"
+     "strong",
+     "時尚",
+     "潮流",
+     "緊湊",
+     "堅固"
     ]
    ]
   },
@@ -142,10 +189,14 @@
    "id": "push_buttons",
    "all": [
     [
-     "push"
+     "push",
+     "按下",
+     "推按"
     ],
     [
-     "button"
+     "button",
+     "按鈕",
+     "按鍵"
     ]
    ]
   },
@@ -154,7 +205,10 @@
    "all": [
     [
      "mute",
-     "swap"
+     "swap",
+     "靜音",
+     "無聲鍵",
+     "換頻道"
     ]
    ]
   },
@@ -162,12 +216,17 @@
    "id": "battery_power",
    "all": [
     [
-     "batter"
+     "batter",
+     "電池"
     ],
     [
      "cost",
      "energy",
-     "power"
+     "power",
+     "成本",
+     "能源",
+     "電力",
+     "供電"
     ]
    ]
   },
@@ -176,13 +235,17 @@
    "all": [
     [
      "speech",
-     "voice"
+     "voice",
+     "語音"
     ],
     [
      "research",
      "pending",
      "find out",
-     "investigat"
+     "investigat",
+     "研究",
+     "調查",
+     "待確認"
     ]
    ]
   },
@@ -191,12 +254,16 @@
    "all": [
     [
      "speech",
-     "voice"
+     "voice",
+     "語音"
     ],
     [
      "cost",
      "expensive",
-     "price"
+     "price",
+     "成本",
+     "昂貴",
+     "價格"
     ]
    ]
   },
@@ -206,13 +273,18 @@
     [
      "research",
      "investigat",
-     "find out"
+     "find out",
+     "研究",
+     "調查"
     ],
     [
      "engineer",
      "designer",
      "speech",
-     "voice"
+     "voice",
+     "工程師",
+     "設計師",
+     "語音"
     ]
    ]
   },
@@ -221,7 +293,9 @@
    "all": [
     [
      "evaluation",
-     "evaluate"
+     "evaluate",
+     "評估",
+     "評價"
     ]
    ]
   },
@@ -230,7 +304,9 @@
    "all": [
     [
      "clay",
-     "prototype"
+     "prototype",
+     "黏土",
+     "原型"
     ]
    ]
   },
@@ -241,7 +317,10 @@
      "user interface",
      "interface design",
      "look and feel",
-     "look-and-feel"
+     "look-and-feel",
+     "使用者介面",
+     "介面設計",
+     "外觀與感受"
     ]
    ]
   },
@@ -249,11 +328,17 @@
    "id": "coach_instructions",
    "all": [
     [
-     "coach"
+     "coach",
+     "導師",
+     "教練",
+     "指導老師"
     ],
     [
      "instruction",
-     "question"
+     "question",
+     "指示",
+     "疑問",
+     "問題"
     ]
    ]
   }
