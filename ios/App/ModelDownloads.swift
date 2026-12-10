@@ -105,8 +105,8 @@ import Network
             consentRequest = ConsentRequest(pending: DownloadPlan.pending(speechReady: false, speechBytes: ReaderModel.speech.totalBytes + Prefs.asrTarget.totalBytes, readerReady: false, readerBytes: Prefs.reader.totalBytes), unmetered: g == "wifi", action: nil)
             return
         }
-        let p = pending
-        if gate.mayAutoPrompt(consent, p) { consentRequest = ConsentRequest(pending: p, unmetered: unmetered, action: nil) }
+        let p = pending   // scripted runs (Dev.quiet) never get the size prompt over the screen under test: VOX_DLGATE is the way to show it
+        if !Dev.quiet, gate.mayAutoPrompt(consent, p) { consentRequest = ConsentRequest(pending: p, unmetered: unmetered, action: nil) }
         else { maybePrefetch() }
     }
 

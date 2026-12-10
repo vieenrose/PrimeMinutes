@@ -24,7 +24,7 @@ import ContactsUI
 
     /// Asks once (the system prompt); afterwards only Settings can change it.
     @discardableResult static func requestIfNeeded() async -> Access {
-        if access == .notDetermined { _ = try? await store.requestAccess(for: .contacts) }
+        if access == .notDetermined, !Dev.quiet { _ = try? await store.requestAccess(for: .contacts) }   // scripted runs: no system alert over the screen
         StatusLog.add("contacts: access \(access)")
         return access
     }

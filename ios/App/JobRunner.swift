@@ -416,7 +416,7 @@ import os
         guard !draining, liveJob == nil else { return }
         draining = true; drainCount += 1
         UIApplication.shared.isIdleTimerDisabled = true   // iOS suspends a locked app: stay awake while the queue works (Android: wake lock)
-        if Dev.env["VOX_SHOTS"] == nil { Notifier.requestPermission() }   // screenshots: no permission prompt over the UI
+        Notifier.requestPermission()   // stands down in scripted runs (Dev.quiet): no permission prompt over the UI
         drainTask = Task {
             while let job = await queue.first(excluding: parked.union(recordingJob.map { [$0] } ?? [])) {
                 let url = JobQueue.url(job)

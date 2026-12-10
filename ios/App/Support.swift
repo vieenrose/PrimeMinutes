@@ -15,7 +15,7 @@ final class ChunkBuffer: @unchecked Sendable {
 /// Local notification when a meeting is ready (Android posts one from its foreground service).
 enum Notifier {
     static func requestPermission() {
-        if Dev.env["VOX_NONOTIF"] != nil { return }   // DEV: simulator runs over ssh cannot answer the system alert
+        if Dev.quiet { return }   // DEV: scripted runs cannot answer the system alert (it would sit over Settings and the library)
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
     static func done(_ title: String) {
@@ -116,6 +116,10 @@ enum Dev {
     static let on = false
     static let env: [String: String] = [:]
     #endif
+    /// A scripted run (README shots, XCUITest, `simctl launch` over ssh) that nobody can answer a system permission
+    /// alert for: every permission request the app makes on its own (notifications, contacts) and the download-size prompt
+    /// stand down, so no alert opens over the screen under test. VOX_NONOTIF / VOX_SHOTS were the two older switches; VOX_UITEST is the test target's.
+    static var quiet: Bool { env["VOX_UITEST"] != nil || env["VOX_SHOTS"] != nil || env["VOX_NONOTIF"] != nil }
 }
 
 enum StopFlag { nonisolated(unsafe) static var on = false }

@@ -1,4 +1,8 @@
 import UIKit
+import SwiftUI
+#if VOX_DEV
+import PDFKit
+#endif
 
 /// Session export (share v2): the summary + transcript PDF with internal links, and the helpers it shares with the
 /// screen (clocks, speaker turns, the notes and action-items sections).
@@ -422,4 +426,65 @@ extension ScreenScript {
     static func name(_ s: Session, _ k: Int) -> String { s.speakerPeople?[String(k)] != nil ? s.name(k) : gen(s.name(k)) }
     /// A library title as shown.
     static func title(_ t: String) -> String { of(AppLanguage.current.script).gen(t) }
+}
+
+/// DEV (VOX_PDFCHECK=1, Simulator): renders the share-v2 PDF of a meeting with cites and reads it back with PDFKit
+/// (the same parser Quick Look and Files use), so the internal links are checked on the PDF as a viewer sees it and not
+/// on bytes: the summary cites each link to their transcript turn, every turn has a back link, the link targets sit on
+/// pages with the transcript. The verdict goes to status.log (`pdfcheck: PASS pages=… links=… …` or FAIL) and to an
+/// accessibility element `vox-pdfcheck` (PdfCheckBadge) that the UI test reads. The type exists in every build, empty
+/// without VOX_DEV, because ContentView calls it from its launch hooks.
+enum PdfCheck {
+    #if VOX_DEV
+    /// 60 alternating-speaker turns over several pages; the summary cites 4 times: 4 cite links + 60 back links = 64.
+    static func session() -> Session {
+        var lines: [Utterance] = []
+        for i in 0..<60 { lines.append(Utterance(speaker: i % 2, start: Double(i * 6), end: Double(i * 6 + 5), text: "第\(i + 1)句：我們繼續討論預算與時程的安排，並確認下週的待辦事項。")) }
+        return Session(title: "PDF check", summary: "開始 [0:00]。中段 [3:00, 4:30]。結尾 [5:54]。", seconds: 360, lines: lines, notes: [])
+    }
+    struct Result { var pages = 0, links = 0, withTarget = 0, targetPages = Set<Int>(), bytesLinks = 0 }
+    static func inspect(_ data: Data) -> Result {
+        var r = Result()
+        guard let doc = PDFDocument(data: data) else { return r }
+        r.pages = doc.pageCount
+        for i in 0..<doc.pageCount {
+            guard let page = doc.page(at: i) else { continue }
+            for a in page.annotations where a.type == PDFAnnotationSubtype.link.rawValue || a.type == "Link" {
+                r.links += 1
+                let target = a.destination?.page ?? a.action.flatMap { ($0 as? PDFActionGoTo)?.destination.page }
+                if let target {
+                    let idx = doc.index(for: target)   // NSNotFound for a page that is not in the document
+                    if idx != NSNotFound, idx >= 0, idx < doc.pageCount { r.withTarget += 1; r.targetPages.insert(idx) }
+                }
+            }
+        }
+        r.bytesLinks = String(decoding: data, as: UTF8.self).components(separatedBy: "/Subtype /Link").count - 1
+        return r
+    }
+    @MainActor static func run() {
+        let r = inspect(Export.pdf(session()))
+        let ok = r.pages >= 2 && r.links == 64 && r.withTarget == r.links && r.targetPages.count >= 2
+        let line = "\(ok ? "PASS" : "FAIL") pages=\(r.pages) links=\(r.links) withTarget=\(r.withTarget) targetPages=\(r.targetPages.sorted()) rawLinkTags=\(r.bytesLinks)"
+        StatusLog.add("pdfcheck: " + line)
+        PdfCheckState.shared.verdict = line
+    }
+    #else
+    @MainActor static func run() {}
+    #endif
+}
+
+#if VOX_DEV
+@MainActor final class PdfCheckState: ObservableObject { static let shared = PdfCheckState(); @Published var verdict: String? }
+#endif
+
+/// The PdfCheck verdict as a (nearly invisible) accessibility element for XCUITest; nothing in a build without VOX_DEV.
+@MainActor struct PdfCheckBadge: View {
+    #if VOX_DEV
+    @ObservedObject private var state = PdfCheckState.shared
+    var body: some View {
+        if let v = state.verdict { Text(v).font(.system(size: 8)).opacity(0.02).accessibilityIdentifier("vox-pdfcheck").allowsHitTesting(false) }
+    }
+    #else
+    var body: some View { EmptyView() }
+    #endif
 }
