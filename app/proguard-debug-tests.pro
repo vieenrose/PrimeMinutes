@@ -9,3 +9,13 @@
 # before any test runs. Keep it for these verification builds only.
 -keep class kotlin.** { *; }
 -keep class kotlinx.** { *; }
+
+# The instrumented Compose tests (androidx.compose.ui:ui-test-junit4, in the test APK) call into the
+# app's copy of Compose and its support libraries by their real names, but R8 drops whatever the app
+# itself never uses — the Kotlin interface-default holder InfiniteAnimationPolicy$DefaultImpls,
+# androidx.collection.IntSetKt.intSetOf, androidx.tracing.Trace.forceEnableAppTracing — and the first
+# createComposeRule() dies with NoClassDefFoundError / NoSuchMethodError. These stay unshrunk in
+# these verification builds only (never in release).
+-keep class androidx.compose.** { *; }
+-keep class androidx.collection.** { *; }
+-keep class androidx.tracing.** { *; }

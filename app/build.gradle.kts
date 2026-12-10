@@ -82,6 +82,8 @@ android {
                     "proguard-rules.pro",
                     "proguard-debug-tests.pro",
                 )
+                // ...and the instrumentation APK, which AGP then minifies too when both are built together.
+                testProguardFiles("proguard-android-test.pro")
             }
         }
         release {
