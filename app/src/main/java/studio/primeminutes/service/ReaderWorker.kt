@@ -325,7 +325,15 @@ internal class ReaderWorker(private val host: Host) {
         val gen = task.gen
         TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onModelWarm(1f)))
         val isEink = studio.primeminutes.core.config.ThemeStore.load(ctx) == studio.primeminutes.core.config.ThemeMode.EINK
-        val convFn: ((String) -> String)? = task.converter?.let { c -> { s -> c.convert(s) } }
+        // Script of the generated text: the user's setting, or Simplified for a zh-CN transcript (issue #11).
+        val scriptPolicy = studio.primeminutes.core.reader.SummaryScriptPolicy(
+            configured = task.converter?.let { c -> { s: String -> c.convert(s) } },
+            simplified = {
+                studio.primeminutes.core.text.OpenCcConverter
+                    .get(ctx, studio.primeminutes.core.text.ChineseScript.SIMPLIFIED).let { c -> { s: String -> c.convert(s) } }
+            },
+        )
+        val convFn: (String) -> String = scriptPolicy::convert
         val lane = studio.primeminutes.core.reader.OnePassLane(
             model.llm,
             model.card,
@@ -354,7 +362,7 @@ internal class ReaderWorker(private val host: Host) {
             },
             onPartCompleted = { part, total, clean ->
                 val clampedTotal = maxOf(total, part)
-                val convClean = convFn?.invoke(clean) ?: clean
+                val convClean = convFn(clean)
                 TranscriptionService.events.tryEmit(gen to TranscriptEvent.PartCompleted(part, clampedTotal, convClean))
                 TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onPartCompleted(part, clampedTotal)))
             },
@@ -379,19 +387,26 @@ internal class ReaderWorker(private val host: Host) {
             lane.start()
             val fin: List<TranscriptEvent.Utterance>
             if (task.text != null) {
+                scriptPolicy.observe(task.text.lines())
                 lane.feedText(s2t.convert(task.text))
                 fin = emptyList()
             } else {
                 if (task.fromRecording) {
                     TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(SummaryPhase.LISTENING_LIVE))
                 }
+                var observed = -1
                 while (!task.final.isCompleted) {
                     if (task.aborted || task.preempted) throw CancellationException("reading stopped")
-                    task.latest?.let { lane.feed(it.copy(utterances = trad(it.utterances))) }
+                    task.latest?.let {
+                        if (it.utterances.size != observed) { observed = it.utterances.size; scriptPolicy.observe(it.utterances.map { u -> u.text }) }
+                        lane.feed(it.copy(utterances = trad(it.utterances)))
+                    }
                     delay(LIVE_FEED_MS)
                 }
                 task.latest?.let { lane.feed(it.copy(utterances = trad(it.utterances))) }
-                fin = trad(task.final.await())
+                val rawFinal = task.final.await()
+                scriptPolicy.observe(rawFinal.map { it.text })
+                fin = trad(rawFinal)
                 if (task.aborted || task.preempted) throw CancellationException("reading stopped")
                 if (!studio.primeminutes.core.library.SpeechCheck.hasSpeech(fin.map { it.text })) return SummaryResult(null, null)
             }
@@ -404,9 +419,8 @@ internal class ReaderWorker(private val host: Host) {
             val elapsedMs = android.os.SystemClock.elapsedRealtime() - t0
             Log.i("primeminutes-reader", "one-pass: ${res.parts} part(s), $elapsedMs ms after the end")
             if (task.aborted || task.preempted) throw CancellationException("reading stopped")
-            val conv: (String) -> String = { task.converter?.convert(it) ?: it }
-            val minutes = res.minutes?.let(conv) ?: ctx.getString(R.string.summary_no_notes)
-            val title = res.title?.let(conv)
+            val minutes = res.minutes?.let(convFn) ?: ctx.getString(R.string.summary_no_notes)
+            val title = res.title?.let(convFn)
             title?.let {
                 host.emitEvent(TranscriptEvent.TitleReady(it))
                 host.emitEvent(TranscriptEvent.Title(it))
