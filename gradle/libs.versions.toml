@@ -3,7 +3,7 @@
 # re-test the native build — AGP/NDK changes can break the CMake integration.
 [versions]
 agp = "9.4.1"
-kotlin = "2.4.20"
+kotlin = "2.5.0"
 coreKtx = "1.19.1"
 lifecycle = "2.11.0"
 activityCompose = "1.13.0"
