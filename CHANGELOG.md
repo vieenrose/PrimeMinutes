@@ -2,10 +2,9 @@
 
 本專案的變更紀錄。格式依 [Keep a Changelog](https://keepachangelog.com/)，版本由新到舊。
 
-## [0.58.2]
+## [0.58.2] — 2026-12-11
 
-_尚未發布。這個版本對應 `android` 分支在 v0.58.1 之後、尚未打 tag 的變更；正式發布時在本節補上發布日期，
-並把 `docs/release-notes-v0.58.2.md` 的內容貼到 GitHub Release。_
+_本節對應 tag `v0.58.2`（android `@20cde655`）與 iOS build 43。_
 
 ### 新增
 
