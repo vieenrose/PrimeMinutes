@@ -34,7 +34,7 @@ jobs:
         run: |
           SDKM="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin | sort -V | tail -1)/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null || true
-          yes | "$SDKM" "platform-tools" "platforms;android-37.0" "build-tools;35.0.0"
+          yes | "$SDKM" "platform-tools" "platforms;android-37.1" "build-tools;35.0.0"
 
       - name: Unit tests + instrumented suite compiles
         run: ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --stacktrace

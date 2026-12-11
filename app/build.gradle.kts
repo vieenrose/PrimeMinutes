@@ -5,7 +5,13 @@ plugins {
 
 android {
     namespace = "studio.primeminutes"
-    compileSdk = 37
+    // Compose 1.13.1 (BOM 2026.12.00) AARs require compileSdk 37.1 (minCompileMinorSdk=1);
+    // targetSdk/minSdk are unchanged.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     // -PpmEval (tools/quality-eval/run_harness.sh): the host quality harness needs the app's assets
     // (OpenCC tables) under Robolectric. Off by default: the other unit tests do not need them.
