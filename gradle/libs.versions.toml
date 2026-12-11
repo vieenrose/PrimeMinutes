@@ -2,10 +2,10 @@
 # TODO(verify): bump to the latest stable just before first F-Droid submission and
 # re-test the native build — AGP/NDK changes can break the CMake integration.
 [versions]
-agp = "9.4.1"
-kotlin = "2.4.20"
+agp = "9.5.3"
+kotlin = "2.5.0"
 coreKtx = "1.19.1"
-lifecycle = "2.11.0"
+lifecycle = "2.11.1"
 activityCompose = "1.13.0"
 composeBom = "2026.12.00"
 coroutines = "1.11.0"
