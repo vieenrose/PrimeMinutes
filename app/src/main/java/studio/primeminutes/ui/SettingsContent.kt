@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -829,7 +830,15 @@ private fun SliderRow(
         )
         val colors = primeMinutesSliderColors()
         val interaction = remember { MutableInteractionSource() }
-        Slider(value = value, onValueChange = onChange, valueRange = from..to, enabled = enabled, steps = steps,
+        // Material3 1.5.0: the stateless Slider overload no longer takes a thumb, so use the
+        // stateful overload. rememberSliderState only seeds its initial value, so sync external
+        // changes (a reset draft, a benchmark result) into the state; during a drag this is a no-op
+        // because onChange has already fed the same value back in.
+        val sliderState = rememberSliderState(value = value, steps = steps, trackRange = from..to)
+        LaunchedEffect(value) {
+            if (sliderState.value != value) sliderState.value = value
+        }
+        Slider(state = sliderState, onValueChange = onChange, enabled = enabled,
             onValueChangeFinished = onChangeFinished, colors = colors, interactionSource = interaction,
             // A 48 dp touch target needs a real handle, not the default 4 dp sliver.
             thumb = { SliderDefaults.Thumb(interaction, colors = colors, enabled = enabled, thumbSize = DpSize(20.dp, 32.dp)) })
