@@ -16,8 +16,11 @@ audio.cpp, a no-op `set_xcode_property` for sentencepiece, OpenMP off (CrispASR 
 until an iOS libomp is wired in), Metal/Accelerate/BLAS off.
 
 Known limits: CLiteRTLM ships arm64 device + arm64 simulator slices only — no x86_64 — so this Intel Mac can
-build but not run the reader in the simulator; running needs a real iPhone (no signing identity configured yet).
-Not done yet: JNI → C/Swift bridge for nemo and mfa, linking `libprimeminutes-nemo`, Xcode/SwiftUI project.
+build but not run the reader in the simulator; running needs a real iPhone. (Early state, now superseded:
+no signing identity was configured yet, and the JNI → C/Swift bridge for nemo and mfa, linking
+`libprimeminutes-nemo`, and the Xcode/SwiftUI project were not done yet. All three now exist — the SwiftUI
+app (`ios/App/App.swift`) bridges to the native engines (`NemoEngine` in `ios/App/Engine.swift`,
+`MfaSession`) and ships on TestFlight, currently 0.58.2 build 43.)
 
 ## CLI check on the iOS simulator (`build_nemo_eval.sh`)
 
@@ -41,7 +44,7 @@ differences in the diarizer — not verified. `engine.cpp` needs `apple_sched_sh
 - Le lecteur de réunion (protocole, `MeetingReader`, `ReaderSummarizer`) est porté en Swift, identique octet par octet aux goldens Android (`tests/run.sh`).
 - `native/mfa/` : moteur LiteRT (CPU) + SentencePiece compilés pour iOS arm64 (`native/build_mfa_lib.sh`). Lien/ABI avec `CLiteRTLM.xcframework` à valider sur un iPhone.
 - Simulateur Intel : x86_64 uniquement, donc `StubLlm` (notes simulées) ; `MfaSession` n'est compilé que pour l'appareil.
-- Prochain pas sur iPhone : signature (Apple ID), `build_app.sh iphoneos arm64` (lien mfa + sentencepiece + CLiteRTLM, à intégrer au bundle), téléchargement des modèles du lecteur, mesure de vitesse ASR (ggml sans OpenMP = mono-thread).
+- Premier pas sur iPhone — fait : signature (Apple ID), `build_app.sh iphoneos arm64` (lien mfa + sentencepiece + CLiteRTLM intégré au bundle) et téléchargement des modèles du lecteur dans l'app ; la mesure de vitesse ASR est dans « État validé sur iPhone » ci-dessous. L'app SwiftUI est publiée sur TestFlight (0.58.2, build 43 ; voir `docs/TESTFLIGHT.zh-TW.md`).
 
 ## Vrai lecteur dans le simulateur Intel
 
@@ -51,16 +54,16 @@ Vérifié : E2B charge, notes/titre/résumé réels sur l'extrait de 123 s (ASR 
 
 ## Projet Xcode (signature sur iPhone)
 
-`Xcode/Prime Minutes.xcodeproj` est une cible app minimale : sa phase « Build + embed native bundle »
+`ios/Xcode/PrimeMinutes.xcodeproj` est une cible app minimale : sa phase « Build + embed native bundle »
 (`Xcode/embed_prebuilt.sh`) lance `native/build_app.sh`, copie le binaire et `Frameworks/` dans le
 produit, signe les frameworks, puis Xcode signe l'app (signature automatique).
 
 1. iPhone branché, « Faire confiance », Réglages > Confidentialité et sécurité > Mode développeur.
 2. Xcode > Settings > Accounts : ajouter l'identifiant Apple.
-3. Ouvrir `~/work/vox/ios/Xcode/Prime Minutes.xcodeproj`, cible Prime Minutes > Signing & Capabilities : choisir la Team
+3. Ouvrir `ios/Xcode/PrimeMinutes.xcodeproj`, cible PrimeMinutes > Signing & Capabilities : choisir la Team
    (changer le bundle id `studio.primeminutes.ios` s'il est pris), choisir l'iPhone, Run.
 
-Sans Xcode GUI : `xcodebuild -project Xcode/Prime Minutes.xcodeproj -target Prime Minutes -sdk iphoneos -allowProvisioningUpdates DEVELOPMENT_TEAM=<ID> build`.
+Sans Xcode GUI : `xcodebuild -project "ios/Xcode/PrimeMinutes.xcodeproj" -scheme PrimeMinutes -sdk iphoneos -allowProvisioningUpdates DEVELOPMENT_TEAM=<ID> build`.
 `SKIP_NATIVE_BUILD=1` réutilise le bundle déjà compilé. Structure validée sans signature
 (`CODE_SIGNING_ALLOWED=NO`) ; la signature elle-même n'est pas testée.
 
