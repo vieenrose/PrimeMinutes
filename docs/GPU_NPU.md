@@ -24,6 +24,12 @@
 ## Before the GPU graph (2026-10-06)
 
 ## What LiteRT offers (2.2.0)
+
+> **Version note:** the runtime AAR has since moved to `com.google.ai.edge.litert:litert:2.4.2`
+> (`app/build.gradle.kts`); the offers and measurements in this dated 2026-10 section remain the
+> 2.2.0 record. The vendored C headers under `app/src/main/cpp/mfa/third_party/litert/` are still
+> the v2.2.0 headers (see `app/src/main/cpp/mfa/PROVENANCE.md`).
+
 - `CompiledModel` takes a bitmask of accelerators (`kLiteRtHwAcceleratorCpu | Gpu | Npu`); ops an accelerator cannot take stay on the CPU.
 - GPU: ML Drift (OpenCL / OpenGL), `libLiteRtClGlAccelerator.so` in the `litert` AAR (now packaged, 3 MB).
 - NPU: Qualcomm AI Engine Direct (QNN / HTP) through a vendor dispatch library (`libLiteRtDispatch_Qualcomm.so` + the `libQnnHtp*` set), AOT or on-device compilation. Documented SoCs include Snapdragon 8 Elite Gen 5 (SM8850, HTP v81, the Poco F9 Ultra's chip) and 8 Elite (SM8750). Google ships NPU-ready Gemma graphs through LiteRT-LM, in a different packaging from the mobile-v1 graphs we use.

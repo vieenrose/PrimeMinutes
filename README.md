@@ -63,7 +63,7 @@ Android 安裝時如果被擋：Play 安全防護跳出警告，點「更多詳�
 
 ## 開發者
 
-這個分支是 Android 版（Kotlin、Jetpack Compose）；iPhone 版在 [ios 分支](https://github.com/vieenrose/PrimeMinutes/blob/ios/README.md)。需要 Android Studio、SDK 37 與 NDK 29.0.14206865：
+這個分支是 Android 版（Kotlin、Jetpack Compose）；iPhone 版在 [ios 分支](https://github.com/vieenrose/PrimeMinutes/blob/ios/README.md)。需要 Android Studio、SDK 37.1 與 NDK 29.0.14206865：
 
 ```bash
 git clone https://github.com/vieenrose/PrimeMinutes.git && cd PrimeMinutes
