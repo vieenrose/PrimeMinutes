@@ -1135,10 +1135,13 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         acquireWakeLock()   // keep the CPU awake for this run even if the screen turns off
         notifRecording = recording
         val notif = buildNotification(text)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val type = if (recording) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             startForeground(NOTIF_ID, notif, type)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // FOREGROUND_SERVICE_TYPE_MICROPHONE was added in API 30; API 29 only accepts DATA_SYNC here.
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(NOTIF_ID, notif)
         }
