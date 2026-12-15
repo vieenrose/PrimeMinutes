@@ -182,12 +182,12 @@ dependencies {
 
 // The LiteRT runtime linked by the mobile reader engine (C CompiledModel API only;
 // voxsumdroid-integration.md §13.1). Resolved as an artifact, never put on the classpath.
-val litertAar: Configuration by configurations.creating { isTransitive = false }
+val litertAar = configurations.create("litertAar") { isTransitive = false }
 dependencies { litertAar("com.google.ai.edge.litert:litert:2.4.2@aar") }
 
 // CPU only (2026-10-13): the GPU accelerator (libLiteRtClGlAccelerator.so, 3 MB) is not packaged.
 // Sync, not Copy, so a build dir from before drops it too.
-val extractLiteRt by tasks.registering(Sync::class) {
+val extractLiteRt = tasks.register<Sync>("extractLiteRt") {
     from({ zipTree(litertAar.singleFile) }) {
         include("jni/arm64-v8a/libLiteRt.so", "jni/x86_64/libLiteRt.so")
         eachFile { path = path.removePrefix("jni/") }
