@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -65,6 +66,7 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
     val pal = LocalPrimeMinutesPalette.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val resources = LocalResources.current
     var query by remember { mutableStateOf("") }
     var series by remember { mutableStateOf<List<PodcastSeries>>(emptyList()) }
     var episodes by remember { mutableStateOf<List<Episode>>(emptyList()) }
@@ -88,7 +90,7 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
                 busy = true; error = null; selected = null; episodes = emptyList()
                 statusRes = R.string.dl_searching
                 series = runCatching { Podcast.searchSeries(query) }
-                    .getOrElse { error = it.userMessage(context) ?: context.getString(R.string.podcast_failed); emptyList() }
+                    .getOrElse { error = it.userMessage(context) ?: resources.getString(R.string.podcast_failed); emptyList() }
                 busy = false
             }
         }
@@ -134,7 +136,7 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
                         busy = true; error = null; selected = s
                         statusRes = R.string.dl_loading_episodes
                         episodes = runCatching { Podcast.fetchEpisodes(s.feedUrl) }
-                            .getOrElse { error = it.userMessage(context) ?: context.getString(R.string.podcast_failed); emptyList() }
+                            .getOrElse { error = it.userMessage(context) ?: resources.getString(R.string.podcast_failed); emptyList() }
                         busy = false
                     }
                 }) {
@@ -162,7 +164,7 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
                     scope.launch {
                         busy = true; statusRes = R.string.sub_checking
                         studio.primeminutes.online.SubscriptionActions.subscribe(context, sel)
-                            .onFailure { e -> error = (e as? studio.primeminutes.online.SubscriptionActions.CheckFailed)?.error?.let { context.getString(it.label()) } ?: context.getString(R.string.podcast_failed) }
+                            .onFailure { e -> error = (e as? studio.primeminutes.online.SubscriptionActions.CheckFailed)?.error?.let { resources.getString(it.label()) } ?: resources.getString(R.string.podcast_failed) }
                         busy = false
                     }
                 }) { Text(stringResource(R.string.sub_subscribe)) }

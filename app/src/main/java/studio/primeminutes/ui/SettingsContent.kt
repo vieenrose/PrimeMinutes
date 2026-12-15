@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
@@ -659,6 +660,7 @@ private fun AboutContent(onUpdateFound: (UpdateInfo) -> Unit) {
     val pal = LocalPrimeMinutesPalette.current
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var checkState by remember { mutableStateOf<String?>(null) }   // inline status next to the button
     Text(
@@ -676,13 +678,13 @@ private fun AboutContent(onUpdateFound: (UpdateInfo) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(onClick = {
             scope.launch {
-                checkState = context.getString(R.string.update_checking)
+                checkState = resources.getString(R.string.update_checking)
                 runCatching { UpdateChecker.checkNow(context) }
                     .onSuccess { info ->
                         if (info != null) { checkState = null; onUpdateFound(info) }
-                        else checkState = context.getString(R.string.update_up_to_date)
+                        else checkState = resources.getString(R.string.update_up_to_date)
                     }
-                    .onFailure { e -> checkState = context.getString(R.string.update_check_failed) + (e.userMessage(context)?.let { " — $it" } ?: "") }
+                    .onFailure { e -> checkState = resources.getString(R.string.update_check_failed) + (e.userMessage(context)?.let { " — $it" } ?: "") }
             }
         }) { Text(stringResource(R.string.update_check)) }
         checkState?.let {
@@ -861,6 +863,7 @@ private fun SliderRow(
 private fun AiBenchmark(enabled: Boolean) {
     val pal = LocalPrimeMinutesPalette.current
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var running by remember { mutableStateOf(false) }
     var lines by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -883,7 +886,7 @@ private fun AiBenchmark(enabled: Boolean) {
                         "Summarizer  prefill %.0f tok/s (%d tok, %.1f s) · decode %.1f tok/s (%d tok, %.1f s)"
                             .format(sum.prefillTps, sum.prefilled, sum.prefillSec, sum.decodeTps, sum.generated, sum.decodeSec),
                     )
-                }.getOrElse { listOf(ctx.getString(R.string.settings_ai_bench_failed, it.message ?: it.javaClass.simpleName)) }
+                }.getOrElse { listOf(resources.getString(R.string.settings_ai_bench_failed, it.message ?: it.javaClass.simpleName)) }
                 running = false
             }
         },

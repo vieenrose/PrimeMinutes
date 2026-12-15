@@ -99,6 +99,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.invisibleToUser
@@ -345,7 +346,6 @@ private fun AgentLine(
     readerDeferred: Boolean = false,
 ) {
     // The live notes name speakers as the booth does (S2 → 語者 2 / 说话人 2 / Speaker 2).
-    val ctx = LocalContext.current
     val known = utterances.mapNotNull { u -> u.speaker }.toSet().ifEmpty { null }
     CompositionLocalProvider(LocalSpeakerRefs provides { t ->
         studio.primeminutes.core.reader.SpeakerRefs.resolveNeutral(t, named = { null }, known = known)

@@ -123,6 +123,7 @@ fun PersonPickerSheet(
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val doc by PeopleStore.doc.collectAsState()
     val version by PeopleStore.version.collectAsState()
     val usage by produceState(emptyMap<String, PeoplePicker.Usage>(), version) {
@@ -157,7 +158,7 @@ fun PersonPickerSheet(
     }
     fun hint(p: Person): String? = when {
         p.note != null -> p.note
-        p.id in homonyms -> usage[p.id]?.lastTitle?.let { context.getString(R.string.people_last, it) }
+        p.id in homonyms -> usage[p.id]?.lastTitle?.let { resources.getString(R.string.people_last, it) }
         else -> null
     }
     fun addNew(name: String) {

@@ -183,10 +183,9 @@ private fun rowStatus(e: SessionLibrary.Entry, processingId: String?, queuedIds:
 /** The Done filter lists the meetings with results: a silent recording is not one of them. */
 private fun isDone(e: SessionLibrary.Entry) = e.status == SessionLibrary.Status.DONE && !e.noSpeech
 
-/** Two shared, locale-bound formatters (composition is main-thread, so a single instance is safe)
+/** Locale-bound time/date formatters remembered once per locale in [StudioScreen]
  *  — avoids re-allocating a DateFormat per row/day-header composition. */
-private var TIME_FMT: DateFormat = DateFormat.getTimeInstance(DateFormat.SHORT)
-private var DATE_FMT: DateFormat = DateFormat.getDateInstance(DateFormat.MEDIUM)
+private class StudioFormats(val time: DateFormat, val date: DateFormat)
 
 /**
  * The studio home — Prime Minutes 2.0 "session shelf". Sessions grouped by day; status carried by a
@@ -261,9 +260,11 @@ fun StudioScreen(
 ) {
     // Times and dates follow the interface language (it can differ from the device's).
     val uiLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-    remember(uiLocale) {
-        TIME_FMT = DateFormat.getTimeInstance(DateFormat.SHORT, uiLocale)
-        DATE_FMT = DateFormat.getDateInstance(DateFormat.MEDIUM, uiLocale)
+    val formats = remember(uiLocale) {
+        StudioFormats(
+            time = DateFormat.getTimeInstance(DateFormat.SHORT, uiLocale),
+            date = DateFormat.getDateInstance(DateFormat.MEDIUM, uiLocale),
+        )
     }
     val pal = LocalPrimeMinutesPalette.current
     // Tactile parity with iOS (`Haptics.toggle` on the record switch, `Haptics.destructive` on the
@@ -504,6 +505,7 @@ fun StudioScreen(
                 onSelect = { selectionMode = true; selected[e.id] = Unit },
                 onDeleteAction = if (status != RowStatus.Processing) ({ requestDelete(e) }) else null,
                 speakers = speakerIdsOf[e.id].orEmpty(),
+                formats = formats,
             )
         }
     }
@@ -836,6 +838,7 @@ fun StudioScreen(
                             // Under All a hit says which collection it sits in (a podcast already names its channel).
                             collection = if (openKey == null) LibraryCollections.keyOf(e, collections)?.takeIf { it.startsWith("uc:") }
                                 ?.let { LibraryCollections.nameOf(it, entries, collections) } else null,
+                            formats = formats,
                         )
                         }
                         if (status == RowStatus.Done) h.passages.forEach { p ->
@@ -856,7 +859,7 @@ fun StudioScreen(
                     groups.forEach { (day, list) ->
                     stickyHeader(key = "day-$day", contentType = "header") {
                         Text(
-                            dayLabel(day, today, yesterday),
+                            dayLabel(day, today, yesterday, formats.date),
                             style = TypeRole.groupHeader(), color = pal.Ink3,
                             modifier = Modifier.fillMaxWidth().background(pal.Slate900Grad).padding(start = Gutter, top = Spacing.lg, bottom = Spacing.xs)
                                 .semantics { heading() },
@@ -876,6 +879,7 @@ fun StudioScreen(
                                     else -> 0f
                                 }
                                 CollectionRow(c, newCount = c.newCount(collections), processing = live.size, fraction = frac,
+                                    dateFmt = formats.date,
                                     onClick = { if (!selectionMode) openCollection(c.key) },
                                     onLongClick = { if (!selectionMode && c.kind == LibraryCollections.Kind.USER) collActionsFor = c.key })
                             }
@@ -1202,7 +1206,7 @@ private fun PassageRow(
     speakers: Pair<Map<Int, String>, Set<Int>>?,
     onClick: () -> Unit,
 ) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val pal = LocalPrimeMinutesPalette.current
     Row(
         Modifier.fillMaxWidth().padding(start = Gutter + 12.dp, end = Gutter)
@@ -1230,7 +1234,7 @@ private fun PassageRow(
             // A note names speakers by the reader's S-numbers: show them as the transcript does.
             val snippet = if (p.kind == SessionIndex.Kind.CHUNK || speakers == null) p.snippet
                 else studio.primeminutes.core.reader.SpeakerRefs.resolve(p.snippet,
-                    { id -> speakers.first[id] ?: ctx.getString(R.string.speaker_n, id + 1) }, speakers.second.ifEmpty { null })
+                    { id -> speakers.first[id] ?: resources.getString(R.string.speaker_n, id + 1) }, speakers.second.ifEmpty { null })
             Text(snippet, color = pal.Slate200, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -1308,6 +1312,7 @@ private fun SessionRow(
     speakers: List<Int> = emptyList(),
     /** The user collection it sits in, named in its meta line (search hits under All). */
     collection: String? = null,
+    formats: StudioFormats,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val uiLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
@@ -1392,8 +1397,8 @@ private fun SessionRow(
                         collection?.takeIf { !podcast }?.let { append(it); append(" · ") }
                         if (podcast) {
                             channel?.let { append(it); append(" · ") }
-                            append(DATE_FMT.format(Date(src?.published?.takeIf { it > 0 }?.times(1000) ?: entry.createdAt)))
-                        } else append(TIME_FMT.format(Date(entry.createdAt)))
+                            append(formats.date.format(Date(src?.published?.takeIf { it > 0 }?.times(1000) ?: entry.createdAt)))
+                        } else append(formats.time.format(Date(entry.createdAt)))
                         if (entry.durationSec > 0 || entry.download == null) {
                             append(" · ")
                             append(studio.primeminutes.fmtSec(entry.durationSec))
@@ -1565,10 +1570,10 @@ private fun dayStart(t: Long): Long = Calendar.getInstance().apply {
 }.timeInMillis
 
 @Composable
-private fun dayLabel(day: Long, today: Long, yesterday: Long): String = when (day) {
+private fun dayLabel(day: Long, today: Long, yesterday: Long, dateFmt: DateFormat): String = when (day) {
     today -> stringResource(R.string.day_today)
     yesterday -> stringResource(R.string.day_yesterday)
-    else -> DATE_FMT.format(Date(day)).uppercase()
+    else -> dateFmt.format(Date(day)).uppercase()
 }
 
 /** The scope as it was (Back restores it). */
@@ -1609,14 +1614,14 @@ private fun CollectionMark(c: LibraryCollections.Collection?, kind: LibraryColle
 /** One collection in the library: mark, name, count, latest item, "N new" (channels), its processing state. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CollectionRow(c: LibraryCollections.Collection, newCount: Int, processing: Int, fraction: Float, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun CollectionRow(c: LibraryCollections.Collection, newCount: Int, processing: Int, fraction: Float, dateFmt: DateFormat, onClick: () -> Unit, onLongClick: () -> Unit) {
     val pal = LocalPrimeMinutesPalette.current
     val channel = c.kind == LibraryCollections.Kind.CHANNEL
     val name = c.name ?: stringResource(if (channel) R.string.podcasts_other else R.string.coll_user)
     val count = stringResource(if (channel) R.string.coll_count_episodes else R.string.coll_count_meetings, c.items.size)
     val latest = c.latestItem
     val uiLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-    val latestLine = latest?.let { stringResource(R.string.coll_latest, it.title ?: SessionLibrary.defaultTitle(it.createdAt, uiLocale), DATE_FMT.format(Date(it.createdAt))) }
+    val latestLine = latest?.let { stringResource(R.string.coll_latest, it.title ?: SessionLibrary.defaultTitle(it.createdAt, uiLocale), dateFmt.format(Date(it.createdAt))) }
     val pct = (fraction * 100).toInt()
     val procLine = if (processing > 0) stringResource(if (channel) R.string.coll_processing_episodes else R.string.coll_processing_meetings, processing, pct) else null
     val kindLabel = stringResource(if (channel) R.string.coll_channel else R.string.coll_user)
