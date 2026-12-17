@@ -245,6 +245,7 @@ class OnePassLane(
         val raw = generatePart(op.minReplyChars(chars), sanitizer)
         sanitizer.flush()
         raws += raw
+        restartCuts += lastRestartCut
         val known = cur.map { ReaderProtocol.formatTs(it.startS) }.toSet()
         val (plan, minutes) = OnePass.cleanPart(raw, known, llm.template.end, op.maxTopics, op.mergeJoin, op.stripLists)
         plan?.let(plans::add)
@@ -260,6 +261,11 @@ class OnePassLane(
     /** The plan lines of the parts (kept apart from the minutes, diagnostics). */
     val plans = ArrayList<String>()
 
+    /** Per closed part, where the restart guard cut its reply (`pass1:<reason>` / `ext:<reason>`), or null
+     *  (no cut, or the guard is off). Diagnostics and tests. */
+    val restartCuts = ArrayList<String?>()
+    private var lastRestartCut: String? = null
+
     /**
      * One part's reply with the ML07G minimum-length rule (integration note §12 Q8, onepass_summary.py):
      * the reply as the model ends it; while it stopped below [minChars] body characters (anchors and plan
@@ -267,13 +273,27 @@ class OnePassLane(
      * banned for max(48, 1.1 x the missing characters) tokens, `##` banned too once every plan item has its
      * section, (2) a 300-token continuation without the ban. The meta guard cuts an appended self-note and
      * ends the reply.
+     *
+     * With the card's restart guard on ([RestartGuard], onepass_v6_guard.py `RD_RESTART_GUARD=v1`): the first reply
+     * ends at its first restart line (checked as each line completes: the cut is the post-hoc one) and is not
+     * extended; in a round, after the meta guard (as upstream: it takes precedence), the reply plus the round's text
+     * is cut at its first restart, which ends the part.
      */
     private fun generatePart(minChars: Int, sanitizer: SummaryStreamSanitizer): String {
         val end = llm.template.end
         val seed0 = card.sampler.seed
-        var raw = llm.generateWith(op.maxTokens, end, card.sampler, emptySet(), seed0) { piece ->
-            sanitizer.onToken(piece)
-        }.substringBefore(end)
+        val guarded = op.restartGuard == RestartGuard.Mode.V1
+        lastRestartCut = null
+        var raw = if (guarded) {
+            val g = RestartGuard.Online()
+            llm.generateGuarded(op.maxTokens, end, card.sampler, g, seed0) { piece -> sanitizer.onToken(piece) }.substringBefore(end)
+                .also { g.cut?.let { c -> lastRestartCut = "pass1:${c.reason}" } }
+        } else {
+            llm.generateWith(op.maxTokens, end, card.sampler, emptySet(), seed0) { piece ->
+                sanitizer.onToken(piece)
+            }.substringBefore(end)
+        }
+        if (lastRestartCut != null) return raw
         var stopped = llm.lastStop
         if (!stopped || minChars <= 0 || OnePass.bodyChars(raw) >= minChars) return raw
         for (it in 0 until op.minRounds) {
@@ -289,6 +309,13 @@ class OnePassLane(
                 }.substringBefore(end)
                 val (kept, hit) = OnePass.metaGuard(new, op.metaCut)
                 if (hit) { raw = OnePass.dropDividers(raw + kept); stopped = true; cut = true; break }
+                if (guarded) {
+                    val c = RestartGuard.apply(raw + new)
+                    if (c.reason != null) {
+                        raw = RestartGuard.pyRstrip(c.text); stopped = true; cut = true; lastRestartCut = "ext:${c.reason}"
+                        break
+                    }
+                }
                 raw += new
                 stopped = !ban && llm.lastStop
             }

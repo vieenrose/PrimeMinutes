@@ -163,3 +163,20 @@ maintainer's 3.12 GB (VmHWM, 3,600-token prompt) to confirm the 7 GiB gate.
 - Device validation still needed (Note10+, A53): ReaderRegressionGate Check A/B, a live recording end to end
   (panel states, title length, no notes UI), an old meeting with notes opening and re-saving, the release
   (minified) build launching and summarizing, peak RSS with snapshots on.
+
+## 9. Decoding parity for Prime6 v2 Option C (2026-12-17, item 217, opt-in)
+
+The 43-meeting LiteRT evaluation of Option C kept `T=0 + restart_guard v1` (q12 0.5379 → 0.5985, stops 37/43 →
+42/43, rep4 ≤ 0.08). Both are card settings, off for every shipped card:
+
+- `temperature: 0` (or `temp: 0`) in the card's `sampler`: the engine's v6 chain applies softcap, bias, the
+  min-length ban, repeat penalty and DRY, then takes the argmax (`sampler.cc draw_chain`, `temp <= 0`; host test
+  `test_greedy_chain`). No floor, no fallback; the min-length rounds use the same sampler, so they are greedy too.
+- `restart_guard: "v1"` in the card's `one_pass` or `sampler` section, at its top level or under `min_length`
+  (`"none"` / absent = off): `core/reader/RestartGuard.kt`, a port of `restart_guard.py` checked against 431
+  reference vectors (`tools/restart-guard/gen_vectors.py`). The first reply stops at its first restart line once
+  the plan's topics are written (checked per completed line while streaming) and is not extended; in a min-length
+  round the meta guard goes first, then the reply plus the round is cut at its first restart and the rounds end.
+- `SamplerProfile.parse` also reads the published `sampler_profile.json` shape (`temperature`, `logit_softcap`,
+  `repeat_penalty {value, last_n}`, `dry {…}`, `history.prompt_tail_tokens`, `order`), so a card's `sampler` may be
+  that file as published; the Prime6 file at c740721f reads as the Prime6 cards' sampler.

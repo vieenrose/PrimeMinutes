@@ -108,6 +108,11 @@ data class ModelCard(
         /** SWA ring snapshots the engine keeps so the title call can fork from the minutes' cache instead of a
          *  full re-prefill (0..16; 0 = off, the engine's `MFA_SWA_SNAPS` env then decides). */
         val swaSnapshots: Int = 0,
+        /** The restart guard ([studio.primeminutes.core.reader.RestartGuard], `restart_guard` in the card's `one_pass`
+         *  or `sampler` section, top level or under `min_length`): a part's reply is cut at its first restart once the
+         *  plan's topics are written, in the first reply and in each min-length round, and a cut ends the part.
+         *  Off by default: a card without it runs exactly as before. */
+        val restartGuard: studio.primeminutes.core.reader.RestartGuard.Mode = studio.primeminutes.core.reader.RestartGuard.Mode.NONE,
     ) {
         init { require(prompt.contains(TRANSCRIPT)) { "one-pass prompt has no $TRANSCRIPT slot" } }
         /** The prompt before / after the transcript: the head is prefilled first, the tail at the end. */
@@ -338,6 +343,9 @@ data class ModelCard(
                         pendingMaxTokens = o.optInt("pending_max_tokens", 2048),
                         feedSliceTokens = o.optInt("feed_slice_tokens", 512),
                         swaSnapshots = o.optInt("swa_snapshots", 0).coerceIn(0, 16),
+                        restartGuard = studio.primeminutes.core.reader.RestartGuard.modeOf(o)
+                            ?: studio.primeminutes.core.reader.RestartGuard.modeOf(s)
+                            ?: studio.primeminutes.core.reader.RestartGuard.Mode.NONE,
                     )
                 },
             ).also { c ->

@@ -154,6 +154,34 @@ static void test_eos_boost() {
     CHECK(sn.sample(L.data(), vocab, false, 1000.f) == top, "no boost ids");
 }
 
+// T = 0 with the v6 chain and every logit processor on (Prime6 v2 Option C, sampler_profile.json "temperature": 0):
+// the draw is the argmax of the processed logits (softcap, bias, ban, repeat penalty, DRY), whatever the seed, and
+// it differs from the raw argmax when a penalty moves it.
+static void test_greedy_chain() {
+    const int vocab = 64;
+    for (unsigned c = 0; c < 20; ++c) {
+        auto L = logits_of(vocab, 500 + c);
+        mfa::SamplerParams p; p.softcap = 30.f; p.chain = true; p.min_p = 0.05f; p.top_k = 40; p.top_p = 0.95f; p.temp = 0.f;
+        p.repeat_penalty = 1.05f; p.repeat_last_n = 256; p.dry_multiplier = 0.8f; p.dry_base = 1.75f; p.dry_allowed_length = 2;
+        p.dry_last_n = 512; p.dry_breakers = {10, 11}; p.ban_ids = {1, 6};
+        const int raw_top = (int)(std::max_element(L.begin(), L.end()) - L.begin());
+        p.bias = {{raw_top, -1000.f}};                       // moves the argmax off the raw one
+        p.history_seed = {4, 5, 6, 7, 10, 4, 5, 6, 7, 12, 4, 5, 6};
+        mfa::Sampler ref(p);
+        for (int ban = 0; ban < 2; ++ban) {
+            std::vector<float> P(L); ref.process(P.data(), vocab, ban == 1);
+            const int want = (int)(std::max_element(P.begin(), P.end()) - P.begin());
+            CHECK(want != raw_top, "case %u: bias moved the argmax", c);
+            if (ban) CHECK(want != 1 && want != 6, "case %u: banned id drawn", c);
+            for (unsigned sd = 0; sd < 30; ++sd) {
+                mfa::SamplerParams q = p; q.seed = sd;
+                mfa::Sampler s(q);
+                CHECK(s.sample(L.data(), vocab, ban == 1) == want, "case %u ban %d seed %u: T=0 chain is the processed argmax", c, ban, sd);
+            }
+        }
+    }
+}
+
 // ---- SWA prefix reuse ----------------------------------------------------------------------------
 
 static std::vector<int> seq(int n, int base = 0) { std::vector<int> v(n); for (int i = 0; i < n; ++i) v[i] = base + i; return v; }
@@ -207,6 +235,7 @@ int main(int argc, char** argv) {
     test_kv_write();
     test_sampler_basics();
     test_eos_boost();
+    test_greedy_chain();
     test_reuse();
     test_swa_snaps_clamp();
     test_swa_snap_alignment();

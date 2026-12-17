@@ -1,0 +1,17 @@
+{
+  "order": ["logit_bias", "repeat_penalty", "dry", "top_k", "top_p", "min_p", "temperature", "sample"],
+  "logit_softcap": 30.0,
+  "history": {"prompt_tail_tokens": 1024, "include_generated": true},
+  "repeat_penalty": {"value": 1.05, "last_n": 256},
+  "dry": {"multiplier": 0.8, "base": 1.75, "allowed_length": 2, "last_n": 512,
+          "sequence_breakers_contain": ["\n", ":", "\"", "*"]},
+  "top_k": 40, "top_p": 0.95, "min_p": 0.05, "temperature": 0.7, "seed": 1,
+  "max_tokens_per_part": 3000,
+  "stop_ids": [1, 106],
+  "min_length": {"min_chars": 1500, "min_frac": 0.07, "rounds": 3,
+                 "ban_ids_until_min": [1, 106], "ban_section_ids_after_plan": [1408, 11722],
+                 "meta_guard_regex": "備註|字數|句數|符合要求|依要求|根據要求|格式與內容|已嚴格遵守|時間錨點均|\\*\\*[（(]|^\\s*[（(]|^\\s*\\[[\\d:–\\-, ]+\\][；。]?\\s*$"},
+  "merge": {"max_sections_per_part": 6, "max_chars_per_part": 2000},
+  "title": {"grammar": "root ::= [^\\n#\\[\\]「」\"]{4,36}", "max_tokens": 64, "temperature": 0},
+  "prefill_chunk": 512, "threads_a53": 5
+}
