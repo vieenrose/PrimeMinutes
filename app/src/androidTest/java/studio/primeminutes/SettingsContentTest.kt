@@ -25,6 +25,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import studio.primeminutes.core.alerts.KeywordAlerts
 import studio.primeminutes.core.asr.AsrBackend
 import studio.primeminutes.core.config.SummaryScript
 import studio.primeminutes.core.config.TranscriptionConfig
@@ -72,5 +73,27 @@ class SettingsContentTest {
         // The version is on the About page, one row down the Settings list.
         compose.onNodeWithTag("settings-row-about").performScrollTo().performClick()
         compose.onNodeWithText("Prime Minutes v${BuildConfig.VERSION_NAME}").performScrollTo().assertIsDisplayed()
+    }
+
+    // Name and keyword alerts (#53): kept as typed, and editable while recording (the run reads them live).
+    @Test fun alertsPageKeepsTheNameAndKeywordsEvenWhileRecording() {
+        val ctx = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val before = KeywordAlerts.config(ctx).value
+        try {
+            KeywordAlerts.save(ctx, KeywordAlerts.Config())
+            host(enabled = false)
+            compose.onNodeWithTag("settings-row-alerts").performScrollTo().performClick()
+            compose.onNodeWithTag("alerts-name").performScrollTo().performTextInput("Luigi")
+            compose.onNodeWithTag("alerts-add-field").performScrollTo().performTextInput("budget, 預算")
+            compose.onNodeWithTag("alerts-add").performScrollTo().performClick()
+            compose.waitForIdle()
+            assertEquals(listOf("Luigi", "budget", "預算"), KeywordAlerts.config(ctx).value.words)
+            // A keyword's chip removes it.
+            compose.onNodeWithText("budget").performScrollTo().performClick()
+            compose.waitForIdle()
+            assertEquals(listOf("Luigi", "預算"), KeywordAlerts.config(ctx).value.words)
+        } finally {
+            KeywordAlerts.save(ctx, before)
+        }
     }
 }

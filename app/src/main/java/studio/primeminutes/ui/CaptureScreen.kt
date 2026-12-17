@@ -485,6 +485,11 @@ private fun TranscriptList(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
             }
         }
+        // Name and keyword alerts (#53): their chip over the transcript, and the jumps to a line.
+        KeywordAlertOverlay(listState, utterances, notice = !notice.isNullOrBlank()) {
+            follow.value = false
+            search.keepPaused()
+        }
     }
 }
 

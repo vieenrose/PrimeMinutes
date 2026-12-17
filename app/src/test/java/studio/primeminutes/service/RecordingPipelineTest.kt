@@ -44,8 +44,12 @@ class RecordingPipelineTest {
         RecordingPipeline(host) { AudioRecorder(feed = testWav(File(ctx.cacheDir, "feed.wav"), 2.5)) }
 
     /** Run until [until] holds, then ask for a graceful stop; returns the host. */
-    private fun record(defer: Boolean, queueOnSave: Boolean = false, until: (FakePipelineHost) -> Boolean = { it.of<TranscriptEvent.UtteranceSnapshot>().size >= 3 }) = runBlocking {
-        val host = FakePipelineHost(ctx, scope)
+    private fun record(
+        defer: Boolean,
+        queueOnSave: Boolean = false,
+        host: FakePipelineHost = FakePipelineHost(ctx, scope),
+        until: (FakePipelineHost) -> Boolean = { it.of<TranscriptEvent.UtteranceSnapshot>().size >= 3 },
+    ) = runBlocking {
         val p = pipeline(host)
         val run = scope.async(RunGen(7)) { p.run() }
         withTimeout(20_000) {
@@ -79,6 +83,34 @@ class RecordingPipelineTest {
         assertEquals(listOf(false), host.foreground)
         assertTrue((host.engine as ScriptedEngine).closed)
         assertNull(SessionLibrary.loadProgress(entry))
+    }
+
+    /**
+     * Name and keyword alerts (#53) on a real run: a word alerts once its line has settled, the
+     * provisional tail never does, nor the final re-cut once the capture is over (it settles "budget").
+     */
+    @Test fun aRecordingAlertsOnItsSettledLinesOnly() {
+        val host = FakePipelineHost(ctx, scope, engine = KeywordTalkEngine())
+        host.keywordAlerts.words = listOf("luigi", "budget")
+        // The 4th snapshot is emitted after the 3rd (where "Luigi" settles) was watched.
+        record(defer = false, host = host) { it.of<TranscriptEvent.UtteranceSnapshot>().size >= 4 }
+        val alerts = host.keywordAlerts
+        val run = alerts.begun.single()
+        val (hitRun, hit) = alerts.hits.single()
+        assertEquals(run, hitRun)
+        assertEquals(listOf("luigi"), hit.keywords)
+        assertEquals(1, hit.index)
+        assertEquals(1.0, hit.startSec, 0.0)
+        assertEquals("the recording's end closes its alerts", listOf(run), alerts.ended)
+        val final = host.of<TranscriptEvent.UtteranceSnapshot>().last()
+        assertTrue("the final settled a budget line", final.stable == final.utterances.size && final.utterances.any { "budget" in it.text })
+    }
+
+    @Test fun withoutWordsARecordingRaisesNoAlert() {
+        val host = FakePipelineHost(ctx, scope, engine = KeywordTalkEngine())
+        record(defer = false, host = host) { it.of<TranscriptEvent.UtteranceSnapshot>().size >= 4 }
+        assertTrue(host.keywordAlerts.hits.isEmpty())
+        assertEquals(host.keywordAlerts.begun, host.keywordAlerts.ended)
     }
 
     @Test fun nextTalkDefersTheSpeakerCount() {
@@ -156,4 +188,36 @@ class RecordingPipelineTest {
         assertTrue(SessionLibrary.loadPendingTranscript(entry, FakePipelineHost.FP)!!.isNotEmpty())
         assertEquals(listOf(entry.id), studio.primeminutes.core.library.ProcessingQueue.ids(ctx))
     }
+}
+
+/**
+ * A short talk in the live engine's replace-all shape: "Luigi" settles on the 3rd snapshot, "budget"
+ * stays in the provisional tail; the final pass re-cuts the lines and settles everything.
+ */
+private class KeywordTalkEngine : studio.primeminutes.core.asr.LiveAsrEngine {
+    override var speakerCount: Int? = null
+    private fun u(i: Int, text: String, start: Double, end: Double) = TranscriptEvent.Utterance(i, text, start, end, i % 2)
+    private val a = u(0, "Hello all", 0.0, 1.0)
+    private val b = u(1, "Luigi, what do you think", 1.0, 2.5)
+    private fun live(sec: Double) = when {
+        sec < 0.5 -> TranscriptEvent.UtteranceSnapshot(listOf(a), stable = 0)
+        sec < 1.0 -> TranscriptEvent.UtteranceSnapshot(listOf(a, b), stable = 1)
+        sec < 1.5 -> TranscriptEvent.UtteranceSnapshot(listOf(a, b, u(2, "about the budget", 2.5, 3.0)), stable = 2)
+        else -> TranscriptEvent.UtteranceSnapshot(listOf(a, b, u(2, "about the budget plan", 2.5, 3.5)), stable = 2)
+    }
+
+    override fun transcribeLive(chunks: kotlinx.coroutines.flow.Flow<FloatArray>) = kotlinx.coroutines.flow.flow<TranscriptEvent> {
+        var fed = 0L
+        var last: TranscriptEvent.UtteranceSnapshot? = null
+        chunks.collect { c ->
+            fed += c.size
+            val s = live(fed / 16_000.0)
+            if (s != last) { last = s; emit(s) }
+        }
+        speakerCount = 2
+        val final = listOf(u(0, "Hello all, Luigi", 0.0, 1.5), u(1, "what do you think about the budget plan", 1.5, 3.5))
+        emit(TranscriptEvent.UtteranceSnapshot(final, stable = final.size))
+    }
+
+    override fun close() {}
 }

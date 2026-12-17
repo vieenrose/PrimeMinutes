@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import studio.primeminutes.R
+import studio.primeminutes.core.alerts.KeywordWatch
 import studio.primeminutes.core.asr.AsrEngine
 import studio.primeminutes.core.asr.SnapshotConverter
 import studio.primeminutes.core.audio.AudioRecorder
@@ -90,6 +91,8 @@ internal class RecordingPipeline(
         // Set when the live recognizer missed audio (its channel overflowed, e.g. while a model was
         // still downloading): its transcript is then incomplete and must not stand in for the queue's.
         val liveDropped = java.util.concurrent.atomic.AtomicBoolean(false)
+        // Set when the mic stops feeding the recognizer (any cause): what follows is its drain and final pass.
+        val captureEnded = java.util.concurrent.atomic.AtomicBoolean(false)
         // Snapshot of deferRequested taken the moment capture ends: the UI's next-talk flow fires
         // a new ACTION_RECORD (which resets the service-global flag) while THIS run is still
         // finishing — the run must keep the defer decision it stopped under.
@@ -152,11 +155,14 @@ internal class RecordingPipeline(
                 val msg = if (t is java.io.IOException) R.string.rec_storage_failed else R.string.mic_capture_failed
                 TranscriptionService.events.tryEmit(runGen to TranscriptEvent.Failed(ctx.getString(msg)))
             } finally {
+                captureEnded.set(true)
                 mic.close()   // end-of-stream for transcribeLive (clean stop AND cancellation)
             }
         }
         // Live mode: the reader writes notes while the meeting is still being recorded.
         val live = host.reader.startLiveReader()
+        // Name and keyword alerts (#53), read off each snapshot's settled lines; the recording's start names it.
+        val alerts = KeywordWatch(host.keywordAlerts, run = startedAt)
         try {
         // Models after the mic: a first-run download no longer delays the capture. Audio recorded
         // meanwhile is safe in the WAV (the live preview catches up within the channel's slack).
@@ -172,6 +178,9 @@ internal class RecordingPipeline(
                             utterances.clear(); utterances += snap.utterances
                             frozenCount = snap.stable
                             host.emitEvent(snap)
+                            // Once the capture has ended, the engine's last snapshot re-attributes the
+                            // whole talk (lines may be re-cut): it must not alert again.
+                            alerts.onSnapshot(snap, captureOver = stopRequested || captureEnded.get())
                             host.reader.feedLive(live, snap)
                         }
                         else -> host.emitEvent(e)
@@ -196,6 +205,7 @@ internal class RecordingPipeline(
             // which must be finalized before the promote below moves the file. NonCancellable so
             // the join still runs when this very coroutine was cancelled.
             withContext(NonCancellable) { capture.cancelAndJoin() }
+            alerts.close()
             RunRegistry.micLive(false)
             RecordingRecovery.clear(ctx)
             // Auto-save the finalized capture into the app library immediately — this `finally`

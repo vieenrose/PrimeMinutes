@@ -234,6 +234,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         override fun createEngine(models: ModelManager) = this@TranscriptionService.createEngine(models)
         override fun probeDurationSec(uri: Uri) = this@TranscriptionService.probeDurationSec(uri)
         override fun notifyItemFailed(title: String) = this@TranscriptionService.notifyItemFailed(title)
+        override val keywordAlerts = studio.primeminutes.core.alerts.KeywordAlerts.Sink(this@TranscriptionService)
     }
 
     /** Live capture → transcript → hand-over to the reader; owns the graceful-stop flags. */

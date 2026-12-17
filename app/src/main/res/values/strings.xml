@@ -721,6 +721,22 @@
         <item quantity="one">%d new episode</item>
         <item quantity="other">%d new episodes</item>
     </plurals>
+    <!-- Name and keyword alerts while recording (#53) -->
+    <string name="alerts_title">Name and keyword alerts</string>
+    <string name="alerts_off">Off</string>
+    <string name="alerts_my_name">My name</string>
+    <string name="alerts_keywords">Keywords</string>
+    <string name="alerts_add_hint">Add a keyword</string>
+    <string name="alerts_add">Add</string>
+    <string name="alerts_remove">Remove %1$s</string>
+    <string name="alerts_hint">While recording, the phone vibrates when your name or one of these keywords is said. On the recording screen a chip shows the word and when it was said (tap it to see the line); with the screen off or in another app, a notification does. Each line is checked on the phone once it has settled, so an alert comes after the live speaker delay. Traditional and Simplified spellings both match; a word in Latin letters matches whole words only. The same word alerts again after 30 s at the earliest. Leave the name and the list empty to turn alerts off.</string>
+    <string name="alerts_no_notif">Notifications are off for Prime Minutes: alerts only reach you on the recording screen, not with the screen off or in another app.</string>
+    <string name="alerts_notif_settings">Notification settings</string>
+    <string name="alerts_channel_desc">Your name or a keyword was said while recording</string>
+    <string name="alerts_heard">“%1$s” at %2$s</string>
+    <string name="alerts_heard_public">A keyword was said</string>
+    <string name="alerts_show_line">Show the line</string>
+    <string name="alerts_dismiss">Dismiss</string>
     <!-- Redesign 2026-10 -->
     <string name="dl_part_speech">Speech recognition + speakers</string>
     <string name="dl_part_reader">Summary reader</string>

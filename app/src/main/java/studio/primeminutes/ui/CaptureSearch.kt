@@ -69,6 +69,9 @@ class CaptureSearchState {
         return followBefore
     }
 
+    /** An external jump (e.g. a keyword-alert chip) paused following while the bar was open. */
+    fun keepPaused() { followBefore = false }
+
     /** The script fold is loaded (off the main thread, on the first open): match with it from now on. */
     internal fun useScript(f: (String) -> String) {
         if (script != null) return

@@ -151,6 +151,8 @@ fun SettingsContent(
             }
             RowGroup(stringResource(R.string.settings_recording)) {
                 NavRow(stringResource(R.string.settings_speaker_delay), stringResource(R.string.settings_seconds, config.speakerDelaySec), "settings-row-recording") { page = "recording" }
+                val alertWords = studio.primeminutes.core.alerts.KeywordAlerts.config(ctx).collectAsState().value.words
+                NavRow(stringResource(R.string.alerts_title), alertWords.joinToString(" · ").ifEmpty { stringResource(R.string.alerts_off) }, "settings-row-alerts") { page = "alerts" }
                 SwitchRow(stringResource(R.string.settings_ask), config.askEnabled, enabled) { onChange(config.copy(askEnabled = it)) }
                 var bgOn by remember { mutableStateOf(studio.primeminutes.online.BackgroundCheck.enabled(ctx)) }
                 SwitchRow(stringResource(R.string.bg_check_title), bgOn, enabled) { bgOn = it; studio.primeminutes.online.BackgroundCheck.setEnabled(ctx, it) }
@@ -254,6 +256,9 @@ fun SettingsContent(
             onChange(config.copy(asrLatencyMs = ms, asrModelId = studio.primeminutes.core.models.AsrRegistry.byLatency(ms).modelId))
         }
         }
+
+        // Editable while recording (not `enabled`): the recording watches the new words at once.
+        if (page == "alerts") Section(stringResource(R.string.alerts_title)) { KeywordAlertsPanel() }
 
         if (page == "inference") Section(stringResource(R.string.settings_inference)) {
             InferencePanel(enabled)

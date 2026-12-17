@@ -16,6 +16,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Name and keyword alerts while recording: with the capture screen in front, the app vibrates
+         itself (a notification's vibration needs no permission). Normal permission, granted at install. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Keep the CPU awake for the duration of a run so transcription/summarization don't stall
          when the screen turns off (battery-aggressive OEMs otherwise doze the SoC). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />

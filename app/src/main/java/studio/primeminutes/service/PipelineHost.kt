@@ -46,6 +46,8 @@ internal interface PipelineHost {
     fun probeDurationSec(uri: Uri): Double
     /** Dismissible notification that a background queue item failed to process. */
     fun notifyItemFailed(title: String)
+    /** Name and keyword alerts of a live recording (#53): the words to watch, where a hit goes. */
+    val keywordAlerts: studio.primeminutes.core.alerts.KeywordAlertSink
     /** Stream-decode an imported source to a 16 kHz mono work WAV (normalized), block by block. */
     fun decodeToWav16k(uri: Uri, dest: File, onChunk: (FloatArray, Int) -> Unit): Long =
         AudioDecoder.decodeToWav16k(context, uri, dest, normalize = true, onChunk)
