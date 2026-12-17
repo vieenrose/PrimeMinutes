@@ -42,9 +42,9 @@ swiftc -parse-as-library -O $D/../App/QueueResume.swift $D/QueueResumeTests.swif
 swiftc -parse-as-library -O $D/../App/ShareCore.swift $D/../App/CiteWindow.swift $D/CiteWindowTests.swift -o $O/cite-window-tests && $O/cite-window-tests
 swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/ReaderWorker.swift $D/ReaderWorkerTests.swift -o $O/reader-worker-tests
 VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/reader-worker-tests
-swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/ReaderWorker.swift $R/BriefGuard.swift $R/BriefWriter.swift $R/OnePassLane.swift $R/ReaderGate.swift $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $D/OnePassTests.swift -o $O/one-pass-tests
-VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/one-pass-tests $D/../App/Resources
-swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/ReaderWorker.swift $R/BriefGuard.swift $R/BriefWriter.swift $R/OnePassLane.swift $R/ReaderGate.swift $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $D/Prime8TitleTests.swift -o $O/prime8-title-tests
+swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/ReaderWorker.swift $R/BriefGuard.swift $R/BriefWriter.swift $R/OnePassLane.swift $R/RestartGuard.swift $R/ReaderGate.swift $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $D/OnePassTests.swift $D/RestartGuardTests.swift -o $O/one-pass-tests
+VOX_RG_VECTORS=$D/golden/restart_guard VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/one-pass-tests $D/../App/Resources
+swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/ReaderWorker.swift $R/BriefGuard.swift $R/BriefWriter.swift $R/OnePassLane.swift $R/RestartGuard.swift $R/ReaderGate.swift $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $D/Prime8TitleTests.swift -o $O/prime8-title-tests
 VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/prime8-title-tests
 swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/ReaderGate.swift $D/Prime6ReviewTests.swift -o $O/prime6-review-tests
 VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/prime6-review-tests
@@ -53,3 +53,11 @@ clang++ -std=c++17 -O2 -I$D/../native/mfa $D/../native/mfa/sampler.cc $D/Sampler
 swiftc -parse-as-library -O $R/SummaryProgress.swift $D/JobProgressAllocatorTests.swift -o $O/job-progress-tests && $O/job-progress-tests
 swiftc -parse-as-library -O $R/SummaryStreamSanitizer.swift $D/SummaryStreamSanitizerTests.swift -o $O/stream-sanitizer-tests && $O/stream-sanitizer-tests
 swiftc -parse-as-library -O $R/SummaryProgress.swift $D/RealtimeSummaryStateTests.swift -o $O/realtime-summary-state-tests && $O/realtime-summary-state-tests
+swiftc -parse-as-library -O $D/../App/LiveTranscriptSearch.swift $D/../App/OpenCC.swift $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $D/LiveTranscriptSearchTests.swift -o $O/live-search-tests
+VOX_OPENCC_DIR=$D/../App/Resources/opencc $O/live-search-tests
+swiftc -parse-as-library -O $D/../App/KeywordAlertMatcher.swift $D/KeywordAlertMatcherTests.swift -o $O/keyword-alert-tests && $O/keyword-alert-tests
+# Localizations: each Localizable.strings parses, and all three have the same keys.
+L10N=$D/../App/Resources; plutil -lint -s $L10N/*.lproj/Localizable.strings
+for l in zh-Hant zh-Hans; do diff <(plutil -convert xml1 -o - $L10N/en.lproj/Localizable.strings | grep -o '<key>[^<]*</key>' | sort) \
+  <(plutil -convert xml1 -o - $L10N/$l.lproj/Localizable.strings | grep -o '<key>[^<]*</key>' | sort) > /dev/null || { echo "Localizable.strings: $l keys differ from en"; exit 1; }; done
+echo "localizations: $(ls -d $L10N/*.lproj | wc -l | tr -d ' ') Localizable.strings valid, keys identical"

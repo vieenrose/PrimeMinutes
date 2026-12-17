@@ -839,3 +839,21 @@
 "timeline_total_duration" = "Total: %ds";
 "summary_line_done_legacy" = "Summarized on-device";
 "summary_line_naming_prime8" = "Generating session title…";
+
+/* Name and keyword alerts while recording (#53) and find in the live transcript (#54) */
+"alerts_title" = "Name and keyword alerts";
+"alerts_my_name" = "My name";
+"alerts_keywords" = "Keywords";
+"alerts_add_hint" = "Add a keyword";
+"alerts_add" = "Add";
+"alerts_remove" = "Remove %@";
+"alerts_hint" = "While recording, the phone buzzes when your name or one of these keywords is said. On the recording screen a chip shows the word and when it was said (tap it to see the line); with the screen off or in another app, a notification does. Each line is checked on the phone once it has settled, so an alert comes after the live speaker delay. Traditional and Simplified spellings both match; a word in Latin letters matches whole words only. The same word alerts again after 30 s at the earliest. Leave the name and the list empty to turn alerts off.";
+"alerts_no_notif" = "Notifications are off for Prime Minutes: alerts will not reach you with the screen off or in another app. On the recording screen the chip and the haptic still work.";
+"alerts_notif_settings" = "Notification settings";
+"alerts_notif_allow" = "Allow notifications";
+"alerts_heard" = "“%1$@” at %2$@";
+"alerts_heard_public" = "A keyword was said";
+"alerts_show_line" = "Show the line";
+"alerts_dismiss" = "Dismiss";
+"capture_find_cd" = "Find in the live transcript";
+"capture_find_close_cd" = "Close find";

@@ -1,5 +1,6 @@
 // Host test of the shared engine sampler (native/mfa/sampler.cc, the same file as Android cpp/mfa): bias, the
 // min-length ban, repeat penalty, DRY, and the SWA reuse guard. Hand-computed llama.cpp values.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -82,6 +83,31 @@ int main() {
         SamplerParams n; n.temp = 0.f;
         Sampler sn(n);
         check(sn.sample(L, 4, false, 100.f) == 1, "no boost ids");
+    }
+    {   // Option C: temperature 0 with the whole Prime6 chain = deterministic argmax of the processed logits
+        SamplerParams p; p.chain = true; p.temp = 0.f; p.top_k = 40; p.top_p = 0.95f; p.min_p = 0.05f; p.softcap = 30.f;
+        p.repeat_penalty = 1.05f; p.repeat_last_n = 256; p.dry_multiplier = 0.8f; p.dry_last_n = 512; p.seed = 1;
+        p.history_seed = {5, 6, 7, 5, 6};
+        // token 1 leads before the penalties; DRY (-0.8 on 7) and the repeat penalty (/1.05 on 5, 6, 7) move the lead to token 2
+        const float base[8] = {0.f, 10.f, 9.9f, 0.f, 0.f, 3.f, 3.f, 3.f};
+        Sampler a(p), b(p);
+        float L[8], M[8]; std::copy(base, base + 8, L); std::copy(base, base + 8, M);
+        const int ta = a.sample(L, 8, false), tb = b.sample(M, 8, false);
+        check(ta == tb && ta == 1, "T 0 chain: same token every time, the argmax (no division by zero, no draw)");
+        for (int i = 0; i < 20; ++i) { float N[8]; std::copy(base, base + 8, N); check(a.sample(N, 8, false) == 1, "T 0 chain repeated draws are identical"); }
+        // a penalty that overturns the raw argmax: the greedy pick follows the processed logits, not the raw ones
+        SamplerParams q = p; q.history_seed = {1}; q.repeat_penalty = 2.f; q.softcap = 0.f; Sampler c(q);
+        float R[8]; std::copy(base, base + 8, R);
+        check(c.sample(R, 8, false) == 2, "T 0: greedy after the repeat penalty (token 1 is penalized below token 2)");
+        // a different seed does not matter at T 0
+        SamplerParams r = p; r.seed = 12345; Sampler d(r); float S[8]; std::copy(base, base + 8, S);
+        check(d.sample(S, 8, false) == 1, "T 0: the seed does not matter");
+        // top_k 0 (no cap) at T 0 is still the argmax
+        SamplerParams t = p; t.top_k = 0; Sampler e(t); float U[8]; std::copy(base, base + 8, U);
+        check(e.sample(U, 8, false) == 1, "T 0, top_k 0");
+        // the non-chain path (mobile cards) at T 0 is greedy too
+        SamplerParams u; u.temp = 0.f; u.repeat_penalty = 1.1f; u.repeat_last_n = 8; u.history_seed = {3}; Sampler f(u);
+        float V[4] = {1.f, 3.f, 2.f, 0.f}; check(f.sample(V, 4, false) == 1, "T 0 non-chain with a penalty: greedy");
     }
     std::printf(fails ? "sampler: %d failed\n" : "sampler: all passed\n", fails);
     return fails ? 1 : 0;

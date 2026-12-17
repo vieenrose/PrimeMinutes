@@ -247,6 +247,8 @@ import os
             var kept: [Utterance] = prior, snapshot: [Utterance] = prior, offered = 0, frozen: [Utterance] = [], savedAt = 0.0
             var fedUntil = prior.last?.end ?? -1   // end of the last line handed to the reader: finish() feeds what follows
             if resume != nil { for u in prior { if let l = readerLine(u) { worker.offer(l) } }; offered = prior.count; StatusLog.add("trace resume at \(Int(seam)) s, \(prior.count) utterances kept") }
+            // Name and keyword alerts (#53): a live recording reads each snapshot's settled lines; the final pass never alerts.
+            let watch = live ? KeywordAlerts.watch(run: job?.id.uuidString ?? UUID().uuidString) : nil
             do {
                 if cached == nil && !live && !lowRam {
                 await MainActor.run { agentUi.apply(.phase(.transcribing)) }
@@ -257,6 +259,7 @@ import os
                     if !eng.push(chunk) { StatusLog.add("trace push failed at \(Int(eng.fedSeconds)) s") }
                     let (fresh, tail) = eng.live(); frozen += fresh   // the engine returns only the newly frozen lines
                     let (all, stable) = full(frozen + tail, stable: frozen.count); kept = Array(all.prefix(stable))
+                    watch?.onSnapshot(all, stable: stable, captureOver: false)
                     let edge = all.last?.end ?? 0; snapshot = all.filter { $0.end <= edge - 10 }   // resume point: everything clear of the live edge
                     for u in kept.dropFirst(offered) { if let l = readerLine(u) { worker.offer(l) }; fedUntil = max(fedUntil, u.end) }
                     offered = max(offered, kept.count)
@@ -279,7 +282,8 @@ import os
                     Stage.set("idle")
                     return true
                 } }
-            } catch { if !StopFlag.on { await MainActor.run { self.screen.status = L("audio_error", error.localizedDescription) } }; return }
+            } catch { watch?.close(); if !StopFlag.on { await MainActor.run { self.screen.status = L("audio_error", error.localizedDescription) } }; return }
+            watch?.close()   // the capture is over: everything after (the engine's final re-attribution) alerts nothing
             // Stopped before the end: keep the frozen prefix (the tail is re-attributed) so Resume continues from there (Android saveProgress).
             if StopFlag.on {
                 // A file run has no live lines (diarization settles at finish): close the engine on what was fed, and drop the

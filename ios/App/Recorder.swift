@@ -25,7 +25,10 @@ final class Recorder: @unchecked Sendable {
             return try feed(fs[min(i, fs.count - 1)], more: i + 1 < fs.count, onChunk)
         }
         let s = AVAudioSession.sharedInstance()
-        try s.setCategory(.record, mode: .measurement); try s.setActive(true)
+        try s.setCategory(.record, mode: .measurement)
+        // iOS silences haptics and system sounds while the mic is recording: the keyword alert's haptic (#53) needs them on.
+        try? s.setAllowHapticsAndSystemSoundsDuringRecording(true)
+        try s.setActive(true)
         try tap(onChunk)
         // A route change (AirPods in or out, a USB mic) stops the engine and changes the input format:
         // without a restart the rest of the meeting was recorded as silence.

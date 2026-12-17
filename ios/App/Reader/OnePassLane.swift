@@ -8,11 +8,20 @@ protocol OnePassLlm: ReaderLlm {
     /// cannot be drawn during this call (the min-length rounds ban the end-of-turn ids, then `##`); `seed` overrides the
     /// card's. The reply's tokens join the sequence.
     func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, ban: Set<Int>, seed: Int, onToken: (String) -> Void) -> String
+    /// The same with a per-token `guard` that can end the call early (`RestartGuard.Online`); the reply goes through
+    /// `guard.finish`. A session without streaming (the default) decodes the whole reply, then applies `finish`.
+    func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, ban: Set<Int>, seed: Int, guard g: GenerationGuard, onToken: (String) -> Void) -> String
     /// Whether the last `generateProfiled` ended on an end-of-turn id (the min-length rounds only extend a stopped reply).
     var lastStop: Bool { get }
     /// Forget the sequence AND the engine's cache: the next append prefills from position 0. A one-pass session never
     /// rewrites positions it already fed (sliding-window graphs, `mfa_set_append_only`), so a new part starts here.
     func hardReset()
+}
+
+extension OnePassLlm {
+    func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, ban: Set<Int>, seed: Int, guard g: GenerationGuard, onToken: (String) -> Void) -> String {
+        g.finish(generateProfiled(maxTokens: maxTokens, sampler: sampler, ban: ban, seed: seed, onToken: onToken))
+    }
 }
 
 /// What a one-pass run leaves: the minutes (the meeting's summary; no notes, no actions) and its title.
@@ -240,10 +249,28 @@ final class OnePassLane: LineReader {
     /// and plan excluded), up to `minRounds` rounds of (1) a continuation with the end-of-turn ids banned for
     /// max(48, 1.1 × the missing characters) tokens, `##` banned too once every plan item has its section, (2) a
     /// 300-token continuation without the ban. The meta guard cuts an appended self-note and ends the reply.
+    /// With the card's opt-in `restart_guard` (v1, onepass_v6_guard.py): a restart already inside the first reply is cut and
+    /// the reply is final (no extension); a restart inside a continuation is cut from the reply so far and ends it too.
+    /// Where the restart guard cut the last part's reply (`pass1:<reason>` / `ext:<reason>`), or nil. Diagnostics and tests.
+    private(set) var lastRestartCut: String?
+
     private func generatePart(minChars: Int, onContinuation: () -> Void = {}, onToken: (String) -> Void) -> String {
         let end = card.template.end, seed0 = card.sampler.seed
+        lastRestartCut = nil
         func before(_ t: String) -> String { t.components(separatedBy: end)[0] }
-        var raw = before(llm.generateProfiled(maxTokens: op.maxTokens, sampler: card.sampler, ban: [], seed: seed0, onToken: onToken))
+        var raw: String
+        if op.restartGuard == .v1 {
+            // Checked as each line completes: the engine stops at the first restart line instead of writing the second draft.
+            let g = RestartGuard.Online()
+            raw = before(llm.generateProfiled(maxTokens: op.maxTokens, sampler: card.sampler, ban: [], seed: seed0, guard: g, onToken: onToken))
+            if let why = g.cutReason {
+                lastRestartCut = "pass1:\(why)"
+                StatusLog.add("trace restart guard cut the first reply (\(why)\(g.stopped ? ", generation stopped there" : ""))")
+                return raw
+            }
+        } else {
+            raw = before(llm.generateProfiled(maxTokens: op.maxTokens, sampler: card.sampler, ban: [], seed: seed0, onToken: onToken))
+        }
         var stopped = llm.lastStop
         if !stopped || minChars <= 0 || Self.bodyChars(raw) >= minChars { return raw }
         for it in 0..<op.minRounds {
@@ -257,6 +284,11 @@ final class OnePassLane: LineReader {
                 let new = before(llm.generateProfiled(maxTokens: n, sampler: card.sampler, ban: ids, seed: seed0 + 1000 * it + (ban ? 1 : 0), onToken: onToken))
                 let (kept, hit) = Self.metaGuard(new, op.metaGuard)
                 if hit { raw = Self.dropDividers(raw + kept); stopped = true; cut = true; break }
+                if let r = op.restartGuard.apply(raw + new) {   // after the meta guard, as upstream (it takes precedence)
+                    lastRestartCut = "ext:\(r.reason)"
+                    StatusLog.add("trace restart guard cut the continuation (\(r.reason))")
+                    raw = RestartGuard.pyRstrip(r.text); stopped = true; cut = true; break
+                }
                 raw += new
                 stopped = !ban && llm.lastStop
             }

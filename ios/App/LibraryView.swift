@@ -777,6 +777,7 @@ func pausedText(_ b: (Int64, Int64)?) -> String {
 @MainActor enum DevJobs {
     static func run(_ m: Model) {
         guard Dev.on else { return }
+        DevCaptureDemo.run(m)   // Simulator QA of the capture screen's find bar and alert chip
         if let ids = Dev.env["VOX_DEL"] {
             let del = Set(ids.split(separator: ",").compactMap { UUID(uuidString: String($0)) })
             Task {
