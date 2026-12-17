@@ -26,6 +26,21 @@ final class FakeOnePass: OnePassLlm {
         lastStop = stops(generated.count)
         return reply(generated.count)
     }
+    /// Pieces decoded by the guarded calls (one Unicode scalar per token), and whether their guard stopped them.
+    var streamed: [Int] = [], guardStops: [Bool] = []
+    /// As MfaSession: the reply streams one token (scalar) at a time through the guard, which can end the call early.
+    func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, ban: Set<Int>, seed: Int, guard g: GenerationGuard, onToken: (String) -> Void) -> String {
+        generated.append((ban, String(String.UnicodeScalarView(seq.compactMap(Unicode.Scalar.init(_:)))), maxTokens))
+        let full = reply(generated.count)
+        var text = String.UnicodeScalarView(), n = 0, stopped = false
+        for c in full.unicodeScalars {
+            text.append(c); n += 1; onToken(String(c))
+            if g.step(String(text)).stop { stopped = true; break }
+        }
+        streamed.append(n); guardStops.append(stopped)
+        lastStop = stopped ? false : stops(generated.count)
+        return g.finish(String(text))
+    }
 }
 
 @main struct OnePassTests {

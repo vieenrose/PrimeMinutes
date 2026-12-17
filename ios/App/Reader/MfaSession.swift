@@ -258,10 +258,15 @@ extension MfaSession: OnePassLlm {
     /// Android `MfaSession.generateWith`: the card's sampler, `ban` held for the whole call, `seed` the call's,
     /// and optional per-token `guard` (brief guard).
     func generateProfiled(maxTokens: Int, sampler p: ModelCard.Sampler, ban: Set<Int>, seed: Int, onToken: (String) -> Void) -> String {
-        generateProfiled(maxTokens: maxTokens, sampler: p, ban: ban, seed: seed, guard: nil, onToken: onToken)
+        generateProfiled(maxTokens: maxTokens, stop: "", sampler: p, ban: ban, seed: seed, guard: nil, onToken: onToken)
     }
 
-    private func generateProfiled(maxTokens: Int, stop: String = "", sampler p: ModelCard.Sampler, ban: Set<Int>, seed: Int, `guard` g: GenerationGuard?, onToken: (String) -> Void) -> String {
+    /// With a per-token guard (the one-pass restart guard, `RestartGuard.Online`): the engine stops when it asks.
+    func generateProfiled(maxTokens: Int, sampler p: ModelCard.Sampler, ban: Set<Int>, seed: Int, guard g: GenerationGuard, onToken: (String) -> Void) -> String {
+        generateProfiled(maxTokens: maxTokens, stop: "", sampler: p, ban: ban, seed: seed, guard: Optional(g), onToken: onToken)
+    }
+
+    private func generateProfiled(maxTokens: Int, stop: String, sampler p: ModelCard.Sampler, ban: Set<Int>, seed: Int, `guard` g: GenerationGuard?, onToken: (String) -> Void) -> String {
         lastStop = false
         let room = engine.context - seq.count - 1
         if room <= 0 || isCancelled { return "" }

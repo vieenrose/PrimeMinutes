@@ -152,7 +152,11 @@ extension Utterance: TimedLine {}   // already has start and text
         let center = UNUserNotificationCenter.current()
         Task {
             await refreshAuthorization()
-            guard canNotify else { return }
+            guard canNotify else {
+                // No notification allowed: a user in the app on another screen still feels it (the chip waits on the capture screen).
+                if UIApplication.shared.applicationState == .active { Self.haptic() }
+                return
+            }
             // The lock screen set to hide previews shows this instead of the meeting's words.
             center.setNotificationCategories([UNNotificationCategory(identifier: Self.categoryId, actions: [], intentIdentifiers: [],
                                                                     hiddenPreviewsBodyPlaceholder: L("alerts_heard_public"), options: [])])

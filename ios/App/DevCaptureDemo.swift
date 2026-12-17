@@ -2,9 +2,10 @@ import SwiftUI
 
 /// DEV (Simulator QA, no microphone and no models): VOX_CAPTURE_DEMO=1 opens the capture screen on a scripted live transcript so
 /// the find bar (#54) and the keyword-alert chip (#53) can be driven by XCUITest. =stream also appends a line every 2 s (new words
-/// arriving while a match is on screen); =alert raises an alert on the line at 0:20 after 3 s. Release builds have no `Dev.env`.
+/// arriving while a match is on screen); =alert raises an alert on the line at 0:20 after 3 s. Release builds compile the body out (`#if VOX_DEV`).
 @MainActor enum DevCaptureDemo {
     static func run(_ m: Model) {
+        #if VOX_DEV   // compiled out of release / TestFlight builds (build_app.sh without DEV=1), not only switched off by Dev.on
         guard Dev.on, let mode = Dev.env["VOX_CAPTURE_DEMO"] else { return }
         let script: [(Double, Int, String)] = [
             (0, 0, "Good morning everyone, let's start."), (6, 1, "The Budget numbers for Q3 are in."), (12, 0, "今年的预算比去年緊。"),
@@ -26,5 +27,6 @@ import SwiftUI
                 KeywordAlerts.shared.alert("demo", KeywordAlertMatcher.Hit(keywords: ["Luigi"], index: 3, startSec: 20, text: "Luigi, can you take the budget?"))
             }
         }
+        #endif
     }
 }

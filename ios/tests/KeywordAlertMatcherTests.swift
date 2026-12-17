@@ -155,6 +155,28 @@ final class RecordingSink: KeywordAlertSink {
             w.onSnapshot([u("rewritten hello", 0), u("budget redone", 3)], stable: 2, captureOver: true)
             check(w.scannedCount == 3 && sink.hits.count == before, "the final snapshot re-fires nothing")
         }
+        // a closed watch (JobRunner closes it before the engine's final pass) ignores any later snapshot, even one not marked over
+        do {
+            let sink = RecordingSink(["Luigi"]); let w = KeywordWatch(sink, run: "5")
+            w.onSnapshot(Array(lines.prefix(2)), stable: 1, captureOver: false)
+            w.close()
+            w.onSnapshot(lines, stable: 4, captureOver: false)
+            check(sink.hits.isEmpty && w.scannedCount == 1 && sink.log == ["begin 5", "end 5"], "after close nothing is read: \(sink.log)")
+        }
+        // a new recording starts clean: no high-water mark, no repeat delay, no ended state carried over from the last one
+        do {
+            let sink = RecordingSink(["Luigi"])
+            let w1 = KeywordWatch(sink, run: "a")
+            w1.onSnapshot(lines, stable: 4, captureOver: false)
+            w1.onSnapshot(lines, stable: 4, captureOver: true); w1.close()
+            let first = sink.hits.map(\.index)
+            let w2 = KeywordWatch(sink, run: "b")
+            check(w2.scannedCount == 0, "new recording: watermark 0")
+            w2.onSnapshot(Array(lines.prefix(2)), stable: 2, captureOver: false)
+            check(first == [1, 3] && sink.hits.map(\.index) == [1, 3, 1] && sink.log.last == "alert b 1", "new recording: line 1 alerts again at once (no cooldown leak): \(sink.log)")
+            w2.close()
+            check(sink.log == ["begin a", "alert a 1", "alert a 3", "end a", "begin b", "alert b 1", "end b"], "each recording begins and ends once: \(sink.log)")
+        }
         print(fails == 0 ? "keyword-alerts: all passed" : "keyword-alerts: \(fails) failed"); exit(fails == 0 ? 0 : 1)
     }
 }

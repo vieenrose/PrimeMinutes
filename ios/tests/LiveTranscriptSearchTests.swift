@@ -24,6 +24,52 @@ enum AppLanguage { case test; static let current = AppLanguage.test; var script:
     }
     static func H(_ l: Int, _ s: Int, _ e: Int) -> LiveHit { LiveHit(line: l, start: s, end: e) }
 
+    /// Random lines and queries; every hit must be a whole-scalar UTF-16 range of the displayed line that converts to a String
+    /// and an AttributedString range (what `AttributedString.marked` does) and whose fold holds the query; counts match a naive search.
+    static func fuzzRanges(_ f: @escaping (String) -> String, label: String) {
+        let alphabet = ["a", "B", "İ", "Æ", "會", "議", "嗰", "𡻕", "𠮶", "歲", "😀", "👨‍👩‍👧", "🇹🇼", "é", "e\u{301}", "\u{301}", " ", "１", "𝔸", "ß", "ﬃ", "預算", "预算", "Ω", "ꙮ"]
+        var state: UInt64 = 0x5EED
+        func rnd(_ n: Int) -> Int { state = state &* 6364136223846793005 &+ 1442695040888963407; return Int((state >> 33) % UInt64(n)) }
+        let sf = ScalarFold(f)
+        var checked = 0, bad = 0
+        for _ in 0..<400 {
+            let lines = (0..<(1 + rnd(4))).map { _ in (0..<rnd(14)).map { _ in alphabet[rnd(alphabet.count)] }.joined() }
+            let src = lines[rnd(lines.count)].unicodeScalars.map { $0 }
+            var q: String
+            if !src.isEmpty && rnd(3) > 0 {
+                let a = rnd(src.count), b = min(src.count, a + 1 + rnd(4))
+                q = String(String.UnicodeScalarView(src[a..<b]))
+            } else { q = alphabet[rnd(alphabet.count)] }
+            if rnd(5) == 0 { q = " " + q + " " }
+            let s = LiveTranscriptSearch(script: f); s.setQuery(q, fromLine: rnd(lines.count + 1))
+            let r = s.result(lines)
+            let fq = Array(sf.fold(q.trimmingCharacters(in: .whitespacesAndNewlines)).utf16)
+            var naive = 0
+            if !fq.isEmpty { for l in lines { let h = sf.line(l).folded; var i = 0; while i + fq.count <= h.count { if Array(h[i..<(i + fq.count)]) == fq { naive += 1; i += fq.count } else { i += 1 } } } }
+            if r.count != naive { bad += 1; check(false, "\(label): \(r.count) hits, naive \(naive) for \(q.debugDescription) in \(lines)") }
+            check(r.count == 0 ? r.current == -1 : r.hits.indices.contains(r.current), "\(label): current index in range")
+            for h in r.hits {
+                checked += 1
+                let t = lines[h.line], u = Array(t.utf16)
+                let aligned = h.start >= 0 && h.end <= u.count && h.start < h.end
+                    && !UTF16.isTrailSurrogate(u[h.start]) && (h.end == u.count || !UTF16.isTrailSurrogate(u[h.end]))
+                guard aligned, let rg = h.range(in: t) else { bad += 1; check(false, "\(label): hit \(h) splits \(t.debugDescription)"); continue }
+                let slice = String(t[rg])
+                let a = AttributedString(t)
+                let lo = AttributedString.Index(rg.lowerBound, within: a), hi = AttributedString.Index(rg.upperBound, within: a)
+                var marked = a
+                if let lo, let hi, lo < hi { marked[lo..<hi].inlinePresentationIntent = .stronglyEmphasized }
+                let foldedSlice = Array(sf.fold(slice).utf16)
+                let holds = (0...max(0, foldedSlice.count - fq.count)).contains { i in i + fq.count <= foldedSlice.count && Array(foldedSlice[i..<(i + fq.count)]) == fq }
+                if slice.utf16.count != h.end - h.start || !holds || String(marked.characters) != t { bad += 1; check(false, "\(label): hit \(h) of \(q.debugDescription) in \(t.debugDescription) reads \(slice.debugDescription)") }
+            }
+            for _ in 0..<3 { if rnd(2) == 0 { s.next() } else { s.prev() } }
+            let again = s.result(lines.map { $0 + (rnd(2) == 0 ? "" : "😀") })   // the tail grows by a pair: offsets of earlier hits hold
+            check(again.count == 0 ? again.current == -1 : again.hits.indices.contains(again.current), "\(label): current index after a snapshot")
+        }
+        check(bad == 0 && checked > 200, "\(label): \(checked) highlight ranges, all whole characters of the displayed line")
+    }
+
     @MainActor static func main() {
         // --- matching
         var lines = ["今天的会议很长", "The Budget is 80k", "BUDGET again, budget"]
@@ -186,6 +232,13 @@ enum AppLanguage { case test; static let current = AppLanguage.test; var script:
             check(st.results(["预算", "預算"]).count == 2, "the fold loaded: both spellings match")
             _ = st.close()
             check(st.results(ls).count == 0 && st.query == "", "closed: no matches, no query")
+        }
+        // --- highlight ranges never split a character's UTF-16 pair, whatever the fold does to lengths (seeded fuzz over
+        // emoji, ZWJ sequences, flags, combining marks, supplementary Han, expansions); and with the real OpenCC fold
+        fuzzRanges(fold, label: "stand-in fold")
+        if let dir = ProcessInfo.processInfo.environment["VOX_OPENCC_DIR"], !dir.isEmpty {
+            let cc = OpenCC.transcript(.simplified)
+            fuzzRanges({ cc.convert($0) }, label: "OpenCC t2s")
         }
         print(fails == 0 ? "live-transcript-search: all passed" : "live-transcript-search: \(fails) failed"); exit(fails == 0 ? 0 : 1)
     }

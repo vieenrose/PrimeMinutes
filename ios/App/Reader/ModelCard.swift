@@ -375,11 +375,11 @@ struct ModelCard {
 enum RestartGuard: Equatable {
     case none, v1
 
-    /// The card's value: absent / "none" = off, "v1" = the guard. Anything else is refused (a card asking for a guard this
-    /// build does not have must not silently run without it).
+    /// The card's value: absent / "" / "none" = off, "v1" = the guard (Android `RestartGuard.parseMode`, same spellings). Anything
+    /// else is refused (a card asking for a guard this build does not have must not silently run without it).
     static func parse(_ s: String?) -> RestartGuard? {
-        switch s?.trimmingCharacters(in: .whitespaces).lowercased() {
-        case nil, "", "none", "off": return RestartGuard.none
+        switch s?.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case nil, "", "none": return RestartGuard.none
         case "v1": return .v1
         default: return nil
         }
