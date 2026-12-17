@@ -179,8 +179,13 @@ object KeywordAlerts {
                 else ctx.getSystemService(Vibrator::class.java)) ?: return
             if (!v.hasVibrator()) return
             val effect = VibrationEffect.createWaveform(VIBRATION, -1)
-            // As a notification would: the user's notification-vibration setting and ringer mode apply.
-            if (Build.VERSION.SDK_INT >= 33) {
+            // As a notification would (the user's notification-vibration setting applies) — unless the
+            // app may not notify: the system then drops a notification-usage vibration (Note10+,
+            // Android 12: "Vibrator Cancel, notifications are disabled") and the capture screen's
+            // alert must still buzz, so it is a plain in-app vibration.
+            if (!canNotify(ctx)) {
+                v.vibrate(effect)
+            } else if (Build.VERSION.SDK_INT >= 33) {
                 v.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_NOTIFICATION))
             } else {
                 v.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
