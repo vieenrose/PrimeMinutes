@@ -54,14 +54,14 @@ import studio.primeminutes.ui.theme.Spacing
  *   alert vibrates and shows here instead of posting a notification;
  * - the latest alert's chip (word · m:ss): tap it to scroll to that line, ✕ to dismiss it;
  * - the jumps to a line that a chip or a notification asks for ([KeywordAlerts.jump]).
- * [lead]: list items before the first line (the notice); [onJump]: stop following the newest words,
- * which would scroll the list straight back down.
+ * [notice]: whether a notice item sits above the first line; [onJump]: stop following the newest
+ * words, which would scroll the list straight back down.
  */
 @Composable
 internal fun BoxScope.KeywordAlertOverlay(
     listState: LazyListState,
     utterances: List<TranscriptEvent.Utterance>,
-    lead: Int,
+    notice: Boolean,
     onJump: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -81,7 +81,7 @@ internal fun BoxScope.KeywordAlertOverlay(
         val i = KeywordAlertMatcher.lineAt(utterances, j.sec)
         if (i < 0) return@LaunchedEffect
         onJump()
-        listState.scrollToItem(lead + i)   // instant, not animated: e-ink
+        listState.scrollToItem(LiveTranscriptSearch.itemOf(i, notice))   // instant, not animated: e-ink
         KeywordAlerts.consumeJump(j)
     }
     val alert by KeywordAlerts.latest.collectAsState()

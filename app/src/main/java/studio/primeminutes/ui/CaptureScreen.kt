@@ -486,7 +486,10 @@ private fun TranscriptList(
             }
         }
         // Name and keyword alerts (#53): their chip over the transcript, and the jumps to a line.
-        KeywordAlertOverlay(listState, utterances, lead = if (notice.isNullOrBlank()) 0 else 1) { follow = false }
+        KeywordAlertOverlay(listState, utterances, notice = !notice.isNullOrBlank()) {
+            follow.value = false
+            search.keepPaused()
+        }
     }
 }
 
