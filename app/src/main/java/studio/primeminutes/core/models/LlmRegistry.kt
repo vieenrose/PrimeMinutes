@@ -82,18 +82,46 @@ data class SamplerProfile(
     val extended: Boolean get() = repeatPenalty != 1f || dryMultiplier > 0f || logitBias.isNotEmpty() || chain || softcap > 0f
 
     companion object {
-        fun parse(s: org.json.JSONObject) = SamplerProfile(
-            topK = s.getInt("top_k"), topP = s.getDouble("top_p").toFloat(), temp = s.getDouble("temp").toFloat(),
-            repeatPenalty = s.optDouble("repeat_penalty", 1.0).toFloat(), repeatLastN = s.optInt("repeat_last_n", 0),
-            dryMultiplier = s.optDouble("dry_multiplier", 0.0).toFloat(), dryBase = s.optDouble("dry_base", 1.75).toFloat(),
-            dryAllowedLength = s.optInt("dry_allowed_length", 2), dryLastN = s.optInt("dry_last_n", 0),
-            dryBreakers = s.optJSONArray("dry_breakers")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
-            logitBias = s.optJSONObject("logit_bias")?.let { b ->
-                b.keys().asSequence().associate { it.toInt() to (if (b.optString(it) == "-inf") Float.NEGATIVE_INFINITY else b.getDouble(it).toFloat()) }
-            } ?: emptyMap(),
-            minP = s.optDouble("min_p", 0.0).toFloat(), softcap = s.optDouble("softcap", 0.0).toFloat(),
-            chain = s.optBoolean("chain", false), historyPromptTail = s.optInt("history_prompt_tail", 0), seed = s.optInt("seed", 0),
-        )
+        /** The engine's v6 chain (cpp/mfa/sampler.h), as sampler_profile.json writes its `order`. */
+        val CHAIN_ORDER = listOf("logit_bias", "repeat_penalty", "dry", "top_k", "top_p", "min_p", "temperature", "sample")
+
+        /**
+         * A card's `sampler` section. Also reads the published `sampler_profile.json` shape, so a card can carry it as is:
+         * `temperature` (for `temp`), `logit_softcap`, `repeat_penalty: {value, last_n}`, `dry: {multiplier, base,
+         * allowed_length, last_n, sequence_breakers_contain}`, `history.prompt_tail_tokens`, and `order` (must be
+         * [CHAIN_ORDER]: the chain). The card's own keys win where both are given. A temperature of 0 is greedy (the
+         * engine's argmax after every logit processor, sampler.cc `draw_chain` / `draw`).
+         */
+        fun parse(s: org.json.JSONObject): SamplerProfile {
+            val rp = s.optJSONObject("repeat_penalty")
+            val dry = s.optJSONObject("dry")
+            val hist = s.optJSONObject("history")
+            val order = s.optJSONArray("order")?.let { a -> (0 until a.length()).map { a.getString(it) } }
+            check(order == null || order == CHAIN_ORDER) { "sampler order $order (supported: $CHAIN_ORDER)" }
+            check(hist == null || hist.optBoolean("include_generated", true)) { "sampler history without the generated tokens" }
+            fun d(key: String, up: Double?, def: Double) = if (s.has(key)) s.getDouble(key) else up ?: def
+            fun i(key: String, up: Int?, def: Int) = if (s.has(key)) s.getInt(key) else up ?: def
+            return SamplerProfile(
+                topK = s.getInt("top_k"), topP = s.getDouble("top_p").toFloat(),
+                temp = (if (s.has("temp")) s.getDouble("temp") else s.getDouble("temperature")).toFloat(),
+                repeatPenalty = (if (rp != null) rp.optDouble("value", 1.0) else s.optDouble("repeat_penalty", 1.0)).toFloat(),
+                repeatLastN = i("repeat_last_n", rp?.optInt("last_n", 0), 0),
+                dryMultiplier = d("dry_multiplier", dry?.optDouble("multiplier", 0.0), 0.0).toFloat(),
+                dryBase = d("dry_base", dry?.optDouble("base", 1.75), 1.75).toFloat(),
+                dryAllowedLength = i("dry_allowed_length", dry?.optInt("allowed_length", 2), 2),
+                dryLastN = i("dry_last_n", dry?.optInt("last_n", 0), 0),
+                dryBreakers = (s.optJSONArray("dry_breakers") ?: dry?.optJSONArray("sequence_breakers_contain"))
+                    ?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+                logitBias = s.optJSONObject("logit_bias")?.let { b ->
+                    b.keys().asSequence().associate { it.toInt() to (if (b.optString(it) == "-inf") Float.NEGATIVE_INFINITY else b.getDouble(it).toFloat()) }
+                } ?: emptyMap(),
+                minP = s.optDouble("min_p", 0.0).toFloat(),
+                softcap = d("softcap", if (s.has("logit_softcap")) s.getDouble("logit_softcap") else null, 0.0).toFloat(),
+                chain = s.optBoolean("chain", false) || order != null,
+                historyPromptTail = i("history_prompt_tail", hist?.optInt("prompt_tail_tokens", 0), 0),
+                seed = s.optInt("seed", 0),
+            )
+        }
     }
 }
 
