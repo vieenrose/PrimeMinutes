@@ -206,8 +206,13 @@ struct ModelCard {
 
     private struct Raw: Decodable {
         struct T: Decodable { let bos: String, bos_id: Int, system: String, user: String, model: String, end: String, sep: String, stop_ids: [Int] }
+        /// `min_length` as sampler_profile.json writes it: only its `restart_guard` is read here.
+        struct ML: Decodable { let restart_guard: String? }
         struct S: Decodable {
-            let top_k: Int, top_p: Float, temp: Float
+            let top_k: Int, top_p: Float
+            /// `temp`, or `temperature` as sampler_profile.json names it; 0 is greedy (no division, no default). `temp` wins when both are there.
+            let temp: Float?, temperature: Float?
+            let restart_guard: String?, min_length: ML?
             let repeat_penalty: Float?, repeat_last_n: Int?
             let dry_multiplier: Float?, dry_base: Float?, dry_allowed_length: Int?, dry_last_n: Int?, dry_breakers: [String]?
             let history_from_prompt: Bool?
@@ -230,6 +235,7 @@ struct ModelCard {
             let context: Int?, len_base: Int?, len_per_hour: Int?, len_cap: Int?, live_assumed_s: Int?
             let plan: String?, merge_join: String?, pending_max_tokens: Int?, feed_slice_tokens: Int?, swa_snapshots: Int?
             let min_rounds: Int?, ban_ids_until_min: [Int]?, ban_section_ids_after_plan: [Int]?
+            let restart_guard: String?, min_length: ML?
         }
         struct BG: Decodable {
             let ramp_start: Int?, ramp_end: Int?
@@ -257,15 +263,27 @@ struct ModelCard {
         let schema: Int, name: String, template: T, sampler: S, title: Ti, ask: A
         let mode: String?, system_header: String?
         let one_pass: OP?, brief: B?
+        let restart_guard: String?, min_length: ML?
     }
 
-    private static func parseSampler(_ s: Raw.S) -> Sampler {
-        Sampler(topK: s.top_k, topP: s.top_p, temp: s.temp, repeatPenalty: s.repeat_penalty ?? 1, repeatLastN: s.repeat_last_n ?? 0,
+    private static func parseSampler(_ s: Raw.S) throws -> Sampler {
+        guard let temp = s.temp ?? s.temperature else { throw ReaderError(description: "sampler has neither temp nor temperature") }
+        return Sampler(topK: s.top_k, topP: s.top_p, temp: temp, repeatPenalty: s.repeat_penalty ?? 1, repeatLastN: s.repeat_last_n ?? 0,
                 dryMultiplier: s.dry_multiplier ?? 0, dryBase: s.dry_base ?? 1.75, dryAllowedLength: s.dry_allowed_length ?? 2,
                 dryLastN: s.dry_last_n ?? 0, dryBreakers: s.dry_breakers ?? [],
                 logitBias: Dictionary(uniqueKeysWithValues: (s.logit_bias ?? [:]).compactMap { k, v in Int(k).map { ($0, v.v) } }),
                 historyFromPrompt: s.history_from_prompt ?? false, minP: s.min_p ?? 0, softcap: s.softcap ?? 0,
                 chain: s.chain ?? false, historyPromptTail: s.history_prompt_tail ?? 0, seed: s.seed ?? 0)
+    }
+
+    /// The opt-in restart guard, from the most specific place that names one: `one_pass`, then the card's root, then `sampler`;
+    /// in each, `"restart_guard": "v1"` or `"min_length": {"restart_guard": "v1"}`. Absent = `.none`, so a card without it reads and runs as before.
+    private static func restartGuard(_ j: Raw) throws -> RestartGuard {
+        let named = j.one_pass?.restart_guard ?? j.one_pass?.min_length?.restart_guard
+            ?? j.restart_guard ?? j.min_length?.restart_guard
+            ?? j.sampler.restart_guard ?? j.sampler.min_length?.restart_guard
+        guard let g = RestartGuard.parse(named) else { throw ReaderError(description: "restart_guard \(named ?? "")") }
+        return g
     }
 
     static func parse(_ data: Data) throws -> ModelCard {
@@ -280,7 +298,7 @@ struct ModelCard {
         default: throw ReaderError(description: "model card mode \(modeStr)")
         }
         let t = j.template
-        let sampler = parseSampler(j.sampler)
+        let sampler = try parseSampler(j.sampler)
         let template = ChatTemplate(bos: t.bos, bosId: t.bos_id, system: t.system, user: t.user, model: t.model, end: t.end, sep: t.sep, stopIds: Set(t.stop_ids))
         let ti = j.title
         guard let titleSrc = TitleCard.Source(rawValue: ti.source ?? "outline") else {
@@ -307,7 +325,7 @@ struct ModelCard {
             citation: a.citation.flatMap { $0.isEmpty ? nil : $0 } ?? AskCard.defaultCitation,
             citationPattern: a.citation_pattern.flatMap { $0.isEmpty ? nil : rx($0) } ?? AskCard.defaultCitationPattern,
             abstentions: a.abstentions ?? [],
-            sampler: a.sampler.map(parseSampler))
+            sampler: try a.sampler.map(parseSampler))
 
         var op: OnePassCard? = nil
         if let o = j.one_pass {
@@ -324,7 +342,8 @@ struct ModelCard {
                 mergeJoin: o.merge_join ?? "；", stripLists: o.strip_lists ?? true,
                 pendingMaxTokens: o.pending_max_tokens ?? 2048,
                 feedSliceTokens: o.feed_slice_tokens ?? 512,
-                swaSnapshots: min(16, max(0, o.swa_snapshots ?? 0)))
+                swaSnapshots: min(16, max(0, o.swa_snapshots ?? 0)),
+                restartGuard: try restartGuard(j))
         }
         if mode == .onePass && op == nil { throw ReaderError(description: "one_pass card without one_pass section") }
 
@@ -339,7 +358,7 @@ struct ModelCard {
                     sentenceEnds: $0.sentence_ends.flatMap { $0.isEmpty ? nil : $0 } ?? "。！？!?")
             }
             brief = BriefCard(prompt: b.prompt, maxTokens: b.max_tokens, maxChars: b.max_chars ?? 500,
-                              sampler: b.sampler.map(parseSampler), guard: g,
+                              sampler: try b.sampler.map(parseSampler), guard: g,
                               swaSnapshots: min(16, max(0, b.swa_snapshots ?? 0)))
         }
         if mode == .brief && brief == nil { throw ReaderError(description: "brief card without brief section") }
@@ -348,6 +367,22 @@ struct ModelCard {
             name: j.name, mode: mode, onePass: op, brief: brief,
             systemHeader: j.system_header.flatMap { $0.isEmpty ? nil : $0 },
             template: template, sampler: sampler, title: title, ask: ask)
+    }
+}
+
+/// The opt-in restart guard of a one-pass card (`"restart_guard": "v1"`); its logic is `RestartGuard.swift`. A card without the key
+/// reads `.none`: nothing runs and the part is unchanged.
+enum RestartGuard: Equatable {
+    case none, v1
+
+    /// The card's value: absent / "none" = off, "v1" = the guard. Anything else is refused (a card asking for a guard this
+    /// build does not have must not silently run without it).
+    static func parse(_ s: String?) -> RestartGuard? {
+        switch s?.trimmingCharacters(in: .whitespaces).lowercased() {
+        case nil, "", "none", "off": return RestartGuard.none
+        case "v1": return .v1
+        default: return nil
+        }
     }
 }
 
@@ -375,6 +410,8 @@ struct OnePassCard {
     let feedSliceTokens: Int
     /// SWA ring snapshots kept for prefix forks (title after minutes), clamped 0..16.
     let swaSnapshots: Int
+    /// Opt-in (`restart_guard` in the card): cut a part at the first restart once its plan's topics are all written. Off by default.
+    let restartGuard: RestartGuard
 
     var head: String { prompt.components(separatedBy: Self.transcript)[0] }
     var tail: String { prompt.components(separatedBy: Self.transcript).dropFirst().joined(separator: Self.transcript) }

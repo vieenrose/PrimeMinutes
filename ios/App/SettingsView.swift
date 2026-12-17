@@ -47,6 +47,7 @@ struct SettingsView: View {
                     Stepper(value: $delay, in: 5...30, step: 5) { HStack { Text(L("settings_speaker_delay")); Spacer(); Text(L("settings_seconds", delay)).foregroundStyle(.secondary) } }
                         .onChange(of: delay) { Prefs.speakerDelay = delay }
                 } header: { Text(L("settings_recording")) } footer: { Text(L("settings_speaker_delay_hint")) }
+                KeywordAlertsSection()   // name and keyword alerts while recording (#53): editable while recording
                 // Recognizer latency (Android AsrLatencySlider): 4 stops, a new choice is fetched in the background.
                 Section {
                     VStack(alignment: .leading) {

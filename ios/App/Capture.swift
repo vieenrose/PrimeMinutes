@@ -49,6 +49,7 @@ import AVFoundation
             // engine pair at a time: with the queue at work (or the previous talk still being read), record only; it is processed after.
             let readerReady = Dev.env["VOX_READER_DIR"] != nil ? true : await downloads.store.isComplete(Prefs.reader)
             if runner.liveJob == nil && runner.activeJob == nil && readerReady && Dev.env["VOX_LEGACYREC"] == nil { await recordLive(job, wav, r); return }
+            let runId = job.id.uuidString
             Task.detached { [weak self] in
                 guard let self else { return }
                 guard let eng = ModelDownloads.nemoEngine() else {
@@ -57,13 +58,16 @@ import AVFoundation
                 do { try r.start { [buffer = self.buffer, meter = self.meter] c in var c = c; agc.process(&c); wav.append(c); buffer.add(c); meter.add(c) } }
                 catch { await MainActor.run { self.screen.status = L("mic_error", "\(error)"); self.recording = false }; return }
                 var frozen: [Utterance] = []; let conv = TextConv()
+                let watch = KeywordAlerts.watch(run: runId)   // name and keyword alerts (#53) on this record-only path too
                 while await MainActor.run(body: { self.recording }) {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     let chunk = self.buffer.take()
                     if !chunk.isEmpty { _ = eng.push(chunk) }
                     let (fresh, tail) = eng.live(); frozen += fresh   // the engine returns only the newly frozen lines
+                    watch.onSnapshot(frozen + tail, stable: frozen.count, captureOver: false)
                     await MainActor.run { [frozen] in self.screen.lines = conv.utterances(frozen + tail); self.elapsed = Int(eng.fedSeconds); self.screen.status = L("recording_s", Int(eng.fedSeconds)) }
                 }
+                watch.close()
                 wav.finish()
                 await MainActor.run { self.recordingJob = nil }
                 await MainActor.run { self.runner.drain() }   // full pipeline (diarization settled + notes) from the saved audio

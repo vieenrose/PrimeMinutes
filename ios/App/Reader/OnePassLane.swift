@@ -240,11 +240,14 @@ final class OnePassLane: LineReader {
     /// and plan excluded), up to `minRounds` rounds of (1) a continuation with the end-of-turn ids banned for
     /// max(48, 1.1 × the missing characters) tokens, `##` banned too once every plan item has its section, (2) a
     /// 300-token continuation without the ban. The meta guard cuts an appended self-note and ends the reply.
+    /// With the card's opt-in `restart_guard` (v1, onepass_v6_guard.py): a restart already inside the first reply is cut and
+    /// the reply is final (no extension); a restart inside a continuation is cut from the reply so far and ends it too.
     private func generatePart(minChars: Int, onContinuation: () -> Void = {}, onToken: (String) -> Void) -> String {
         let end = card.template.end, seed0 = card.sampler.seed
         func before(_ t: String) -> String { t.components(separatedBy: end)[0] }
         var raw = before(llm.generateProfiled(maxTokens: op.maxTokens, sampler: card.sampler, ban: [], seed: seed0, onToken: onToken))
         var stopped = llm.lastStop
+        if let cut = op.restartGuard.apply(raw) { StatusLog.add("trace restart guard cut the first reply (\(cut.reason))"); return cut.text }
         if !stopped || minChars <= 0 || Self.bodyChars(raw) >= minChars { return raw }
         for it in 0..<op.minRounds {
             if !stopped || Self.bodyChars(raw) >= minChars { break }
@@ -257,6 +260,10 @@ final class OnePassLane: LineReader {
                 let new = before(llm.generateProfiled(maxTokens: n, sampler: card.sampler, ban: ids, seed: seed0 + 1000 * it + (ban ? 1 : 0), onToken: onToken))
                 let (kept, hit) = Self.metaGuard(new, op.metaGuard)
                 if hit { raw = Self.dropDividers(raw + kept); stopped = true; cut = true; break }
+                if let r = op.restartGuard.apply(raw + new) {
+                    StatusLog.add("trace restart guard cut the continuation (\(r.reason))")
+                    raw = Self.rtrim(r.text); stopped = true; cut = true; break
+                }
                 raw += new
                 stopped = !ban && llm.lastStop
             }
@@ -307,6 +314,7 @@ final class OnePassLane: LineReader {
         guard let nl = head.range(of: "\n", options: .backwards) else { return ("", true) }
         return (String(head[..<nl.upperBound]).replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression), true)
     }
+    private static func rtrim(_ t: String) -> String { t.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression) }
     /// Trailing markdown dividers left by a meta cut (`---`, `***`, `___`).
     static func dropDividers(_ text: String) -> String {
         text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)

@@ -839,3 +839,21 @@
 "timeline_total_duration" = "总耗时：%d 秒";
 "summary_line_done_legacy" = "本地完成摘要";
 "summary_line_naming_prime8" = "正在生成会议标题…";
+
+/* Name and keyword alerts while recording (#53) and find in the live transcript (#54) */
+"alerts_title" = "名字与关键词提醒";
+"alerts_my_name" = "我的名字";
+"alerts_keywords" = "关键词";
+"alerts_add_hint" = "添加关键词";
+"alerts_add" = "添加";
+"alerts_remove" = "移除“%@”";
+"alerts_hint" = "录音时，有人说到你的名字或这些关键词，手机就会振动。在录音页面上，会出现一个标签，显示说到的词与时间（点一下可看到那一行）；屏幕关闭或在其他 App 中时，则会收到通知。每一行定稿后才在手机上匹配，所以提醒会在实时说话人标注延迟之后才出现。繁体与简体写法都算；英文字母组成的词只匹配完整的单词。同一个词至少隔 30 秒才会再次提醒。名字与列表都留空即可关闭提醒。";
+"alerts_no_notif" = "Prime Minutes 的通知已关闭：屏幕关闭或在其他 App 中时不会提醒你。在录音页面上，标签与振动仍然有效。";
+"alerts_notif_settings" = "通知设置";
+"alerts_notif_allow" = "允许通知";
+"alerts_heard" = "%2$@ 说到“%1$@”";
+"alerts_heard_public" = "有人说到你的关键词";
+"alerts_show_line" = "显示那一行";
+"alerts_dismiss" = "关闭";
+"capture_find_cd" = "搜索实时转写文本";
+"capture_find_close_cd" = "关闭搜索";

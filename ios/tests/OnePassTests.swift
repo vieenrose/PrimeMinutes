@@ -239,6 +239,7 @@ final class FakeOnePass: OnePassLlm {
         let zeroResult = try! zeroLane.finish()
         check(!zeroResult.minutes.isEmpty, "OnePassLane with feed_slice_tokens: 0 completes")
 
+        RestartGuardTests.run(check, base: base, prime: prime)
         print(fails == 0 ? "one-pass: all passed" : "one-pass: \(fails) failed"); exit(fails == 0 ? 0 : 1)
     }
 }

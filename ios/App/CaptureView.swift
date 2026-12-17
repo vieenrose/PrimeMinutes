@@ -13,14 +13,25 @@ struct CaptureView: View {
     @StateObject private var health = CaptureHealth()
     @State private var agentOpen = false
     @State private var following = true
+    /// Find in the live transcript (#54): its own state, apart from a saved meeting's search.
+    @StateObject private var search = CaptureSearchState()
+    private let visible = VisibleLines()
+    /// Name and keyword alerts (#53): the chip, and the jumps a chip or a notification asks for.
+    @ObservedObject private var alerts = KeywordAlerts.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        NavigationStack {
+        let found = findResult
+        return NavigationStack {
             VStack(spacing: 0) {
                 if let w = health.warning { banner(w) }
                 else if showMeters { HwStatusLine(force: true).padding(.vertical, 6).frame(maxWidth: .infinity) }
                 WaveformStrip(meter: m.capture.meter).frame(height: 40).padding(.horizontal, Vox.gutterWide).padding(.vertical, 8)
-                transcript
+                if search.isOpen {
+                    CaptureFindBar(search: search, result: found, fromLine: { visible.lastIndex(in: m.screen.lines) }, onClose: closeFind)
+                }
+                transcript(found)
                 AgentStrip(agent: m.screen.agent)
                     .environment(\.speakerRefs, { [known = Set(m.screen.lines.map(\.speaker))] t in
                         SpeakerRefs.resolve(t, label: { L("speaker_n", $0 + 1) }, known: known.isEmpty ? nil : known) })
@@ -30,6 +41,12 @@ struct CaptureView: View {
             }
             .background(Vox.bg)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { search.isOpen ? closeFind() : openFind() } label: {
+                        Image(systemName: search.isOpen ? "magnifyingglass.circle.fill" : "magnifyingglass").frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel(L("capture_find_cd")).accessibilityIdentifier("capture-find")
+                }
                 ToolbarItem(placement: .principal) { pill }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -42,7 +59,15 @@ struct CaptureView: View {
                 AgentPanel(agent: m.screen.agent)
             }
         }
-        .onAppear { health.start() }.onDisappear { health.stop() }
+        .onAppear { health.start(); alerts.captureShown(true) }.onDisappear { health.stop(); alerts.captureShown(false) }
+        .task { await alerts.refreshAuthorization() }
+        // The 繁/简 fold loads off the main thread the first time the find bar opens (OpenCC reads its dictionaries): matching uses it from then on.
+        .task(id: search.isOpen) {
+            guard search.isOpen else { return }
+            await Task.detached(priority: .userInitiated) { _ = PeopleStore.fold("預算") }.value
+            search.useScript { PeopleStore.fold($0) }
+        }
+        .onChange(of: scenePhase) { _, p in if p == .active { alerts.withdrawNotification() } }   // back in the app: its chip shows what buzzed
         // VoiceOver hears start-up progress and errors (models loading, mic error) without hunting for them.
         .onChange(of: m.screen.status) { _, s in
             if m.capture.elapsed == 0, !s.isEmpty { AccessibilityNotification.Announcement(s).post() }
@@ -78,8 +103,33 @@ struct CaptureView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var transcript: some View {
-        ScrollViewReader { proxy in
+    /// The find matches in the lines on screen (only while the bar is open). Read on each snapshot: the engine keeps its folds.
+    private var findResult: LiveSearchResult { search.isOpen ? search.results(m.screen.lines.map(\.text)) : .none }
+
+    private func openFind() { search.open(follow: following); following = false }   // new words must not yank the viewport while the user reads a match
+    private func closeFind() {
+        following = search.close()
+        if following { resumeTick += 1 }   // following again: back to the newest words
+    }
+    @State private var resumeTick = 0
+
+    private func scroll(_ proxy: ScrollViewProxy, to id: UUID, anchor: UnitPoint) {
+        if reduceMotion { proxy.scrollTo(id, anchor: anchor) } else { withAnimation { proxy.scrollTo(id, anchor: anchor) } }
+    }
+
+    /// Scroll to the line a keyword alert was heard on (its chip, or its notification). Following stops (it would scroll straight
+    /// back down), and with the find bar open closing it must not resume following either (`keepPaused`).
+    private func showAlertLine(_ proxy: ScrollViewProxy, sec: Double) {
+        let i = KeywordAlertMatcher.lineAt(m.screen.lines, sec)
+        guard i >= 0 else { return }
+        following = false
+        if search.isOpen { search.keepPaused() }
+        scroll(proxy, to: m.screen.lines[i].id, anchor: .top)
+    }
+
+    private func transcript(_ result: LiveSearchResult) -> some View {
+        let lineIndex: [UUID: Int] = search.isOpen ? Dictionary(m.screen.lines.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a }) : [:]
+        return ScrollViewReader { proxy in
             ScrollView {
                 // Top-aligned: lines start under the waveform and push down until they fill, then the view follows.
                 LazyVStack(alignment: .leading, spacing: TranscriptStyle.stackSpacing) {
@@ -99,15 +149,16 @@ struct CaptureView: View {
                                 Text(L("speaker_n", max(0, l.speaker) + 1)).transcriptSpeaker(c)
                                 Text(Export.mmss(l.start)).transcriptTime()
                             }
-                            Text(l.text).transcriptText()
+                            lineText(l, result, lineIndex)
                         }
                         .padding(.vertical, TranscriptStyle.rowPadding())
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .id(l.id)
                         .accessibilityElement(children: .combine)
+                        .onAppear { visible.appear(l.id) }.onDisappear { visible.disappear(l.id) }
                     }
                     Color.clear.frame(height: 1).id("end")
-                        .onAppear { following = true }   // the user scrolled back to the bottom
+                        .onAppear { if !search.isOpen { following = true } }   // the user scrolled back to the bottom (the find bar keeps following paused)
                 }
                 .padding(.horizontal, Vox.gutterWide).padding(.top, 4)
             }
@@ -121,7 +172,7 @@ struct CaptureView: View {
             })
             .overlay(alignment: .bottom) {
                 if !following && !m.screen.lines.isEmpty {
-                    Button { following = true; withAnimation { proxy.scrollTo("end", anchor: .bottom) } } label: {
+                    Button { if !search.isOpen { following = true }; withAnimation { proxy.scrollTo("end", anchor: .bottom) } } label: {
                         Label(L("capture_jump_latest"), systemImage: "arrow.down").font(.footnote.weight(.semibold))
                     }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.small).padding(.bottom, 8)
@@ -130,7 +181,35 @@ struct CaptureView: View {
             .onChange(of: m.screen.lines.last?.text) { _, _ in
                 if following { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
             }
+            // Name and keyword alerts (#53): the chip over the transcript, and the jumps its tap or a notification asks for.
+            .overlay(alignment: .top) {
+                if let a = alerts.latest {
+                    KeywordAlertChip(alert: a, onShow: { showAlertLine(proxy, sec: a.startSec) }, onDismiss: { alerts.dismiss(a) }).id(a.id)
+                }
+            }
+            .onChange(of: alerts.jump) { _, j in
+                guard let j else { return }
+                showAlertLine(proxy, sec: j.sec); alerts.consume(j)
+            }
+            // Find (#54): a step or a new query brings the current match into view (instantly under Reduce Motion); a snapshot never does.
+            .onChange(of: search.jumps) { _, _ in
+                guard search.isOpen, let h = findResult.currentHit, m.screen.lines.indices.contains(h.line) else { return }
+                scroll(proxy, to: m.screen.lines[h.line].id, anchor: .center)
+            }
+            .onChange(of: resumeTick) { _, _ in
+                if reduceMotion { proxy.scrollTo("end", anchor: .bottom) } else { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+            }
+            .onAppear {
+                if let j = alerts.jump { showAlertLine(proxy, sec: j.sec); alerts.consume(j) }
+            }
         }
+    }
+
+    /// A transcript line's text, its find matches marked while the bar is open.
+    @ViewBuilder private func lineText(_ l: Utterance, _ result: LiveSearchResult, _ lineIndex: [UUID: Int]) -> some View {
+        let hits = lineIndex[l.id].map { result.hits(in: $0) } ?? []
+        if hits.isEmpty { Text(l.text).transcriptText() }
+        else { Text(AttributedString.marked(l.text, hits: hits, current: result.currentHit)).transcriptText() }
     }
 
     private var controls: some View {

@@ -60,7 +60,27 @@ final class SimQAUITests: XCTestCase {
         return sum / Double(w * h)
     }
 
-    func scrollTo(_ e: XCUIElement, max n: Int = 8) { var i = 0; while !e.isHittable && i < n { app.swipeUp(); i += 1 } }
+    /// Swipes up until `e` is hittable, then nudges it into the middle band of the screen (a row half under the home indicator or the
+    /// navigation bar is "hittable" but a tap on it misses).
+    func scrollTo(_ e: XCUIElement, max n: Int = 16) {
+        var i = 0
+        while !e.isHittable && i < n { app.swipeUp(); i += 1 }
+        let w = app.windows.firstMatch, h = w.frame.height
+        var k = 0
+        while e.exists && k < 4 && (e.frame.midY > h * 0.8 || e.frame.midY < h * 0.2) {
+            let from = e.frame.midY > h * 0.8 ? 0.7 : 0.3, to = e.frame.midY > h * 0.8 ? 0.4 : 0.6
+            w.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+                .press(forDuration: 0.1, thenDragTo: w.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
+            k += 1
+        }
+        Thread.sleep(forTimeInterval: 0.6)   // let the scroll deceleration settle before a tap lands
+    }
+    /// Taps a text field and types; retries the tap once if the field did not take keyboard focus.
+    func typeInto(_ f: XCUIElement, _ text: String) {
+        f.tap()
+        if !(f.value(forKey: "hasKeyboardFocus") as? Bool ?? true) { f.tap() }
+        f.typeText(text)
+    }
 
     // MARK: Settings sheet (matrix U4)
 
@@ -127,6 +147,68 @@ final class SimQAUITests: XCTestCase {
         assertNoAlerts("in the meeting")
         if app.navigationBars.buttons.firstMatch.exists { app.navigationBars.buttons.firstMatch.tap() }
         XCTAssertTrue(app.staticTexts["Sim QA meeting"].firstMatch.waitForExistence(timeout: 10), "back in the library")
+    }
+
+    // MARK: Name and keyword alerts (#53) and find in the live transcript (#54)
+
+    /// Settings › Name and keyword alerts: the name field, a keyword added from the field (typed with the Return key) shows as a row
+    /// with a remove button, and — notifications not granted on a scripted run — the note that alerts stop at the recording screen,
+    /// with its button. No system permission alert opens.
+    func testKeywordAlertsSettings() {
+        launch(["VOX_SETTINGS": "1"])
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 20), "Settings sheet is up")
+        let name = app.textFields["alerts-name"]
+        scrollTo(name); XCTAssertTrue(name.waitForExistence(timeout: 10), "my name field")
+        typeInto(name, "Luigi")
+        let field = app.textFields["alerts-add-field"]
+        scrollTo(field); typeInto(field, "預算\n")
+        XCTAssertTrue(app.staticTexts["預算"].waitForExistence(timeout: 5), "the keyword is listed")
+        XCTAssertTrue(app.buttons["Remove 預算"].exists, "with its remove button")
+        let note = app.staticTexts["alerts-no-notif"]
+        scrollTo(note); XCTAssertTrue(note.waitForExistence(timeout: 5), "notifications-off note")
+        XCTAssertTrue(app.buttons["Allow notifications"].exists || app.buttons["Notification settings"].exists, "a way to the system switch")
+        shot("alerts-settings")
+        assertNoAlerts("in the alerts settings")
+        app.buttons["Remove 預算"].tap()
+        XCTAssertTrue(app.staticTexts["預算"].waitForNonExistence(timeout: 5), "the keyword is removed")
+    }
+
+    /// The capture screen on a scripted live transcript (VOX_CAPTURE_DEMO): the find bar opens from the toolbar, counts matches
+    /// (繁體 and 简体 spellings, case ignored, whole transcript), steps, and closes; the typed query highlights nothing outside it.
+    func testCaptureFindBar() {
+        launch(["VOX_CAPTURE_DEMO": "1"])
+        let find = app.buttons["capture-find"]
+        XCTAssertTrue(find.waitForExistence(timeout: 30), "capture screen with its find button"); shot("capture-demo")
+        find.tap()
+        let field = app.textFields["capture-find-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "find field"); field.typeText("budget")
+        let count = app.staticTexts["capture-find-count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 5), "match counter")
+        XCTAssertTrue(count.label.hasSuffix("/ 3"), "budget: 3 matches in the script (Budget, budget, BUDGET; 預算 is another word): \(count.label)")
+        shot("capture-find-budget")
+        app.buttons["Next"].tap(); app.buttons["Previous"].tap()
+        XCTAssertTrue(count.label.hasSuffix("/ 3"), "stepping keeps the total: \(count.label)")
+        field.typeText("\u{8}\u{8}\u{8}\u{8}\u{8}\u{8}"); field.typeText("預算")   // 繁體 query finds 预算 (simplified) and 預算
+        XCTAssertTrue(NSPredicate(format: "label ENDSWITH '/ 2'").evaluate(with: count) || count.label.hasSuffix("/ 2"), "預算: 预算 and 預算 both match: \(count.label)")
+        shot("capture-find-fold")
+        app.buttons["capture-find-close"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "the find bar closes; the recording goes on")
+        XCTAssertTrue(find.exists, "still on the capture screen")
+    }
+
+    /// A keyword alert raised while the capture screen is in front: its chip (word · time) shows; tapping it scrolls to the line
+    /// and keeps working with the find bar open; the cross dismisses it.
+    func testCaptureAlertChip() {
+        launch(["VOX_CAPTURE_DEMO": "alert"])
+        let chip = app.buttons["alert-chip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 30), "the alert chip shows"); shot("capture-alert-chip")
+        XCTAssertTrue(chip.label.contains("Luigi") && chip.label.contains("0:20"), "word and time: \(chip.label)")
+        app.buttons["capture-find"].tap()   // find bar open: the chip's jump must not close it or resume following
+        chip.tap()
+        XCTAssertTrue(app.textFields["capture-find-field"].exists, "the find bar stays open after the chip's jump")
+        shot("capture-alert-jump")
+        app.buttons["Dismiss"].tap()
+        XCTAssertTrue(chip.waitForNonExistence(timeout: 5), "the chip is dismissed")
     }
 
     // MARK: PDF (F9): VOX_PDFCHECK renders the PDF and inspects it with PDFKit; sim.zsh reads the verdict from status.log.

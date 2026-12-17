@@ -158,6 +158,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
     /// A new-episodes notification opens its channel page.
     func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
+        // A keyword alert (#53): the capture screen scrolls to the line that was heard.
+        let info = r.notification.request.content.userInfo
+        if info[KeywordAlerts.runKey] != nil { await MainActor.run { _ = KeywordAlerts.shared.fromNotification(info) }; return }
         guard let id = r.notification.request.content.userInfo[BackgroundCheck.channelKey] as? String else { return }
         await MainActor.run { StatusLog.add("trace sub notification tapped \(id)"); NotificationRoute.shared.channel = id }
     }
