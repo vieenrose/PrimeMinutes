@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import studio.primeminutes.core.alerts.KeywordAlertMatcher
+import studio.primeminutes.core.alerts.KeywordAlertSink
 import studio.primeminutes.core.asr.LiveAsrEngine
 import studio.primeminutes.core.audio.WavWriter
 import studio.primeminutes.core.config.TranscriptionConfig
@@ -110,6 +112,7 @@ internal class FakePipelineHost(
     override fun createEngine(models: ModelManager): LiveAsrEngine { enginesCreated++; return nextEngine() }
     override fun probeDurationSec(uri: Uri) = durationSec
     override fun notifyItemFailed(title: String) { failedItems += title }
+    override val keywordAlerts = RecordingAlerts()
 
     /** Pause per decoded block, so an import can be stopped mid-decode. */
     @Volatile var decodeDelayMs = 0L
@@ -133,6 +136,17 @@ internal class FakePipelineHost(
     inline fun <reified T : TranscriptEvent> of(): List<T> = synchronized(events) { events.filterIsInstance<T>() }
 
     companion object { const val FP = "fp" }
+}
+
+/** The name/keyword alerts a recording raised (#53): none unless [words] are set. */
+internal class RecordingAlerts(@Volatile var words: List<String> = emptyList()) : KeywordAlertSink {
+    val begun: MutableList<Long> = Collections.synchronizedList(ArrayList())
+    val hits: MutableList<Pair<Long, KeywordAlertMatcher.Hit>> = Collections.synchronizedList(ArrayList())
+    val ended: MutableList<Long> = Collections.synchronizedList(ArrayList())
+    override fun words() = words
+    override fun begin(run: Long) { begun += run }
+    override fun alert(run: Long, hit: KeywordAlertMatcher.Hit) { hits += run to hit }
+    override fun end(run: Long) { ended += run }
 }
 
 /** A canonical 16 kHz mono work WAV with a little signal in it. */

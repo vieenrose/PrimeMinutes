@@ -707,6 +707,22 @@
     <plurals name="bg_check_found">
         <item quantity="other">新增 %d 集</item>
     </plurals>
+    <!-- 录音时的名字与关键词提醒（#53） -->
+    <string name="alerts_title">名字与关键词提醒</string>
+    <string name="alerts_off">关闭</string>
+    <string name="alerts_my_name">我的名字</string>
+    <string name="alerts_keywords">关键词</string>
+    <string name="alerts_add_hint">添加关键词</string>
+    <string name="alerts_add">添加</string>
+    <string name="alerts_remove">移除“%1$s”</string>
+    <string name="alerts_hint">录音时，有人说到你的名字或这些关键词，手机就会振动。在录音页面上，会出现一个标签，显示说到的词与时间（点一下可看到那一行）；屏幕关闭或在其他 App 中时，则会收到通知。每一行定稿后才在手机上匹配，所以提醒会在实时说话人标注延迟之后才出现。繁体与简体写法都算；英文字母组成的词只匹配完整的单词。同一个词至少隔 30 秒才会再次提醒。名字与列表都留空即可关闭提醒。</string>
+    <string name="alerts_no_notif">Prime Minutes 的通知已关闭：提醒只会出现在录音页面上，屏幕关闭或在其他 App 中时不会提醒你。</string>
+    <string name="alerts_notif_settings">通知设置</string>
+    <string name="alerts_channel_desc">录音时有人说到你的名字或关键词</string>
+    <string name="alerts_heard">%2$s 说到“%1$s”</string>
+    <string name="alerts_heard_public">有人说到你的关键词</string>
+    <string name="alerts_show_line">显示那一行</string>
+    <string name="alerts_dismiss">关闭</string>
     <!-- Redesign 2026-10 -->
     <string name="dl_part_speech">语音识别＋讲者</string>
     <string name="dl_part_reader">摘要模型</string>

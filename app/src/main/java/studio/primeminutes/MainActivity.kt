@@ -560,6 +560,8 @@ class MainActivity : ComponentActivity() {
     /** A "Share to Prime Minutes" or "Open with Prime Minutes" hands us an audio/video Uri — surface it to the
      *  Compose layer (consumed once), which copies it into app storage and starts a run. */
     private fun handleIncoming(intent: Intent?) {
+        // A name/keyword alert's notification (#53): the capture screen, at that line.
+        if (studio.primeminutes.core.alerts.KeywordAlerts.fromIntent(intent)) return
         // The launcher shortcut (or the widget / tile when they cannot start it): press the record button.
         if (intent?.action == studio.primeminutes.entry.RecordEntry.ACTION_START_RECORDING) {
             intent.action = Intent.ACTION_MAIN
@@ -1286,6 +1288,9 @@ private fun TranscribeScreen(
             if (!vm.now.isRecording && !RunRegistry.recordingJobActive) requestRecord()
         }
     }
+    // A jump to a line asked by a name/keyword alert (#53): the capture screen shows, and scrolls there.
+    val alertJump by studio.primeminutes.core.alerts.KeywordAlerts.jump.collectAsState()
+    LaunchedEffect(alertJump, s.isRecording) { if (alertJump != null && s.isRecording) vm.showScreen(Screen.Capture) }
 
     // A shared file that turned out to embed a session (detected above) is recovered here.
     LaunchedEffect(pendingSharedImport) {
