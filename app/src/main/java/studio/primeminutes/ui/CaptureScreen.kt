@@ -28,6 +28,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -139,17 +144,34 @@ fun CaptureScreen(
     val ctx = LocalContext.current
     var metersPinned by remember { mutableStateOf(studio.primeminutes.core.config.ThemeStore.loadCaptureMeters(ctx)) }
     val landscape = studio.primeminutes.ui.components.rememberIsLandscape()
+    // The list position and the follow flag live here, above the portrait/landscape branches, so a
+    // rotation keeps them, and the find bar (#54) can pause following while it is open.
+    val listState = rememberLazyListState()
+    val follow = remember { mutableStateOf(true) }
+    val search = rememberCaptureSearch()
+    val found = search.results(utterances)
+    val closeSearch = { follow.value = search.close() }
+    // Back closes the find bar first, then leaves the screen.
+    androidx.activity.compose.BackHandler(enabled = search.isOpen, onBack = closeSearch)
+    // Typing in the find bar: the agent line and the buttons would sit under the keyboard anyway, so
+    // they step aside and the transcript gets the room above it.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val ime = WindowInsets.ime
+    val imeUp by remember(ime, density) { androidx.compose.runtime.derivedStateOf { ime.getBottom(density) > 0 } }
+    val typing = search.isOpen && imeUp
     Column(
         Modifier
             .fillMaxSize()
             .background(pal.Slate900Grad)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .then(if (search.isOpen) Modifier.imePadding() else Modifier),
     ) {
         // Before the first words (no transcript yet) the pill says what is happening — e.g. models
         // loading — instead of a clock nobody is waiting on (iOS shows the status the same way).
         val pillStatus = notice?.takeIf { it.isNotBlank() && utterances.isEmpty() }
-        CaptureTopBar(isRecording, recSeconds, pillStatus, metersPinned, onBack) {
+        val onSearch = if (search.isOpen || utterances.isEmpty()) null else ({ search.open(follow.value); follow.value = false })
+        CaptureTopBar(isRecording, recSeconds, pillStatus, metersPinned, onBack, onSearch) {
             metersPinned = !metersPinned
             studio.primeminutes.core.config.ThemeStore.saveCaptureMeters(ctx, metersPinned)
         }
@@ -160,21 +182,25 @@ fun CaptureScreen(
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         WaveformStrip(micLevel, isRecording)
                         Spacer(Modifier.weight(1f))
-                        agent?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
-                        CaptureButtons(isRecording, onNextTalk, onStop)
+                        if (!typing) {
+                            agent?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
+                            CaptureButtons(isRecording, onNextTalk, onStop)
+                        }
                     }
                     Spacer(Modifier.width(Spacing.xl))
                     Column(Modifier.weight(1.2f).fillMaxHeight()) {
-                        TranscriptPanel(utterances, stable, notice)
+                        TranscriptPanel(utterances, stable, notice, listState, follow, search, found, closeSearch)
                     }
                 }
                 Spacer(Modifier.height(Spacing.sm))
             } else {
                 WaveformStrip(micLevel, isRecording)
                 Spacer(Modifier.height(Spacing.sm))
-                TranscriptPanel(utterances, stable, notice)
-                agent?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
-                CaptureButtons(isRecording, onNextTalk, onStop)
+                TranscriptPanel(utterances, stable, notice, listState, follow, search, found, closeSearch)
+                if (!typing) {
+                    agent?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
+                    CaptureButtons(isRecording, onNextTalk, onStop)
+                }
                 Spacer(Modifier.height(Spacing.sm))
             }
         }
@@ -188,6 +214,8 @@ private fun CaptureTopBar(
     status: String?,
     metersPinned: Boolean,
     onBack: () -> Unit,
+    /** Opens the find bar; null hides the button (no transcript yet, or the bar is open). */
+    onSearch: (() -> Unit)?,
     onToggleMeters: () -> Unit,
 ) {
     val pal = LocalPrimeMinutesPalette.current
@@ -195,7 +223,12 @@ private fun CaptureTopBar(
         IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
             Icon(Icons.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = pal.Slate200)
         }
-        RecordingPill(isRecording, recSeconds, status, Modifier.align(Alignment.Center).padding(horizontal = 52.dp))
+        // Centred: as much room on both sides as the wider end takes (two buttons with search).
+        RecordingPill(isRecording, recSeconds, status,
+            Modifier.align(Alignment.Center).padding(horizontal = if (onSearch != null) 100.dp else 52.dp))
+        if (onSearch != null) IconButton(onClick = onSearch, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 48.dp)) {
+            Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search_transcript), tint = pal.Slate200)
+        }
         Box(Modifier.align(Alignment.CenterEnd)) {
             var open by remember { mutableStateOf(false) }
             IconButton(onClick = { open = true }) {
@@ -332,14 +365,29 @@ private fun AgentLine(
 
 /** The live transcript, on a surface that fills all remaining height from 0:00. Lines start at the
  *  TOP edge and grow downward; once the list overflows it follows the newest words unless the user
- *  scrolled up (then a "Latest" chip brings them back). */
+ *  scrolled up (then a "Latest" chip brings them back). The find bar, when open, sits above it. */
 @Composable
 private fun ColumnScope.TranscriptPanel(
     utterances: List<TranscriptEvent.Utterance>,
     stable: Int,
     notice: String?,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    follow: androidx.compose.runtime.MutableState<Boolean>,
+    search: CaptureSearchState,
+    found: LiveSearchResult,
+    onCloseSearch: () -> Unit,
 ) {
     val pal = LocalPrimeMinutesPalette.current
+    // The find bar, over the transcript. Text search only: no search by meaning, no Ask (both need a model).
+    if (search.isOpen) TranscriptSearchBar(
+        query = search.query,
+        onQuery = { q -> search.type(q, lastLineInView(listState, !notice.isNullOrBlank(), utterances.size)) },
+        matchCount = found.count,
+        matchPos = found.current.coerceAtLeast(0),
+        onPrev = search::prev,
+        onNext = search::next,
+        onClose = onCloseSearch,
+    )
     Surface(
         color = pal.PanelSurface,
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
@@ -361,26 +409,49 @@ private fun ColumnScope.TranscriptPanel(
                 }
             }
         } else {
-            TranscriptList(utterances, stable, notice)
+            TranscriptList(utterances, stable, notice, listState, follow, search, found)
         }
     }
 }
 
 @Composable
-private fun TranscriptList(utterances: List<TranscriptEvent.Utterance>, stable: Int, notice: String?) {
+private fun TranscriptList(
+    utterances: List<TranscriptEvent.Utterance>,
+    stable: Int,
+    notice: String?,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    /** Following the newest words unless the user scrolled away from the end (paused while searching). */
+    follow: androidx.compose.runtime.MutableState<Boolean>,
+    search: CaptureSearchState,
+    found: LiveSearchResult,
+) {
     val pal = LocalPrimeMinutesPalette.current
-    val listState = rememberLazyListState()
-    // Following unless the user scrolled away from the end.
-    var follow by remember { mutableStateOf(true) }
+    val searching = search.isOpen
+    val searchingNow = androidx.compose.runtime.rememberUpdatedState(searching)
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }
-            .collect { (scrolling, more) -> if (scrolling) follow = !more else if (!more) follow = true }
+            .collect { (scrolling, more) ->
+                // The find bar's own jumps (or the user reading around a match) never resume following.
+                if (searchingNow.value) return@collect
+                if (scrolling) follow.value = !more else if (!more) follow.value = true
+            }
     }
     // Follow the newest words. The last line grows in place, so key on its length too. Instant jump,
     // not animate: e-ink hates animated scrolls. While everything fits, this is a no-op and the list
     // stays top-aligned.
-    LaunchedEffect(utterances.size, utterances.lastOrNull()?.text?.length, follow) {
-        if (follow) listState.scrollToItem(utterances.lastIndex + 1, scrollOffset = Int.MAX_VALUE / 2)
+    LaunchedEffect(utterances.size, utterances.lastOrNull()?.text?.length, follow.value, searching) {
+        if (follow.value && !searching) listState.scrollToItem(utterances.lastIndex + 1, scrollOffset = Int.MAX_VALUE / 2)
+    }
+    // The find bar: show the current match on a step or a new query (never on a snapshot, so new
+    // matches only change the count). Runs again when the list comes back after a rotation.
+    val hasNotice = !notice.isNullOrBlank()
+    val currentHit = androidx.compose.runtime.rememberUpdatedState(found.currentHit)
+    val noticeNow = androidx.compose.runtime.rememberUpdatedState(hasNotice)
+    val margin = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
+    val animate = EinkPolicy.motionAllowed(pal)
+    LaunchedEffect(search.jumps) {
+        if (!searchingNow.value) return@LaunchedEffect
+        listState.revealHit({ currentHit.value }, { LiveTranscriptSearch.itemOf(it.line, noticeNow.value) }, search.drawn, margin, animate)
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -388,7 +459,8 @@ private fun TranscriptList(utterances: List<TranscriptEvent.Utterance>, stable: 
             verticalArrangement = Arrangement.Top,
             modifier = Modifier.fillMaxSize()
                 .then(if (pal.isEink) Modifier else Modifier.fadeTop(14.dp))
-                .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                .padding(horizontal = Spacing.md, vertical = Spacing.sm)
+                .then(if (searching) Modifier.onPlaced { search.drawn.list = it } else Modifier),
         ) {
             notice?.takeIf { it.isNotBlank() }?.let { n ->
                 item {
@@ -396,12 +468,16 @@ private fun TranscriptList(utterances: List<TranscriptEvent.Utterance>, stable: 
                         modifier = Modifier.padding(vertical = Spacing.xs).semantics { liveRegion = LiveRegionMode.Polite })
                 }
             }
-            items(utterances.size) { i -> UtteranceRow(utterances, i, stable, last = i == utterances.lastIndex) }
+            items(utterances.size) { i ->
+                val hits = if (searching) found.hitsIn(i) else emptyList()
+                val current = found.currentHit?.takeIf { it.line == i }
+                UtteranceRow(utterances, i, stable, last = i == utterances.lastIndex, hits, current, if (current != null) search.drawn else null)
+            }
             item { Spacer(Modifier.height(1.dp)) }
         }
-        if (!follow) {
+        if (!follow.value && !searching) {
             Surface(
-                onClick = { follow = true },
+                onClick = { follow.value = true },
                 shape = CircleShape, color = pal.Sky, contentColor = Color.White,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Spacing.sm),
             ) {
@@ -413,7 +489,17 @@ private fun TranscriptList(utterances: List<TranscriptEvent.Utterance>, stable: 
 }
 
 @Composable
-private fun UtteranceRow(utterances: List<TranscriptEvent.Utterance>, i: Int, stable: Int, last: Boolean) {
+private fun UtteranceRow(
+    utterances: List<TranscriptEvent.Utterance>,
+    i: Int,
+    stable: Int,
+    last: Boolean,
+    /** The find bar's matches in this line, and the current one when it is here. */
+    hits: List<LiveHit> = emptyList(),
+    current: LiveHit? = null,
+    /** Set on the line holding the current match: its layout tells the list where the match is. */
+    drawn: DrawnHit? = null,
+) {
     val pal = LocalPrimeMinutesPalette.current
     val u = utterances[i]
     // Text is live; a speaker tag appears only once the line is settled (i < stable) — never a guess
@@ -439,12 +525,22 @@ private fun UtteranceRow(utterances: List<TranscriptEvent.Utterance>, i: Int, st
                 androidx.compose.animation.core.tween(500, easing = { f -> if (f < 0.5f) 0f else 1f }),
                 androidx.compose.animation.core.RepeatMode.Reverse), label = "caret-a").value
         } else 1f
-        val text = if (!caret) androidx.compose.ui.text.AnnotatedString(u.text) else
+        val text = if (!caret && hits.isEmpty()) androidx.compose.ui.text.AnnotatedString(u.text) else
             androidx.compose.ui.text.buildAnnotatedString {
                 append(u.text)
-                withStyle(androidx.compose.ui.text.SpanStyle(color = pal.Sky.copy(alpha = caretOn))) { append(" \u258F") }
+                // Matches: the current one in the accent, the others washed (as the session's find bar).
+                if (hits.isNotEmpty()) markHits(
+                    this, u.text.length, hits, current,
+                    wash = androidx.compose.ui.text.SpanStyle(color = pal.Slate200, background = pal.Sky.copy(alpha = 0.35f)),
+                    strong = androidx.compose.ui.text.SpanStyle(color = pal.OnSky, background = pal.Sky),
+                )
+                if (caret) withStyle(androidx.compose.ui.text.SpanStyle(color = pal.Sky.copy(alpha = caretOn))) { append(" \u258F") }
             }
-        Text(text, color = if (settled) pal.Slate200 else pal.Slate400, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            text, color = if (settled) pal.Slate200 else pal.Slate400, style = MaterialTheme.typography.bodyLarge,
+            onTextLayout = { r -> drawn?.onLayout(i, r) },
+            modifier = if (drawn != null) Modifier.onPlaced { drawn.onPlaced(i, it) } else Modifier,
+        )
     }
 }
 
