@@ -43,13 +43,29 @@ typedef struct mfa_sampler {
     // v6 (lt_server.py chain; the JNI's f[5..6] / i[5..6]): min-p, the logit softcap (0 = off), the chain order (top-k,
     // top-p and min-p at T 1, then temperature), and the prompt tail the penalties see when history_seed is empty.
     float min_p; float softcap; int chain; int history_prompt_tail;
+    // SamplerProfile v2.1 (decode_ctl.h; the JNI's i[7..8]): feature bits (1 repeat exemption, 2 script ban, 4 Kana ban,
+    // 8 divider ban) and the dynamic <eos> mask's minimum body characters (0 = off). Needs mfa_set_token_tables.
+    int v21_features; int min_prose_chars;
 } mfa_sampler;
 void mfa_sampler_default(mfa_sampler* s);   // temp 0, top_k 40, top_p 0.95, every extension off, all arrays NULL
 
 // mfa_generate with the full sampler. stats = {prefilled, reused, generated, prefill_s, decode_s, rewound}
 // (rewound 1: the SWA guard refused a backward edit and the prompt was prefilled from 0).
+// stats = {..., rewound, eos_masked_steps, line_guard_hits, body_chars, released, rep_stall_checks, rep_stall_max,
+// anchor_stall_max} (13 doubles).
 int mfa_generate_ex(mfa_engine* e, const int* ids, int n, int max_new, const mfa_sampler* s, unsigned seed,
-                    int (*on_token)(int, void*), void* user, int** out, double stats[6], char* err, int err_len);
+                    int (*on_token)(int, void*), void* user, int** out, double stats[13], char* err, int err_len);
+// The token texts (blob + vocab+1 offsets, as mfa_tok_token_texts gives them), the stop ids and the profile's divider
+// ids: the tables of the v2.1 controls. Call once per load before a v2.1 request.
+void mfa_set_token_tables(mfa_engine* e, const char* blob, const int* offsets, int vocab, const int* stops, int n_stops,
+                          const int* dividers, int n_dividers);
+int mfa_vocab(mfa_engine* e);
+// Diagnostics of the on-device parity run (App/Reader/Rc2Parity.swift): teacher-force the next mfa_generate_ex with `ids`
+// (the draws are recorded, not used), then read back (step, sampled, forced, processed-logit gap) x n; sizes of the v2.1 tables
+// (exempt, script ban, kana, dividers, lead runs ge1..3 of - * _) and a hash of the token texts.
+void mfa_set_forced(mfa_engine* e, const int* ids, int n);
+int mfa_forced_misses(mfa_engine* e, float* out, int cap);   // number of misses; writes up to cap/4 of them
+int mfa_table_stats(mfa_engine* e, long long* out, int cap); // count written
 // The min-length ban: on at the start of every mfa_generate_ex with n_ban > 0; mfa_set_ban(e, 0) from on_token once
 // the reply is long enough (any thread).
 void mfa_set_ban(mfa_engine* e, int on);
@@ -67,6 +83,12 @@ int mfa_per_token_kv(mfa_engine* e);
 // Ids whose piece contains any byte of `chars` (DRY sequence breakers, lt_server.py BRK; the JNI's
 // nativeIdsContaining). *out freed with mfa_ids_free; returns the count.
 int mfa_tok_ids_containing(mfa_tok* t, const char* chars, int** out);
+// Ids whose piece contains the substring `sub` (the DRY breaker "##"); *out freed with mfa_ids_free.
+int mfa_tok_ids_containing_text(mfa_tok* t, const char* sub, int** out);
+// The text of every id as HF decode([id]) gives it, UTF-8 blob (free()); offsets_out receives piece_count+1 ints
+// (free with mfa_ids_free); *nbytes = blob size.
+char* mfa_tok_token_texts(mfa_tok* t, int** offsets_out, int* nbytes);
+int mfa_tok_piece_count(mfa_tok* t);
 
 // Teacher-forced agreement: prefill ids, feed forced token by token and count the steps whose greedy
 // choice is the next forced token (a backend that computes wrong scores near 0). -1 on failure.

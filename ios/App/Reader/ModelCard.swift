@@ -44,8 +44,30 @@ struct ModelCard {
         /// v6 (meeting-summarizer eval/lt_server.py `chain`, Android `SamplerProfile`): min-p, the logit softcap, the chain
         /// order, the prompt tail the penalties see (`history_prompt_tail`) and the card's fixed seed.
         var minP: Float = 0, softcap: Float = 0, chain = false, historyPromptTail = 0, seed = 0
+        /// SamplerProfile v2.1 (Prime6 v2 Option C, the published `sampler_profile.json`): the engine-side controls of decode_ctl.h. Nil: none.
+        var v21: V21Profile? = nil
         /// Any engine-side extension beyond plain top-k / top-p / temperature (the engine's extended sampler is needed).
         var extended: Bool { repeatPenalty != 1 || dryMultiplier > 0 || !logitBias.isEmpty || chain || softcap > 0 }
+    }
+
+    /// SamplerProfile v2.1 of a published `sampler_profile.json` (Android `V21Profile`): numeric / `[m:ss]` tokens exempt from the
+    /// repeat penalty, the script ban (Hangul, Cyrillic, Arabic, Thai, Devanagari; Kana too when the prompt holds fewer than
+    /// `kanaBanBelow` Kana), the divider ban (`dividerIds` for the whole generation, plus the line-start guard) and the dynamic
+    /// `<eos>` mask of the min-length rule (set per call by the one-pass lane). DRY breakers longer than one character (`##`)
+    /// match as substrings, single characters as before.
+    struct V21Profile: Equatable {
+        var exemptRepeat = true, scriptBan = true, kanaBanBelow = 3
+        var dividerIds: [Int] = []
+        var lineGuard = true
+        static let version = "v2.1"
+        /// The ids file the profile names (`divider_ban.ids`), from the bundle's `sampler_profile/` or `$VOX_MODEL_CARDS/../sampler_profile/`.
+        static func loadIds(_ name: String) throws -> [Int] {
+            let stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+            let url = Bundle.main.url(forResource: stem, withExtension: ext, subdirectory: "sampler_profile")
+                ?? ProcessInfo.processInfo.environment["VOX_MODEL_CARDS"].map { URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("sampler_profile/\(name)") }
+            guard let url, let text = try? String(contentsOf: url, encoding: .utf8) else { throw ReaderError(description: "no sampler profile resource \(name)") }
+            return text.split(whereSeparator: { $0 == "," || $0.isNewline }).compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        }
     }
 
     /// The brief protocol (Prime8 SUMMARY_BRIEF_500): `prompt` holds the whole transcript (`{transcript}`, rendered
@@ -207,17 +229,51 @@ struct ModelCard {
     private struct Raw: Decodable {
         struct T: Decodable { let bos: String, bos_id: Int, system: String, user: String, model: String, end: String, sep: String, stop_ids: [Int] }
         /// `min_length` as sampler_profile.json writes it: only its `restart_guard` is read here.
-        struct ML: Decodable { let restart_guard: String? }
+        struct ML: Decodable { let restart_guard: ModeEntry? }
         struct S: Decodable {
             let top_k: Int, top_p: Float
             /// `temp`, or `temperature` as sampler_profile.json names it; 0 is greedy (no division, no default). `temp` wins when both are there.
             let temp: Float?, temperature: Float?
-            let restart_guard: String?, min_length: ML?
-            let repeat_penalty: Float?, repeat_last_n: Int?
+            let restart_guard: ModeEntry?, min_length: ML?
+            let repeat_penalty: RP?, repeat_last_n: Int?
             let dry_multiplier: Float?, dry_base: Float?, dry_allowed_length: Int?, dry_last_n: Int?, dry_breakers: [String]?
+            /// The published `sampler_profile.json` shape: `dry {…}`, `history {prompt_tail_tokens}`, `logit_softcap`, `order`, and the v2.1 controls.
+            let dry: Dry?, history: Hist?, logit_softcap: Float?, order: [String]?
+            let sampler_profile_version: String?, script_ban: SB?, divider_ban: DB?, postproc: String?
             let history_from_prompt: Bool?
             let min_p: Float?, softcap: Float?, chain: Bool?, history_prompt_tail: Int?, seed: Int?
             let logit_bias: [String: Bias]?
+        }
+        /// `repeat_penalty`: a number (card) or `{value, last_n}` (sampler_profile.json).
+        struct RP: Decodable {
+            let value: Float, lastN: Int?
+            private enum K: String, CodingKey { case value, last_n }
+            init(from d: Decoder) throws {
+                if let c = try? d.singleValueContainer(), let f = try? c.decode(Float.self) { value = f; lastN = nil; return }
+                let c = try d.container(keyedBy: K.self)
+                value = try c.decodeIfPresent(Float.self, forKey: .value) ?? 1; lastN = try c.decodeIfPresent(Int.self, forKey: .last_n)
+            }
+        }
+        struct Dry: Decodable { let multiplier: Float?, base: Float?, allowed_length: Int?, last_n: Int?, sequence_breakers_contain: [String]? }
+        struct Hist: Decodable { let prompt_tail_tokens: Int?, include_generated: Bool? }
+        struct SB: Decodable { let hangul: Bool?, cyrillic: Bool?, arabic: Bool?, thai: Bool?, devanagari: Bool?, kana_if_prompt_kana_lt: Int? }
+        struct DB: Decodable {
+            let ids: [Int], file: String?, hasLineGuard: Bool
+            private enum K: String, CodingKey { case ids, line_guard }
+            init(from d: Decoder) throws {
+                let c = try d.container(keyedBy: K.self)
+                if let a = try? c.decode([Int].self, forKey: .ids) { ids = a; file = nil } else { ids = []; file = try c.decodeIfPresent(String.self, forKey: .ids) }
+                hasLineGuard = c.contains(.line_guard)
+            }
+        }
+        /// A `restart_guard` entry: the card's string, or the published profile's object (`{"mode": "v2.1", …}`).
+        struct ModeEntry: Decodable {
+            let mode: String?
+            private enum K: String, CodingKey { case mode }
+            init(from d: Decoder) throws {
+                if let c = try? d.singleValueContainer(), let s = try? c.decode(String.self) { mode = s; return }
+                mode = try d.container(keyedBy: K.self).decodeIfPresent(String.self, forKey: .mode)
+            }
         }
         /// A bias value: a number, or the string "-inf" (a ban).
         struct Bias: Decodable {
@@ -235,7 +291,7 @@ struct ModelCard {
             let context: Int?, len_base: Int?, len_per_hour: Int?, len_cap: Int?, live_assumed_s: Int?
             let plan: String?, merge_join: String?, pending_max_tokens: Int?, feed_slice_tokens: Int?, swa_snapshots: Int?
             let min_rounds: Int?, ban_ids_until_min: [Int]?, ban_section_ids_after_plan: [Int]?
-            let restart_guard: String?, min_length: ML?
+            let restart_guard: ModeEntry?, min_length: ML?, postproc: String?
         }
         struct BG: Decodable {
             let ramp_start: Int?, ramp_end: Int?
@@ -263,27 +319,50 @@ struct ModelCard {
         let schema: Int, name: String, template: T, sampler: S, title: Ti, ask: A
         let mode: String?, system_header: String?
         let one_pass: OP?, brief: B?
-        let restart_guard: String?, min_length: ML?
+        let restart_guard: ModeEntry?, min_length: ML?
     }
+
+    /// CHAIN_ORDER of the engine (cpp/mfa/sampler.h), as sampler_profile.json writes its `order`.
+    static let chainOrder = ["logit_bias", "repeat_penalty", "dry", "top_k", "top_p", "min_p", "temperature", "sample"]
 
     private static func parseSampler(_ s: Raw.S) throws -> Sampler {
         guard let temp = s.temp ?? s.temperature else { throw ReaderError(description: "sampler has neither temp nor temperature") }
-        return Sampler(topK: s.top_k, topP: s.top_p, temp: temp, repeatPenalty: s.repeat_penalty ?? 1, repeatLastN: s.repeat_last_n ?? 0,
-                dryMultiplier: s.dry_multiplier ?? 0, dryBase: s.dry_base ?? 1.75, dryAllowedLength: s.dry_allowed_length ?? 2,
-                dryLastN: s.dry_last_n ?? 0, dryBreakers: s.dry_breakers ?? [],
+        if let o = s.order, o != chainOrder { throw ReaderError(description: "sampler order \(o) (supported: \(chainOrder))") }
+        if let h = s.history, h.include_generated == false { throw ReaderError(description: "sampler history without the generated tokens") }
+        var v21: V21Profile? = nil
+        if s.sampler_profile_version == V21Profile.version {
+            if let sb = s.script_ban, !([sb.hangul, sb.cyrillic, sb.arabic, sb.thai, sb.devanagari].allSatisfy { $0 == true }) {
+                throw ReaderError(description: "v2.1 script_ban: all five scripts are banned")
+            }
+            let ids = try s.divider_ban.map { $0.file != nil ? try V21Profile.loadIds($0.file!) : $0.ids } ?? []
+            v21 = V21Profile(exemptRepeat: true, scriptBan: s.script_ban != nil, kanaBanBelow: s.script_ban?.kana_if_prompt_kana_lt ?? (s.script_ban != nil ? 3 : 0),
+                             dividerIds: ids, lineGuard: s.divider_ban?.hasLineGuard ?? false)
+        }
+        return Sampler(topK: s.top_k, topP: s.top_p, temp: temp, repeatPenalty: s.repeat_penalty?.value ?? 1,
+                repeatLastN: s.repeat_last_n ?? s.repeat_penalty?.lastN ?? 0,
+                dryMultiplier: s.dry_multiplier ?? s.dry?.multiplier ?? 0, dryBase: s.dry_base ?? s.dry?.base ?? 1.75,
+                dryAllowedLength: s.dry_allowed_length ?? s.dry?.allowed_length ?? 2,
+                dryLastN: s.dry_last_n ?? s.dry?.last_n ?? 0, dryBreakers: s.dry_breakers ?? s.dry?.sequence_breakers_contain ?? [],
                 logitBias: Dictionary(uniqueKeysWithValues: (s.logit_bias ?? [:]).compactMap { k, v in Int(k).map { ($0, v.v) } }),
-                historyFromPrompt: s.history_from_prompt ?? false, minP: s.min_p ?? 0, softcap: s.softcap ?? 0,
-                chain: s.chain ?? false, historyPromptTail: s.history_prompt_tail ?? 0, seed: s.seed ?? 0)
+                historyFromPrompt: s.history_from_prompt ?? false, minP: s.min_p ?? 0, softcap: s.softcap ?? s.logit_softcap ?? 0,
+                chain: s.chain ?? (s.order != nil), historyPromptTail: s.history_prompt_tail ?? s.history?.prompt_tail_tokens ?? 0, seed: s.seed ?? 0,
+                v21: v21)
     }
 
     /// The opt-in restart guard, from the most specific place that names one: `one_pass`, then the card's root, then `sampler`;
     /// in each, `"restart_guard": "v1"` or `"min_length": {"restart_guard": "v1"}`. Absent = `.none`, so a card without it reads and runs as before.
     private static func restartGuard(_ j: Raw) throws -> RestartGuard {
-        let named = j.one_pass?.restart_guard ?? j.one_pass?.min_length?.restart_guard
+        let named = (j.one_pass?.restart_guard ?? j.one_pass?.min_length?.restart_guard
             ?? j.restart_guard ?? j.min_length?.restart_guard
-            ?? j.sampler.restart_guard ?? j.sampler.min_length?.restart_guard
+            ?? j.sampler.restart_guard ?? j.sampler.min_length?.restart_guard).map { $0.mode ?? "none" }
         guard let g = RestartGuard.parse(named) else { throw ReaderError(description: "restart_guard \(named ?? "")") }
         return g
+    }
+
+    private static func postProc(_ v: String?) throws -> OnePassCard.PostProc {
+        guard let v, !v.isEmpty else { return .standard }
+        if v.hasPrefix("v2nocap") { return .v2NoCap }
+        throw ReaderError(description: "postproc '\(v)' (supported: v2nocap)")
     }
 
     static func parse(_ data: Data) throws -> ModelCard {
@@ -343,7 +422,9 @@ struct ModelCard {
                 pendingMaxTokens: o.pending_max_tokens ?? 2048,
                 feedSliceTokens: o.feed_slice_tokens ?? 512,
                 swaSnapshots: min(16, max(0, o.swa_snapshots ?? 0)),
-                restartGuard: try restartGuard(j))
+                restartGuard: try restartGuard(j),
+                postProc: try postProc(o.postproc ?? j.sampler.postproc))
+            if op!.restartGuard == .v21 && j.sampler.sampler_profile_version != V21Profile.version { throw ReaderError(description: "restart_guard v2.1 needs the sampler_profile_version v2.1 sampler profile") }
         }
         if mode == .onePass && op == nil { throw ReaderError(description: "one_pass card without one_pass section") }
 
@@ -374,6 +455,8 @@ struct ModelCard {
 /// reads `.none`: nothing runs and the part is unchanged.
 enum RestartGuard: Equatable {
     case none, v1
+    /// `restart_guard_v2_1.py` (SamplerProfile v2.1, Prime6 v2 Option C RC2): `RestartGuardV21.swift`.
+    case v21
 
     /// The card's value: absent / "" / "none" = off, "v1" = the guard (Android `RestartGuard.parseMode`, same spellings). Anything
     /// else is refused (a card asking for a guard this build does not have must not silently run without it).
@@ -381,6 +464,7 @@ enum RestartGuard: Equatable {
         switch s?.trimmingCharacters(in: .whitespacesAndNewlines) {
         case nil, "", "none": return RestartGuard.none
         case "v1": return .v1
+        case "v2.1", "v2_1": return .v21
         default: return nil
         }
     }
@@ -412,6 +496,9 @@ struct OnePassCard {
     let swaSnapshots: Int
     /// Opt-in (`restart_guard` in the card): cut a part at the first restart once its plan's topics are all written. Off by default.
     let restartGuard: RestartGuard
+    /// The parts' post-processing: the standard chain, or the Option C `v2nocap` (`PostProcV2`: merge6, single-part bypass, flatten_lists).
+    var postProc: PostProc = .standard
+    enum PostProc: Equatable { case standard, v2NoCap }
 
     var head: String { prompt.components(separatedBy: Self.transcript)[0] }
     var tail: String { prompt.components(separatedBy: Self.transcript).dropFirst().joined(separator: Self.transcript) }

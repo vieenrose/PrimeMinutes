@@ -16,9 +16,28 @@ protocol OnePassLlm: ReaderLlm {
     /// Forget the sequence AND the engine's cache: the next append prefills from position 0. A one-pass session never
     /// rewrites positions it already fed (sliding-window graphs, `mfa_set_append_only`), so a new part starts here.
     func hardReset()
+
+    // SamplerProfile v2.1 (Prime6 v2 Option C RC2, `OptionCDecoder`): the call with the per-call controls (the `<eos>` mask for a
+    // minimum of body characters, the Kana ban), the ids it generated, what the engine's controller did, and the edit of the
+    // session's reply (the cache is truncated back to `keep` tokens and the new text appended).
+    func generateControlled(maxTokens: Int, sampler: ModelCard.Sampler, controls: DecodeControls, ban: Set<Int>, seed: Int,
+                            guard g: GenerationGuard?, onToken: (String) -> Void) -> String
+    var lastTokens: [Int] { get }
+    var lastCtl: CtlInfo? { get }
+    func replaceReply(keep: Int, text: String)
 }
 
 extension OnePassLlm {
+    // The defaults serve the sessions without the v2.1 engine (the tests' fakes): the plain call, no controls.
+    func generateControlled(maxTokens: Int, sampler: ModelCard.Sampler, controls: DecodeControls, ban: Set<Int>, seed: Int,
+                            guard g: GenerationGuard?, onToken: (String) -> Void) -> String {
+        if let g { return generateProfiled(maxTokens: maxTokens, sampler: sampler, ban: ban, seed: seed, guard: g, onToken: onToken) }
+        return generateProfiled(maxTokens: maxTokens, sampler: sampler, ban: ban, seed: seed, onToken: onToken)
+    }
+    var lastTokens: [Int] { [] }
+    var lastCtl: CtlInfo? { nil }
+    func replaceReply(keep: Int, text: String) {}
+
     func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, ban: Set<Int>, seed: Int, guard g: GenerationGuard, onToken: (String) -> Void) -> String {
         g.finish(generateProfiled(maxTokens: maxTokens, sampler: sampler, ban: ban, seed: seed, onToken: onToken))
     }
@@ -54,6 +73,8 @@ final class OnePassLane: LineReader {
     private let events: (AgentEvent) -> Void
     private let sanitizerFactory: () -> SummaryStreamSanitizer
     private let postProcessPart: (String) -> String
+    /// Run the v2.1 guard on the whole reply after it ends (the reference's order) instead of as lines complete: the parity run.
+    private let postHocGuard: Bool
     var estimatedParts: Int = 1
     private let clock: () -> UInt64
     /// The meeting's expected length (a file's duration), for the head's length range; nil = live (`liveAssumedS`).
@@ -84,9 +105,10 @@ final class OnePassLane: LineReader {
     init(llm: OnePassLlm, card: ModelCard, expectedSeconds: Int? = nil, events: @escaping (AgentEvent) -> Void = { _ in },
          sanitizerFactory: @escaping () -> SummaryStreamSanitizer = { SummaryStreamSanitizer() },
          postProcessPart: @escaping (String) -> String = { $0 },
+         postHocGuard: Bool = false,
          clock: @escaping () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }) {
         precondition(card.mode == .onePass && card.onePass != nil, "OnePassLane needs a one_pass card")
-        self.llm = llm; self.card = card; self.op = card.onePass!; self.events = events; self.sanitizerFactory = sanitizerFactory; self.postProcessPart = postProcessPart; self.clock = clock; self.expectedSeconds = expectedSeconds
+        self.llm = llm; self.card = card; self.op = card.onePass!; self.events = events; self.sanitizerFactory = sanitizerFactory; self.postProcessPart = postProcessPart; self.postHocGuard = postHocGuard; self.clock = clock; self.expectedSeconds = expectedSeconds
     }
 
     /// Tokens a part may hold before its tail and reply: context − reply − slack − tail, and at most the head plus the
@@ -236,7 +258,9 @@ final class OnePassLane: LineReader {
         if finalSnap.state == .inBody {
             events(.streamUpdate(part: k, settledBlocks: finalSnap.settledBlocks, activeTail: finalSnap.activeTail, decodedChars: finalDecodedChars))
         }
-        let cleanedPart = postProcessPart(Self.cleanPart(raw, known: partLines.map { ReaderProtocol.formatTs($0.startS) }, card: op, turnEnd: card.template.end).minutes)
+        let cleanedPart = postProcessPart(op.postProc == .v2NoCap
+            ? PostProcV2.partProse(raw.components(separatedBy: card.template.end)[0], maxTopics: op.maxTopics, join: op.mergeJoin).prose
+            : Self.cleanPart(raw, known: partLines.map { ReaderProtocol.formatTs($0.startS) }, card: op, turnEnd: card.template.end).minutes)
         events(.partReady(part: k, totalPartsEst: totalParts, cleanMarkdown: cleanedPart))
         events(.turnDone(window: k, reply: raw, kept: 0, ms: Int((clock() - t0) / 1_000_000)))
         replies.append((raw, partLines))
@@ -254,7 +278,21 @@ final class OnePassLane: LineReader {
     /// Where the restart guard cut the last part's reply (`pass1:<reason>` / `ext:<reason>`), or nil. Diagnostics and tests.
     private(set) var lastRestartCut: String?
 
+    /// What `OptionCDecoder` did for each closed part (SamplerProfile v2.1 cards; diagnostics, the parity run).
+    private(set) var optionCInfo: [OptionCDecoder.Info] = []
+
+    /// The part's reply under SamplerProfile v2.1 (`OptionCDecoder`); the session's cache holds the part's prompt.
+    private func generatePartV21(onContinuation: () -> Void, onToken: (String) -> Void) -> String {
+        let d = OptionCDecoder(llm: llm, card: card, op: op, postHoc: postHocGuard)
+        lastRestartCut = nil
+        let raw = d.decode(partText: partLines.map { $0.render() }.joined(separator: "\n"), known: partLines.map { ReaderProtocol.formatTs($0.startS) },
+                           onToken: onToken, beforeRound: onContinuation)
+        if let i = d.info { optionCInfo.append(i); lastRestartCut = i.cut }
+        return raw
+    }
+
     private func generatePart(minChars: Int, onContinuation: () -> Void = {}, onToken: (String) -> Void) -> String {
+        if op.restartGuard == .v21 { return generatePartV21(onContinuation: onContinuation, onToken: onToken) }
         let end = card.template.end, seed0 = card.sampler.seed
         lastRestartCut = nil
         func before(_ t: String) -> String { t.components(separatedBy: end)[0] }
@@ -348,7 +386,12 @@ final class OnePassLane: LineReader {
     /// The parts' replies as minutes: each part cleaned (`cleanPart`: plan out, anchors repaired, merge6, lists out),
     /// then joined in order with a blank line (`v5_budget_merge merge`).
     static func compose(_ parts: [(raw: String, lines: [Line])], card op: OnePassCard, turnEnd: String = "<turn|>") -> String {
-        parts.map { cleanPart($0.raw, known: $0.lines.map { ReaderProtocol.formatTs($0.startS) }, card: op, turnEnd: turnEnd).minutes }
+        if op.postProc == .v2NoCap {   // the Option C chain: merge6 per part, then merge_meeting without a ceiling
+            let proses = parts.map { PostProcV2.partProse($0.raw.components(separatedBy: turnEnd)[0], maxTopics: op.maxTopics, join: op.mergeJoin).prose }
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return PostProcV2.mergeMeeting(proses).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return parts.map { cleanPart($0.raw, known: $0.lines.map { ReaderProtocol.formatTs($0.startS) }, card: op, turnEnd: turnEnd).minutes }
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
