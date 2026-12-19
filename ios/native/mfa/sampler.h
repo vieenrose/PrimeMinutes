@@ -11,6 +11,7 @@
 // probabilities) for the mobile-v1/v2 cards, so they sample exactly as before.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <random>
