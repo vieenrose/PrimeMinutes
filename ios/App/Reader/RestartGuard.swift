@@ -16,8 +16,11 @@ extension RestartGuard {
     /// cut at the first restart (plan line + blank line + the kept body), the line cut at (in the body) and the reason, or nil
     /// when nothing restarts (the caller keeps `text` as it is, byte for byte).
     func apply(_ text: String) -> (text: String, line: Int, reason: String)? {
-        guard self == .v1 else { return nil }
-        return Self.applyV1(text)
+        switch self {
+        case .none: return nil
+        case .v1: return Self.applyV1(text)
+        case .v21: return Self.applyV21(text)
+        }
     }
 
     static func applyV1(_ text: String) -> (text: String, line: Int, reason: String)? {
@@ -69,36 +72,57 @@ extension RestartGuard {
         /// Whether `step` asked the engine to stop.
         private(set) var stopped = false
         private var lastNl = -1
+        private let mode: RestartGuard
+        /// Text already written before the generated one (a min-length round continues a reply): the guard sees both.
+        private let prefix: String
+        /// `finish` keeps the text as generated (the caller cuts it itself); `cutReason` is still set.
+        private let keepRaw: Bool
+
+        init(mode: RestartGuard = .v1, prefix: String = "", keepRaw: Bool = false) { self.mode = mode; self.prefix = prefix; self.keepRaw = keepRaw }
 
         func step(_ text: String) -> GenerationGuardStep {
+            let r = step0(prefix + text)
+            if r.stop { stopped = true }
+            return r
+        }
+
+        private func step0(_ text: String) -> GenerationGuardStep {
             let u = text.utf8
             guard let nl = u.lastIndex(of: 10) else { return GenerationGuardStep() }
             let off = u.distance(from: u.startIndex, to: nl)
             if off > lastNl {
                 lastNl = off
-                if RestartGuard.applyV1(String(text[...nl])) != nil { stopped = true; return GenerationGuardStep(eosBoost: 0, stop: true) }
+                let head = String(text[...nl])
+                // Only the plan line so far: its body is not written yet (the plan regex needs the lines after it), so the plan
+                // line would read as a second plan. A complete reply never looks like this.
+                if mode == .v21 {
+                    let st = RestartGuard.pyStrip(head)
+                    if !st.contains("\n") && RestartGuard.matches(RestartGuard.planStart, st) { return GenerationGuardStep() }
+                }
+                if mode.apply(head) != nil { return GenerationGuardStep(eosBoost: 0, stop: true) }
             }
             return GenerationGuardStep()
         }
 
         func finish(_ text: String) -> String {
-            guard let c = RestartGuard.applyV1(text) else { return text }
+            guard let c = mode.apply(prefix + text) else { return text }
             cutReason = c.reason
-            return c.text
+            if keepRaw { return text }
+            return c.text.hasPrefix(prefix) ? String(c.text.dropFirst(prefix.count)) : c.text
         }
     }
 
     // MARK: restart_guard.py's patterns and helpers
 
     /// Python's `\s` for str patterns (= `str.isspace`, every code point checked on CPython; Android `RestartGuard.WS`).
-    private static let ws = #"[\t\n\x{0B}\f\r\x{1C}-\x{1F} \x{85}\x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]"#
-    private static let div = rx("^\(ws)*(?:-{3,}|\\*{3,}|_{3,})\(ws)*$")
-    private static let bold = rx("^\(ws)*\\*\\*[^*\\n]{1,40}\\*\\*")
-    private static let replan = rx("^\(ws)*[#*]*\(ws)*計畫[：:]")
-    private static let ts = rx(#"\[\p{Nd}{1,3}(?::\p{Nd}{2}){1,2}\]"#)
+    static let ws = #"[\t\n\x{0B}\f\r\x{1C}-\x{1F} \x{85}\x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]"#
+    static let div = rx("^\(ws)*(?:-{3,}|\\*{3,}|_{3,})\(ws)*$")
+    static let bold = rx("^\(ws)*\\*\\*[^*\\n]{1,40}\\*\\*")
+    static let replan = rx("^\(ws)*[#*]*\(ws)*計畫[：:]")
+    static let ts = rx(#"\[\p{Nd}{1,3}(?::\p{Nd}{2}){1,2}\]"#)
     /// onepass_v6_guard.py `split_plan`: `re.match(r"\s*(# ?計畫[：:][^\n]*)\n+", text)`.
-    private static let plan = rx("^\(ws)*(# ?計畫[：:][^\\n]*)\\n+")
-    private static let titleMark = Array("## ".unicodeScalars)
+    static let plan = rx("^\(ws)*(# ?計畫[：:][^\\n]*)\\n+")
+    static let titleMark = Array("## ".unicodeScalars)
 
     /// `str.isspace()` of one code point.
     static func isPySpace(_ c: Unicode.Scalar) -> Bool {
@@ -128,19 +152,19 @@ extension RestartGuard {
     }
 
     /// Python `re.match`: anchored at the start (every pattern above starts with `^`).
-    private static func matches(_ r: NSRegularExpression, _ s: String) -> Bool {
+    static func matches(_ r: NSRegularExpression, _ s: String) -> Bool {
         r.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
     }
 
     /// `norm`: no whitespace, no `,` / `，` / `、`.
-    private static func norm(_ s: String) -> String {
+    static func norm(_ s: String) -> String {
         var o = String.UnicodeScalarView()
         for c in s.unicodeScalars where !isPySpace(c) && c != "," && c != "，" && c != "、" { o.append(c) }
         return String(o)
     }
 
     /// `grams8`: the 8-code-point windows of the line without its `[m:ss]` anchors.
-    private static func grams8(_ s: String) -> Set<[Unicode.Scalar]> {
+    static func grams8(_ s: String) -> Set<[Unicode.Scalar]> {
         let n = Array(norm(replace(ts, s, "")).unicodeScalars)
         guard n.count >= 8 else { return [] }
         var out = Set<[Unicode.Scalar]>()

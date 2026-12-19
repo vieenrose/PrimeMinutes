@@ -1,0 +1,174 @@
+import Foundation
+import os
+import UIKit
+
+#if VOX_REAL_READER && VOX_DEV
+
+/// The on-device parity run of Prime6 v2 RC2 (Option C, SamplerProfile v2.1, item 164): the Swift twin of Android's
+/// `Rc2ParityTest` (the same jobs file, the same outputs). Started by `VOX_RC2PARITY=parts|probes|speed` at launch; reads
+/// `Documents/rc2/jobs_dev.json` (the reference's HF-rendered prompt ids and transcripts, tools/rc2-parity/mkjobs.py) and the
+/// model files next to it (`Documents/rc2/`: auxiliary, embedders, tokenizer.spiece, the RC2 main graph and its `.ids`), writes
+/// `Documents/rc2/out/<sid>.json` / `probes.json` / `speed.json`. `VOX_RC2_ONLY=sid,sid`, `VOX_RC2_ONLINE=1` (the lane's
+/// streaming guard instead of the reference's post-hoc order), `VOX_RC2_THREADS`, `VOX_RC2_FORCED=0`.
+enum Rc2Parity {
+    private static let log = Logger(subsystem: "studio.primeminutes", category: "rc2parity")
+    private static func peakMB() -> Double {
+        var i = task_vm_info_data_t(); var c = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        _ = withUnsafeMutablePointer(to: &i) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(c)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &c) } }
+        return Double(i.ledger_phys_footprint_peak) / 1_048_576
+    }
+    private static func footprintMB() -> Double {
+        var i = task_vm_info_data_t(); var c = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        _ = withUnsafeMutablePointer(to: &i) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(c)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &c) } }
+        return Double(i.phys_footprint) / 1_048_576
+    }
+    private static func say(_ s: String) {
+        NSLog("RC2PARITY %@", s)
+        let f = URL(fileURLWithPath: NSHomeDirectory() + "/Documents/rc2/log.txt")
+        let line = s + "\n"
+        if let h = try? FileHandle(forWritingTo: f) { h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close() } else { try? line.write(to: f, atomically: true, encoding: .utf8) }
+    }
+
+    struct Rig { let engine: MfaEngine; let tok: SpTokenizer; let session: MfaSession; let card: ModelCard }
+
+    private static func rig(dir: String) throws -> Rig {
+        let card = ModelCard.load("prime6-v2-rc2")
+        let threads = Int(Dev.env["VOX_RC2_THREADS"] ?? "") ?? 4
+        let tok = try SpTokenizer(path: dir + "/tokenizer.spiece")
+        let t0 = Date()
+        let e = try MfaEngine(dir: dir, ctx: 32768, threads: threads, weightCache: dir + "/rc2.xnnpack_cache", stopIds: card.template.stopIds,
+                              main: "optC_phaseB_opd80_main.tflite")
+        say("engine loaded in \(Int(Date().timeIntervalSince(t0) * 1000)) ms, threads \(threads), footprint \(Int(footprintMB())) MB")
+        e.setSwaGuard(512)
+        if let n = card.onePass?.swaSnapshots, n > 0 { e.setSwaSnapshots(n) }
+        return Rig(engine: e, tok: tok, session: MfaSession(engine: e, tok: tok, topK: card.sampler.topK, topP: card.sampler.topP, template: card.template), card: card)
+    }
+
+    private static func ints(_ a: Any?) -> [Int] { (a as? [NSNumber])?.map { $0.intValue } ?? [] }
+
+    static func run(_ mode: String) async {
+        // A parity run lasts hours: keep the screen on, or iOS suspends the app when the phone locks.
+        await MainActor.run { UIApplication.shared.isIdleTimerDisabled = true }
+        let dir = NSHomeDirectory() + "/Documents/rc2"
+        do {
+            let jobsData = try Data(contentsOf: URL(fileURLWithPath: dir + "/jobs_dev.json"))
+            let root = try JSONSerialization.jsonObject(with: jobsData) as! [String: Any]
+            let out = dir + "/out"; try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+            let r = try rig(dir: dir)
+            switch mode {
+            case "probes": try probes(r, root["probes"] as! [[String: Any]], out)
+            case "speed": try speed(r, root["jobs"] as! [[String: Any]], out)
+            default: try parts(r, root["jobs"] as! [[String: Any]], out)
+            }
+            say("DONE \(mode)")
+        } catch { say("FAILED \(mode): \(error)") }
+    }
+
+    private static func write(_ o: [String: Any], _ path: String) {
+        if let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) { try? d.write(to: URL(fileURLWithPath: path)) }
+    }
+
+    private static func tables(_ r: Rig) -> [String: Any] {
+        let brk1 = Set(r.tok.idsContaining("\n:\"*")), h2 = r.tok.idsContainingText("##")
+        return ["stats": r.engine.tableStats().map { NSNumber(value: $0) }, "brk_single": brk1.count, "brk2_total": h2.count, "brk2_added": h2.filter { !brk1.contains($0) }.count,
+                "vocab": r.tok.tokenTexts().offsets.count - 1]
+    }
+
+    private static func parts(_ r: Rig, _ jobs: [[String: Any]], _ out: String) throws {
+        let only = Dev.env["VOX_RC2_ONLY"].map { Set($0.split(separator: ",").map(String.init)) }
+        let online = Dev.env["VOX_RC2_ONLINE"] == "1"
+        let op = r.card.onePass!
+        for j in jobs {
+            let sid = j["sid"] as! String
+            if let only, !only.contains(sid) { continue }
+            let dest = out + "/\(sid)\(online ? ".online" : "").json"
+            if FileManager.default.fileExists(atPath: dest) { continue }
+            let ids = ints(j["ids"]), tx = j["transcript"] as! String
+            let known = Set(tx.components(separatedBy: "\n").compactMap(ReaderProtocol.parseLine).map { ReaderProtocol.formatTs($0.startS) }).sorted()
+            r.session.reset()
+            let t0 = Date()
+            let n = r.session.append(ids)
+            let prefillS = Date().timeIntervalSince(t0)
+            say("\(sid) prompt \(ids.count) tok appended=\(n) prefill \(Int(prefillS)) s (\(Int(Double(ids.count) / prefillS)) tok/s) footprint \(Int(footprintMB())) MB")
+            guard n == ids.count else { throw ReaderError(description: "append refused: \(n)") }
+            let d = OptionCDecoder(llm: r.session, card: r.card, op: op, postHoc: !online)
+            let t1 = Date()
+            var nTok = 0; let tDec = Date()
+            let raw = d.decode(partText: tx, known: known, onToken: { _ in
+                nTok += 1
+                if nTok % 100 == 0 { say("  \(sid) decode piece \(nTok), \(Int(Date().timeIntervalSince(tDec))) s, footprint \(Int(footprintMB())) MB, available \(Int(Double(os_proc_available_memory()) / 1_048_576)) MB") }
+            })
+            let decS = Date().timeIntervalSince(t1)
+            let info = d.info!
+            let (plan, prose) = PostProcV2.partProse(raw.components(separatedBy: r.card.template.end)[0], maxTopics: op.maxTopics, join: op.mergeJoin)
+            var res: [String: Any] = [
+                "sid": sid, "online": online, "prompt_tokens": ids.count, "prefill_s": prefillS, "decode_wall_s": decS, "raw": raw, "plan": plan as Any? ?? NSNull(), "prose": prose,
+                "min_prose": info.minProse, "t_end": info.tEnd, "pass1_tokens": info.pass1Tokens, "pass1_raw": info.pass1Raw, "pass1_fin": info.pass1Fin,
+                "pass1_cut": info.pass1Cut as Any? ?? NSNull(), "fin": info.fin, "cut": info.cut as Any? ?? NSNull(), "meta_cut": info.metaCut,
+                "natural_finish": info.naturalFinish, "final_body_chars": info.finalBodyChars,
+                "rounds": info.rounds.map { ["round": $0.round, "rem": $0.rem, "ban_section": $0.banSection, "max_ts": $0.maxTs, "new_chars": $0.newChars, "stop": $0.stop, "tokens": $0.tokens] as [String: Any] },
+                "vm_hwm_mb": peakMB(), "rss_mb": footprintMB()]
+            if let c = info.pass1Ctl {
+                res["ctl"] = ["eos_masked_steps": c.eosMaskedSteps, "line_guard_hits": c.lineGuardHits, "body_chars": c.bodyChars, "released": c.releasedName as Any? ?? NSNull(),
+                              "rep_stall_checks": c.repStallChecks, "rep_stall_max": c.repStallMax, "anchor_stall_max": c.anchorStallMax] as [String: Any]
+            }
+            if Dev.env["VOX_RC2_FORCED"] != "0", let ref = j["ref_ids"] as? [NSNumber] {
+                res["forced"] = forced(r, op, promptLen: ids.count, ref: ref.map { $0.intValue }, minProse: info.minProse)
+            }
+            if !FileManager.default.fileExists(atPath: out + "/tables.json") { write(tables(r), out + "/tables.json") }
+            write(res, dest)
+            say("\(sid) done: pass1 \(info.pass1Tokens.count) tok, \(info.rounds.count) rounds, cut=\(info.cut ?? "nil"), fin=\(info.fin), wall \(Int(decS)) s, peak \(Int(peakMB())) MB")
+        }
+    }
+
+    /// The pass 1 again, teacher-forced with the reference's tokens (see Android `forcedReplay`).
+    private static func forced(_ r: Rig, _ op: OnePassCard, promptLen: Int, ref: [Int], minProse: Int) -> [String: Any] {
+        r.session.replaceReply(keep: promptLen, text: "")
+        r.engine.setForced(ref)
+        let t0 = Date()
+        _ = r.session.generateControlled(maxTokens: min(op.maxTokens, ref.count), sampler: r.card.sampler, controls: DecodeControls(minProseChars: minProse), ban: [],
+                                         seed: r.card.sampler.seed, guard: nil, onToken: { _ in })
+        let misses = r.engine.forcedMisses().map { ["step": $0.step, "sampled": $0.sampled, "forced": $0.forced, "gap": Double($0.gap)] as [String: Any] }
+        r.session.replaceReply(keep: promptLen, text: "")
+        return ["steps": min(op.maxTokens, ref.count), "ref_tokens": ref.count, "misses": misses, "wall_s": Date().timeIntervalSince(t0)]
+    }
+
+    /// The three probes of probe.py: HF-rendered ids, T 0, no penalties, v2.1 tables on, no minimum-length mask.
+    private static func probes(_ r: Rig, _ probes: [[String: Any]], _ out: String) throws {
+        var s = r.card.sampler
+        s.repeatPenalty = 1; s.repeatLastN = 0; s.dryMultiplier = 0; s.seed = 1
+        var res: [String: Any] = [:]
+        for p in probes {
+            let ids = ints(p["ids"]), name = p["name"] as! String
+            r.session.reset()
+            guard r.session.append(ids) == ids.count else { throw ReaderError(description: "probe append") }
+            let t0 = Date()
+            let text = r.session.generateControlled(maxTokens: p["max_tokens"] as! Int, sampler: s, controls: DecodeControls(), ban: [], seed: 1, guard: nil, onToken: { _ in })
+                .components(separatedBy: r.card.template.end)[0]
+            say("probe \(name) (\(ids.count) tok, \(Int(Date().timeIntervalSince(t0) * 1000)) ms): \(text)")
+            res[name] = text; res[name + "_tokens"] = r.session.lastTokens
+        }
+        write(res, out + "/probes.json")
+    }
+
+    /// Peak memory and speed at ~4k and ~29k tokens.
+    private static func speed(_ r: Rig, _ jobs: [[String: Any]], _ out: String) throws {
+        var rows: [[String: Any]] = []
+        for target in [4000, 29000] {
+            let j = jobs.min { abs(ints($0["ids"]).count - target) < abs(ints($1["ids"]).count - target) }!
+            let ids = ints(j["ids"])
+            r.session.reset()
+            let t0 = Date()
+            guard r.session.append(ids) == ids.count else { throw ReaderError(description: "speed append") }
+            let pf = Date().timeIntervalSince(t0)
+            _ = r.session.generateControlled(maxTokens: 64, sampler: r.card.sampler, controls: DecodeControls(), ban: [], seed: 1, guard: nil, onToken: { _ in })
+            let st = r.engine.lastStats   // prefilled, reused, generated, prefill_s, decode_s
+            let row: [String: Any] = ["sid": j["sid"] as! String, "prompt_tokens": ids.count, "prefill_s": pf, "prefill_tok_s": Double(ids.count) / pf,
+                                      "decode_tok_s": st[2] / max(st[4], 0.001), "vm_hwm_mb": peakMB(), "rss_mb": footprintMB()]
+            say("speed \(ids.count) tok: prefill \(Int(Double(ids.count) / pf)) tok/s, decode \(String(format: "%.2f", st[2] / max(st[4], 0.001))) tok/s, peak \(Int(peakMB())) MB")
+            rows.append(row)
+        }
+        if let d = try? JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys]) { try? d.write(to: URL(fileURLWithPath: out + "/speed.json")) }
+    }
+}
+#endif

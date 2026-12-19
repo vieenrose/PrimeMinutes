@@ -1,6 +1,8 @@
 // sampler.cc - see sampler.h. Portable C++17, no platform headers.
 #include "sampler.h"
 
+#include "decode_ctl.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -9,7 +11,18 @@
 
 namespace mfa {
 
-Sampler::Sampler(const SamplerParams& p) : p_(p), hist_(p.history_seed), rng_(p.seed) {}
+Sampler::Sampler(const SamplerParams& p) : p_(p), hist_(p.history_seed), rng_(p.seed) {
+    if (p_.v21()) ctl_.reset(new DecodeCtl(p_.tables, p_.v21_features, p_.min_prose_chars, p_.eos_mask_ids));
+}
+
+Sampler::~Sampler() = default;
+
+void Sampler::accept(int tok) {
+    hist_.push_back(tok);
+    if (ctl_) ctl_->push(tok);
+}
+
+const CtlStats* Sampler::ctl_stats() const { return ctl_ ? &ctl_->stats() : nullptr; }
 
 void Sampler::process(float* L, size_t vocab, bool ban_active, float boost) const {
     const float NEG = -std::numeric_limits<float>::infinity();
@@ -32,6 +45,7 @@ void Sampler::process(float* L, size_t vocab, bool ban_active, float boost) cons
             const int t = hist_[i];
             if (t < 0 || (size_t)t >= vocab || !seen.insert(t).second) continue;
             if (L[t] == NEG) continue;
+            if (ctl_ && ctl_->exempt(t)) continue;   // v2.1: numeric / [m:ss]-anchor tokens
             L[t] = L[t] > 0.f ? L[t] / p_.repeat_penalty : L[t] * p_.repeat_penalty;
         }
     }
@@ -112,6 +126,8 @@ int Sampler::sample(const float* L, size_t vocab, bool ban_active, float boost) 
         return draw(L, vocab, p_.temp, p_.top_k, p_.top_p, rng_, cand_);
     work_.assign(L, L + vocab);
     process(work_.data(), vocab, ban_active, boost);
+    // v2.1 masks: -inf after the softcap; the penalties above leave a -inf logit at -inf, so the order is the reference's.
+    if (ctl_) ctl_->mask(work_.data(), vocab, pos_, nout_, max_new_, ctx_);
     if (p_.chain) return draw_chain(work_.data(), vocab, p_.temp, p_.top_k, p_.top_p, p_.min_p, rng_, cand_);
     return draw(work_.data(), vocab, p_.temp, p_.top_k, p_.top_p, rng_, cand_);
 }
