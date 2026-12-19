@@ -15,6 +15,7 @@
 #include <memory>
 #include <random>
 #include <utility>
+#include <cmath>
 #include <vector>
 
 namespace mfa {
@@ -91,6 +92,14 @@ public:
     // v2.1: the step about to be sampled (reference-server semantics: pos = index of the token it produces,
     // nout = tokens generated so far, max_new = the request's budget, ctx = the engine's context).
     void set_step(int pos, int nout, int max_new, int ctx) { pos_ = pos; nout_ = nout; max_new_ = max_new; ctx_ = ctx; }
+    // Diagnostic (teacher forcing, Engine::set_forced): how far the processed logit of [f] is below the best one of the last
+    // sample() (NaN when that call used the plain path).
+    float gap_to(int f) const {
+        if (work_.empty() || f < 0 || f >= (int)work_.size()) return std::nanf("");
+        float best = -INFINITY;
+        for (float v : work_) if (v > best) best = v;
+        return best - work_[f];
+    }
     const CtlStats* ctl_stats() const;
 
     const std::vector<int>& history() const { return hist_; }

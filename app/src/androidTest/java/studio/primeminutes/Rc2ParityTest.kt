@@ -96,11 +96,37 @@ class Rc2ParityTest {
                         .put("body_chars", c.bodyChars).put("released", c.releasedName ?: JSONObject.NULL).put("rep_stall_checks", c.repStallChecks)
                         .put("rep_stall_max", c.repStallMax).put("anchor_stall_max", c.anchorStallMax) } ?: JSONObject.NULL)
                     .put("vm_hwm_mb", hwmMb()).put("rss_mb", rssMb())
+                if (args.getString("forced") != "0" && j.has("ref_ids")) res.put("forced", forcedReplay(r, op, ids.size, j.getJSONArray("ref_ids"), info.minProse))
+                if (!File(out, "tables.json").exists()) File(out, "tables.json").writeText(tables(r).toString(1))
                 dest.writeText(res.toString())
                 android.util.Log.i(tag, "$sid done: pass1 ${info.pass1Tokens.size} tok, ${info.rounds.size} rounds, cut=${info.cut}, fin=${info.fin}, " +
                     "wall ${"%.0f".format(decS)} s, VmHWM ${"%.0f".format(hwmMb())} MB")
             }
         }
+    }
+
+    /** The pass 1 again, teacher-forced with the reference's tokens (the draws are recorded, not used): where would the app's whole
+     *  sampling stack (penalties, DRY, v2.1 masks) not have drawn the reference's next token, and by how much (processed logits). */
+    private fun forcedReplay(r: Rig, op: ModelCard.OnePassCard, promptLen: Int, ref: JSONArray, minProse: Int): JSONObject {
+        val ids = IntArray(ref.length()) { ref.getInt(it) }
+        r.session.replaceReply(promptLen, "")
+        r.engine.setForced(ids)
+        val t0 = System.nanoTime()
+        r.session.generateControlled(minOf(op.maxTokens, ids.size), r.card.template.end, r.card.sampler, DecodeControls(minProse), emptySet(), null, r.card.sampler.seed) {}
+        val m = r.engine.forcedMisses()
+        val misses = JSONArray()
+        for (i in 0 until m.size / 4) misses.put(JSONObject().put("step", m[4 * i].toInt()).put("sampled", m[4 * i + 1].toInt()).put("forced", m[4 * i + 2].toInt()).put("gap", m[4 * i + 3].toDouble()))
+        r.session.replaceReply(promptLen, "")
+        return JSONObject().put("steps", minOf(op.maxTokens, ids.size)).put("ref_tokens", ids.size).put("misses", misses).put("wall_s", (System.nanoTime() - t0) / 1e9)
+    }
+
+    /** The v2.1 tables of this tokenizer against the reference server's log (exempt 276, script ban 42304, kana 4886, divider ids 68, `##` added 22). */
+    private fun tables(r: Rig): JSONObject {
+        val st = r.engine.tableStats()
+        val brk1 = r.tok.idsContaining("\n:\"*").toSet()
+        val hash2 = r.tok.idsContainingText("##")
+        return JSONObject().put("stats", JSONArray(st.toList())).put("vocab", r.tok.tokenTexts().second.size - 1)
+            .put("brk_single", brk1.size).put("brk2_total", hash2.size).put("brk2_added", hash2.count { it !in brk1 })
     }
 
     /** The three probes of probe.py: the reference's HF-rendered ids, T 0, no penalties, v2.1 tables on, no minimum-length mask. */

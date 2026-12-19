@@ -26,6 +26,9 @@ struct Stats {
     CtlStats ctl;          // PM: SamplerProfile v2.1 controller counters (zero without the controls)
 };
 
+// PM diagnostic: a step where the sampler would not have drawn the forced token (Engine::set_forced).
+struct ForcedMiss { int step; int sampled; int forced; float gap; };
+
 class Engine {
 public:
     // dir: the model folder (Section2 embedder, Section3 per-layer embedder); main: the fused
@@ -58,6 +61,12 @@ public:
     void set_swa_snapshots(int n);
     // PM: forget the cache (next request prefills from 0), zero the kv_scale_* buffers, drop SWA snapshots.
     void reset();
+    // PM diagnostic (the on-device parity run): the next generate() feeds these tokens instead of its draws (teacher forcing)
+    // and records every step where the draw differed, with the processed-logit gap. Cleared by that generate().
+    void set_forced(std::vector<int> f) { forced_ = std::move(f); }
+    const std::vector<ForcedMiss>& forced_misses() const { return forced_miss_; }
+    // PM diagnostic: sizes of the v2.1 tables (exempt, script ban, kana, dividers, lead runs ge1..3 of - * _) and a hash of the token texts.
+    std::vector<long long> table_stats() const;
     // PM: the graph is the int8 split-cache layout with per-token KV scales (Prime6).
     bool per_token_kv() const;
 
@@ -89,6 +98,8 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     std::atomic<bool> cancel_{false};
+    std::vector<int> forced_;
+    std::vector<ForcedMiss> forced_miss_;
     std::atomic<bool> ban_{false};   // PM
     std::atomic<float> boost_{0.f};  // PM
     int swa_guard_ = 0;              // PM

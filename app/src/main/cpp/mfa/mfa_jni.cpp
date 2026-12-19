@@ -207,6 +207,33 @@ Java_studio_primeminutes_core_llm_MfaEngine_nativeSetTokenTables(JNIEnv* env, jc
     catch (const std::exception& ex) { throwJava(env, ex.what()); }
 }
 
+// Diagnostic (Rc2ParityTest): teacher-force the next generate with [ids]; nativeForcedMisses returns (step, sampled, forced, gap) x n.
+JNIEXPORT void JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeSetForced(JNIEnv* env, jclass, jlong h, jintArray jids) {
+    if (!h) return;
+    std::vector<int> v;
+    if (jids) { v.resize(env->GetArrayLength(jids)); env->GetIntArrayRegion(jids, 0, (jsize)v.size(), reinterpret_cast<jint*>(v.data())); }
+    engine(h)->set_forced(std::move(v));
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeTableStats(JNIEnv* env, jclass, jlong h) {
+    std::vector<long long> o;
+    if (h) o = engine(h)->table_stats();
+    jlongArray a = env->NewLongArray((jsize)o.size());
+    env->SetLongArrayRegion(a, 0, (jsize)o.size(), reinterpret_cast<const jlong*>(o.data()));
+    return a;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeForcedMisses(JNIEnv* env, jclass, jlong h) {
+    std::vector<float> o;
+    if (h) for (const auto& m : engine(h)->forced_misses()) { o.push_back((float)m.step); o.push_back((float)m.sampled); o.push_back((float)m.forced); o.push_back(m.gap); }
+    jfloatArray a = env->NewFloatArray((jsize)o.size());
+    env->SetFloatArrayRegion(a, 0, (jsize)o.size(), o.data());
+    return a;
+}
+
 JNIEXPORT void JNICALL
 Java_studio_primeminutes_core_llm_MfaEngine_nativeSetBan(JNIEnv*, jclass, jlong h, jboolean on) { if (h) engine(h)->set_ban_active(on == JNI_TRUE); }
 

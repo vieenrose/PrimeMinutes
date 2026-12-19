@@ -17,7 +17,8 @@ for sid in sids:
     g=json.load(open(f"{R}/gen/all/{sid}.json"))
     ok=len(ids)==g["usage"]["prompt_tokens"]
     print(sid,len(ids),g["usage"]["prompt_tokens"],"PROMPT_OK" if ok else "PROMPT_MISMATCH",flush=True)
-    dev.append({"sid":sid,"transcript":tx,"ids":ids})
+    ref_ids=tok(g["raw_pass1"],add_special_tokens=False)["input_ids"]
+    dev.append({"sid":sid,"transcript":tx,"ids":ids,"ref_ids":ref_ids})
     ref[sid]={"dom":dom[sid],"prompt_tokens":g["usage"]["prompt_tokens"],"raw":g["raw"],"raw_pass1":g["raw_pass1"],
       "raw_pass1_ids":tok(g["raw_pass1"],add_special_tokens=False)["input_ids"],"prose":g["prose"],"plan":g.get("plan"),
       "finish_reason":g["finish_reason"],"fin_pass1":g.get("fin_pass1"),"restart_guard":g.get("restart_guard"),"v2_meta":g.get("v2_meta"),"usage":g["usage"]}

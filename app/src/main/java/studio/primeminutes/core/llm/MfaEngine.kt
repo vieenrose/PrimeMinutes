@@ -86,6 +86,15 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
         tablesKey = key
     }
 
+    /** Diagnostic (Rc2ParityTest): teacher-force the next [generate] with [ids] (the draws are recorded, not used). */
+    fun setForced(ids: IntArray) { lock.readLock().withLock { if (handle != 0L) nativeSetForced(handle, ids) } }
+
+    /** Diagnostic: exempt, script ban, kana, dividers, lead runs (- * _ x ge1..3), token-text hash of the v2.1 tables (empty before they are set). */
+    fun tableStats(): LongArray = lock.readLock().withLock { if (handle != 0L) nativeTableStats(handle) else LongArray(0) }
+
+    /** The steps of the last forced [generate] where the draw differed: (step, sampled, forced, processed-logit gap) x n. */
+    fun forcedMisses(): FloatArray = lock.readLock().withLock { if (handle != 0L) nativeForcedMisses(handle) else FloatArray(0) }
+
     /** Lift (false) or set the EOS ban of the running [generate]; callable from its token callback. */
     fun setBan(on: Boolean) { lock.readLock().withLock { if (handle != 0L) nativeSetBan(handle, on) } }
 
@@ -156,6 +165,9 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
         ): IntArray
         @JvmStatic private external fun nativeSetTokenTables(h: Long, blob: ByteArray, offsets: IntArray, vocab: Int, stops: IntArray, dividers: IntArray)
         @JvmStatic private external fun nativeVocab(h: Long): Int
+        @JvmStatic private external fun nativeSetForced(h: Long, ids: IntArray)
+        @JvmStatic private external fun nativeForcedMisses(h: Long): FloatArray
+        @JvmStatic private external fun nativeTableStats(h: Long): LongArray
         @JvmStatic private external fun nativeSetBan(h: Long, on: Boolean)
         @JvmStatic private external fun nativeSetEosBoost(h: Long, b: Float)
         @JvmStatic private external fun nativeSetSwaGuard(h: Long, window: Int)
