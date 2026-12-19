@@ -898,14 +898,21 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
             p.history_seed.assign(ids.end() - std::min<int>(n, p.history_prompt_tail), ids.end());
         Sampler sampler(p);
         const std::vector<int> forced = std::move(forced_);
-        forced_.clear(); forced_miss_.clear();
+        forced_.clear(); forced_miss_.clear(); forced_trace_.clear();
         int tok = ids.back(), pos = n - 1;
         for (int g = 0; g < max_new; ++g, ++pos) {
             if (pos >= (int)m.C) { reason = "ctx"; break; }
             if (cancel_) { reason = "cancel"; break; }
             sampler.set_step(pos + 1, g, max_new, (int)m.C);   // v2.1: the reference server's pos = fed position + 1
-            tok = sampler.sample(m.step(tok, pos), m.vocab, ban_, boost_.load());
+            const float* raw_l = m.step(tok, pos);
+            tok = sampler.sample(raw_l, m.vocab, ban_, boost_.load());
             if (g < (int)forced.size()) {   // PM diagnostic: teacher forcing
+                {   // trace: raw (softcapped) top-1 / forced value and the processed ones
+                    const float sc = p.softcap > 0.f ? p.softcap : 1.f;
+                    auto cap = [&](float v) { return p.softcap > 0.f ? sc * std::tanh(v / sc) : v; };
+                    int rid = 0; for (int i = 1; i < (int)m.vocab; ++i) if (raw_l[i] > raw_l[rid]) rid = i;
+                    forced_trace_.push_back({rid, cap(raw_l[rid]), cap(raw_l[forced[g]]), sampler.proc_best(), sampler.proc_at(sampler.proc_best()), sampler.proc_at(forced[g])});
+                }
                 if (tok != forced[g]) forced_miss_.push_back({g, tok, forced[g], sampler.gap_to(forced[g])});
                 tok = forced[g];
             }

@@ -12,6 +12,7 @@ import studio.primeminutes.core.llm.MfaEngine
 import studio.primeminutes.core.llm.MfaSession
 import studio.primeminutes.core.llm.SpTokenizer
 import studio.primeminutes.core.models.ModelCard
+import studio.primeminutes.core.reader.OptionC
 import studio.primeminutes.core.reader.OptionCDecoder
 import studio.primeminutes.core.reader.PostProcV2
 import studio.primeminutes.core.reader.ReaderProtocol
@@ -52,6 +53,27 @@ class Rc2ParityTest {
         e.setSwaGuard(512)                                            // as ReaderWorker: the SWA ring of Prime6
         card.onePass?.swaSnapshots?.takeIf { it > 0 }?.let(e::setSwaSnapshots)
         return Rig(e, tok, MfaSession(e, tok, card.sampler.topK, card.sampler.topP, template = card.template), card)
+    }
+
+    /** Prefill + the teacher-forced replay only (with the per-step raw/processed logit trace): `-e only sid -e minp N`. */
+    @Test fun forced() {
+        val out = File(checkNotNull(args.getString("out")) { "-e out" }).apply { mkdirs() }
+        val jobs = JSONObject(File(checkNotNull(args.getString("jobs"))).readText()).getJSONArray("jobs")
+        val only = args.getString("only")?.split(",")?.toSet()
+        rig().use { r ->
+            val op = checkNotNull(r.card.onePass)
+            for (i in 0 until jobs.length()) {
+                val j = jobs.getJSONObject(i)
+                val sid = j.getString("sid")
+                if (only != null && sid !in only) continue
+                val ids = j.getJSONArray("ids").let { a -> IntArray(a.length()) { a.getInt(it) } }
+                r.session.reset()
+                check(r.session.append(ids) == ids.size)
+                val f = forcedReplay(r, op, ids.size, j.getJSONArray("ref_ids"), args.getString("minp")?.toInt() ?: OptionC.minProse(OptionC.cjkChars(j.getString("transcript"))))
+                File(out, "$sid.forced.json").writeText(JSONObject().put("sid", sid).put("forced", f).toString())
+                android.util.Log.i(tag, "$sid forced done: ${f.getJSONArray("misses").length()} misses")
+            }
+        }
     }
 
     /** The reference's decode of each part (post-hoc guard order, or [online] as the lane), HF prompt ids. */
@@ -116,8 +138,10 @@ class Rc2ParityTest {
         val m = r.engine.forcedMisses()
         val misses = JSONArray()
         for (i in 0 until m.size / 4) misses.put(JSONObject().put("step", m[4 * i].toInt()).put("sampled", m[4 * i + 1].toInt()).put("forced", m[4 * i + 2].toInt()).put("gap", m[4 * i + 3].toDouble()))
+        val tr = r.engine.forcedTrace()
         r.session.replaceReply(promptLen, "")
         return JSONObject().put("steps", minOf(op.maxTokens, ids.size)).put("ref_tokens", ids.size).put("misses", misses).put("wall_s", (System.nanoTime() - t0) / 1e9)
+            .put("trace", JSONArray(tr.map { it.toDouble() }))
     }
 
     /** The v2.1 tables of this tokenizer against the reference server's log (exempt 276, script ban 42304, kana 4886, divider ids 68, `##` added 22). */

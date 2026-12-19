@@ -100,6 +100,9 @@ public:
         for (float v : work_) if (v > best) best = v;
         return best - work_[f];
     }
+    // Diagnostic: the processed logit at [i] / the processed argmax of the last sample() (plain path: not available).
+    float proc_at(int i) const { return (i >= 0 && i < (int)work_.size()) ? work_[i] : std::nanf(""); }
+    int proc_best() const { return work_.empty() ? -1 : (int)(std::max_element(work_.begin(), work_.end()) - work_.begin()); }
     const CtlStats* ctl_stats() const;
 
     const std::vector<int>& history() const { return hist_; }

@@ -234,6 +234,15 @@ Java_studio_primeminutes_core_llm_MfaEngine_nativeForcedMisses(JNIEnv* env, jcla
     return a;
 }
 
+JNIEXPORT jfloatArray JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeForcedTrace(JNIEnv* env, jclass, jlong h) {
+    std::vector<float> o;   // 6 per step: raw top-1 id, raw top-1, raw forced, processed best id, processed best, processed forced
+    if (h) for (const auto& m : engine(h)->forced_trace()) { o.push_back((float)m.raw_id); o.push_back(m.raw_v); o.push_back(m.raw_f); o.push_back((float)m.proc_id); o.push_back(m.proc_v); o.push_back(m.proc_f); }
+    jfloatArray a = env->NewFloatArray((jsize)o.size());
+    env->SetFloatArrayRegion(a, 0, (jsize)o.size(), o.data());
+    return a;
+}
+
 JNIEXPORT void JNICALL
 Java_studio_primeminutes_core_llm_MfaEngine_nativeSetBan(JNIEnv*, jclass, jlong h, jboolean on) { if (h) engine(h)->set_ban_active(on == JNI_TRUE); }
 

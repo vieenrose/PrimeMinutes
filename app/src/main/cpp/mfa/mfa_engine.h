@@ -28,6 +28,8 @@ struct Stats {
 
 // PM diagnostic: a step where the sampler would not have drawn the forced token (Engine::set_forced).
 struct ForcedMiss { int step; int sampled; int forced; float gap; };
+// Teacher-forced trace, one per step: raw (softcapped, unpenalized) top-1 id/value, raw value of the forced token, processed best id/value, processed value of the forced token.
+struct ForcedStep { int raw_id; float raw_v; float raw_f; int proc_id; float proc_v; float proc_f; };
 
 class Engine {
 public:
@@ -65,6 +67,7 @@ public:
     // and records every step where the draw differed, with the processed-logit gap. Cleared by that generate().
     void set_forced(std::vector<int> f) { forced_ = std::move(f); }
     const std::vector<ForcedMiss>& forced_misses() const { return forced_miss_; }
+    const std::vector<ForcedStep>& forced_trace() const { return forced_trace_; }
     // PM diagnostic: sizes of the v2.1 tables (exempt, script ban, kana, dividers, lead runs ge1..3 of - * _) and a hash of the token texts.
     std::vector<long long> table_stats() const;
     // PM: the graph is the int8 split-cache layout with per-token KV scales (Prime6).
@@ -100,6 +103,7 @@ private:
     std::atomic<bool> cancel_{false};
     std::vector<int> forced_;
     std::vector<ForcedMiss> forced_miss_;
+    std::vector<ForcedStep> forced_trace_;
     std::atomic<bool> ban_{false};   // PM
     std::atomic<float> boost_{0.f};  // PM
     int swa_guard_ = 0;              // PM

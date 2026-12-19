@@ -94,6 +94,8 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
 
     /** The steps of the last forced [generate] where the draw differed: (step, sampled, forced, processed-logit gap) x n. */
     fun forcedMisses(): FloatArray = lock.readLock().withLock { if (handle != 0L) nativeForcedMisses(handle) else FloatArray(0) }
+    /** Diagnostic: per forced step 6 floats (raw top-1 id, raw top-1, raw forced, processed best id, processed best, processed forced). */
+    fun forcedTrace(): FloatArray = lock.readLock().withLock { if (handle != 0L) nativeForcedTrace(handle) else FloatArray(0) }
 
     /** Lift (false) or set the EOS ban of the running [generate]; callable from its token callback. */
     fun setBan(on: Boolean) { lock.readLock().withLock { if (handle != 0L) nativeSetBan(handle, on) } }
@@ -167,6 +169,7 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
         @JvmStatic private external fun nativeVocab(h: Long): Int
         @JvmStatic private external fun nativeSetForced(h: Long, ids: IntArray)
         @JvmStatic private external fun nativeForcedMisses(h: Long): FloatArray
+        @JvmStatic private external fun nativeForcedTrace(h: Long): FloatArray
         @JvmStatic private external fun nativeTableStats(h: Long): LongArray
         @JvmStatic private external fun nativeSetBan(h: Long, on: Boolean)
         @JvmStatic private external fun nativeSetEosBoost(h: Long, b: Float)
