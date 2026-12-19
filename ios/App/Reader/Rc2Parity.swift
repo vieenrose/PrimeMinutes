@@ -4,6 +4,8 @@ import UIKit
 
 #if VOX_REAL_READER && VOX_DEV
 
+@_silgen_name("proc_pid_rusage") private func rc2_proc_pid_rusage(_ pid: Int32, _ flavor: Int32, _ buffer: UnsafeMutablePointer<rusage_info_t?>?) -> Int32
+
 /// The on-device parity run of Prime6 v2 RC2 (Option C, SamplerProfile v2.1, item 164): the Swift twin of Android's
 /// `Rc2ParityTest` (the same jobs file, the same outputs). Started by `VOX_RC2PARITY=parts|probes|speed` at launch; reads
 /// `Documents/rc2/jobs_dev.json` (the reference's HF-rendered prompt ids and transcripts, tools/rc2-parity/mkjobs.py) and the
@@ -22,6 +24,18 @@ enum Rc2Parity {
         _ = withUnsafeMutablePointer(to: &i) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(c)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &c) } }
         return Double(i.phys_footprint) / 1_048_576
     }
+    private static func residentMB() -> Double {
+        var i = task_vm_info_data_t(); var c = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        _ = withUnsafeMutablePointer(to: &i) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(c)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &c) } }
+        return Double(i.resident_size) / 1_048_576
+    }
+    private static func majorFaults() -> Int { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Int(u.ru_majflt) }
+    private static func diskReadMB() -> Double {
+        var ri = rusage_info_v4()
+        let r = withUnsafeMutablePointer(to: &ri) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rc2_proc_pid_rusage(getpid(), 4, $0) } }
+        return r == 0 ? Double(ri.ri_diskio_bytesread) / 1_048_576 : -1
+    }
+    private static func fileMB(_ path: String) -> Int { Int(((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0) / 1_048_576) }
     private static func say(_ s: String) {
         NSLog("RC2PARITY %@", s)
         let f = URL(fileURLWithPath: NSHomeDirectory() + "/Documents/rc2/log.txt")
@@ -32,13 +46,15 @@ enum Rc2Parity {
     struct Rig { let engine: MfaEngine; let tok: SpTokenizer; let session: MfaSession; let card: ModelCard }
 
     private static func rig(dir: String) throws -> Rig {
-        let card = ModelCard.load("prime6-v2-rc2")
+        let cardName = Dev.env["VOX_RC2_CARD"] ?? "prime6-v2-rc2"
+        let mainFile = Dev.env["VOX_RC2_MAIN"] ?? "optC_phaseB_opd80_main.tflite"
+        let card = ModelCard.load(cardName)
         let threads = Int(Dev.env["VOX_RC2_THREADS"] ?? "") ?? 4
         let tok = try SpTokenizer(path: dir + "/tokenizer.spiece")
         let t0 = Date()
-        let e = try MfaEngine(dir: dir, ctx: 32768, threads: threads, weightCache: dir + "/rc2.xnnpack_cache", stopIds: card.template.stopIds,
-                              main: "optC_phaseB_opd80_main.tflite")
-        say("engine loaded in \(Int(Date().timeIntervalSince(t0) * 1000)) ms, threads \(threads), footprint \(Int(footprintMB())) MB")
+        let e = try MfaEngine(dir: dir, ctx: Int(Dev.env["VOX_RC2_CTX"] ?? "") ?? 32768, threads: threads, weightCache: dir + "/" + mainFile + ".xnnpack_cache", stopIds: card.template.stopIds,
+                              main: mainFile)
+        say("engine loaded in \(Int(Date().timeIntervalSince(t0) * 1000)) ms, threads \(threads), card \(cardName), main \(mainFile) \(fileMB(dir + "/" + mainFile)) MB, weight cache \(fileMB(dir + "/" + mainFile + ".xnnpack_cache")) MB, per-layer \(fileMB(dir + "/per_layer_embedder_quantized.tflite")) MB, embedder \(fileMB(dir + "/embedder_quantized.tflite")) MB, footprint \(Int(footprintMB())) MB, resident \(Int(residentMB())) MB")
         e.setSwaGuard(512)
         if let n = card.onePass?.swaSnapshots, n > 0 { e.setSwaSnapshots(n) }
         return Rig(engine: e, tok: tok, session: MfaSession(engine: e, tok: tok, topK: card.sampler.topK, topP: card.sampler.topP, template: card.template), card: card)
@@ -154,18 +170,20 @@ enum Rc2Parity {
     /// Peak memory and speed at ~4k and ~29k tokens.
     private static func speed(_ r: Rig, _ jobs: [[String: Any]], _ out: String) throws {
         var rows: [[String: Any]] = []
-        for target in [4000, 29000] {
+        for target in (Dev.env["VOX_RC2_TARGETS"]?.split(separator: ",").compactMap { Int($0) } ?? [4000, 29000]) {
             let j = jobs.min { abs(ints($0["ids"]).count - target) < abs(ints($1["ids"]).count - target) }!
             let ids = ints(j["ids"])
             r.session.reset()
             let t0 = Date()
             guard r.session.append(ids) == ids.count else { throw ReaderError(description: "speed append") }
             let pf = Date().timeIntervalSince(t0)
+            let f0 = majorFaults(); let res0 = residentMB(); let dk0 = diskReadMB()
             _ = r.session.generateControlled(maxTokens: 64, sampler: r.card.sampler, controls: DecodeControls(), ban: [], seed: 1, guard: nil, onToken: { _ in })
+            let faults = majorFaults() - f0; let res1 = residentMB(); let dkMB = diskReadMB() - dk0
             let st = r.engine.lastStats   // prefilled, reused, generated, prefill_s, decode_s
             let row: [String: Any] = ["sid": j["sid"] as! String, "prompt_tokens": ids.count, "prefill_s": pf, "prefill_tok_s": Double(ids.count) / pf,
-                                      "decode_tok_s": st[2] / max(st[4], 0.001), "vm_hwm_mb": peakMB(), "rss_mb": footprintMB()]
-            say("speed \(ids.count) tok: prefill \(Int(Double(ids.count) / pf)) tok/s, decode \(String(format: "%.2f", st[2] / max(st[4], 0.001))) tok/s, peak \(Int(peakMB())) MB")
+                                      "decode_tok_s": st[2] / max(st[4], 0.001), "vm_hwm_mb": peakMB(), "rss_mb": footprintMB(), "resident_mb": res1, "major_faults_decode": faults, "disk_read_mb_decode": dkMB, "available_mb": Double(os_proc_available_memory()) / 1_048_576]
+            say("speed \(ids.count) tok: prefill \(Int(Double(ids.count) / pf)) tok/s, decode \(String(format: "%.2f", st[2] / max(st[4], 0.001))) tok/s, peak \(Int(peakMB())) MB, footprint \(Int(footprintMB())) MB, resident \(Int(res0)) -> \(Int(res1)) MB, available \(Int(Double(os_proc_available_memory()) / 1_048_576)) MB, major faults in decode \(faults), disk read \(Int(dkMB)) MB in 64 tokens")
             rows.append(row)
         }
         if let d = try? JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys]) { try? d.write(to: URL(fileURLWithPath: out + "/speed.json")) }
