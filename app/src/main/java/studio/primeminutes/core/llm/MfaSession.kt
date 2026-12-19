@@ -89,6 +89,26 @@ class MfaSession(
         return generateExt(maxTokens, stop, sampler, ban, seed, null, onToken)
     }
 
+    override fun generateControlled(
+        maxTokens: Int, stop: String, sampler: studio.primeminutes.core.models.SamplerProfile, controls: DecodeControls,
+        ban: Set<Int>, guard: studio.primeminutes.core.reader.GenerationGuard?, seed: Int, onToken: (String) -> Unit,
+    ): String {
+        lastStop = false
+        val raw = generateExt(maxTokens, stop, sampler, ban, seed, guard, onToken, controls)
+        return if (guard == null) raw else guard.finish(if (stop.isEmpty()) raw else raw.substringBefore(stop))
+    }
+
+    override var lastTokens: IntArray = IntArray(0)
+        private set
+    override var lastCtl: CtlInfo? = null
+        private set
+    override val lastFill: Triple<Int, Int, Boolean>? get() = engine.lastStats?.let { Triple(it.prefilled, it.reused, it.rewound) }
+
+    override fun replaceReply(keep: Int, text: String) {
+        while (seq.size > keep) seq.removeAt(seq.size - 1)
+        seq += tokenize(text, false).toList()
+    }
+
     /** [generateWith] with a [guard] steering the stop ids' bias per step (MfaEngine.setEosBoost) and able to end
      *  the reply; the returned text is [GenerationGuard.finish]ed (the cache keeps every generated token). */
     override fun generateGuarded(
@@ -101,14 +121,21 @@ class MfaSession(
 
     private fun generateExt(
         maxTokens: Int, stop: String, sampler: studio.primeminutes.core.models.SamplerProfile, ban: Set<Int>, seed: Int,
-        guard: studio.primeminutes.core.reader.GenerationGuard?, onToken: (String) -> Unit,
+        guard: studio.primeminutes.core.reader.GenerationGuard?, onToken: (String) -> Unit, controls: DecodeControls? = null,
     ): String {
         val gen = ArrayList<Int>()
         var shown = ""
         var stopped = false
         val room = engine.context - seq.size - 1
         if (room <= 0 || cancelled) return ""
-        val ns = NativeSampler.of(sampler, sampler.temp, seed, ban) { tok.idsContaining(it) }
+        // v2.1: Kana are banned too when the whole prompt (the sequence so far) holds fewer than 3 (the reference counts `text`)
+        val v21 = sampler.v21
+        val ctl = if (v21 != null && v21.scriptBan) {
+            val kana = KANA.findAll(tok.decode(seq.toIntArray())).count()
+            DecodeControls(controls?.minProseChars ?: 0, kana < v21.kanaBanBelow)
+        } else controls
+        val ns = NativeSampler.of(sampler, sampler.temp, seed, ban, ctl, { tok.idsContainingText(it) }) { tok.idsContaining(it) }
+        if (ns.features != 0 || ns.minProse != 0) sampler.v21?.let { engine.setTokenTables(tok, it.dividerIds, template.stopIds) }
         val out = engine.generate(seq.toIntArray(), minOf(maxTokens, room), ns) { id ->
             gen += id
             val text = tok.decode(gen.toIntArray())
@@ -122,10 +149,14 @@ class MfaSession(
         var text = tok.decode(kept.toIntArray())
         if (stopped) text = text.substring(0, text.indexOf(stop) + stop.length)
         seq += kept
+        lastTokens = out
+        lastCtl = engine.lastStats?.ctl
         // The engine returns the end-of-turn id it stopped on (the callback never sees it).
         lastStop = stopped || out.lastOrNull()?.let { it in template.stopIds } == true
         return text
     }
+
+    private val KANA = Regex("[\u3040-\u30ff]")
 
     override fun idsContaining(chars: String): Set<Int> = tok.idsContaining(chars).toSet()
 

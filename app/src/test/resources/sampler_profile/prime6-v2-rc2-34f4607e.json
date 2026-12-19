@@ -1,0 +1,104 @@
+{
+ "order": [
+  "logit_bias",
+  "repeat_penalty",
+  "dry",
+  "top_k",
+  "top_p",
+  "min_p",
+  "temperature",
+  "sample"
+ ],
+ "logit_softcap": 30.0,
+ "history": {
+  "prompt_tail_tokens": 1024,
+  "include_generated": true
+ },
+ "repeat_penalty": {
+  "value": 1.05,
+  "last_n": 256,
+  "exempt": "numeric + [m:ss]-anchor tokens only (chars []0-9０-９%％.,:/億萬千百元年月日號倍成點) and <eos>/<turn|>; prose words and prose punctuation are NOT exempt"
+ },
+ "dry": {
+  "multiplier": 0.8,
+  "base": 1.75,
+  "allowed_length": 2,
+  "last_n": 512,
+  "exempt": null,
+  "sequence_breakers_contain": [
+   "\n",
+   ":",
+   "\"",
+   "*",
+   "##"
+  ],
+  "same_at_T0": true
+ },
+ "top_k": 40,
+ "top_p": 0.95,
+ "min_p": 0.05,
+ "temperature": 0.0,
+ "seed": 1,
+ "max_tokens_per_part": 3000,
+ "stop_ids": [
+  1,
+  106
+ ],
+ "min_length": {
+  "min_prose_chars_body": "max(850, min(1480, int(0.74 * TARGET_MIN)))",
+  "target_min": "max(1150, min(2000, int(0.080 * cjk_src + 640)))",
+  "body_chars": "generated chars excluding the '# 計畫：' plan line, [m:ss] anchors and whitespace",
+  "ban_ids_until_min": [
+   1,
+   106
+  ],
+  "ban_section_ids_after_plan": [
+   1408,
+   11722
+  ],
+  "eos_release": {
+   "ctx": "pos >= CTX-64",
+   "max_tokens": "n_out >= max_tokens-32",
+   "loop": "last 64 chars occurred >= 3 times (every 16 steps)",
+   "rep_stall": "every 16 steps once body >= 750: 1 - distinct/total 4-grams over the last 320 non-whitespace chars >= 0.25",
+   "anchor_stall": "same [m:ss] anchor >= 5 times in the last 400 chars"
+  }
+ },
+ "merge": {
+  "max_sections_per_part": 6,
+  "max_chars_per_part": 2000
+ },
+ "title": {
+  "grammar": "root ::= [^\\n#\\[\\]「」\"]{4,36}",
+  "max_tokens": 64,
+  "temperature": 0
+ },
+ "prefill_chunk": 512,
+ "threads_a53": 5,
+ "restart_guard": {
+  "mode": "v2.1",
+  "cuts": [
+   "post_conclusion",
+   "replay_8gram (>=60 %)",
+   "title_overlap (>=0.65)",
+   "replan",
+   "sent_replay: 3 consecutive sentences with >= 68 % seen 8-grams (>= 10 grams; sections>=n_plan or offset>=550) OR a 5th same-[m:ss]+same-4char-prefix sentence in a paragraph"
+  ],
+  "ts_wrap": false,
+  "standalone_dividers": "dropped"
+ },
+ "sampler_profile_version": "v2.1",
+ "script_ban": {
+  "hangul": true,
+  "cyrillic": true,
+  "arabic": true,
+  "thai": true,
+  "devanagari": true,
+  "kana_if_prompt_kana_lt": 3
+ },
+ "divider_ban": {
+  "ids": "divider_ids.csv",
+  "line_guard": "2-token runs of -/*/_ completing a divider at line start"
+ },
+ "postproc": "v2nocap (merge6 + K=1 bypass <= 2400 + flatten_lists, no extra ceiling)"
+}

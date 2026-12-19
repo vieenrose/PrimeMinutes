@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "decode_ctl.h"   // PM
 #include "sampler.h"   // PM
 
 namespace mfa {
@@ -22,7 +23,13 @@ struct Stats {
     double prefill_s = 0, decode_s = 0;
     std::string reason;    // stop | length | cancel | ctx
     bool rewound = false;  // PM: the SWA guard refused a backward edit (snapshot or prefill from 0)
+    CtlStats ctl;          // PM: SamplerProfile v2.1 controller counters (zero without the controls)
 };
+
+// PM diagnostic: a step where the sampler would not have drawn the forced token (Engine::set_forced).
+struct ForcedMiss { int step; int sampled; int forced; float gap; };
+// Teacher-forced trace, one per step: raw (softcapped, unpenalized) top-1 id/value, raw value of the forced token, processed best id/value, processed value of the forced token.
+struct ForcedStep { int raw_id; float raw_v; float raw_f; int proc_id; float proc_v; float proc_f; };
 
 class Engine {
 public:
@@ -56,6 +63,13 @@ public:
     void set_swa_snapshots(int n);
     // PM: forget the cache (next request prefills from 0), zero the kv_scale_* buffers, drop SWA snapshots.
     void reset();
+    // PM diagnostic (the on-device parity run): the next generate() feeds these tokens instead of its draws (teacher forcing)
+    // and records every step where the draw differed, with the processed-logit gap. Cleared by that generate().
+    void set_forced(std::vector<int> f) { forced_ = std::move(f); }
+    const std::vector<ForcedMiss>& forced_misses() const { return forced_miss_; }
+    const std::vector<ForcedStep>& forced_trace() const { return forced_trace_; }
+    // PM diagnostic: sizes of the v2.1 tables (exempt, script ban, kana, dividers, lead runs ge1..3 of - * _) and a hash of the token texts.
+    std::vector<long long> table_stats() const;
     // PM: the graph is the int8 split-cache layout with per-token KV scales (Prime6).
     bool per_token_kv() const;
 
@@ -79,14 +93,22 @@ public:
     // Gemma 4's (<turn|>, <eos>, 50) so an old caller keeps working.
     void set_stops(std::vector<int> stops) { stops_ = std::move(stops); }
 
+    // PM: the tokenizer's token texts and derived masks (SamplerProfile v2.1 controls, decode_ctl.h). The sampler
+    // uses them when a request sets v21_features / min_prose_chars and carries no tables of its own.
+    void set_token_tables(std::shared_ptr<const TokenTables> t) { tables_ = std::move(t); }
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     std::atomic<bool> cancel_{false};
+    std::vector<int> forced_;
+    std::vector<ForcedMiss> forced_miss_;
+    std::vector<ForcedStep> forced_trace_;
     std::atomic<bool> ban_{false};   // PM
     std::atomic<float> boost_{0.f};  // PM
     int swa_guard_ = 0;              // PM
     std::vector<int> stops_{106, 1, 50};
+    std::shared_ptr<const TokenTables> tables_;   // PM
 };
 
 }  // namespace mfa

@@ -25,7 +25,7 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
     /** What the last [generate] call did. [rewound]: the SWA guard refused a backward edit and the
      *  prompt was prefilled from 0 ([setSwaGuard]). */
     data class Stats(val prefilled: Int, val reused: Int, val generated: Int, val prefillSec: Double, val decodeSec: Double,
-                     val rewound: Boolean = false)
+                     val rewound: Boolean = false, val ctl: CtlInfo? = null)
 
     var lastStats: Stats? = null
         private set
@@ -57,15 +57,45 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
     fun generate(ids: IntArray, maxNew: Int, sampler: NativeSampler, onToken: TokenCallback? = null): IntArray {
         lock.readLock().withLock {
             check(handle != 0L) { "engine closed" }
-            val st = DoubleArray(6)
+            val st = DoubleArray(13)
             val out = MfaCompute.run {
                 nativeGenerateEx(handle, ids, maxNew, sampler.f, sampler.i, sampler.breakers, sampler.biasIds, sampler.biasValues,
                     sampler.banIds, null, onToken, st)
             }
-            lastStats = Stats(st[0].toInt(), st[1].toInt(), st[2].toInt(), st[3], st[4], st[5] != 0.0)
+            val ctl = if (sampler.features != 0 || sampler.minProse != 0)
+                CtlInfo(st[6].toInt(), st[7].toInt(), st[8].toInt(), st[9].toInt(), st[10].toInt(), st[11], st[12].toInt()) else null
+            lastStats = Stats(st[0].toInt(), st[1].toInt(), st[2].toInt(), st[3], st[4], st[5] != 0.0, ctl)
             return out
         }
     }
+
+    private var tablesKey: Int? = null
+
+    /**
+     * The tokenizer's token texts and the profile's divider ids: the tables of the SamplerProfile v2.1 controls (a
+     * call asking for them needs these). Built once per tokenizer / divider list (~0.3 s, a few MB).
+     */
+    fun setTokenTables(tok: SpTokenizer, dividerIds: List<Int>, stopIds: Set<Int>) {
+        val key = 31 * System.identityHashCode(tok) + dividerIds.hashCode() * 17 + stopIds.hashCode()
+        if (tablesKey == key) return
+        val (blob, offsets) = tok.tokenTexts()
+        lock.readLock().withLock {
+            check(handle != 0L) { "engine closed" }
+            nativeSetTokenTables(handle, blob, offsets, nativeVocab(handle), stopIds.sorted().toIntArray(), dividerIds.toIntArray())
+        }
+        tablesKey = key
+    }
+
+    /** Diagnostic (Rc2ParityTest): teacher-force the next [generate] with [ids] (the draws are recorded, not used). */
+    fun setForced(ids: IntArray) { lock.readLock().withLock { if (handle != 0L) nativeSetForced(handle, ids) } }
+
+    /** Diagnostic: exempt, script ban, kana, dividers, lead runs (- * _ x ge1..3), token-text hash of the v2.1 tables (empty before they are set). */
+    fun tableStats(): LongArray = lock.readLock().withLock { if (handle != 0L) nativeTableStats(handle) else LongArray(0) }
+
+    /** The steps of the last forced [generate] where the draw differed: (step, sampled, forced, processed-logit gap) x n. */
+    fun forcedMisses(): FloatArray = lock.readLock().withLock { if (handle != 0L) nativeForcedMisses(handle) else FloatArray(0) }
+    /** Diagnostic: per forced step 6 floats (raw top-1 id, raw top-1, raw forced, processed best id, processed best, processed forced). */
+    fun forcedTrace(): FloatArray = lock.readLock().withLock { if (handle != 0L) nativeForcedTrace(handle) else FloatArray(0) }
 
     /** Lift (false) or set the EOS ban of the running [generate]; callable from its token callback. */
     fun setBan(on: Boolean) { lock.readLock().withLock { if (handle != 0L) nativeSetBan(handle, on) } }
@@ -135,6 +165,12 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
             h: Long, ids: IntArray, maxNew: Int, f: FloatArray, i: IntArray, breakers: IntArray?, biasIds: IntArray?,
             biasVals: FloatArray?, ban: IntArray?, historySeed: IntArray?, cb: TokenCallback?, stats: DoubleArray,
         ): IntArray
+        @JvmStatic private external fun nativeSetTokenTables(h: Long, blob: ByteArray, offsets: IntArray, vocab: Int, stops: IntArray, dividers: IntArray)
+        @JvmStatic private external fun nativeVocab(h: Long): Int
+        @JvmStatic private external fun nativeSetForced(h: Long, ids: IntArray)
+        @JvmStatic private external fun nativeForcedMisses(h: Long): FloatArray
+        @JvmStatic private external fun nativeForcedTrace(h: Long): FloatArray
+        @JvmStatic private external fun nativeTableStats(h: Long): LongArray
         @JvmStatic private external fun nativeSetBan(h: Long, on: Boolean)
         @JvmStatic private external fun nativeSetEosBoost(h: Long, b: Float)
         @JvmStatic private external fun nativeSetSwaGuard(h: Long, window: Int)
@@ -180,6 +216,19 @@ class SpTokenizer private constructor(@Volatile private var handle: Long) : Clos
     }
     private val breakerCache = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
 
+    /** Ids whose piece contains the substring [sub] (the DRY breaker `##` of SamplerProfile v2.1). */
+    fun idsContainingText(sub: String): IntArray = lock.readLock().withLock {
+        if (handle == 0L) IntArray(0) else breakerCache.getOrPut("\u0000$sub") { nativeIdsContainingText(handle, sub) }
+    }
+
+    /** The text of every id as the HF tokenizer's `decode([id])` gives it (`▁` a space, byte pieces below 0x80 their
+     *  character, the others U+FFFD): the concatenated UTF-8 bytes and size + 1 offsets. */
+    fun tokenTexts(): Pair<ByteArray, IntArray> = lock.readLock().withLock {
+        if (handle == 0L) return@withLock ByteArray(0) to IntArray(1)
+        val offsets = IntArray(nativePieceCount(handle) + 1)
+        nativeTokenTexts(handle, offsets) to offsets
+    }
+
     fun decode(ids: IntArray): String = lock.readLock().withLock {
         if (handle == 0L) "" else String(nativeDecode(handle, ids), Charsets.UTF_8)
     }
@@ -197,6 +246,9 @@ class SpTokenizer private constructor(@Volatile private var handle: Long) : Clos
         @JvmStatic private external fun nativeEncode(h: Long, text: String): IntArray
         @JvmStatic private external fun nativeDecode(h: Long, ids: IntArray): ByteArray
         @JvmStatic private external fun nativeIdsContaining(h: Long, chars: String): IntArray
+        @JvmStatic private external fun nativeIdsContainingText(h: Long, sub: String): IntArray
+        @JvmStatic private external fun nativeTokenTexts(h: Long, offsets: IntArray): ByteArray
+        @JvmStatic private external fun nativePieceCount(h: Long): Int
         @JvmStatic private external fun nativeFree(h: Long)
     }
 }

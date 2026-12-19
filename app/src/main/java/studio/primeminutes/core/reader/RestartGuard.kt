@@ -13,11 +13,19 @@ import org.json.JSONObject
  * reply is cut right before the first such line, and the part ends (no min-length extension after a cut).
  *
  * Line-for-line port of the Python: the same regexes with Python's `\s` (str.isspace) and `\d` (Unicode Nd),
- * `str.strip()`, 8-grams over code points; [apply] is `_rg_apply` (plan line kept in front). The v2 rules
- * (sentence replay, malformed / far anchors) are not ported: only v1 is a shipping candidate.
+ * `str.strip()`, 8-grams over code points; [apply] is `_rg_apply` (plan line kept in front).
+ *
+ * [Mode.V2_1] is `restart_guard_v2_1.py` (SamplerProfile v2.1, Prime6 v2 Option C RC2, item 164), the guard of the
+ * published `sampler_profile.json` (`restart_guard.mode: "v2.1"`): [guardV21]. It never cuts on a divider before the
+ * conclusion (a stray divider line is dropped from the kept text; the dividers are banned at decode time), and cuts at
+ * the first of: `post_conclusion` (a divider or a bold timestamped title after `## 待辦` / `## 決定`), `replan`,
+ * `title_overlap` (4-gram Jaccard >= 0.65 or equal normalised titles), `replay_8gram` (>= 60 % of a line's 8-grams seen,
+ * once the plan's topics are written) and `sent_replay` (intra-paragraph loops: 3 consecutive sentences replaying earlier
+ * ones, a 5th sentence citing the same anchor with the same 4-character start, or a recap after the plan's topics). The
+ * opt-in rules of the reference that are off in the published profile (`ts_wrap`, far / malformed anchors) are not ported.
  */
 object RestartGuard {
-    enum class Mode { NONE, V1 }
+    enum class Mode { NONE, V1, V2_1 }
 
     const val KEY = "restart_guard"
 
@@ -25,8 +33,13 @@ object RestartGuard {
     fun parseMode(value: String?): Mode = when (value?.trim()) {
         null, "", "none" -> Mode.NONE
         "v1" -> Mode.V1
-        else -> error("restart_guard '$value' (supported: v1, none)")
+        "v2.1", "v2_1" -> Mode.V2_1
+        else -> error("restart_guard '$value' (supported: v1, v2.1, none)")
     }
+
+    /** A `restart_guard` entry: the string of a card, or the published profile's object (`{"mode": "v2.1", ...}`). */
+    private fun modeEntry(o: JSONObject): Mode =
+        if (o.isNull(KEY)) Mode.NONE else (o.optJSONObject(KEY)?.let { parseMode(it.optString("mode", "none")) } ?: parseMode(o.getString(KEY)))
 
     /**
      * The mode a sampler_profile.json-shaped object asks for: its top-level `restart_guard`, else
@@ -34,9 +47,9 @@ object RestartGuard {
      */
     fun modeOf(o: JSONObject?): Mode? {
         if (o == null) return null
-        if (o.has(KEY)) return parseMode(if (o.isNull(KEY)) null else o.getString(KEY))
+        if (o.has(KEY)) return modeEntry(o)
         val ml = o.optJSONObject("min_length") ?: return null
-        if (ml.has(KEY)) return parseMode(if (ml.isNull(KEY)) null else ml.getString(KEY))
+        if (ml.has(KEY)) return modeEntry(ml)
         return null
     }
 
@@ -44,11 +57,12 @@ object RestartGuard {
     data class Cut(val text: String, val line: Int?, val reason: String?)
 
     // Python's `\s` for str patterns (= str.isspace, checked over every code point on CPython 3.14).
-    private const val WS = "[\\t\\n\\u000B\\f\\r\\u001C-\\u001F \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]"
+    internal const val WS = "[\\t\\n\\u000B\\f\\r\\u001C-\\u001F \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]"
     private val DIV = Regex("^$WS*(?:-{3,}|\\*{3,}|_{3,})$WS*$")
     private val BOLD = Regex("^$WS*\\*\\*[^*\\n]{1,40}\\*\\*")
     private val REPLAN = Regex("^$WS*[#*]*$WS*計畫[：:]")
     private val TS = Regex("\\[\\p{Nd}{1,3}(?::\\p{Nd}{2}){1,2}\\]")
+    private val PLAN_START = Regex("^$WS*# ?計畫[：:]")
     private val PLAN = Regex("^$WS*(# ?計畫[：:][^\\n]*)\\n+")
 
     internal fun isPySpace(c: Int): Boolean = when (c) {
@@ -112,10 +126,144 @@ object RestartGuard {
         return Cut(prose, null, null)
     }
 
-    /** `_rg_apply`: [text] (a whole reply, plan line first) cut at its first restart; unchanged without one. */
-    fun apply(text: String): Cut {
+
+    // ---- restart_guard_v2_1.py ----------------------------------------------------------------------------------
+
+    private val ANCHOR = Regex("\\[(\\p{Nd}{1,3}(?::\\p{Nd}{2}){1,2})\\]")
+    private val BOLD_TS = Regex("^$WS*\\*\\*[^*\\n]+\\*\\*$WS*[(（]\\p{Nd}+:\\p{Nd}+")
+    private val TODO_HEAD = Regex("^$WS*#+$WS*(?:待辦|決定)")
+    private val SENT_SPLIT = Regex("[^。！？\\n]+[。！？]?")
+    private val DANGLING_TITLE = Regex("(?:^|\\n)[ \\t]*##[^\\n]*$")
+    private const val SENT_OFFSET = 550
+    private const val SENT_RATIO = 0.68
+    private const val SENT_SAME_ANCHOR = 5
+    private const val SENT_STREAK = 3
+    private const val RECAP_CONT = 0.35
+    private const val RECAP_STREAK = 2
+
+    /** `g4`: the 4-code-point substrings of the [norm]ed text. */
+    private fun grams4(s: String): Set<String> {
+        val cp = norm(s).codePoints().toArray()
+        val out = HashSet<String>()
+        for (j in 0 until maxOf(0, cp.size - 3)) out += String(cp, j, 4)
+        return out
+    }
+
+    private fun cpLen(s: String) = s.codePointCount(0, s.length)
+
+    /**
+     * `sent_loop_cut`: the char offset in line [l] of the first looping sentence, or null; adds the 8-grams of every
+     * sentence of the line to [seen8Sents] (and the anchors' 4-grams to [anchorG4]).
+     */
+    private fun sentLoopCut(l: String, seen8Sents: MutableSet<String>, nPlanOk: Boolean, anchorG4: MutableMap<String, MutableList<Set<String>>>, extraSection: Boolean): Int? {
+        val groups = HashMap<Pair<String, String>, Int>()
+        var spos = 0
+        var run = 0
+        var rrunFirst = -1
+        var runFirst = -1
+        var rrun = 0
+        for (m in SENT_SPLIT.findAll(l)) {
+            val sent = m.value
+            var k = l.indexOf(sent, spos); if (k < 0) k = spos
+            spos = k + sent.length
+            if (pyStrip(sent).isEmpty()) continue
+            val sg = grams8(sent)
+            val bad = (nPlanOk || k >= SENT_OFFSET) && sg.size >= 10 && sg.count { it in seen8Sents }.toDouble() / sg.size >= SENT_RATIO
+            if (bad) { if (run == 0) runFirst = k; run++ } else run = 0
+            if (run >= SENT_STREAK) return runFirst
+            val anchors = ANCHOR.findAll(sent).map { it.groupValues[1] }.toSet()
+            val pre = norm(TS.replace(sent, "")).let { n -> n.substring(0, n.offsetByCodePoints(0, minOf(4, cpLen(n)))) }
+            val sg4 = grams4(TS.replace(sent, ""))
+            var recap = false
+            if (anchors.isNotEmpty() && sg4.isNotEmpty() && anchors.all { it in anchorG4 }) {
+                recap = anchors.all { a -> anchorG4.getValue(a).maxOf { o -> sg4.count { it in o }.toDouble() / sg4.size } >= RECAP_CONT }
+            }
+            if (recap && extraSection) { if (rrun == 0) rrunFirst = k; rrun++ } else rrun = 0
+            for (a in anchors) anchorG4.getOrPut(a) { ArrayList() } += sg4
+            if (rrun >= RECAP_STREAK) return rrunFirst
+            if (anchors.isNotEmpty() && cpLen(pre) >= 4) {
+                for (a in anchors) {
+                    val key = a to pre
+                    val c = (groups[key] ?: 0) + 1
+                    groups[key] = c
+                    if (c >= SENT_SAME_ANCHOR) return k
+                }
+            }
+            seen8Sents += sg
+        }
+        return null
+    }
+
+    /** `restart_guard_v2_1.guard(prose, plan)` (no valid timestamps, `ts_wrap` and the opt-in sentence checks off). */
+    fun guardV21(prose: String, plan: String?): Cut {
+        val nPlan = if (!plan.isNullOrEmpty()) plan.count { it == '；' } + 1 else 6
+        val lines = prose.split("\n")
+        val titles = ArrayList<Pair<Set<String>, String>>()
+        val seen8 = HashSet<String>()
+        val seen8Sents = HashSet<String>()
+        val anchorG4 = HashMap<String, MutableList<Set<String>>>()
+        val keptDiv = HashSet<Int>()
+        var sections = 0
+        var pos = 0
+        var todo = false
+        fun cut(i: Int, why: String) = Cut(pyRstrip(prose.substring(0, pos)), i, why)
+        for ((i, l) in lines.withIndex()) {
+            val s = pyStrip(l)
+            if (s.isNotEmpty() && REPLAN.containsMatchIn(s)) return cut(i, "replan")
+            if (s.startsWith("## ")) {
+                val t = grams4(s.substring(3)); val tn = norm(s.substring(3))
+                for ((old, oldn) in titles) {
+                    if (t.isNotEmpty() && old.isNotEmpty() && t.count { it in old }.toDouble() / (t.size + old.size - t.count { it in old }) >= 0.65) return cut(i, "title_overlap")
+                    if (cpLen(tn) >= 2 && tn == oldn) return cut(i, "title_overlap")
+                }
+                titles += t to tn; sections++
+            }
+            if (TODO_HEAD.containsMatchIn(s)) todo = true
+            if (todo && s.isNotEmpty() && (DIV.containsMatchIn(s) || BOLD_TS.containsMatchIn(s))) return cut(i, "post_conclusion")
+            if (DIV.containsMatchIn(s) && !todo) { keptDiv += i; pos += l.length + 1; continue }   // a stray divider: neither a cut nor counted
+            if (s.isNotEmpty() && !s.startsWith("## ") && !DIV.containsMatchIn(s)) {
+                val k = sentLoopCut(l, seen8Sents, sections >= nPlan, anchorG4, sections > nPlan)
+                if (k != null) return Cut(pyRstrip(DANGLING_TITLE.replace(pyRstrip(prose.substring(0, pos + k)), "")), i, "sent_replay")
+            }
+            if (sections >= nPlan && s.isNotEmpty() && !s.startsWith("## ")) {
+                val g = grams8(s)
+                if (g.size >= 10 && g.count { it in seen8 }.toDouble() / g.size >= 0.6) return cut(i, "replay_8gram")
+            }
+            seen8 += grams8(s); pos += l.length + 1
+        }
+        val kept = if (keptDiv.isEmpty()) prose else lines.filterIndexed { j, _ -> j !in keptDiv }.joinToString("\n")
+        return Cut(kept, null, null)
+    }
+
+    /** `restart_guard_v2_1.state`: the latest `[m:ss]` cited, whether `## 待辦` / `## 決定` was opened, the `## ` sections. */
+    data class State(val maxTs: Int, val todoSeen: Boolean, val sections: Int)
+
+    fun state(prose: String): State {
+        var mx = 0; var todo = false; var sec = 0
+        for (l in prose.split("\n")) {
+            val s = pyStrip(l)
+            if (s.startsWith("## ")) sec++
+            if (TODO_HEAD.containsMatchIn(s)) todo = true
+            for (a in ANCHOR.findAll(l)) mx = maxOf(mx, toSec(a.groupValues[1]))
+        }
+        return State(mx, todo, sec)
+    }
+
+    /** `tosec`: `[h:]m:ss` in seconds. */
+    fun toSec(a: String): Int = a.split(":").fold(0) { acc, x -> acc * 60 + x.toInt() }
+
+    /** `_cut2` of onepass_v2_1.py: [text] (a whole reply, plan line first) through [guardV21]; the plan line is put back in
+     *  front and, unlike [apply], the text is returned rewritten (stray dividers dropped) even when nothing is cut. */
+    fun cutV21(text: String): Cut {
         val (pl, body) = splitPlan(pyStrip(text))
-        val c = guard(body, pl ?: "")
+        val c = guardV21(body, pl ?: "")
+        return Cut((if (pl != null) pl + "\n\n" else "") + c.text, c.line, c.reason)
+    }
+
+    /** `_rg_apply`: [text] (a whole reply, plan line first) cut at its first restart; unchanged without one. */
+    fun apply(text: String, mode: Mode = Mode.V1): Cut {
+        val (pl, body) = splitPlan(pyStrip(text))
+        val c = if (mode == Mode.V2_1) guardV21(body, pl ?: "") else guard(body, pl ?: "")
         if (c.reason == null) return Cut(text, null, null)
         return Cut((if (pl != null) pl + "\n\n" else "") + c.text, c.line, c.reason)
     }
@@ -126,26 +274,41 @@ object RestartGuard {
      * keeps earlier lines, so stopping there is what the post-hoc cut of the whole reply gives). [finish] is that
      * post-hoc cut (it also catches a restart on an unterminated last line, and is all a fake engine applies).
      */
-    class Online : GenerationGuard {
+    class Online(
+        private val mode: Mode = Mode.V1,
+        /** Text already written before the generated one (a min-length round continues a reply): the guard sees both. */
+        private val prefix: String = "",
+        /** [finish] keeps the text as generated (the caller cuts it itself); [cut] is still set. */
+        private val keepRaw: Boolean = false,
+    ) : GenerationGuard {
         /** The cut [finish] applied, or null. */
         var cut: Cut? = null
             private set
+        /** The streaming check ended the generation at a complete line. */
+        var stopped = false
+            private set
         private var lastNl = -1
 
-        override fun step(text: String): GenerationGuard.Step {
+        override fun step(text: String): GenerationGuard.Step = step0(prefix + text).also { if (it.stop) stopped = true }
+
+        private fun step0(text: String): GenerationGuard.Step {
             val nl = text.lastIndexOf('\n')
             if (nl > lastNl) {
                 lastNl = nl
-                if (apply(text.substring(0, nl + 1)).reason != null) return GenerationGuard.Step(stop = true)
+                val head = text.substring(0, nl + 1)
+                // Only the plan line so far: its body is not written yet (the plan regex needs the lines after it), so the
+                // plan line would read as a second plan. A complete reply never looks like this.
+                if (mode == Mode.V2_1 && pyStrip(head).let { !it.contains('\n') && PLAN_START.containsMatchIn(it) }) return GenerationGuard.Step()
+                if (apply(head, mode).reason != null) return GenerationGuard.Step(stop = true)
             }
             return GenerationGuard.Step()
         }
 
         override fun finish(text: String): String {
-            val c = apply(text)
+            val c = apply(prefix + text, mode)
             if (c.reason == null) return text
             cut = c
-            return c.text
+            return if (keepRaw) text else c.text.removePrefix(prefix)
         }
     }
 }

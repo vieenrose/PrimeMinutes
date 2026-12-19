@@ -54,6 +54,9 @@ class OnePassLane(
     private val onPartialBlock: (Int, List<String>, String, Int) -> Unit = { _, _, _, _ -> },
     private val onPartCompleted: (Int, Int, String) -> Unit = { _, _, _ -> },
     private val onPrefillTokens: (Int, Int) -> Unit = { _, _ -> },
+    /** SamplerProfile v2.1 only: run the restart guard on the whole reply after it ends (the reference's order, the on-device
+     *  parity run) instead of as its lines complete. */
+    private val postHocGuard: Boolean = false,
 ) : AutoCloseable {
     private val op = checkNotNull(card.onePass) { "${card.name} is not a one-pass card" }
     private val dispatcher = executor.asCoroutineDispatcher()
@@ -136,7 +139,7 @@ class OnePassLane(
             val keepCacheForTitle = withTitle && card.title.source == ModelCard.TitleCard.Source.TRANSCRIPT
             if (cur.isNotEmpty()) closePart(last = true, keepCache = keepCacheForTitle)
             failure?.let { throw it }
-            val minutes = OnePass.mergeParts(parts).ifBlank { null }
+            val minutes = (if (op.postProc == ModelCard.PostProc.V2_NOCAP && parts.isNotEmpty()) PostProcV2.mergeMeeting(parts).trim() else OnePass.mergeParts(parts)).ifBlank { null }
             events(AgentEvent.State(AgentState.SUMMARIZING, window = parts.size))
             val title = if (withTitle && minutes != null) {
                 onPhase(SummaryPhase.GENERATING_TITLE, parts.size.coerceAtLeast(1), totalPartsEst)
@@ -242,12 +245,14 @@ class OnePassLane(
             onPhase = { p -> onPhase(p, partIdx, total) },
             onPartialBlock = onPartialBlock,
         )
-        val raw = generatePart(op.minReplyChars(chars), sanitizer)
+        val known = cur.map { ReaderProtocol.formatTs(it.startS) }.toSet()
+        val optionC = op.restartGuard == RestartGuard.Mode.V2_1
+        val raw = if (optionC) generatePartV21(cur.joinToString("\n") { it.render() }, known, sanitizer) else generatePart(op.minReplyChars(chars), sanitizer)
         sanitizer.flush()
         raws += raw
         restartCuts += lastRestartCut
-        val known = cur.map { ReaderProtocol.formatTs(it.startS) }.toSet()
-        val (plan, minutes) = OnePass.cleanPart(raw, known, llm.template.end, op.maxTopics, op.mergeJoin, op.stripLists)
+        val (plan, minutes) = if (op.postProc == ModelCard.PostProc.V2_NOCAP) PostProcV2.partProse(raw.substringBefore(llm.template.end), op.maxTopics, op.mergeJoin)
+        else OnePass.cleanPart(raw, known, llm.template.end, op.maxTopics, op.mergeJoin, op.stripLists)
         plan?.let(plans::add)
         minutes.takeIf { it.isNotBlank() }?.let { clean ->
             parts += clean
@@ -265,6 +270,18 @@ class OnePassLane(
      *  (no cut, or the guard is off). Diagnostics and tests. */
     val restartCuts = ArrayList<String?>()
     private var lastRestartCut: String? = null
+
+    /** What [OptionCDecoder] did for each closed part (SamplerProfile v2.1 cards; diagnostics, the parity run). */
+    val optionCInfo = ArrayList<OptionCDecoder.Info>()
+
+    /** The part's reply under SamplerProfile v2.1 ([OptionCDecoder]); the session's cache holds the part's prompt. */
+    private fun generatePartV21(partText: String, known: Collection<String>, sanitizer: SummaryStreamSanitizer): String {
+        val d = OptionCDecoder(llm, card, op, postHocGuard)
+        lastRestartCut = null
+        val raw = d.decode(partText, known, onToken = { sanitizer.onToken(it) }, beforeRound = { sanitizer.resumeContinuation() })
+        d.info?.let { optionCInfo += it; lastRestartCut = it.cut }
+        return raw
+    }
 
     /**
      * One part's reply with the ML07G minimum-length rule (integration note §12 Q8, onepass_summary.py):

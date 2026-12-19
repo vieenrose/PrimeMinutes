@@ -59,6 +59,41 @@ data class LlmSpec(
 }
 
 /**
+ * SamplerProfile v2.1 of a published `sampler_profile.json` (item 164): numeric / `[m:ss]` tokens exempt from the repeat
+ * penalty, the script ban (Hangul, Cyrillic, Arabic, Thai, Devanagari; Kana too when the prompt holds fewer than
+ * [kanaBanBelow] Kana), the divider ban ([dividerIds] for the whole generation, plus the line-start guard) and the dynamic
+ * `<eos>` mask of the min-length rule (set per call by the one-pass lane). `sequence_breakers_contain` entries longer
+ * than one character (`##`) match as substrings, single characters as before.
+ */
+data class V21Profile(
+    val exemptRepeat: Boolean = true, val scriptBan: Boolean = true, val kanaBanBelow: Int = 3,
+    val dividerIds: List<Int> = emptyList(), val lineGuard: Boolean = true,
+) {
+    companion object {
+        const val VERSION = "v2.1"
+        private fun resource(name: String) =
+            checkNotNull(V21Profile::class.java.getResourceAsStream("/sampler_profile/$name")) { "no sampler profile resource $name" }
+                .use { it.readBytes().toString(Charsets.UTF_8) }
+
+        fun parse(s: org.json.JSONObject): V21Profile? {
+            if (s.optString("sampler_profile_version") != VERSION) return null
+            val sb = s.optJSONObject("script_ban")
+            check(sb == null || listOf("hangul", "cyrillic", "arabic", "thai", "devanagari").all { sb.optBoolean(it, false) }) { "v2.1 script_ban: all five scripts are banned" }
+            val db = s.optJSONObject("divider_ban")
+            val ids = when (val v = db?.opt("ids")) {
+                is org.json.JSONArray -> (0 until v.length()).map { v.getInt(it) }
+                is String -> resource(v).split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.map { it.toInt() }
+                else -> emptyList()
+            }
+            return V21Profile(
+                exemptRepeat = true, scriptBan = sb != null, kanaBanBelow = sb?.optInt("kana_if_prompt_kana_lt", 3) ?: 0,
+                dividerIds = ids, lineGuard = db?.has("line_guard") ?: false,
+            )
+        }
+    }
+}
+
+/**
  * The reader's sampler (integration note §13.4: top-k 40, top-p 0.95, T 0.2 in the shipped card), and
  * for v6 summarizers (§12.1) the engine's repeat penalty, DRY and logit bias (cpp/mfa/sampler.h).
  * The defaults switch every extension off: a card without them samples exactly as before.
@@ -77,6 +112,9 @@ data class SamplerProfile(
      *  prompt tail the penalties see; seed fixed by the card (lt_server: 1). */
     val minP: Float = 0f, val softcap: Float = 0f, val chain: Boolean = false, val historyPromptTail: Int = 0,
     val seed: Int = 0,
+    /** SamplerProfile v2.1 (Prime6 v2 Option C, the published `sampler_profile.json` with `sampler_profile_version`
+     *  "v2.1"): the controls the engine applies on top of the chain (cpp/mfa/decode_ctl.h). Null: none. */
+    val v21: V21Profile? = null,
 ) {
     /** Whether any engine-side extension is on (else the plain top-k/top-p/temperature path runs). */
     val extended: Boolean get() = repeatPenalty != 1f || dryMultiplier > 0f || logitBias.isNotEmpty() || chain || softcap > 0f
@@ -120,6 +158,7 @@ data class SamplerProfile(
                 chain = s.optBoolean("chain", false) || order != null,
                 historyPromptTail = i("history_prompt_tail", hist?.optInt("prompt_tail_tokens", 0), 0),
                 seed = s.optInt("seed", 0),
+                v21 = V21Profile.parse(s),
             )
         }
     }
