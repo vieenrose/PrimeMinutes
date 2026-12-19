@@ -906,15 +906,18 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
             sampler.set_step(pos + 1, g, max_new, (int)m.C);   // v2.1: the reference server's pos = fed position + 1
             const float* raw_l = m.step(tok, pos);
             tok = sampler.sample(raw_l, m.vocab, ban_, boost_.load());
-            if (g < (int)forced.size()) {   // PM diagnostic: teacher forcing
+            if (!forced.empty() && g <= (int)forced.size()) {   // PM diagnostic: teacher forcing (+ one free step: where would the stop token stand after the reference's last token)
+                const int fg = g < (int)forced.size() ? forced[g] : (std::find(stops_.begin(), stops_.end(), 106) != stops_.end() ? 106 : stops_[0]);
                 {   // trace: raw (softcapped) top-1 / forced value and the processed ones
                     const float sc = p.softcap > 0.f ? p.softcap : 1.f;
                     auto cap = [&](float v) { return p.softcap > 0.f ? sc * std::tanh(v / sc) : v; };
                     int rid = 0; for (int i = 1; i < (int)m.vocab; ++i) if (raw_l[i] > raw_l[rid]) rid = i;
-                    forced_trace_.push_back({rid, cap(raw_l[rid]), cap(raw_l[forced[g]]), sampler.proc_best(), sampler.proc_at(sampler.proc_best()), sampler.proc_at(forced[g])});
+                    forced_trace_.push_back({rid, cap(raw_l[rid]), cap(raw_l[fg]), sampler.proc_best(), sampler.proc_at(sampler.proc_best()), sampler.proc_at(fg)});
                 }
-                if (tok != forced[g]) forced_miss_.push_back({g, tok, forced[g], sampler.gap_to(forced[g])});
-                tok = forced[g];
+                if (g < (int)forced.size()) {
+                    if (tok != forced[g]) forced_miss_.push_back({g, tok, forced[g], sampler.gap_to(forced[g])});
+                    tok = forced[g];
+                }
             }
             out.push_back(tok);
             if (std::find(stops_.begin(), stops_.end(), tok) != stops_.end()) { reason = "stop"; break; }

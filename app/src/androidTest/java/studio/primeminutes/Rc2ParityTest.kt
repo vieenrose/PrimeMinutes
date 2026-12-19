@@ -134,7 +134,7 @@ class Rc2ParityTest {
         r.session.replaceReply(promptLen, "")
         r.engine.setForced(ids)
         val t0 = System.nanoTime()
-        r.session.generateControlled(minOf(op.maxTokens, ids.size), r.card.template.end, r.card.sampler, DecodeControls(minProse), emptySet(), null, r.card.sampler.seed) {}
+        r.session.generateControlled(minOf(op.maxTokens, ids.size + 1), r.card.template.end, r.card.sampler, DecodeControls(minProse), emptySet(), null, r.card.sampler.seed) {}
         val m = r.engine.forcedMisses()
         val misses = JSONArray()
         for (i in 0 until m.size / 4) misses.put(JSONObject().put("step", m[4 * i].toInt()).put("sampled", m[4 * i + 1].toInt()).put("forced", m[4 * i + 2].toInt()).put("gap", m[4 * i + 3].toDouble()))
