@@ -886,10 +886,13 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
     const double prefill_s = now_s() - t0, t1 = now_s();
     std::vector<int> out;
     const char* reason = "length";
+    CtlStats ctl_keep; const CtlStats* ctl_out = nullptr;
     if (!prefilled) reason = "cancel";
     if (max_new > 0 && prefilled) {
         SamplerParams p = params;
         if (p.boost_ids.empty()) p.boost_ids = stops_;
+        if (p.eos_mask_ids.empty()) p.eos_mask_ids = stops_;
+        if (!p.tables) p.tables = tables_;
         // History: the prompt's tail (history_prompt_tail tokens; the caller's seed wins) + the reply.
         if (p.history_seed.empty() && p.history_prompt_tail > 0)
             p.history_seed.assign(ids.end() - std::min<int>(n, p.history_prompt_tail), ids.end());
@@ -898,17 +901,20 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
         for (int g = 0; g < max_new; ++g, ++pos) {
             if (pos >= (int)m.C) { reason = "ctx"; break; }
             if (cancel_) { reason = "cancel"; break; }
+            sampler.set_step(pos + 1, g, max_new, (int)m.C);   // v2.1: the reference server's pos = fed position + 1
             tok = sampler.sample(m.step(tok, pos), m.vocab, ban_, boost_.load());
             out.push_back(tok);
             if (std::find(stops_.begin(), stops_.end(), tok) != stops_.end()) { reason = "stop"; break; }
             sampler.accept(tok);
             if (on_token && !on_token(tok)) { reason = "cancel"; break; }
         }
+        if (const CtlStats* cs = sampler.ctl_stats()) { ctl_keep = *cs; ctl_out = &ctl_keep; }
     }
     if (stats) {
         stats->prefilled = std::max(0, upto - reuse); stats->reused = reuse; stats->generated = (int)out.size();
         stats->prefill_s = prefill_s; stats->decode_s = now_s() - t1; stats->reason = reason;
         stats->rewound = m.rewinds != rw0;
+        if (ctl_out) stats->ctl = *ctl_out;
     }
     return out;
 }

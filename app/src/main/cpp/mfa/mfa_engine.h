@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "decode_ctl.h"   // PM
 #include "sampler.h"   // PM
 
 namespace mfa {
@@ -22,6 +23,7 @@ struct Stats {
     double prefill_s = 0, decode_s = 0;
     std::string reason;    // stop | length | cancel | ctx
     bool rewound = false;  // PM: the SWA guard refused a backward edit (snapshot or prefill from 0)
+    CtlStats ctl;          // PM: SamplerProfile v2.1 controller counters (zero without the controls)
 };
 
 class Engine {
@@ -79,6 +81,10 @@ public:
     // Gemma 4's (<turn|>, <eos>, 50) so an old caller keeps working.
     void set_stops(std::vector<int> stops) { stops_ = std::move(stops); }
 
+    // PM: the tokenizer's token texts and derived masks (SamplerProfile v2.1 controls, decode_ctl.h). The sampler
+    // uses them when a request sets v21_features / min_prose_chars and carries no tables of its own.
+    void set_token_tables(std::shared_ptr<const TokenTables> t) { tables_ = std::move(t); }
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -87,6 +93,7 @@ private:
     std::atomic<float> boost_{0.f};  // PM
     int swa_guard_ = 0;              // PM
     std::vector<int> stops_{106, 1, 50};
+    std::shared_ptr<const TokenTables> tables_;   // PM
 };
 
 }  // namespace mfa

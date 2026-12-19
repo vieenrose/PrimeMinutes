@@ -42,6 +42,32 @@ interface ReaderLlm {
         return guard.finish(if (stop.isEmpty()) raw else raw.substringBefore(stop))
     }
 
+    /**
+     * [generateWith] / [generateGuarded] with the SamplerProfile v2.1 controls of [controls] (the sampler's
+     * [studio.primeminutes.core.models.SamplerProfile.v21]: repeat-penalty exemption, script and divider bans, the dynamic
+     * end-of-turn mask). An engine without them (fakes, tests) ignores [controls].
+     */
+    fun generateControlled(maxTokens: Int, stop: String, sampler: studio.primeminutes.core.models.SamplerProfile,
+                           controls: studio.primeminutes.core.llm.DecodeControls, ban: Set<Int> = emptySet(), guard: GenerationGuard? = null,
+                           seed: Int = sampler.seed, onToken: (String) -> Unit): String =
+        if (guard != null) generateGuarded(maxTokens, stop, sampler, guard, seed, onToken) else generateWith(maxTokens, stop, sampler, ban, seed, onToken)
+
+    /** The token ids the last generate call produced, end-of-turn id included (diagnostics, the parity run). */
+    val lastTokens: IntArray get() = IntArray(0)
+
+    /** What the engine's v2.1 controller did in the last generate call, when it ran. */
+    val lastCtl: studio.primeminutes.core.llm.CtlInfo? get() = null
+
+    /** The cache counters of the last generate call (tokens prefilled / reused, rewound), when the engine reports them. */
+    val lastFill: Triple<Int, Int, Boolean>? get() = null
+
+    /**
+     * Replace the reply: the sequence becomes its first [keep] tokens followed by [text] tokenized (the cut text of a guard,
+     * to be continued). The engine recomputes only what differs (SWA snapshots let it restart near the prompt's end).
+     * Fakes without a cache keep the sequence as it is.
+     */
+    fun replaceReply(keep: Int, text: String) {}
+
     /** Whether the last [generateWith] ended on an end-of-turn id (the min-length rounds only extend a stopped reply). */
     val lastStop: Boolean get() = true
 

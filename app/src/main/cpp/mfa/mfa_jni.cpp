@@ -4,6 +4,8 @@
 #include <jni.h>
 #include <android/log.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -146,6 +148,7 @@ Java_studio_primeminutes_core_llm_MfaEngine_nativeGenerateEx(JNIEnv* env, jclass
     p.temp = fv[0]; p.top_p = fv[1]; p.repeat_penalty = fv[2]; p.dry_multiplier = fv[3]; p.dry_base = fv[4];
     p.top_k = iv[0]; p.seed = (unsigned)iv[1]; p.repeat_last_n = iv[2]; p.dry_allowed_length = iv[3]; p.dry_last_n = iv[4];
     p.min_p = fv[5]; p.softcap = fv[6]; p.chain = iv[5] != 0; p.history_prompt_tail = iv[6];
+    if (iv.size() >= 9) { p.v21_features = iv[7]; p.min_prose_chars = iv[8]; }   // SamplerProfile v2.1 (decode_ctl.h)
     p.dry_breakers = ivec(jbreakers);
     for (size_t i = 0; i < biasIds.size(); ++i) p.bias.emplace_back(biasIds[i], biasVals[i]);
     p.ban_ids = ivec(jban);
@@ -168,13 +171,40 @@ Java_studio_primeminutes_core_llm_MfaEngine_nativeGenerateEx(JNIEnv* env, jclass
     }
     if (env->ExceptionCheck()) return nullptr;
     if (jstats && env->GetArrayLength(jstats) >= 6) {
-        const double s[6] = {(double)st.prefilled, (double)st.reused, (double)st.generated, st.prefill_s, st.decode_s,
-                             st.rewound ? 1.0 : 0.0};
-        env->SetDoubleArrayRegion(jstats, 0, 6, s);
+        const double s[13] = {(double)st.prefilled, (double)st.reused, (double)st.generated, st.prefill_s, st.decode_s,
+                              st.rewound ? 1.0 : 0.0,
+                              (double)st.ctl.eos_masked_steps, (double)st.ctl.line_guard_hits, (double)st.ctl.body_chars,
+                              (double)st.ctl.released, (double)st.ctl.rep_stall_checks, (double)st.ctl.rep_stall_max,
+                              (double)st.ctl.anchor_stall_max};
+        env->SetDoubleArrayRegion(jstats, 0, std::min<jsize>(env->GetArrayLength(jstats), 13), s);
     }
     jintArray arr = env->NewIntArray((jsize)out.size());
     env->SetIntArrayRegion(arr, 0, (jsize)out.size(), reinterpret_cast<const jint*>(out.data()));
     return arr;
+}
+
+// The tokenizer's token texts (SpTokenizer.tokenTexts: blob + offsets) and the profile's divider ids: the tables of
+// the SamplerProfile v2.1 controls (decode_ctl.h). offsets has n+1 entries; text i is blob[offsets[i], offsets[i+1]).
+JNIEXPORT void JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeSetTokenTables(JNIEnv* env, jclass, jlong h, jbyteArray jblob, jintArray joffsets,
+                                                        jint vocab, jintArray jstops, jintArray jdividers) {
+    if (!h) return;
+    auto ivec = [&](jintArray a) {
+        std::vector<int> v;
+        if (!a) return v;
+        v.resize(env->GetArrayLength(a));
+        env->GetIntArrayRegion(a, 0, (jsize)v.size(), reinterpret_cast<jint*>(v.data()));
+        return v;
+    };
+    const std::vector<int> off = ivec(joffsets);
+    std::vector<jbyte> blob(env->GetArrayLength(jblob));
+    env->GetByteArrayRegion(jblob, 0, (jsize)blob.size(), blob.data());
+    std::vector<std::string> texts;
+    if (off.size() >= 1) texts.reserve(off.size() - 1);
+    for (size_t i = 0; i + 1 < off.size(); ++i)
+        texts.emplace_back(reinterpret_cast<const char*>(blob.data()) + off[i], (size_t)(off[i + 1] - off[i]));
+    try { engine(h)->set_token_tables(std::make_shared<mfa::TokenTables>(std::move(texts), vocab, ivec(jstops), ivec(jdividers))); }
+    catch (const std::exception& ex) { throwJava(env, ex.what()); }
 }
 
 JNIEXPORT void JNICALL
@@ -223,6 +253,9 @@ Java_studio_primeminutes_core_llm_MfaEngine_nativeCancel(JNIEnv*, jclass, jlong 
 
 JNIEXPORT void JNICALL
 Java_studio_primeminutes_core_llm_MfaEngine_nativeFree(JNIEnv*, jclass, jlong h) { delete engine(h); }
+
+JNIEXPORT jint JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeVocab(JNIEnv*, jclass, jlong h) { return h ? engine(h)->vocab() : 0; }
 
 JNIEXPORT jint JNICALL
 Java_studio_primeminutes_core_llm_MfaEngine_nativeContext(JNIEnv*, jclass, jlong h) { return h ? engine(h)->context() : 0; }
@@ -274,6 +307,48 @@ Java_studio_primeminutes_core_llm_SpTokenizer_nativeIdsContaining(JNIEnv* env, j
     env->SetIntArrayRegion(arr, 0, (jsize)ids.size(), reinterpret_cast<const jint*>(ids.data()));
     return arr;
 }
+
+// Ids whose piece contains the substring [sub] (the DRY breaker "##", lt_server_v2_1.py BRK2).
+JNIEXPORT jintArray JNICALL
+Java_studio_primeminutes_core_llm_SpTokenizer_nativeIdsContainingText(JNIEnv* env, jclass, jlong h, jstring jsub) {
+    const std::string sub = str(env, jsub);
+    std::vector<int> ids;
+    const int n = tok(h)->GetPieceSize();
+    for (int i = 0; i < n; ++i) if (tok(h)->IdToPiece(i).find(sub) != std::string::npos) ids.push_back(i);
+    jintArray arr = env->NewIntArray((jsize)ids.size());
+    env->SetIntArrayRegion(arr, 0, (jsize)ids.size(), reinterpret_cast<const jint*>(ids.data()));
+    return arr;
+}
+
+// The text of every id as the HF tokenizer's decode([id]) gives it (decode_ctl.h): '\xE2\x96\x81' (U+2581) is a space,
+// a byte piece <0xNN> is its character below 0x80 and U+FFFD above. [offsets] gets size+1 entries.
+JNIEXPORT jbyteArray JNICALL
+Java_studio_primeminutes_core_llm_SpTokenizer_nativeTokenTexts(JNIEnv* env, jclass, jlong h, jintArray joffsets) {
+    const int n = tok(h)->GetPieceSize();
+    std::string blob;
+    std::vector<jint> off((size_t)n + 1, 0);
+    for (int i = 0; i < n; ++i) {
+        off[i] = (jint)blob.size();
+        const std::string& p = tok(h)->IdToPiece(i);
+        if (p.size() == 6 && p[0] == '<' && p[1] == '0' && p[2] == 'x' && p[5] == '>' && isxdigit((unsigned char)p[3]) && isxdigit((unsigned char)p[4])) {
+            const int v = (int)strtol(p.substr(3, 2).c_str(), nullptr, 16);
+            if (v < 0x80) blob.push_back((char)v); else blob += "\xEF\xBF\xBD";
+            continue;
+        }
+        for (size_t k = 0; k < p.size();) {
+            if (p.compare(k, 3, "\xE2\x96\x81") == 0) { blob.push_back(' '); k += 3; }
+            else blob.push_back(p[k++]);
+        }
+    }
+    off[n] = (jint)blob.size();
+    if (joffsets && env->GetArrayLength(joffsets) >= n + 1) env->SetIntArrayRegion(joffsets, 0, n + 1, off.data());
+    jbyteArray arr = env->NewByteArray((jsize)blob.size());
+    env->SetByteArrayRegion(arr, 0, (jsize)blob.size(), reinterpret_cast<const jbyte*>(blob.data()));
+    return arr;
+}
+
+JNIEXPORT jint JNICALL
+Java_studio_primeminutes_core_llm_SpTokenizer_nativePieceCount(JNIEnv*, jclass, jlong h) { return tok(h)->GetPieceSize(); }
 
 JNIEXPORT void JNICALL
 Java_studio_primeminutes_core_llm_SpTokenizer_nativeFree(JNIEnv*, jclass, jlong h) { delete tok(h); }
