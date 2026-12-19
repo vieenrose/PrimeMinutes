@@ -1,5 +1,6 @@
 import Foundation
 import os
+import UIKit
 
 #if VOX_REAL_READER && VOX_DEV
 
@@ -46,6 +47,8 @@ enum Rc2Parity {
     private static func ints(_ a: Any?) -> [Int] { (a as? [NSNumber])?.map { $0.intValue } ?? [] }
 
     static func run(_ mode: String) async {
+        // A parity run lasts hours: keep the screen on, or iOS suspends the app when the phone locks.
+        await MainActor.run { UIApplication.shared.isIdleTimerDisabled = true }
         let dir = NSHomeDirectory() + "/Documents/rc2"
         do {
             let jobsData = try Data(contentsOf: URL(fileURLWithPath: dir + "/jobs_dev.json"))
@@ -90,7 +93,11 @@ enum Rc2Parity {
             guard n == ids.count else { throw ReaderError(description: "append refused: \(n)") }
             let d = OptionCDecoder(llm: r.session, card: r.card, op: op, postHoc: !online)
             let t1 = Date()
-            let raw = d.decode(partText: tx, known: known, onToken: { _ in })
+            var nTok = 0; let tDec = Date()
+            let raw = d.decode(partText: tx, known: known, onToken: { _ in
+                nTok += 1
+                if nTok % 100 == 0 { say("  \(sid) decode piece \(nTok), \(Int(Date().timeIntervalSince(tDec))) s, footprint \(Int(footprintMB())) MB, available \(Int(Double(os_proc_available_memory()) / 1_048_576)) MB") }
+            })
             let decS = Date().timeIntervalSince(t1)
             let info = d.info!
             let (plan, prose) = PostProcV2.partProse(raw.components(separatedBy: r.card.template.end)[0], maxTopics: op.maxTopics, join: op.mergeJoin)
