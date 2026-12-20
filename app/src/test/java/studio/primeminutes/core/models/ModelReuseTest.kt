@@ -32,6 +32,8 @@ class ModelReuseTest {
         assertTrue(big.dirName != small.dirName)
         assertTrue(LlmRegistry.ALL.none { it.id in LlmRegistry.RETIRED_NAMES })
         assertEquals(LlmRegistry.DEFAULT_ID, LlmRegistry.byId(LlmRegistry.E2B_MOBILE_ID).id)   // an old meeting's id resolves
-        assertTrue(LlmRegistry.reclaimable { true }.isEmpty())
+        // Both Prime6 models are replaced by RC2: once it is installed their folders go.
+        assertEquals(LlmRegistry.LEGACY_V6_IDS.toSet(), LlmRegistry.reclaimable { true }.map { it.id }.toSet())
+        assertTrue(LlmRegistry.reclaimable { it.id != LlmRegistry.RC2_ID }.isEmpty())
     }
 }

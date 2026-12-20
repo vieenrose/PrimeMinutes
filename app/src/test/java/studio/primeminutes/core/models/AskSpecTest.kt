@@ -22,8 +22,9 @@ class AskSpecTest {
     }
 
     @Test fun flagOnUsesTheSummarizer() {
-        assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.askSpec(LlmRegistry.PRIME6_ID, 8 * gb, true) { true }.id)
-        assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.askSpec(LlmRegistry.PRIME6_2GB_ID, 4 * gb, true) { true }.id)
+        // RC2 is the only summarizer: an old Prime6 choice stands for it.
+        assertEquals(LlmRegistry.RC2_ID, LlmRegistry.askSpec(LlmRegistry.PRIME6_ID, 8 * gb, true) { true }.id)
+        assertEquals(LlmRegistry.RC2_ID, LlmRegistry.askSpec(LlmRegistry.PRIME6_2GB_ID, 8 * gb, true) { true }.id)
         assertEquals(LlmRegistry.DEFAULT_ID, LlmRegistry.askSpec(LlmRegistry.PRIME8_ID, 8 * gb, true) { true }.id)
     }
 

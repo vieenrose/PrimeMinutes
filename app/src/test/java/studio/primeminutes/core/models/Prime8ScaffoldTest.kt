@@ -16,14 +16,14 @@ class Prime8ScaffoldTest {
         assertFalse(LlmRegistry.OFFERED.any { it.id == p8.id })
         for (ram in listOf(0L, 4L shl 30, 6L shl 30, 12L shl 30)) {
             assertFalse(LlmRegistry.pickable(ram).any { it.id == p8.id })
-            assertTrue(LlmRegistry.readerChoice(LlmRegistry.PRIME8_ID, ram) in LlmRegistry.V6_IDS)
+            assertEquals(LlmRegistry.RC2_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME8_ID, ram))
         }
         assertEquals(LlmRegistry.DEFAULT_ID, LlmRegistry.runnable(LlmRegistry.PRIME8_ID) { true }.id)
         assertEquals("model_split_lm_v8_d4e.tflite", p8.mainFile)
         assertEquals(2_661_121_280L, p8.files.getValue("model_split_lm_v8_d4e.tflite").first)
         assertEquals(126_944L, p8.files.getValue("model_split_lm_v8_d4e.tflite.ids").first)
         assertTrue(p8.files.values.all { it.second == LlmRegistry.TODO_SHA })
-        assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.ALL.first().id)   // engine/session defaults unchanged
+        assertEquals(LlmRegistry.RC2_ID, LlmRegistry.ALL.first().id)   // engine/session defaults: the current summarizer
     }
 
     @Test fun prime8CardIsBriefMode() {

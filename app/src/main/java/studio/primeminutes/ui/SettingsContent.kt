@@ -430,8 +430,9 @@ private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (S
         }
     }
     Text(
-        // The 2GB model has no RAM gate; the 3.5GB one is offered from its registry gate (PRIME6_MIN_RAM, an "8 GB" phone).
-        stringResource(R.string.reader_model_prime6_hint, LlmRegistry.PRIME6_MIN_RAM_GB),
+        // RC2 is the only summarizer, from its registry gate (RC2_MIN_RAM, an "8 GB" phone); below it, no summary at all.
+        if (LlmRegistry.summarizerSupported(totalMem)) stringResource(R.string.reader_model_rc2_hint, LlmRegistry.RC2_MIN_RAM_GB)
+        else stringResource(R.string.reader_model_unsupported, LlmRegistry.RC2_MIN_RAM_GB),
         style = MaterialTheme.typography.bodySmall,
         color = pal.Slate400,
     )
@@ -441,6 +442,7 @@ private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (S
 private fun readerModelLabel(id: String): Int? = when (id) {
     LlmRegistry.E2B_MOBILE_ID -> R.string.reader_model_e2b
     LlmRegistry.E4B_MOBILE_V2_ID -> R.string.reader_model_e4b
+    LlmRegistry.RC2_ID -> R.string.reader_model_rc2
     LlmRegistry.PRIME6_ID -> R.string.reader_model_prime6
     LlmRegistry.PRIME6_2GB_ID -> R.string.reader_model_prime6_2gb
     else -> null
@@ -584,6 +586,7 @@ private fun prettyModelName(name: String): String {
         LlmRegistry.E2B_MOBILE_ID -> return stringResource(R.string.reader_model_e2b)
         LlmRegistry.E4B_MOBILE_ID -> return stringResource(R.string.reader_model_e4b_v1)
         LlmRegistry.E4B_MOBILE_V2_ID -> return stringResource(R.string.reader_model_e4b)
+        LlmRegistry.RC2_ID -> return stringResource(R.string.reader_model_rc2)
         LlmRegistry.PRIME6_ID -> return stringResource(R.string.reader_model_prime6)
         LlmRegistry.PRIME6_2GB_ID -> return stringResource(R.string.reader_model_prime6_2gb)
     }

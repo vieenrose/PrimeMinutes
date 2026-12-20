@@ -65,6 +65,8 @@ data class ModelCard(
         val sentenceEnds: String = "。！？!?",
     )
 
+    enum class PostProc { DEFAULT, V2_NOCAP }
+
     /**
      * A one-pass summarizer's protocol (v6, integration note §12): the transcript of a part (rendered
      * lines `[m:ss] S1: text`) goes into [prompt]'s `{transcript}` slot, in one user turn; the reply is
@@ -113,6 +115,10 @@ data class ModelCard(
          *  plan's topics are written, in the first reply and in each min-length round, and a cut ends the part.
          *  Off by default: a card without it runs exactly as before. */
         val restartGuard: studio.primeminutes.core.reader.RestartGuard.Mode = studio.primeminutes.core.reader.RestartGuard.Mode.NONE,
+        /** The parts' post-processing: [PostProc.DEFAULT] (cleanPart + merge) or the Option C chain `v2nocap`
+         *  ([studio.primeminutes.core.reader.PostProcV2]: merge6, single-part bypass, flatten_lists), `postproc` in the card's
+         *  `one_pass` or `sampler` section. */
+        val postProc: PostProc = PostProc.DEFAULT,
     ) {
         init { require(prompt.contains(TRANSCRIPT)) { "one-pass prompt has no $TRANSCRIPT slot" } }
         /** The prompt before / after the transcript: the head is prefilled first, the tail at the end. */
@@ -346,10 +352,17 @@ data class ModelCard(
                         restartGuard = studio.primeminutes.core.reader.RestartGuard.modeOf(o)
                             ?: studio.primeminutes.core.reader.RestartGuard.modeOf(s)
                             ?: studio.primeminutes.core.reader.RestartGuard.Mode.NONE,
+                        postProc = when (val v = o.optString("postproc").ifEmpty { s.optString("postproc") }) {
+                            "" -> PostProc.DEFAULT
+                            else -> if (v.startsWith("v2nocap")) PostProc.V2_NOCAP else error("postproc '$v' (supported: v2nocap)")
+                        },
                     )
                 },
             ).also { c ->
                 check(c.mode != Mode.ONE_PASS || c.onePass != null) { "one_pass card without a one_pass section" }
+                check(c.onePass?.restartGuard != studio.primeminutes.core.reader.RestartGuard.Mode.V2_1 || c.sampler.v21 != null) {
+                    "restart_guard v2.1 needs the sampler_profile_version v2.1 sampler profile"
+                }
                 check(c.mode != Mode.BRIEF || c.brief != null) { "brief card without a brief section" }
             }
         }

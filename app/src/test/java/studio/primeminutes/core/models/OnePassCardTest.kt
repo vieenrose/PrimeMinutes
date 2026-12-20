@@ -29,23 +29,53 @@ class OnePassCardTest {
         assertTrue(op.maxTokens < prime6.maxCtx)
     }
 
-    /** Both v6 models are published (manifest.json @ 33c54830 and @ c740721f): offered, runnable, real sizes and hashes. */
+    /** RC2 is published (HF Prime6-2GB repo @ 69436ad5, folder v2-rc2/): offered, runnable, real sizes and hashes; the
+     *  two Prime6 models stay pinned as they were but are replaced by it (never offered, never run). */
     @Test fun publishedArtifacts() {
         val small = LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID)
-        for (m in listOf(prime6, small)) {
+        val rc2 = LlmRegistry.byId(LlmRegistry.RC2_ID)
+        for (m in listOf(rc2, prime6, small)) {
             assertFalse(m.pendingArtifacts)
-            assertTrue(LlmRegistry.OFFERED.any { it.id == m.id })
-            assertEquals(m.id, LlmRegistry.runnable(m.id) { true }.id)
             assertTrue(m.files.values.all { it.first > 0 && Regex("[0-9a-f]{64}").matches(it.second) })
-            assertTrue("${m.mainFile}.ids" in m.files && "auxiliary.tflite" in m.files)
+            assertTrue("${m.mainFile}.ids" in m.files)
+            assertTrue(m.files.keys.any { it.endsWith("auxiliary.tflite") })
         }
+        assertEquals(listOf(LlmRegistry.RC2_ID), LlmRegistry.OFFERED.map { it.id })
+        assertEquals(rc2.id, LlmRegistry.runnable(rc2.id) { true }.id)
+        for (m in listOf(prime6, small)) {
+            assertEquals(LlmRegistry.RC2_ID, m.replacedBy)
+            assertEquals(LlmRegistry.RC2_ID, LlmRegistry.runnable(m.id) { true }.id)
+            // No fallback: while RC2 downloads, an installed Prime6 does not stand in.
+            assertEquals(LlmRegistry.RC2_ID, LlmRegistry.runnable(m.id) { it.id != LlmRegistry.RC2_ID }.id)
+        }
+        assertTrue(rc2.revision.endsWith("/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/resolve/69436ad573f2ac386afe648ab8ee1032c179c588"))
+        assertEquals(1_896_874_508L to "e2e6ae621017bc0e452fbbd1468087eeeb2b681de213f758e230d5c810b9d739", rc2.files.getValue("v2-rc2/optC_phaseB_opd80_main.tflite"))
+        assertEquals("v2-rc2/optC_phaseB_opd80_main.tflite", rc2.mainFile)
+        assertEquals(small.files.getValue("prime6_2gb_main.tflite.ids"), rc2.files.getValue("v2-rc2/optC_phaseB_opd80_main.tflite.ids"))
+        assertEquals("prime6-v2-rc2", rc2.card.name)
+        assertEquals("v2.1", rc2.sampler.v21?.let { V21Profile.VERSION })
         assertTrue(prime6.revision.endsWith("/Luigi/Prime6-3.5GB-meeting-summarizer-zh-LiteRT/resolve/33c5483035b754c3b7f8548462ff4244b6aeaf72"))
         assertEquals(2_661_100_416L to "8f3576ea4683a767769feb666bef322e1754b13b2a2ac2dec2f2b07e4f186b51", prime6.files.getValue("prime6_3p5gb_main.tflite"))
         assertTrue(small.revision.endsWith("/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/resolve/c740721fddc6dfc27e44af031b9f7e4c3ab9f11e"))
         assertEquals(1_649_148_428L to "11fe237a62835233398ae481b8d57a34e1268bb92548e76099a0b7bdbd182072", small.files.getValue("prime6_2gb_main.tflite"))
-        // §13: same embedders, aux and tokenizer as the 3.5GB model.
-        listOf("auxiliary.tflite", "embedder_quantized.tflite", "per_layer_embedder_quantized.tflite", "tokenizer.spiece")
-            .forEach { assertEquals(prime6.files.getValue(it), small.files.getValue(it)) }
+        // §13: same embedders, aux and tokenizer in all three (RC2 keeps them in its folder, next to its graph).
+        listOf("auxiliary.tflite", "embedder_quantized.tflite", "per_layer_embedder_quantized.tflite", "tokenizer.spiece").forEach {
+            assertEquals(prime6.files.getValue(it), small.files.getValue(it))
+            assertEquals(prime6.files.getValue(it), rc2.files.getValue("v2-rc2/$it"))
+        }
+    }
+
+    /** An installed Prime6 lends RC2 its embedders, aux model and tokenizer (same size and sha256, other path). */
+    @Test fun rc2ReusesPrime6SharedFiles() {
+        val rc2 = LlmRegistry.byId(LlmRegistry.RC2_ID)
+        val root = kotlin.io.path.createTempDirectory("rc2reuse").toFile()
+        val dirOf = { s: LlmSpec -> java.io.File(root, s.dirName) }
+        val (bytes, _) = rc2.files.getValue("v2-rc2/tokenizer.spiece")
+        val src = java.io.File(dirOf(prime6), "tokenizer.spiece").apply { parentFile!!.mkdirs() }
+        java.io.RandomAccessFile(src, "rw").use { it.setLength(bytes) }
+        assertEquals(src, ModelManager.reuseSource(rc2, "v2-rc2/tokenizer.spiece", LlmRegistry.ALL, dirOf) { it.id == prime6.id })
+        assertNull(ModelManager.reuseSource(rc2, "v2-rc2/optC_phaseB_opd80_main.tflite", LlmRegistry.ALL, dirOf) { true })
+        root.deleteRecursively()
     }
 
     /** §13: Prime6-2GB shares the embedders, aux model and tokenizer with Prime6-3.5GB (same size and SHA-256): an
@@ -61,31 +91,27 @@ class OnePassCardTest {
         assertTrue(small.dirName != prime6.dirName)
     }
 
-    /** §13: only the two v6 models; a retired Gemma choice maps by RAM (3.5GB from 7 GiB, 2GB everywhere else). */
+    /** RC2 release (owner decision 2026-12-20): one summarizer, RC2, from 7 GiB; below it none (no Prime6-2GB
+     *  fallback). Every saved choice (Prime6, Prime8, a retired Gemma reader) resolves to RC2. */
     @Test fun pickerAndMigration() {
         val gib = 1024L * 1024 * 1024
         val n8 = 7 * gib + gib / 3; val n6 = 5 * gib + gib / 2; val n4 = 3 * gib + gib / 2
         assertEquals(LlmRegistry.V6_IDS.toSet(), LlmRegistry.OFFERED.map { it.id }.toSet())
-        assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.DEFAULT_ID)
-        assertEquals(listOf(LlmRegistry.PRIME6_ID), LlmRegistry.pickable(n8).map { it.id })
-        assertEquals(listOf(LlmRegistry.PRIME6_2GB_ID), LlmRegistry.pickable(n6).map { it.id })
-        assertEquals(listOf(LlmRegistry.PRIME6_2GB_ID), LlmRegistry.pickable(n4).map { it.id })
-        for (old in LlmRegistry.RETIRED_NAMES.keys) {
-            assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(old, n8))
-            assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(old, n6))
-            assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(old, 0L))
+        assertEquals(LlmRegistry.RC2_ID, LlmRegistry.DEFAULT_ID)
+        assertEquals(listOf(LlmRegistry.RC2_ID), LlmRegistry.pickable(n8).map { it.id })
+        assertEquals(listOf(LlmRegistry.RC2_ID), LlmRegistry.pickable(12 * gib).map { it.id })
+        assertTrue(LlmRegistry.pickable(n6).isEmpty())
+        assertTrue(LlmRegistry.pickable(n4).isEmpty())
+        assertTrue(LlmRegistry.summarizerSupported(n8) && LlmRegistry.summarizerSupported(0L))
+        assertFalse(LlmRegistry.summarizerSupported(n6) || LlmRegistry.summarizerSupported(n4))
+        assertFalse(LlmRegistry.summarizerSupported(7 * gib - 1))
+        for (old in LlmRegistry.RETIRED_NAMES.keys + LlmRegistry.LEGACY_V6_IDS + listOf(LlmRegistry.PRIME8_ID, null)) {
+            for (ram in listOf(n8, n6, n4, 0L)) assertEquals(LlmRegistry.RC2_ID, LlmRegistry.readerChoice(old, ram))
         }
-        assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_ID, n6))
-        assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_ID, n8))
-        assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_2GB_ID, n8))
-        assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(null, n8))
-        assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.readerChoice(null, n6))
-        assertEquals(LlmRegistry.DEFAULT_ID, LlmRegistry.readerChoice(null, 0L))
-        assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.readerChoice(LlmRegistry.PRIME6_ID, 0L))
-        assertEquals(4096, LlmRegistry.byId(LlmRegistry.PRIME6_ID).auxCtx)   // Ask runs at 4k
-        // Live reading beside the speech engine: 3.5GB from 7 GiB, 2GB from 5 GiB (6 GB phones); below, after transcription.
-        assertEquals(LlmRegistry.PRIME6_MIN_RAM, LlmRegistry.byId(LlmRegistry.PRIME6_ID).liveMinRam)
-        assertEquals(5 * gib, LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID).liveMinRam)
+        assertEquals(4096, LlmRegistry.byId(LlmRegistry.RC2_ID).auxCtx)   // Ask runs at 4k
+        assertEquals(LlmRegistry.RC2_MIN_RAM, LlmRegistry.byId(LlmRegistry.RC2_ID).liveMinRam)
+        assertEquals(LlmRegistry.RC2_MIN_RAM, LlmRegistry.byId(LlmRegistry.RC2_ID).minRam)
+        assertEquals(7 * gib, LlmRegistry.RC2_MIN_RAM)
     }
 
     private fun sha(t: String) = java.security.MessageDigest.getInstance("SHA-256").digest(t.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -172,9 +198,7 @@ class OnePassCardTest {
 
     @Test fun twoV6ModelsPickedByRam() {
         val gib = 1024L * 1024 * 1024
-        assertEquals(LlmRegistry.PRIME6_ID, LlmRegistry.v6For(7 * gib + gib / 3))    // 8 GB phone
-        assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.v6For(5 * gib + gib / 2)) // 6 GB phone
-        assertEquals(LlmRegistry.PRIME6_2GB_ID, LlmRegistry.v6For(3 * gib + gib / 2))  // 4 GB phone: 2GB too
+        for (ram in listOf(7 * gib + gib / 3, 5 * gib + gib / 2, 3 * gib + gib / 2)) assertEquals(LlmRegistry.RC2_ID, LlmRegistry.v6For(ram))
         val small = LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID)
         assertEquals("v6", small.generation)
         assertEquals(32768, small.maxCtx)

@@ -2581,7 +2581,9 @@ private fun TranscribeScreen(
         )
     }
     askQuestion?.let { q ->
-        if (!ModelManager(context).let { it.llmReady(it.readerSpec(s.config.llmModelId)) }) {
+        // Ask waits for the summarizer's download, except on a phone that has none (below RC2's RAM gate).
+        if (studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) &&
+            !ModelManager(context).let { it.llmReady(it.readerSpec(s.config.llmModelId)) }) {
             LaunchedEffect(q) {
                 studio.primeminutes.ui.AppSnackbar.show(context, R.string.ask_no_model); askQuestion = null
             }

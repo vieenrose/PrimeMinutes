@@ -282,6 +282,13 @@ internal class ReaderWorker(private val host: Host) {
 
     private suspend fun readOnce(task: ReadTask): SummaryResult {
         val gen = task.gen
+        if (!summarizerSupported()) {
+            // RC2 is the only summarizer, from 7 GiB (owner decision 2026-12-20, no smaller fallback): nothing is
+            // downloaded nor loaded, the meeting is saved with its transcript only.
+            task.final.await()
+            TranscriptionService.events.tryEmit(gen to TranscriptEvent.Status(ctx.getString(R.string.svc_summary_unsupported, LlmRegistry.RC2_MIN_RAM_GB)))
+            return SummaryResult(null, null)
+        }
         TranscriptionService.events.tryEmit(gen to TranscriptEvent.Agent(AgentEvent.State(AgentState.STARTING)))
         if (task.text != null || task.fromRecording) {
             TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(0f, reset = true))
@@ -458,7 +465,8 @@ internal class ReaderWorker(private val host: Host) {
         val cfg = TranscriptionConfig.Holder.config
         val updated = SessionLibrary.attachResults(
             ctx, entry, fin, emptyMap(), r.summary, null, r.title, null,
-            cfg.asrModelId, cfg.asrBackend, readModel?.specId ?: readerModelId(),
+            // No summarizer on this phone: no model named in the meeting's provenance.
+            cfg.asrModelId, cfg.asrBackend, if (summarizerSupported()) readModel?.specId ?: readerModelId() else null,
         )
         if (updated == null) {
             Log.w("primeminutes-reader", "read done: could not save ${entry.id} (gen ${task.gen})")
@@ -499,6 +507,9 @@ internal class ReaderWorker(private val host: Host) {
      * about a minute after the meeting ends (integration note §2). It holds both models resident,
      * so it needs the RAM (the model's own live gate): below it the summary is written after transcription.
      */
+    /** Whether this phone runs a summarizer at all ([LlmRegistry.summarizerSupported]). */
+    fun summarizerSupported(): Boolean = LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(ctx))
+
     fun liveReaderCapable(): Boolean {
         val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         val mi = android.app.ActivityManager.MemoryInfo().also(am::getMemoryInfo)
