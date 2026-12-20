@@ -68,7 +68,6 @@ final class OptionCDecoder {
         let tokens1 = llm.lastTokens
         let ctl1 = llm.lastCtl
         var raw = gen1
-        var generated = gen1                                           // the text the session's reply holds
         var fin = llm.lastStop || g1?.stopped == true                  // an online stop is a cut: "stop" as the reference's
         let pass1Fin = fin ? "stop" : "length"
         var cut: String? = nil
@@ -83,7 +82,7 @@ final class OptionCDecoder {
             return raw
         }
 
-        func sync() { if raw != generated { llm.replaceReply(keep: promptLen, text: raw); generated = raw } }
+        func sync() { llm.replaceReply(keep: promptLen, text: raw) }   // always: the reference re-tokenizes the text (Gate A, ivod_17061)
         func cutOrRaw(_ text: String) -> (String, String?) {
             let c = RestartGuard.cutV21(text)
             if let r = c.reason { return (RestartGuard.pyRstrip(c.text), r) }
@@ -105,10 +104,10 @@ final class OptionCDecoder {
                                                         ban: banSec ? op.banSectionAfterPlan : [], seed: seed0 + 1000 * it + 1, guard: g, onToken: onToken))
                 rounds.append(Round(round: it, rem: rem, banSection: banSec, maxTs: st.maxTs, newChars: new.utf16.count, stop: llm.lastStop || g?.stopped == true, tokens: llm.lastTokens))
                 let (kept, hit) = OnePassLane.metaGuard(new, meta)
-                if hit { raw = OptionC.dropTrailingDividers(raw + kept); generated = ""; fin = true; metaCut = true; break }
+                if hit { raw = OptionC.dropTrailingDividers(raw + kept); fin = true; metaCut = true; break }
                 let (next, why) = cutOrRaw(raw + new)
-                if let why { raw = next; generated = ""; fin = true; cut = "ext:\(why)"; break }
-                generated = raw + new; raw = next
+                if let why { raw = next; fin = true; cut = "ext:\(why)"; break }
+                raw = next
                 fin = llm.lastStop
             }
         }
