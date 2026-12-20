@@ -29,6 +29,9 @@ class OpenCcConverter private constructor(
     private val maxKey: Int,
     private val gate: Set<Int>,
     private val force: List<String>,
+    /** TWForce.txt (generated Traditional only): a span holding one of these Traditional-form mainland words, but no
+     *  Simplified character, goes through the LAST stage only (the Taiwan stage): 網絡 → 網路. */
+    private val localForce: List<String> = emptyList(),
 ) {
     fun convert(text: String): String {
         // Skip non-Chinese text. OpenCC maps shared Han characters to Traditional variants, which mangles
@@ -65,7 +68,11 @@ class OpenCcConverter private constructor(
             i += Character.charCount(cp)
         }
         if (!gated) gated = force.any { span.contains(it) }
-        sb.append(if (gated) convertSpan(span) else span)
+        sb.append(when {
+            gated -> convertSpan(span)
+            localForce.any { span.contains(it) } -> applyStage(span, stages.last())
+            else -> span
+        })
     }
 
     private fun convertSpan(text: String): String {
@@ -277,7 +284,7 @@ class OpenCcConverter private constructor(
             loadInto(open, "opencc/TWVariants.txt", tw)
             loadInto(open, "opencc/TWVariantsPhrases.txt", tw)
             loadInto(open, LEXICON, tw)
-            return build(listOf(s2tStage(open), tw), simplifiedOnly(open), stForce(open))
+            return build(listOf(s2tStage(open), tw), simplifiedOnly(open), stForce(open), wordList(open, "opencc/TWForce.txt"))
         }
 
         /**
@@ -326,9 +333,9 @@ class OpenCcConverter private constructor(
             }
         }
 
-        private fun build(stages: List<Map<String, String>>, gate: Set<Int>, force: List<String>): OpenCcConverter {
+        private fun build(stages: List<Map<String, String>>, gate: Set<Int>, force: List<String>, localForce: List<String> = emptyList()): OpenCcConverter {
             val maxKey = stages.asSequence().flatMap { it.keys.asSequence() }.maxOfOrNull { it.length } ?: 1
-            return OpenCcConverter(stages, maxKey, gate, force)
+            return OpenCcConverter(stages, maxKey, gate, force, localForce)
         }
 
         private fun stForce(open: (String) -> InputStream) = wordList(open, "opencc/STForce.txt")

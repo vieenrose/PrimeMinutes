@@ -94,7 +94,7 @@ class BriefGuardTest {
         assertTrue(llm.prompts[0].contains("全場會議標題"))
         assertTrue(llm.prompts[1].contains("精簡執行簡報500字"))
         assertEquals(card.title.clean(reply), r.title)
-        assertEquals(20, r.title!!.length)
+        assertEquals(19, r.title!!.length)   // cut before the 。 at the 20th character (item 243: no trailing separator)
     }
 
     @Test fun outlineTitleUnchangedForPrime6() {

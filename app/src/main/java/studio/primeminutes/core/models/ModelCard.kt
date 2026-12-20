@@ -180,10 +180,10 @@ data class ModelCard(
                     val words = t.split(WHITESPACE).filter { it.isNotEmpty() }
                     if (words.size > maxWords) t = words.take(maxWords).joinToString(" ")
                 } else {
-                    t = takeCodePoints(t, maxChars).trim()
+                    t = fit(t, maxChars, minChars)
                 }
             } else {
-                t = takeCodePoints(t, maxChars).trim()
+                t = fit(t, maxChars, minChars)
             }
             return t.takeIf { it.length >= minChars }
         }
@@ -211,10 +211,85 @@ data class ModelCard(
                 return depth == 0
             }
 
-            private fun takeCodePoints(s: String, maxCodePoints: Int): String {
-                if (maxCodePoints <= 0) return ""
-                if (s.codePointCount(0, s.length) <= maxCodePoints) return s
-                return s.substring(0, s.offsetByCodePoints(0, maxCodePoints))
+            /** Clause separators: a title is cut just before one (and never ends on one after a cut). */
+            private const val SEP = "，。！？、；：,.!?;:…—–|｜/／·"
+            private const val OPEN = "（(《〈【「『［[“‘"
+            private const val CLOSE = "）)》〉】」』］]”’"
+            /** CJK conjunctions a title may be cut before (以及 = before 以). */
+            private const val CONN = "與及並和暨或"
+            private val STOP = setOf("and", "or", "of", "the", "for", "with", "to", "a", "an", "in", "on", "at", "by", "from", "vs")
+            /** Words ending in a [CONN] character: no cut inside them. */
+            private val CONN_BLOCK = setOf(
+                "參與", "給與", "贈與", "授與", "賦與", "参与", "给与", "赠与", "授与", "赋与",
+                "涉及", "普及", "波及", "危及", "顧及", "顾及", "提及", "觸及", "触及", "論及", "论及", "遍及", "溯及", "不及", "以及",
+                "溫和", "温和", "緩和", "缓和", "調和", "调和", "平和", "總和", "总和", "柔和", "謙和", "谦和", "祥和", "附和",
+                "隨和", "随和", "講和", "讲和", "求和", "議和", "议和", "共和", "中和", "飽和", "饱和", "違和", "违和",
+                "合並", "吞並", "兼並", "歸並", "一並", "抑或",
+            )
+
+            /** Spaces for the cut, the same set on iOS (Java's and Swift's whitespace tables differ). */
+            private fun isWs(c: Int) = c == 0x20 || c in 0x09..0x0D || c == 0xA0 || c == 0x3000
+            private fun isLatin(c: Int) = c in 'A'.code..'Z'.code || c in 'a'.code..'z'.code
+            private fun isHan(c: Int) = c in 0x3400..0x9FFF || c in 0xF900..0xFAFF || c in 0x20000..0x2FFFF
+            private fun inSet(set: String, c: Int) = set.indexOf(c.toChar()) >= 0 && c < 0x10000
+
+            /**
+             * The title at most [max] code points, cut at a clean place (item 243: `…並規劃搬`). Unchanged when it fits.
+             * Otherwise the longest prefix of at least `max(min, max / 3)` code points that ends at a clause separator, a
+             * bracket, a space or a CJK/Latin letter boundary; failing that, before a CJK conjunction (與及並和暨或, not inside
+             * 參與 / 涉及 / 緩和…; 以及 before 以); failing that, the hard cut. Trailing separators, spaces, opening brackets,
+             * conjunctions and English function words (and, of, the…) are then dropped, and an unclosed bracket is cut off. Same algorithm on iOS (`ModelCard.swift`),
+             * shared vectors in `title_fit_vectors.json`.
+             */
+            fun fit(t: String, max: Int, min: Int): String {
+                val c = t.codePoints().toArray()
+                if (c.size <= max || max <= 0) return t
+                val keep = maxOf(min, max / 3)
+                fun strong(i: Int): Boolean {   // a cut before c[i] (prefix length i)
+                    val a = c[i - 1]; val b = c[i]
+                    return inSet(SEP, b) || inSet(OPEN, b) || inSet(CLOSE, a) || isWs(b) ||
+                        (isLatin(a) && isHan(b)) || (isHan(a) && isLatin(b))
+                }
+                fun weak(i: Int): Boolean {
+                    val b = c[i]
+                    if (b == '以'.code && i + 1 < c.size && c[i + 1] == '及'.code) return true
+                    if (!inSet(CONN, b)) return false
+                    return String(intArrayOf(c[i - 1], b), 0, 2) !in CONN_BLOCK
+                }
+                val cut = (max downTo keep).firstOrNull { strong(it) } ?: (max downTo keep).firstOrNull { weak(it) }
+                var out = c.copyOf(cut ?: max)
+                if (cut != null) {
+                    var n = out.size
+                    while (n > 0) {
+                        val x = out[n - 1]
+                        val dropConn = inSet(CONN, x) && (n < 2 || String(intArrayOf(out[n - 2], x), 0, 2) !in CONN_BLOCK)
+                        if (inSet(SEP, x) || inSet(OPEN, x) || isWs(x) || dropConn) n-- else break
+                    }
+                    // An opening bracket left without its close: cut before it.
+                    var open = -1; var depth = 0
+                    for (i in n - 1 downTo 0) {
+                        if (inSet(CLOSE, out[i])) depth++ else if (inSet(OPEN, out[i])) { if (depth == 0) { open = i; break } else depth-- }
+                    }
+                    if (open >= 0) { n = open; while (n > 0 && (inSet(SEP, out[n - 1]) || isWs(out[n - 1]))) n-- }
+                    out = out.copyOf(n)
+                    while (true) {   // a trailing English function word ("budget and")
+                        var e = out.size
+                        while (e > 0 && isWs(out[e - 1])) e--
+                        var k = e
+                        while (k > 0 && isLatin(out[k - 1])) k--
+                        if (k > 0 && k < e && isWs(out[k - 1]) &&
+                            String(out, k, e - k).lowercase() in STOP) {
+                            var m = k
+                            while (m > 0 && isWs(out[m - 1])) m--
+                            out = out.copyOf(m)
+                        } else break
+                    }
+                    if (out.size < min) out = c.copyOf(max)
+                }
+                var a = 0; var e = out.size
+                while (a < e && isWs(out[a])) a++
+                while (e > a && isWs(out[e - 1])) e--
+                return String(out, a, e - a)
             }
         }
     }
