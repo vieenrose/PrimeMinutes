@@ -25,6 +25,7 @@ import studio.primeminutes.core.models.ModelManager
 import studio.primeminutes.core.reader.AgentEvent
 import studio.primeminutes.core.reader.AgentState
 import studio.primeminutes.core.reader.ReaderProtocol
+import studio.primeminutes.core.text.ZhTidy
 import studio.primeminutes.core.text.OpenCcConverter
 import java.io.File
 
@@ -425,8 +426,9 @@ internal class ReaderWorker(private val host: Host) {
             val elapsedMs = android.os.SystemClock.elapsedRealtime() - t0
             Log.i("primeminutes-reader", "one-pass: ${res.parts} part(s), $elapsedMs ms after the end")
             if (task.aborted || task.preempted) throw CancellationException("reading stopped")
-            val minutes = res.minutes?.let(convFn) ?: ctx.getString(R.string.summary_no_notes)
-            val title = res.title?.let(convFn)
+            // ZhTidy after the post-processing (Gate A unaffected), before the script conversion (item 243).
+            val minutes = res.minutes?.let { convFn(ZhTidy.prose(it)) } ?: ctx.getString(R.string.summary_no_notes)
+            val title = res.title?.let { convFn(ZhTidy.title(it, res.minutes.orEmpty())) }
             title?.let {
                 host.emitEvent(TranscriptEvent.TitleReady(it))
                 host.emitEvent(TranscriptEvent.Title(it))

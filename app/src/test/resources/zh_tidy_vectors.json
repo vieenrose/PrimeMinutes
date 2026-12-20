@@ -1,0 +1,124 @@
+{
+ "comment": "ZhTidy (title / prose) shared vectors: Android app/src/test/resources/zh_tidy_vectors.json (ZhTidyTest), iOS ios/tests/golden/zh_tidy_vectors.json (TitleFitTests).",
+ "cases": [
+  {
+   "fn": "title",
+   "name": "emulator weiya title: Hangul out, 優優 once (not in the minutes), 奖 left to OpenCC",
+   "in": "尾牙活動規劃聚焦於流程優優與預算控制；場地佈置與抽奖系統優화是主要方向",
+   "minutes": "## 抽獎流程優化與攝影師需求\n抽獎流程將優化。",
+   "out": "尾牙活動規劃聚焦於流程優與預算控制；場地佈置與抽奖系統優是主要方向"
+  },
+  {
+   "fn": "title",
+   "name": "clean title unchanged",
+   "in": "搬遷決策確立搬家公司與新辦公室佈置",
+   "minutes": "## 搬家公司決策\n決定採用中間那家",
+   "out": "搬遷決策確立搬家公司與新辦公室佈置"
+  },
+  {
+   "fn": "title",
+   "name": "董事會會議 kept: the pair is in the minutes",
+   "in": "董事會會議重點與預算",
+   "minutes": "## 董事會會議\n董事會會議決定",
+   "out": "董事會會議重點與預算"
+  },
+  {
+   "fn": "title",
+   "name": "學生生活 kept: in the minutes",
+   "in": "學生生活補助與宿舍規劃",
+   "minutes": "學生生活補助提高",
+   "out": "學生生活補助與宿舍規劃"
+  },
+  {
+   "fn": "title",
+   "name": "doubled pair not in the minutes collapsed",
+   "in": "年度會會議預算檢討",
+   "minutes": "年度會議",
+   "out": "年度會議預算檢討"
+  },
+  {
+   "fn": "title",
+   "name": "reduplication kept (常常)",
+   "in": "常常加班的原因與改善",
+   "minutes": "加班",
+   "out": "常常加班的原因與改善"
+  },
+  {
+   "fn": "title",
+   "name": "space between Han removed",
+   "in": "網路與伺服器移 置安排",
+   "minutes": "x",
+   "out": "網路與伺服器移置安排"
+  },
+  {
+   "fn": "title",
+   "name": "space next to Latin kept",
+   "in": "導入 AI 客服與 Q3 營收",
+   "minutes": "x",
+   "out": "導入 AI 客服與 Q3 營收"
+  },
+  {
+   "fn": "title",
+   "name": "Japanese title untouched",
+   "in": "会議のまとめと今後の予定",
+   "minutes": "x",
+   "out": "会議のまとめと今後の予定"
+  },
+  {
+   "fn": "title",
+   "name": "Korean title untouched",
+   "in": "회의 요약 및 일정",
+   "minutes": "x",
+   "out": "회의 요약 및 일정"
+  },
+  {
+   "fn": "title",
+   "name": "English title untouched",
+   "in": "Office move plan and budget",
+   "minutes": "x",
+   "out": "Office move plan and budget"
+  },
+  {
+   "fn": "title",
+   "name": "ideographic space between Han removed",
+   "in": "預算檢討　與場地",
+   "minutes": "x",
+   "out": "預算檢討與場地"
+  },
+  {
+   "fn": "prose",
+   "name": "emulator move heading: stray space removed",
+   "in": "## 網路與伺服器移 置安排\n電信公司預計於二月二十五號施工 [1:27]。",
+   "minutes": "",
+   "out": "## 網路與伺服器移置安排\n電信公司預計於二月二十五號施工 [1:27]。"
+  },
+  {
+   "fn": "prose",
+   "name": "stray Kana removed, line breaks kept",
+   "in": "## 預算\n總預算控制在二十萬以內の [3:07]。\n\n## 茶會\n三月十四號舉辦茶會 [6:44]。",
+   "minutes": "",
+   "out": "## 預算\n總預算控制在二十萬以內 [3:07]。\n\n## 茶會\n三月十四號舉辦茶會 [6:44]。"
+  },
+  {
+   "fn": "prose",
+   "name": "prose keeps doubled characters",
+   "in": "## 決議\n董事會會議決定學生生活補助 [1:00]。",
+   "minutes": "",
+   "out": "## 決議\n董事會會議決定學生生活補助 [1:00]。"
+  },
+  {
+   "fn": "prose",
+   "name": "spaces around Latin and digits kept",
+   "in": "## 網路\nS1 明日回覆 [1:51]；AI 客服 Q3 上線。",
+   "minutes": "",
+   "out": "## 網路\nS1 明日回覆 [1:51]；AI 客服 Q3 上線。"
+  },
+  {
+   "fn": "prose",
+   "name": "Korean summary untouched",
+   "in": "## 회의\n예산은 이십만 원입니다 [1:00].",
+   "minutes": "",
+   "out": "## 회의\n예산은 이십만 원입니다 [1:00]."
+  }
+ ]
+}
