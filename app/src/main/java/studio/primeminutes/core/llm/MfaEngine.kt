@@ -89,6 +89,13 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
     /** Diagnostic (Rc2ParityTest): teacher-force the next [generate] with [ids] (the draws are recorded, not used). */
     fun setForced(ids: IntArray) { lock.readLock().withLock { if (handle != 0L) nativeSetForced(handle, ids) } }
 
+    /** Gate A (replay.h): serve the recorded logits of the part in [dir] (req_NNN.bin) instead of running the model; "" = the model again. */
+    fun setReplay(dir: String) { lock.readLock().withLock { if (handle != 0L) nativeSetReplay(handle, dir) } }
+    /** Gate B (logit_rec.h): write the raw logits of every step of the next requests to [dir]/req_NNN.rph; "" = off. */
+    fun setRecord(dir: String) { lock.readLock().withLock { if (handle != 0L) nativeSetRecord(handle, dir) } }
+    /** Gate A: the replay's log so far (prompt / step mismatches, summary). */
+    fun replayReport(): String = lock.readLock().withLock { if (handle != 0L) nativeReplayReport(handle) else "" }
+
     /** Diagnostic: exempt, script ban, kana, dividers, lead runs (- * _ x ge1..3), token-text hash of the v2.1 tables (empty before they are set). */
     fun tableStats(): LongArray = lock.readLock().withLock { if (handle != 0L) nativeTableStats(handle) else LongArray(0) }
 
@@ -168,6 +175,9 @@ class MfaEngine private constructor(@Volatile private var handle: Long) : Closea
         @JvmStatic private external fun nativeSetTokenTables(h: Long, blob: ByteArray, offsets: IntArray, vocab: Int, stops: IntArray, dividers: IntArray)
         @JvmStatic private external fun nativeVocab(h: Long): Int
         @JvmStatic private external fun nativeSetForced(h: Long, ids: IntArray)
+        @JvmStatic private external fun nativeSetReplay(h: Long, dir: String)
+        @JvmStatic private external fun nativeReplayReport(h: Long): String
+        @JvmStatic private external fun nativeSetRecord(h: Long, dir: String)
         @JvmStatic private external fun nativeForcedMisses(h: Long): FloatArray
         @JvmStatic private external fun nativeForcedTrace(h: Long): FloatArray
         @JvmStatic private external fun nativeTableStats(h: Long): LongArray

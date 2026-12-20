@@ -82,18 +82,21 @@ class Rc2ParityTest {
         val jobs = JSONObject(File(checkNotNull(args.getString("jobs"))).readText()).getJSONArray("jobs")
         val only = args.getString("only")?.split(",")?.toSet()
         val online = args.getString("online") == "1"
+        val replay = args.getString("replay")   // Gate A: <dir>/<sid>/req_NNN.bin recorded by the reference (replay.h)
         rig().use { r ->
             val op = checkNotNull(r.card.onePass)
             for (i in 0 until jobs.length()) {
                 val j = jobs.getJSONObject(i)
                 val sid = j.getString("sid")
                 if (only != null && sid !in only) continue
-                val dest = File(out, "$sid${if (online) ".online" else ""}.json")
+                val dest = File(out, "$sid${if (replay != null) ".replay" else ""}${if (online) ".online" else ""}.json")
                 if (dest.exists()) continue
                 val ids = j.getJSONArray("ids").let { a -> IntArray(a.length()) { a.getInt(it) } }
                 val tx = j.getString("transcript")
                 val known = tx.lines().mapNotNull(ReaderProtocol::parseLine).map { ReaderProtocol.formatTs(it.startS) }.toSet()
                 r.session.reset()
+                // Replay: the recorded logits from the prompt on (the prefill then only moves the engine's bookkeeping, no model run).
+                if (replay != null) { File("$replay/$sid/replay_report.txt").delete(); r.engine.setReplay("$replay/$sid") }
                 val t0 = System.nanoTime()
                 val n = r.session.append(ids)
                 val prefillS = (System.nanoTime() - t0) / 1e9
@@ -102,6 +105,7 @@ class Rc2ParityTest {
                 val d = OptionCDecoder(r.session, r.card, op, postHoc = !online)
                 val t1 = System.nanoTime()
                 val raw = d.decode(tx, known, {})
+                val replayReport = if (replay != null) { r.engine.setReplay(""); File("$replay/$sid/replay_report.txt").takeIf { it.exists() }?.readText() ?: "" } else null
                 val decS = (System.nanoTime() - t1) / 1e9
                 val info = checkNotNull(d.info)
                 val (plan, prose) = PostProcV2.partProse(raw.substringBefore(r.card.template.end), op.maxTopics, op.mergeJoin)
@@ -118,6 +122,7 @@ class Rc2ParityTest {
                         .put("body_chars", c.bodyChars).put("released", c.releasedName ?: JSONObject.NULL).put("rep_stall_checks", c.repStallChecks)
                         .put("rep_stall_max", c.repStallMax).put("anchor_stall_max", c.anchorStallMax) } ?: JSONObject.NULL)
                     .put("vm_hwm_mb", hwmMb()).put("rss_mb", rssMb())
+                if (replayReport != null) res.put("replay_report", replayReport)
                 if (args.getString("forced") != "0" && j.has("ref_ids")) res.put("forced", forcedReplay(r, op, ids.size, j.getJSONArray("ref_ids"), info.minProse))
                 if (!File(out, "tables.json").exists()) File(out, "tables.json").writeText(tables(r).toString(1))
                 dest.writeText(res.toString())
@@ -142,6 +147,37 @@ class Rc2ParityTest {
         r.session.replaceReply(promptLen, "")
         return JSONObject().put("steps", minOf(op.maxTokens, ids.size)).put("ref_tokens", ids.size).put("misses", misses).put("wall_s", (System.nanoTime() - t0) / 1e9)
             .put("trace", JSONArray(tr.map { it.toDouble() }))
+    }
+
+    /**
+     * Gate B: the raw logits of the app's engine for [steps] teacher-forced steps after each part's prompt (the reference's
+     * tokens: `<replay>/<sid>/req_000.json` "out"), written to `<out>/<sid>/req_000.rph` (logit_rec.h) for a byte comparison
+     * with the reference engine's (tools/rc2-parity/gateb_cli.cc) on the same ISA. `-e replay <dir> -e only sid -e steps 128`.
+     */
+    @Test fun gateb() {
+        val out = File(checkNotNull(args.getString("out")) { "-e out" }).apply { mkdirs() }
+        val replay = checkNotNull(args.getString("replay")) { "-e replay" }
+        val jobs = JSONObject(File(checkNotNull(args.getString("jobs"))).readText()).getJSONArray("jobs")
+        val only = args.getString("only")?.split(",")?.toSet()
+        val steps = args.getString("steps")?.toInt() ?: 128
+        rig().use { r ->
+            for (i in 0 until jobs.length()) {
+                val j = jobs.getJSONObject(i)
+                val sid = j.getString("sid")
+                if (only != null && sid !in only) continue
+                val ids = j.getJSONArray("ids").let { a -> IntArray(a.length()) { a.getInt(it) } }
+                val ref = JSONObject(File("$replay/$sid/req_000.json").readText()).get("out").let { if (it is String) JSONArray(it) else it as JSONArray }
+                val forced = IntArray(minOf(steps, ref.length())) { ref.getInt(it) }
+                val dir = File(out, sid).apply { deleteRecursively(); mkdirs() }
+                r.engine.reset()
+                r.engine.setForced(forced)
+                r.engine.setRecord(dir.path)
+                val t0 = System.nanoTime()
+                r.engine.generate(ids, forced.size, 0f, 1, 1f, 0)
+                r.engine.setRecord("")
+                android.util.Log.i(tag, "$sid gateb: ${ids.size} prompt tokens, ${forced.size} steps in ${"%.1f".format((System.nanoTime() - t0) / 1e9)} s")
+            }
+        }
     }
 
     /** The v2.1 tables of this tokenizer against the reference server's log (exempt 276, script ban 42304, kana 4886, divider ids 68, `##` added 22). */

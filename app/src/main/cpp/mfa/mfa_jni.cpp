@@ -216,6 +216,31 @@ Java_studio_primeminutes_core_llm_MfaEngine_nativeSetForced(JNIEnv* env, jclass,
     engine(h)->set_forced(std::move(v));
 }
 
+// Gate A (replay.h): serve the recorded logits of one part (dir with req_NNN.bin) instead of the model; "" turns it off.
+JNIEXPORT void JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeSetReplay(JNIEnv* env, jclass, jlong h, jstring jdir) {
+    if (!h) return;
+    const char* d = jdir ? env->GetStringUTFChars(jdir, nullptr) : nullptr;
+    const std::string dir = d ? d : "";
+    if (d) env->ReleaseStringUTFChars(jdir, d);
+    engine(h)->set_replay(dir);
+}
+
+// Gate B (logit_rec.h): record the raw logits of every step to <dir>/req_NNN.rph; "" turns it off.
+JNIEXPORT void JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeSetRecord(JNIEnv* env, jclass, jlong h, jstring jdir) {
+    if (!h) return;
+    const char* d = jdir ? env->GetStringUTFChars(jdir, nullptr) : nullptr;
+    const std::string dir = d ? d : "";
+    if (d) env->ReleaseStringUTFChars(jdir, d);
+    engine(h)->set_record(dir);
+}
+
+JNIEXPORT jstring JNICALL
+Java_studio_primeminutes_core_llm_MfaEngine_nativeReplayReport(JNIEnv* env, jclass, jlong h) {
+    return env->NewStringUTF(h ? engine(h)->replay_report().c_str() : "");
+}
+
 JNIEXPORT jlongArray JNICALL
 Java_studio_primeminutes_core_llm_MfaEngine_nativeTableStats(JNIEnv* env, jclass, jlong h) {
     std::vector<long long> o;

@@ -32,6 +32,8 @@
 #include <thread>
 
 #include "i8_attn.h"
+#include "logit_rec.h"
+#include "replay.h"
 #include "split_attn.h"
 #include "litert/c/litert_common.h"
 #include "litert/c/litert_compiled_model.h"
@@ -413,6 +415,8 @@ struct Engine::Impl {
     size_t hid = 0, ple_n = 0, C = 0, vocab = 0;
     std::vector<float> e, pl, logits;
     std::vector<int> fed;   // tokens whose keys and values are in the cache, by position
+    std::unique_ptr<Replay> rp;   // PM: MFA_REPLAY_DIR (replay.h): recorded logits instead of the model
+    std::unique_ptr<LogitRecorder> rec;   // PM: Gate B (logit_rec.h): the raw logits of every step, written to a file
     int swa_guard = 0;   // PM: SWA ring of a mask-layout graph (the split graph's C_swa is found at load)
     std::vector<Range> tables;   // the embedder tables' clean pages, dropped every 8 lookups
     int n_embed = 0;
@@ -667,6 +671,7 @@ struct Engine::Impl {
     // Stops between chunks when *stop is set (a long prefill on E4B takes seconds); `fed` always
     // matches what the cache holds, so the next request reuses the chunks already done.
     bool prefill(const std::vector<int>& ids, int from, int to, const std::atomic<bool>* stop = nullptr) {
+        if (rp) { fed.assign(ids.begin(), ids.begin() + to); return true; }   // PM: replay, no model
         if (split) return prefill_split(ids, from, to, stop);
         for (int start = from; start < to; start += T) {
             if (stop && stop->load()) return false;
@@ -694,6 +699,7 @@ struct Engine::Impl {
     }
 
     const float* step(int tok, int pos) {
+        if (rp) { fed.resize(pos); fed.push_back(tok); return rp->next(tok, pos); }   // PM: replay, no model
         if (split) return step_split(tok, pos);
         embed(tok);
         memcpy(lockw(dc->in[dE]), e.data(), hid * 4); unlock(dc->in[dE]);
@@ -721,6 +727,7 @@ Engine::Engine(const std::string& dir, const std::string& main, int ctx, int thr
     setenv("OMP_WAIT_POLICY", "PASSIVE", 0);
     pin_upper_cores();
     Impl& m = *impl_;
+    if (const char* rd = getenv("MFA_REPLAY_DIR")) if (*rd) m.rp.reset(new Replay(rd));
     m.magic.resize(sizeof(LiteRtMagicNumberConfigs) + sizeof(LiteRtMagicNumberConfig));
     auto* cfg = reinterpret_cast<LiteRtMagicNumberConfigs*>(m.magic.data());
     cfg->num_configs = 1;
@@ -875,6 +882,8 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
     const int n = (int)ids.size();
     if (n < 1 || n >= (int)m.C) fail("prompt of " + std::to_string(n) + " tokens, cache " + std::to_string(m.C));
     const int rw0 = m.rewinds;
+    if (m.rp && max_new > 0) m.rp->begin(ids);   // PM: replay: the next recorded request
+    if (m.rec && max_new > 0) m.rec->begin(ids, (int)m.vocab);   // PM: Gate B record
     const int reuse = m.resolve_prefix_reuse(ids.data(), n);
     // A prefill-only request (max_new = 0) caches the whole prompt; otherwise the last token is
     // fed by the first decode step.
@@ -905,6 +914,7 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
             if (cancel_) { reason = "cancel"; break; }
             sampler.set_step(pos + 1, g, max_new, (int)m.C);   // v2.1: the reference server's pos = fed position + 1
             const float* raw_l = m.step(tok, pos);
+            if (m.rec) m.rec->step(tok, pos, raw_l, (int)m.vocab);   // PM: Gate B record
             tok = sampler.sample(raw_l, m.vocab, ban_, boost_.load());
             if (!forced.empty() && g <= (int)forced.size()) {   // PM diagnostic: teacher forcing (+ one free step: where would the stop token stand after the reference's last token)
                 const int fg = g < (int)forced.size() ? forced[g] : (std::find(stops_.begin(), stops_.end(), 106) != stops_.end() ? 106 : stops_[0]);
@@ -934,6 +944,20 @@ std::vector<int> Engine::generate(const std::vector<int>& ids, int max_new, cons
     }
     return out;
 }
+
+void Engine::set_replay(const std::string& dir) {
+    Impl& m = *impl_;
+    if (m.rp) { m.rp->finish(); m.rp.reset(); }
+    m.fed.clear();
+    if (!dir.empty()) m.rp.reset(new Replay(dir));
+}
+
+void Engine::set_record(const std::string& dir) {
+    Impl& m = *impl_;
+    m.rec.reset(dir.empty() ? nullptr : new LogitRecorder(dir));
+}
+
+std::string Engine::replay_report() const { return impl_->rp ? impl_->rp->report() : std::string(); }
 
 std::vector<long long> Engine::table_stats() const {
     std::vector<long long> o;
