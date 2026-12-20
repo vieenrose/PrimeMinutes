@@ -139,6 +139,16 @@ final class MfaEngine {
     /// Diagnostics of the on-device parity run (Rc2Parity): teacher-force the next `generateEx` with `ids`; the steps where the draw
     /// differed: (step, sampled, forced, processed-logit gap).
     func setForced(_ ids: [Int]) { if let h { let a = ids.map { Int32($0) }; mfa_set_forced(h, a, Int32(a.count)) } }
+    /// Gate A (Rc2Parity): serve the recorded reference logits of `dir` instead of running the model ("" = back to the model).
+    func setReplay(_ dir: String) { if let h { mfa_set_replay(h, dir) } }
+    /// Gate B (Rc2Parity): write the raw logits of every step of the next requests to `dir`/req_NNN.rph ("" = off).
+    func setRecord(_ dir: String) { if let h { mfa_set_record(h, dir) } }
+    func replayReport() -> String {
+        guard let h else { return "" }
+        var buf = [CChar](repeating: 0, count: 8192)
+        _ = mfa_replay_report(h, &buf, Int32(buf.count))
+        return String(cString: buf)
+    }
     func forcedMisses() -> [(step: Int, sampled: Int, forced: Int, gap: Float)] {
         guard let h else { return [] }
         var buf = [Float](repeating: 0, count: 4 * 4096)

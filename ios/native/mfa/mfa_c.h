@@ -66,6 +66,10 @@ int mfa_vocab(mfa_engine* e);
 void mfa_set_forced(mfa_engine* e, const int* ids, int n);
 int mfa_forced_misses(mfa_engine* e, float* out, int cap);   // number of misses; writes up to cap/4 of them
 int mfa_table_stats(mfa_engine* e, long long* out, int cap); // count written
+// Gate A: serve the recorded logits in `dir` instead of running the model ("" = back to the model); the report is the replay summary.
+void mfa_set_replay(mfa_engine* e, const char* dir);
+void mfa_set_record(mfa_engine* e, const char* dir);   // Gate B (logit_rec.h): raw logits of every step to <dir>/req_NNN.rph, "" = off
+int mfa_replay_report(mfa_engine* e, char* out, int cap);   // bytes written (NUL-terminated)
 // The min-length ban: on at the start of every mfa_generate_ex with n_ban > 0; mfa_set_ban(e, 0) from on_token once
 // the reply is long enough (any thread).
 void mfa_set_ban(mfa_engine* e, int on);

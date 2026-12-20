@@ -65,6 +65,12 @@ public:
     // and records every step where the draw differed, with the processed-logit gap. Cleared by that generate().
     void set_forced(std::vector<int> f) { forced_ = std::move(f); }
     const std::vector<ForcedMiss>& forced_misses() const { return forced_miss_; }
+    // PM (Gate A, replay.h): serve the recorded logits of the part in [dir] instead of running the model; "" = back to the model.
+    // The summary (requests, steps, mismatches) is written to <dir>/replay_report.txt when the replay is replaced or the engine closes.
+    void set_replay(const std::string& dir);
+    std::string replay_report() const;
+    // PM (Gate B, logit_rec.h): write the raw logits of every step of the next requests to <dir>/req_NNN.rph; "" = off.
+    void set_record(const std::string& dir);
     // PM diagnostic: sizes of the v2.1 tables (exempt, script ban, kana, dividers, lead runs ge1..3 of - * _) and a hash of the token texts.
     std::vector<long long> table_stats() const;
     // PM: the graph is the int8 split-cache layout with per-token KV scales (Prime6).

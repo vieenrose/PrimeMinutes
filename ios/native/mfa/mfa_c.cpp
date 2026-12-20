@@ -116,6 +116,15 @@ int mfa_forced_misses(mfa_engine* h, float* out, int cap) {
     for (size_t i = 0; i < m.size() && (int)(4 * i + 3) < cap; ++i) { out[4 * i] = (float)m[i].step; out[4 * i + 1] = (float)m[i].sampled; out[4 * i + 2] = (float)m[i].forced; out[4 * i + 3] = m[i].gap; }
     return (int)m.size();
 }
+void mfa_set_record(mfa_engine* h, const char* dir) { if (h) { try { h->e->set_record(dir ? dir : ""); } catch (const std::exception&) {} } }
+void mfa_set_replay(mfa_engine* h, const char* dir) { if (h) { try { h->e->set_replay(dir ? dir : ""); } catch (const std::exception&) {} } }
+int mfa_replay_report(mfa_engine* h, char* out, int cap) {
+    if (!h || !out || cap <= 0) return 0;
+    const std::string r = h->e->replay_report();
+    const int n = (int)std::min<size_t>(r.size(), (size_t)cap - 1);
+    memcpy(out, r.data(), (size_t)n); out[n] = 0;
+    return n;
+}
 int mfa_table_stats(mfa_engine* h, long long* out, int cap) {
     if (!h) return 0;
     const auto s = h->e->table_stats();
