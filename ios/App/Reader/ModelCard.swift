@@ -593,3 +593,74 @@ struct OnePassCard {
     }
     func render(_ part: String, len: String) -> String { prompt.replacingOccurrences(of: "{len}", with: len).replacingOccurrences(of: Self.transcript, with: part) }
 }
+
+/// Deterministic repairs of decoding slips in Chinese generated text (item 243, seen on the x86_64 emulator's RC2 output:
+/// `…流程優優與預算控制；場地佈置與抽奖系統優화…`, `## 網路與伺服器移 置安排`). Applied after the post-processing, so the RC2
+/// Gate A replay (raw / plan / prose) is unaffected, and before the script conversion: a stray Hangul letter makes OpenCC skip
+/// the whole text (its Japanese / Korean guard). Only text that is Chinese by a wide margin is touched (no more than one Hangul
+/// / Kana letter per ten Han characters). Same algorithm as Android `core/text/ZhTidy.kt`, shared vectors in
+/// `tests/golden/zh_tidy_vectors.json`. Kept in this file so the host tests and the Xcode project need no new source.
+enum ZhTidy {
+    /// Title: stray Hangul / Kana letters out, spaces between two Han characters out, and a Han character written twice in a
+    /// row once (優優 → 優) when that pair is nowhere in `minutes`, the text the title was written from (董事會會議, 學生生活 stay
+    /// when the minutes have them), nor in `redup` (常常, 謝謝, 漸漸…).
+    static func title(_ t: String, minutes: String) -> String { isChinese(t) ? collapseDoubles(joinHan(stripForeign(t)), minutes) : t }
+    /// Minutes: stray Hangul / Kana letters out, spaces between two Han characters out (no de-duplication). Line breaks kept.
+    static func prose(_ t: String) -> String { isChinese(t) ? joinHan(stripForeign(t)) : t }
+
+    static func isHan(_ c: UInt32) -> Bool { (0x3400...0x9FFF).contains(c) || (0xF900...0xFAFF).contains(c) || (0x20000...0x2FFFF).contains(c) }
+    private static func isForeign(_ c: UInt32) -> Bool {
+        (0xAC00...0xD7A3).contains(c) || (0x1100...0x11FF).contains(c) || (0x3130...0x318F).contains(c) ||
+            (0x3041...0x3096).contains(c) || (0x30A1...0x30FA).contains(c)
+    }
+    private static func isGap(_ c: UInt32) -> Bool { c == 0x20 || c == 0x3000 }
+    private static func str(_ v: [UInt32]) -> String {
+        var u = String.UnicodeScalarView(); for x in v { if let s = Unicode.Scalar(x) { u.append(s) } }; return String(u)
+    }
+
+    static func isChinese(_ t: String) -> Bool {
+        var han = 0, foreign = 0
+        for s in t.unicodeScalars { if isHan(s.value) { han += 1 } else if isForeign(s.value) { foreign += 1 } }
+        return han > 0 && foreign * 10 <= han
+    }
+    private static func stripForeign(_ t: String) -> String {
+        let c = t.unicodeScalars.map(\.value)
+        return c.contains(where: isForeign) ? str(c.filter { !isForeign($0) }) : t
+    }
+    /// Runs of spaces (U+0020 / U+3000) with a Han character on both sides removed.
+    private static func joinHan(_ t: String) -> String {
+        let c = t.unicodeScalars.map(\.value)
+        var out: [UInt32] = []; out.reserveCapacity(c.count)
+        var i = 0
+        while i < c.count {
+            if isGap(c[i]) {
+                var j = i
+                while j < c.count && isGap(c[j]) { j += 1 }
+                if !(!out.isEmpty && isHan(out[out.count - 1]) && j < c.count && isHan(c[j])) { out.append(contentsOf: c[i..<j]) }
+                i = j
+            } else { out.append(c[i]); i += 1 }
+        }
+        return out.count == c.count ? t : str(out)
+    }
+    private static func collapseDoubles(_ t: String, _ minutes: String) -> String {
+        let c = t.unicodeScalars.map(\.value)
+        var out: [UInt32] = []; out.reserveCapacity(c.count)
+        for x in c {
+            if let l = out.last, l == x, isHan(x) {
+                let pair = str([x, x])
+                if !redup.contains(pair) && !minutes.contains(pair) { continue }
+            }
+            out.append(x)
+        }
+        return out.count == c.count ? t : str(out)
+    }
+    /// Han characters a title may legitimately write twice in a row (繁體 and 简体 forms). Same list as Android.
+    static let redup: Set<String> = Set((
+        "常常 天天 人人 謝謝 谢谢 漸漸 渐渐 慢慢 看看 試試 试试 剛剛 刚刚 往往 紛紛 纷纷 偏偏 僅僅 仅仅 個個 个个 一一 處處 处处 " +
+        "時時 时时 年年 月月 日日 家家 事事 步步 層層 层层 輕輕 轻轻 好好 多多 早早 稍稍 默默 明明 大大 小小 滿滿 满满 統統 统统 " +
+        "恰恰 屢屢 屡屡 頻頻 频频 種種 种种 樣樣 样样 件件 條條 条条 項項 项项 次次 點點 点点 分分 秒秒 久久 遲遲 迟迟 代代 源源 " +
+        "井井 津津 堂堂 彬彬 匆匆 爸爸 媽媽 妈妈 哥哥 姐姐 弟弟 妹妹 寶寶 宝宝 星星 哈哈 嘻嘻 平平 生生 世世 節節 节节 聲聲 声声 " +
+        "高高 長長 长长 深深 遠遠 远远 緩緩 缓缓 悄悄 靜靜 静静 淡淡 足足 整整 白白 區區 区区 每每 頭頭 头头 面面 洋洋 熊熊 " +
+        "亭亭 楚楚 落落 濟濟 济济 赫赫 鼎鼎 蒸蒸 欣欣 勃勃 綿綿 绵绵 隆隆 重重 層層 茫茫 冉冉 翩翩 姍姍 姗姗 喃喃 嘖嘖 啧啧"
+    ).split(separator: " ").map(String.init))
+}

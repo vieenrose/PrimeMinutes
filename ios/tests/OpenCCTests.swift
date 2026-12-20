@@ -52,6 +52,11 @@ enum AppLanguage { case test; static let current = AppLanguage.test; var script:
         ]
         for (i, o) in slipsTr { eq(OpenCC.transcript(.traditional).convert(i), o, "slip s2tw \(i)") }
         n += slipsGen.count + slipsTr.count
+        // A stray Hangul letter made OpenCC skip a zh title (奖 left); ZhTidy runs first (item 243).
+        let w = "尾牙活動規劃聚焦於流程優優與預算控制；場地佈置與抽奖系統優화是主要方向"
+        eq(OpenCC.generated(.traditional).convert(w), w, "hangul guard")
+        eq(OpenCC.generated(.traditional).convert(ZhTidy.title(w, minutes: "## 抽獎流程優化與攝影師需求")), "尾牙活動規劃聚焦於流程優與預算控制；場地佈置與抽獎系統優是主要方向", "tidied title converted")
+        n += 2
         // Target-script text passes through untouched.
         let trad = "我們討論了解決方案，他說明了原因。我們不應該干涉他們；皇后出席了典禮！距離只有五公里 文件 權限 數據 項目"
         eq(OpenCC.generated(.traditional).convert(trad), trad, "trad passthrough"); eq(OpenCC.transcript(.traditional).convert(trad), trad, "trad passthrough tr")

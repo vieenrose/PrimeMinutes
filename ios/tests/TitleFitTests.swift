@@ -18,6 +18,15 @@ import Foundation
         check(rc2.clean("搬遷決策確立搬家公司與新辦公室佈置；設施準備及流程安排皆在規劃中並規劃搬遷時程") == "搬遷決策確立搬家公司與新辦公室佈置", "rc2 item 242 title")
         let out = rc2.clean("第一季營收檢討，第二季預算調整，第三季人力規劃，第四季新辦公室搬遷時程與預算") ?? ""
         check(out.unicodeScalars.count <= rc2.maxChars && !"，、；與".contains(out.last ?? "，"), "rc2 title ends clean: \(out)")
+        // ZhTidy (item 243): shared vectors with Android ZhTidyTest.
+        let td = try! Data(contentsOf: URL(fileURLWithPath: dir + "/zh_tidy_vectors.json"))
+        let tcases = (try! JSONSerialization.jsonObject(with: td) as! [String: Any])["cases"] as! [[String: Any]]
+        check(tcases.count >= 15, "zh tidy vector count")
+        for v in tcases {
+            let i = v["in"] as! String
+            let got = (v["fn"] as! String) == "title" ? ZhTidy.title(i, minutes: v["minutes"] as! String) : ZhTidy.prose(i)
+            check(got == v["out"] as! String, "zh tidy \(v["name"]!): \(got) != \(v["out"]!)")
+        }
         print(fails == 0 ? "title-fit: \(n) checks PASS" : "title-fit: \(fails) FAIL"); exit(fails == 0 ? 0 : 1)
     }
 }
