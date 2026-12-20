@@ -102,7 +102,7 @@ class Rc2ParityTest {
                 val prefillS = (System.nanoTime() - t0) / 1e9
                 android.util.Log.i(tag, "$sid prompt ${ids.size} tok appended=$n prefill ${"%.1f".format(prefillS)} s (${"%.1f".format(ids.size / prefillS)} tok/s)")
                 check(n == ids.size) { "append refused: $n" }
-                val d = OptionCDecoder(r.session, r.card, op, postHoc = !online)
+                val d = OptionCDecoder(r.session, r.card, op, postHoc = !online, carbon = args.getString("carbon") != "0")
                 val t1 = System.nanoTime()
                 val raw = d.decode(tx, known, {})
                 val replayReport = if (replay != null) { r.engine.setReplay(""); File("$replay/$sid/replay_report.txt").takeIf { it.exists() }?.readText() ?: "" } else null
