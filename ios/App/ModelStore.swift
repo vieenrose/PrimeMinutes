@@ -170,6 +170,7 @@ struct ReaderModel {
         let a = prime6Artifacts
         var m = ReaderModel(id: prime6Id, repo: a.repo, rev: a.rev, files: a.modelFiles)
         m.card = .load("prime6-3.5gb-v6")
+        m.replacedBy = rc2Id
         m.mainFile = a.main; m.tokenizerFile = a.tokenizer
         m.generation = "v6"; m.pinned = a.complete
         m.minPhysicalBytes = prime6MinPhysical; m.minAvailableBytes = prime6MinAvailable; m.fallback = prime6SmallId
@@ -206,12 +207,45 @@ struct ReaderModel {
         let a = prime6SmallArtifacts
         var m = ReaderModel(id: prime6SmallId, repo: a.repo, rev: a.rev, files: a.modelFiles)
         m.card = .load("prime6-2gb-v6")
+        m.replacedBy = rc2Id
         m.mainFile = a.main; m.tokenizerFile = a.tokenizer
         m.generation = "v6"; m.pinned = a.complete
         m.minPhysicalBytes = ReaderGate.readAfterTranscriptionBelow; m.maxPhysicalBytes = prime6MinPhysical
         m.minAvailableBytes = prime6SmallMinAvailable; m.liveMinPhysicalBytes = prime6SmallLiveMinPhysical
         return m
     }()
+    /// Prime6 v2 RC2 (Option C, `optC_phaseB_opd80`, SamplerProfile v2.1; package `optC_phaseB_opd80.litertlm` sha256
+    /// 34f4607e…c2c10, not downloaded: the app runs the split files): the ONLY current summarizer (owner GO 2026-12-20,
+    /// item 164), published in the `v2-rc2/` folder of the Prime6-2GB repo @ 69436ad5. Same layout, engine, embedders,
+    /// RoPE/mask model and tokenizer as Prime6 (byte-identical); its own main graph, `.ids` = Prime6-2GB's.
+    /// Offered on the 6 GB class of iPhone and up (a 6 GB 14 Pro Max reports 5637 MB: 5 GiB keeps the margin); the 4 GB
+    /// iPhones (iPhone 13 measured 0.29-0.38 tok/s, weights paged out) get NO summarizer: no Prime6-2GB fallback.
+    static let rc2Id = "prime6-v2-rc2"
+    static let rc2MinPhysical: UInt64 = 5 << 30
+    static let rc2Artifacts = Prime6Artifacts(
+        repo: "Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT",
+        rev: "69436ad573f2ac386afe648ab8ee1032c179c588",
+        dir: "v2-rc2",
+        files: [
+            ("tokenizer.spiece", 4_689_013, "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),
+            ("embedder_quantized.tflite", 348_137_600, "ea2311b93a48e405e1fc1f130bfb48f86cc86af11816339da7e7d0271dc33f64"),
+            ("per_layer_embedder_quantized.tflite", 1_421_880_640, "22d61d92b9f8dd2e7a2340130bdf06390bc6d477d79205b284fa1d4cee521ccd"),
+            ("optC_phaseB_opd80_main.tflite", 1_896_874_508, "e2e6ae621017bc0e452fbbd1468087eeeb2b681de213f758e230d5c810b9d739"),
+            ("optC_phaseB_opd80_main.tflite.ids", 126_944, "e8c6a7998b85b5224a38760459ef9cb23edab64297df9fdbb0803c28e0c5b340"),
+            ("auxiliary.tflite", 2_792_660, "a38e79f2ccf8ce4bea6488192e83ac51ef03f3b30c7d7d8b3ad1346bb26f20c2"),
+        ],
+        engineReady: true)
+    static let rc2: ReaderModel = {
+        let a = rc2Artifacts
+        var m = ReaderModel(id: rc2Id, repo: a.repo, rev: a.rev, files: a.modelFiles)
+        m.card = .load("prime6-v2-rc2")
+        m.mainFile = a.main; m.tokenizerFile = a.tokenizer
+        m.generation = "v6"; m.pinned = a.complete
+        m.minPhysicalBytes = rc2MinPhysical; m.liveMinPhysicalBytes = rc2MinPhysical
+        return m
+    }()
+    /// Whether this phone runs a summarizer at all (RC2's RAM class).
+    static func summarizerSupported(physical: UInt64) -> Bool { ReaderGate.offered(physical: physical, minPhysical: rc2MinPhysical) }
     /// Prime8 d4e placeholder (card `prime8-d4e`, `mode: brief`): unpinned until artifacts are published; never offered nor run.
     static let prime8Id = "prime8-d4e"
     static let prime8: ReaderModel = {
@@ -221,17 +255,17 @@ struct ReaderModel {
         return m
     }()
     /// Every notes model the app knows (offered or being migrated away from).
-    static let readers: [ReaderModel] = [.e2b, .e4b, .e4bV2, .prime6, .prime6Small]
+    static let readers: [ReaderModel] = [.e2b, .e4b, .e4bV2, .rc2, .prime6, .prime6Small]
     /// The Settings choices, in order (a replaced model is not one): (choice id, model it stands for).
-    /// Gemma readers are retired as summarizer options (Prime6-3.5GB and Prime6-2GB only);
+    /// RC2 only (owner GO 2026-12-20): Prime6-3.5GB and Prime6-2GB are replaced by it, the Gemma readers retired;
     /// E4B-v2 (Prime4) and E2B remain in `readers` for Ask-on-Gemma.
-    static let choices: [(id: String, model: ReaderModel)] = [(prime6Id, .prime6), (prime6SmallId, .prime6Small)]
+    static let choices: [(id: String, model: ReaderModel)] = [(rc2Id, .rc2)]
     /// The choices this phone may pick: pinned, and its RAM class allows them (ReaderGate.offered, under any upper bound).
     static func offered(physical: UInt64) -> [(id: String, model: ReaderModel)] {
         choices.filter { $0.model.pinned && ReaderGate.offered(physical: physical, minPhysical: $0.model.minPhysicalBytes, maxPhysical: $0.model.maxPhysicalBytes) }
     }
     static var replacements: [String: String] { Dictionary(uniqueKeysWithValues: readers.compactMap { m in m.replacedBy.map { (m.id, $0) } }) }
-    static func byId(_ id: String) -> ReaderModel { readers.first { $0.id == id } ?? .prime6Small }
+    static func byId(_ id: String) -> ReaderModel { readers.first { $0.id == id } ?? .rc2 }
     /// The model Ask runs on: with `askOnV6`, the summarizer (`reader`); otherwise the Gemma meeting
     /// agent — Prime4 (`e4bV2`) on a phone that fits it AND has it installed, else `e2b`.
     static func askSpec(reader: ReaderModel, askOnV6: Bool, installed: (ReaderModel) -> Bool) -> ReaderModel {

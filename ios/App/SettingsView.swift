@@ -86,9 +86,8 @@ struct SettingsView: View {
                     .disabled(locked)
                     .id("readerModel")
                 } header: { Text(L("settings_reader_model")) } footer: {
-                    if Prefs.readerChoices.contains(where: { $0.model.generation == "v6" }) {
-                        Text(L("reader_model_prime6_hint"))
-                    }
+                    // RC2 only, from the 6 GB class; below it no summarizer at all (no fallback).
+                    Text(L(Prefs.summarizerSupported ? "reader_model_rc2_hint" : "reader_model_unsupported"))
                 }
                 Section { Toggle(L("settings_hw_monitor"), isOn: $hwMonitor) } footer: { Text(L("settings_hw_monitor_hint")) }
                 Section {
@@ -161,6 +160,7 @@ enum ReaderChoiceLabel {
     static func text(_ m: ReaderModel) -> String {
         switch m.id {
         case "E2B": return L("reader_model_e2b")
+        case ReaderModel.rc2Id: return L("reader_model_rc2")
         case ReaderModel.prime6Id: return L("reader_model_prime6")
         case ReaderModel.prime6SmallId: return L("reader_model_prime6_small")
         default: return L("reader_model_e4b")

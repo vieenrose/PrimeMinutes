@@ -1035,7 +1035,7 @@ struct LibraryEmpty: View {
             }.padding(.top, 6)
             Vox.fine(L("library_empty")).multilineTextAlignment(.center).padding(.top, 4)
             if downloads.pending.any && downloads.prefetchProgress == nil {
-                Vox.fine(L("first_run_download_notice", SizeFormat.bytes(downloads.pending.total))).multilineTextAlignment(.center)
+                Vox.fine(L(Prefs.summarizerSupported ? "first_run_download_notice" : "first_run_download_notice_speech", SizeFormat.bytes(downloads.pending.total))).multilineTextAlignment(.center)
             }
         }.frame(maxWidth: .infinity)
     }

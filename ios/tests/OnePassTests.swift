@@ -26,6 +26,9 @@ final class FakeOnePass: OnePassLlm {
         lastStop = stops(generated.count)
         return reply(generated.count)
     }
+    /// The reply edits of the v2.1 decoder (OptionCDecoder.sync): (kept prompt tokens, reply text re-tokenized).
+    var replaced: [(keep: Int, text: String)] = []
+    func replaceReply(keep: Int, text: String) { replaced.append((keep, text)) }
     /// Pieces decoded by the guarded calls (one Unicode scalar per token), and whether their guard stopped them.
     var streamed: [Int] = [], guardStops: [Bool] = []
     /// As MfaSession: the reply streams one token (scalar) at a time through the guard, which can end the call early.
@@ -161,7 +164,11 @@ final class FakeOnePass: OnePassLlm {
         check(ReaderChoiceGate.resolve("E2B", offered: ["prime6-2gb"]) == "prime6-2gb", "E2B migrates to prime6-2gb")
         check(ReaderChoiceGate.resolve("prime6-3.5gb", offered: ["prime6-2gb"]) == "prime6-2gb", "prime6-3.5gb falls back to prime6-2gb")
         check(ReaderChoiceGate.resolve("prime6-3.5gb", offered: ["prime6-3.5gb"]) == "prime6-3.5gb", "offered choice kept")
-        check(ReaderChoiceGate.resolve("E4B", offered: []) == "prime6-2gb", "empty offered falls back to base")
+        check(ReaderChoiceGate.resolve("E4B", offered: []) == "prime6-v2-rc2", "empty offered falls back to base (RC2)")
+        check(ReaderChoiceGate.resolve("prime6-2gb", offered: ["prime6-v2-rc2"]) == "prime6-v2-rc2", "prime6-2gb migrates to RC2")
+        check(ReaderChoiceGate.resolve("prime6-3.5gb", offered: ["prime6-v2-rc2"]) == "prime6-v2-rc2", "prime6-3.5gb migrates to RC2")
+        check(ReaderGate.offered(physical: 5_910_814_720, minPhysical: 5 << 30), "RC2 on a 6 GB iPhone")
+        check(!ReaderGate.offered(physical: 3_900_000_000, minPhysical: 5 << 30), "no summarizer on a 4 GB iPhone")
         check(ReaderGate.readsAfterTranscription(physical: 6_000_000_000, liveMinPhysical: 7 << 30), "6 GB phone: Prime6 after transcription")
         check(!ReaderGate.readsAfterTranscription(physical: 8_000_000_000, liveMinPhysical: 7 << 30), "8 GB phone: Prime6 live")
         check(!ReaderGate.readsAfterTranscription(physical: 3_900_000_000, liveMinPhysical: 0), "general gate unchanged")
@@ -255,6 +262,46 @@ final class FakeOnePass: OnePassLlm {
         check(!zeroResult.minutes.isEmpty, "OnePassLane with feed_slice_tokens: 0 completes")
 
         RestartGuardTests.run(check, base: base, prime: prime)
+        // Gate A (ivod_17061): every v2.1 continuation round starts from the reply's TEXT re-tokenized, even when no cut changed it
+        // (the reference's server tokenizes the rendered prompt; generated tokens can tokenize differently).
+        do {
+            let rc2 = ModelCard.load("prime6-v2-rc2")
+            let part = (0..<12).map { "[0:\(String(format: "%02d", $0 * 5))] S1: 這是一句相當長的發言內容第\($0)句" }.joined(separator: "\n")
+            let known = (0..<12).map { "0:\(String(format: "%02d", $0 * 5))" }
+            let pool = Array("預算編列審查通過修正草案委員會議決定執行單位辦理期限報告說明意見協商處理結果公布實施項目內容調整計畫財政部門經費補助地方政府規定條文適用範圍申請核准登記管理監督檢討改善成效評估資料提供答覆質詢發言順序")
+            func filler(_ n: Int, _ tag: String) -> String {
+                var x = Int64(7 + tag.unicodeScalars.reduce(0) { $0 + Int($1.value) } * 31)
+                return (0..<n).map { i in
+                    var sb = ""
+                    for _ in 0..<18 { x = (x &* 1103515245 &+ 12345) & 0x7fffffff; sb.append(pool[Int(x >> 8) % pool.count]) }
+                    return "\(sb) [0:\(String(format: "%02d", (i % 5) * 5))]。"
+                }.joined(separator: "\n")
+            }
+            let short = "# 計畫：甲（0:00–0:30）；乙（0:30–1:00）\n\n## 甲\n\n" + filler(3, "甲")
+            let ext1 = "\n" + filler(4, "補一"), ext2 = "\n" + filler(45, "補二")
+            let f = FakeOnePass()
+            f.reply = { [short, ext1, ext2][min($0, 3) - 1] }
+            let raw = OptionCDecoder(llm: f, card: rc2, op: rc2.onePass!, postHoc: true).decode(partText: part, known: known, onToken: { _ in })
+            check(f.replaced.map { $0.keep } == [0, 0] && f.replaced.map { $0.text } == [short, short + ext1], "v2.1 rounds start from the re-tokenized text (\(f.replaced.count) edits)")
+            check(raw == short + ext1 + ext2, "v2.1 rounds: the reply is the three calls' text")
+            // Gate A online golden vector (moneyshow_20260616__p0, byte-identical copy of the Android test resource): the reference's
+            // round 0 replays facts and then writes meta lines; the meta guard runs first and keeps the text up to them. Online
+            // (production) and post-hoc must both give the reference's reply: rounds are never guarded online.
+            let vp = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("golden/restart_guard/moneyshow_20260616_p0_online.json")
+            if let d = try? Data(contentsOf: vp), let v = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let tx = v["transcript"] as? String, let p1 = v["pass1"] as? String, let r0 = v["round0"] as? String, let want = v["raw"] as? String {
+                let kn = Set(tx.components(separatedBy: "\n").compactMap(ReaderProtocol.parseLine).map { ReaderProtocol.formatTs($0.startS) }).sorted()
+                for postHoc in [false, true] {
+                    let g = FakeOnePass()
+                    g.reply = { [p1, r0][min($0, 2) - 1] }
+                    let dec = OptionCDecoder(llm: g, card: rc2, op: rc2.onePass!, postHoc: postHoc)
+                    let got = dec.decode(partText: tx, known: kn, onToken: { _ in })
+                    check(got == want, "moneyshow golden (postHoc \(postHoc)): \(got.utf16.count) vs \(want.utf16.count) chars")
+                    check(g.generated.count == 2 && g.streamed.count == (postHoc ? 0 : 1), "moneyshow golden: only pass 1 guarded online (\(g.streamed.count))")
+                    check(dec.info?.metaCut == true, "moneyshow golden: meta cut")
+                }
+            } else { check(false, "moneyshow golden vector at \(vp.path)") }
+        }
         print(fails == 0 ? "one-pass: all passed" : "one-pass: \(fails) failed"); exit(fails == 0 ? 0 : 1)
     }
 }

@@ -103,7 +103,7 @@ enum Prefs {
     static var readerChoices: [(id: String, model: ReaderModel)] { ReaderModel.offered(physical: ProcessInfo.processInfo.physicalMemory) }
     static var readerId: String {
         get {
-            let v = Dev.env["VOX_READER_ID"] ?? UserDefaults.standard.string(forKey: "reader") ?? ReaderModel.prime6SmallId
+            let v = Dev.env["VOX_READER_ID"] ?? UserDefaults.standard.string(forKey: "reader") ?? ReaderModel.rc2Id
             return ReaderChoiceGate.resolve(v, offered: readerChoices.map(\.id))
         }
         set { UserDefaults.standard.set(newValue, forKey: "reader") }
@@ -120,7 +120,17 @@ enum Prefs {
     static var readerTarget: ReaderModel { .byId(ReaderChoice.current(readerId, replacedBy: ReaderModel.replacements)) }
     /// The model that reads (Android `LlmRegistry.runnable`): the target when installed, else an installed model it
     /// replaced (a phone being migrated from E4B mobile-v1 keeps reading), else the target.
-    static var reader: ReaderModel { .byId(ReaderChoice.runnable(readerId, replacedBy: ReaderModel.replacements, ready: { Storage.ready(.byId($0)) })) }
+    static var reader: ReaderModel {
+        // RC2 is the only summarizer (owner decision 2026-12-20): a replaced Prime6 never stands in while it downloads.
+        if readerTarget.id == ReaderModel.rc2Id { return .rc2 }
+        return .byId(ReaderChoice.runnable(readerId, replacedBy: ReaderModel.replacements, ready: { Storage.ready(.byId($0)) }))
+    }
+    /// Whether this phone runs a summarizer at all: RC2 from the 6 GB class (no fallback below it). DEV builds:
+    /// VOX_NO_SUMMARIZER=1 simulates a smaller phone, =0 forces RC2 on a 4 GB test phone.
+    static var summarizerSupported: Bool {
+        if let f = Dev.env["VOX_NO_SUMMARIZER"] { return f != "1" }
+        return ReaderModel.summarizerSupported(physical: ProcessInfo.processInfo.physicalMemory)
+    }
     /// The model to load now (a reading or Ask): `reader`, or its fallback when too little memory is left for it
     /// this time (ReaderGate.forLoad); logged, never fatal.
     static func readerForLoad() -> ReaderModel {
@@ -156,7 +166,7 @@ enum Storage {
         /// Android prettyModelName: the reader's chip name, the speech pair's model names, caches as "(compile cache)".
         var label: String {
             if let r = name.range(of: ".xnnpack_cache") { return L("storage_compile_cache", String(name[..<r.lowerBound])) }
-            switch name { case "nemo": return "X-ASR + Nemotron-3"; case "E2B": return L("reader_model_e2b"); case "E4B": return L("reader_model_e4b_v1"); case ReaderModel.prime6Id: return L("reader_model_prime6"); case ReaderModel.prime6SmallId: return L("reader_model_prime6_small"); case ReaderModel.e4bV2Id: return L("reader_model_e4b"); case ReaderModel.embedId: return "EmbeddingGemma 2 270M"; default: return name }
+            switch name { case "nemo": return "X-ASR + Nemotron-3"; case "E2B": return L("reader_model_e2b"); case "E4B": return L("reader_model_e4b_v1"); case ReaderModel.rc2Id: return L("reader_model_rc2"); case ReaderModel.prime6Id: return L("reader_model_prime6"); case ReaderModel.prime6SmallId: return L("reader_model_prime6_small"); case ReaderModel.e4bV2Id: return L("reader_model_e4b"); case ReaderModel.embedId: return "EmbeddingGemma 2 270M"; default: return name }
         }
         /// The XNNPACK weight cache inside a reader folder (rebuilt on next load when deleted with it).
         var cacheBytes: Int64 { (try? FileManager.default.attributesOfItem(atPath: url.appendingPathComponent(ModelStore.weightCache).path)[.size] as? Int64) ?? 0 }

@@ -125,16 +125,20 @@ import os
             let eng = cached != nil ? nil : ModelDownloads.nemoEngine()
             if cached == nil && eng == nil { await MainActor.run { self.screen.status = L("load_failed") }; return }
             let rm = Prefs.readerForLoad()
+            // RC2 is the only summarizer, from the 6 GB class (owner decision 2026-12-20, no smaller fallback): below it the
+            // meeting is transcribed only — nothing is downloaded nor loaded, a no-op session stands in for the lane.
+            let summarize = Prefs.summarizerSupported
             // Wait for the prefetch only when it holds the reader files this run needs (not for a speech-model update).
-            if Dev.env["VOX_READER_DIR"] == nil, !(await self.downloads.store.isComplete(rm)) { await self.downloads.awaitPrefetch(speechOnly: false) }
-            if Dev.env["VOX_READER_DIR"] == nil, !(await self.downloads.store.isComplete(rm)) {   // like Android: the notes model downloads on first use
+            if summarize, Dev.env["VOX_READER_DIR"] == nil, !(await self.downloads.store.isComplete(rm)) { await self.downloads.awaitPrefetch(speechOnly: false) }
+            if summarize, Dev.env["VOX_READER_DIR"] == nil, !(await self.downloads.store.isComplete(rm)) {   // like Android: the notes model downloads on first use
                 do { try await self.downloads.fetch(rm, "reader", onPause: { self.downloads.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } } }
                 catch { await MainActor.run { self.screen.status = L("download_failed", "\(error)") }; return }
             }
-            let stored = await self.downloads.store.isComplete(rm) ? await self.downloads.store.dir(rm).path : nil
+            let complete = summarize ? await self.downloads.store.isComplete(rm) : false
+            let stored = complete ? await self.downloads.store.dir(rm).path : nil
             let readerDir = Dev.env["VOX_READER_DIR"].map { $0.hasPrefix("/") ? $0 : NSHomeDirectory() + "/" + $0 } ?? stored
-            guard let readerDir else { await MainActor.run { self.screen.status = L("load_failed") }; return }
-            let r = ReaderFactory.make(dir: readerDir, model: rm)
+            guard readerDir != nil || !summarize else { await MainActor.run { self.screen.status = L("load_failed") }; return }
+            let r: (llm: ReaderLlm, systemPrompt: String, real: Bool) = summarize ? ReaderFactory.make(dir: readerDir, model: rm) : (NoSummaryLlm(), "", false)
             let agentUi = self.screen.agent
             guard let onePassLlm = r.llm as? OnePassLlm else {
                 await MainActor.run { self.screen.status = L("reader_error", "one-pass session required") }; return
@@ -223,7 +227,7 @@ import os
                 }
                 return
             }
-            Storage.reclaimReplaced()   // the chosen model loads: a model it replaced (kept during a migration) can go
+            if summarize { Storage.reclaimReplaced() }   // the chosen model loads: a model it replaced (kept during a migration) can go
             // Only 3 GB phones cannot hold ASR + diarizer + E2B at once; a model with its own live gate (Prime6) adds it.
             // The v6 prompt and training data are Traditional Chinese: convert Simplified transcripts before feeding
             // the model (`s2t`); the minutes go back to the user's script via `conv` at the end.
@@ -333,7 +337,7 @@ import os
             if await stoppedReading() { return }
             var readError = worker.failure
             var onePassOut: OnePassResult? = nil
-            if readError == nil && !silent {
+            if readError == nil && !silent && summarize {
                 let totalChars = final.reduce(0) { $0 + $1.text.count }
                 let estParts = JobProgressAllocator.estimateParts(totalTokens: max(1, max(totalChars / 2, onePassLlm.seqLength)), partBudget: max(1, onePass.partLimit))
                 onePass.estimatedParts = estParts
@@ -345,7 +349,7 @@ import os
             let t = readError == nil ? onePassOut?.title : nil
             let prose = readError == nil ? onePassOut.flatMap { $0.minutes.isEmpty ? nil : $0.minutes } : nil
             let (fl, ft, fp) = (conv.utterances(final), conv.text(t ?? ""), prose.map { conv.text($0) } ?? "")
-            let summaryText = fp.isEmpty && !fl.isEmpty && readError == nil ? L("summary_no_notes") : fp
+            let summaryText = !summarize ? "" : fp.isEmpty && !fl.isEmpty && readError == nil ? L("summary_no_notes") : fp
             let why = readError.map { String(String(describing: $0).split(separator: "\n").first ?? "").prefix(120) }
             let (finalTitle, finalSummary): (String, String) = await MainActor.run {
                 runGuard.finished = true
@@ -358,7 +362,7 @@ import os
                 guard live || !self.recording else { return (resTitle, resSummary) }
                 self.screen.lines = fl; self.screen.notes = []; self.screen.title = resTitle; self.screen.summary = resSummary
                 let ns = Set(fl.map(\.speaker)).count
-                self.screen.status = why.map { L("summary_failed") + " [\($0)]" } ?? (ns > 1 ? L("status_transcript_lines_speakers", fl.count, ns) : L("status_transcript_lines", fl.count))
+                self.screen.status = !summarize ? L("summary_unsupported") : why.map { L("summary_failed") + " [\($0)]" } ?? (ns > 1 ? L("status_transcript_lines_speakers", fl.count, ns) : L("status_transcript_lines", fl.count))
                 self.screen.agent.apply(.state(.done, notes: 0))
                 return (resTitle, resSummary)
             }
@@ -370,7 +374,7 @@ import os
                 if let why {
                     agentUi.apply(.phase(.failed))
                     agentUi.failureReason = String(why)
-                } else if silent {
+                } else if silent || !summarize {
                     agentUi.apply(.phase(.idle))
                 } else {
                     agentUi.apply(.runCompleted(elapsedMs: elapsedMs, partsCount: partsCount, modelLabel: rm.card.name, isPrime8: isPrime8))
@@ -454,4 +458,22 @@ import os
             UIApplication.shared.isIdleTimerDisabled = false
         }
     }
+}
+
+/// The lane's session on a phone with no summarizer (below RC2's RAM class): nothing is loaded; the lines the transcript
+/// hands over are dropped and `OnePassLane.finish` is never called (JobRunner.process).
+final class NoSummaryLlm: OnePassLlm {
+    func tokenize(_ text: String, special: Bool) -> [Int] { [] }
+    func append(_ tokens: [Int]) -> Int { 0 }
+    func generateContinue(maxTokens: Int, stop: String, temp: Float, onToken: (String) -> Void) -> String { "" }
+    var seqLength: Int { 0 }
+    func reset() {}
+    func cancel() {}
+    func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, ban: Set<Int>, seed: Int, onToken: (String) -> Void) -> String { "" }
+    func generateProfiled(maxTokens: Int, sampler: ModelCard.Sampler, ban: Set<Int>, seed: Int, guard g: GenerationGuard, onToken: (String) -> Void) -> String { "" }
+    var lastStop: Bool { true }
+    func hardReset() {}
+    var lastTokens: [Int] { [] }
+    var lastCtl: CtlInfo? { nil }
+    func replaceReply(keep: Int, text: String) {}
 }

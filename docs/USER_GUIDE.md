@@ -324,7 +324,7 @@ App 不登入任何帳號，也不直接上傳到雲端。
 | 語者標註延遲 | 5–30 秒（預設 15） | ⬜ |
 | 語音轉寫延遲 | 0.16／0.48／0.96／1.92 秒（預設 1.92 秒），滑桿四段：最快、最不準／快／平衡／最準確。延遲越長，文字越準確（即時顯示與儲存的逐字稿皆是）；選擇新的延遲會在背景下載對應的語音模型（約 155 MB），下載完成前使用已安裝中最接近的模型 | ✅ 手動（iPhone 14 Pro Max，畫面） |
 | 說話者名錄 | 開啟說話者名錄（第 9 節），顯示已命名的人數 | ✅ 手動 |
-| 摘要模型 | Prime6‑2GB（4–6 GB RAM）或 Prime6‑3.5GB（8 GB 以上 RAM 的 iPhone） | ✅ 手動 |
+| 摘要模型 | Prime6 v2（RC2，約 3.7 GB），只在 RAM 6 GB 以上的 iPhone 提供；4 GB 機型只轉錄、不產生摘要 | ✅ 手動 |
 | 硬體狀態列 | 錄音時由錄音室右上角 ⋯ →「顯示效能資訊」打開（過熱、記憶體或儲存空間不足時自動出現）；處理時在會議畫面上方狀態列的右側顯示 CPU、記憶體、電池；首頁不顯示 | ✅ 手動（iPhone 14 Pro Max） |
 | 推論執行緒 | 自動（首次一秒測試）或手動；載入失敗時自動降低 | ✅ 手動 |
 | 背景檢查新集數 | 預設關閉；見第 3b 節 | ✅ 自動（BackgroundCheckTests） |
@@ -393,7 +393,7 @@ iPhone 17e，Prime4。搜尋在輸入時先比對關鍵字，一兩秒後補上�
 ## 附錄 C. 運作方式
 
 - **聽寫**：[nemo-x-asr-diarizer](https://github.com/vieenrose/nemo-x-asr-diarizer.cpp)：語音辨識（X-ASR）與語者分離（Nemotron-3）在同一條時間軸上的串流引擎，以 C 介面接到 Swift；換人的位置會對齊語者分離偵測到的起點（不重疊時）。
-- **主題摘要**：Prime6‑2GB（4–6 GB RAM 的 iPhone）或 Prime6‑3.5GB（8 GB 以上 RAM 的 iPhone，底層為 Nvidia Nemotron 3.5 Bolt 4GB），在 LiteRT 上執行（[自訂引擎](https://github.com/vieenrose/LiteRT-LM/tree/mobile-fused-attention)，`CLiteRTLM.xcframework`），停下後讀完整場逐字稿（過長時依上下文分段），寫出附 `[m:ss]` 時間引用的主題摘要與 36 字以內的標題。Prime8 仍是未發布的 scaffold（模型卡與 brief 流程已就位，但未固定版本、不提供下載），不在目前的摘要模型選項中。
+- **主題摘要**：Prime6 v2（RC2，取代 Prime6‑2GB 與 Prime6‑3.5GB；只在 RAM 6 GB 以上的 iPhone 提供，4 GB 機型只轉錄），在 LiteRT 上執行（[自訂引擎](https://github.com/vieenrose/LiteRT-LM/tree/mobile-fused-attention)，`CLiteRTLM.xcframework`），停下後讀完整場逐字稿（過長時依上下文分段），寫出附 `[m:ss]` 時間引用的主題摘要與 36 字以內的標題。Prime8 仍是未發布的 scaffold（模型卡與 brief 流程已就位，但未固定版本、不提供下載），不在目前的摘要模型選項中。
 - **搜尋與提問**：[EmbeddingGemma 2 270M](https://huggingface.co/Luigi/primeminutes-embed-litert)（LiteRT，動態 int8）把每段逐字稿與摘要轉成向量，查詢時與關鍵字比對的結果融合（RRF）；「提問」先找出最相關的兩場會議，把分數最高的段落交給提問模型作答：6 GB 以上且已下載時用 Prime4，否則用 E2B（Prime6 摘要模型僅在內部開關開啟時才用於提問）。
 - **辨識聲音**：[CAM++ zh-en](https://huggingface.co/Luigi/primeminutes-speaker-litert)（3D-Speaker）在 CPU 上執行（約 8 分鐘的會議約 3 秒），只在沒有錄音、轉錄或摘要時，且電量高於 20% 或充電中才在背景計算。
 
