@@ -24,6 +24,9 @@ protocol ReaderLlm: AnyObject {
     var template: ChatTemplate { get }
     /// Ids of the tokens whose piece contains any character of `chars` (to ban them, e.g. title grammar); empty when unknown.
     func idsContaining(_ chars: String) -> Set<Int>
+    /// Ids whose text (`decode([id])`: byte pieces above 0x7F read U+FFFD, so they never match) satisfies `pred`; `key` caches
+    /// the result per session. Empty when unknown (fakes).
+    func idsWhere(_ key: String, _ pred: (String) -> Bool) -> Set<Int>
     /// Token ids of `text` without BOS; `special` parses template pieces (`<|turn>` …).
     func tokenize(_ text: String, special: Bool) -> [Int]
     /// Prefill `tokens` onto the cache. Returns the new sequence length, or -1 on failure.
@@ -42,6 +45,7 @@ protocol ReaderLlm: AnyObject {
 extension ReaderLlm {
     var template: ChatTemplate { ModelCard.default.template }
     func idsContaining(_ chars: String) -> Set<Int> { [] }
+    func idsWhere(_ key: String, _ pred: (String) -> Bool) -> Set<Int> { [] }
     func generateGuarded(maxTokens: Int, stop: String, sampler: ModelCard.Sampler, ban: Set<Int> = [], `guard` g: GenerationGuard? = nil, onToken: (String) -> Void) -> String {
         generateContinue(maxTokens: maxTokens, stop: stop, temp: sampler.temp, onToken: onToken)
     }

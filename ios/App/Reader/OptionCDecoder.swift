@@ -6,6 +6,8 @@ import Foundation
 struct DecodeControls: Equatable {
     var minProseChars = 0
     var kanaBan = false
+    var tStart = 0
+    var tEnd = 0
 }
 
 /// What the engine's v2.1 controller did in the last call (diagnostics, the on-device parity run).
@@ -13,7 +15,7 @@ struct CtlInfo: Equatable {
     var eosMaskedSteps: Int, lineGuardHits: Int, bodyChars: Int, released: Int
     var repStallChecks: Int, repStallMax: Double, anchorStallMax: Int
     var releasedName: String? {
-        let names: [String?] = [nil, "ctx", "max_tokens", "loop", "rep_stall", "anchor_stall"]
+        let names: [String?] = [nil, "ctx", "max_tokens", "loop", "rep_stall", "anchor_stall", "coverage"]
         return names.indices.contains(released) ? names[released] : nil
     }
 }
@@ -57,6 +59,7 @@ final class OptionCDecoder {
         let seed0 = sampler.seed
         let minP = OptionC.minProse(cjk: OptionC.cjkChars(partText))
         let tEnd = known.map { RestartGuard.toSec($0) }.max() ?? 0
+        let tStart = known.map { RestartGuard.toSec($0) }.min() ?? 0
         // The card's meta-line regex, compiled `re.M` as the reference's (the shipped one-pass path matches `^` / `$` on the whole text)
         let meta = op.metaGuard.flatMap { try? NSRegularExpression(pattern: $0.pattern, options: [.anchorsMatchLines]) }
         let promptLen = llm.seqLength
@@ -64,17 +67,24 @@ final class OptionCDecoder {
 
         // ---- pass 1
         let g1: RestartGuard.Online? = postHoc ? nil : RestartGuard.Online(mode: .v21, keepRaw: true)
-        let gen1 = before(llm.generateControlled(maxTokens: op.maxTokens, sampler: sampler, controls: DecodeControls(minProseChars: minP), ban: [],
-                                                 seed: seed0, guard: g1, onToken: onToken))
+        let r1: RestartGuard.RollbackOnline? = postHoc ? nil : RestartGuard.RollbackOnline(inner: g1, tStart: tStart, tEnd: tEnd)
+        let ctlPass1 = postHoc ? DecodeControls(minProseChars: minP) : DecodeControls(minProseChars: minP, tStart: tStart, tEnd: tEnd)
+        let gen1 = before(llm.generateControlled(maxTokens: op.maxTokens, sampler: sampler, controls: ctlPass1, ban: [],
+                                                 seed: seed0, guard: r1, onToken: onToken))
         let tokens1 = llm.lastTokens
         let ctl1 = llm.lastCtl
         var raw = gen1
-        var fin = llm.lastStop || g1?.stopped == true                  // an online stop is a cut: "stop" as the reference's
+        var fin = llm.lastStop || g1?.stopped == true || r1?.stopped == true   // an online stop is a cut: "stop" as the reference's
         let pass1Fin = fin ? "stop" : "length"
         var cut: String? = nil
         let c1 = RestartGuard.cutV21(raw)
         if let r = c1.reason { fin = true; cut = "pass1:\(r)" }
         raw = (c1.reason != nil || RestartGuard.pyStrip(c1.text) != RestartGuard.pyStrip(raw)) ? c1.text : raw
+        var rolled = false
+        if !postHoc {
+            let rb1 = RestartGuard.cutTsRollback(raw, tStart: tStart, tEnd: tEnd)
+            if let r = rb1.reason { raw = rb1.text; fin = true; rolled = true; cut = "pass1:\(r)" }
+        }
         var rounds: [Round] = []
         var metaCut = false, natural = false
         if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -86,23 +96,31 @@ final class OptionCDecoder {
         func sync() { llm.replaceReply(keep: promptLen, text: raw) }   // always: the reference re-tokenizes the text (Gate A, ivod_17061)
         func cutOrRaw(_ text: String) -> (String, String?) {
             let c = RestartGuard.cutV21(text)
-            if let r = c.reason { return (RestartGuard.pyRstrip(c.text), r) }
-            return (RestartGuard.pyStrip(c.text) != RestartGuard.pyStrip(text) ? c.text : text, nil)
+            let (t, why): (String, String?) = c.reason != nil
+                ? (RestartGuard.pyRstrip(c.text), c.reason)
+                : ((RestartGuard.pyStrip(c.text) != RestartGuard.pyStrip(text) ? c.text : text), nil)
+            if postHoc { return (t, why) }
+            let rb = RestartGuard.cutTsRollback(t, tStart: tStart, tEnd: tEnd)
+            if let rr = rb.reason { return (RestartGuard.pyRstrip(rb.text), why ?? rr) }
+            return (t, why)
         }
 
         // ---- continuation rounds
-        if fin && OptionC.bodyChars(raw) < minP {
+        let nLines = partText.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+        let maxSections = min(op.maxTopics, max(2, nLines / 15))
+        if fin && !rolled && OptionC.bodyChars(raw) < minP {
             for it in 0..<2 {
                 if OptionC.bodyChars(raw) >= minP { break }
                 let st = RestartGuard.state(RestartGuard.splitPlan(raw).body)
                 let rem = minP - OptionC.bodyChars(raw)
-                let banSec = st.todoSeen || (tEnd > 0 && Double(st.maxTs) >= 0.82 * Double(tEnd))
+                let banSec = st.todoSeen || (!postHoc && st.sections >= maxSections) || (tEnd > 0 && Double(st.maxTs) >= 0.82 * Double(tEnd))
                 let n = max(96, Int(1.6 * Double(rem)) + 96)
                 beforeRound()
                 sync()
                 // No online guard here: the reference applies the meta guard BEFORE the restart guard, and an online stop
                 // would cut a round whose later meta line keeps the replayed text (Gate A online, moneyshow_20260616__p0).
-                let new = before(llm.generateControlled(maxTokens: n, sampler: sampler, controls: DecodeControls(minProseChars: rem),
+                let ctlRound = postHoc ? DecodeControls(minProseChars: rem) : DecodeControls(minProseChars: rem, tStart: tStart, tEnd: tEnd)
+                let new = before(llm.generateControlled(maxTokens: n, sampler: sampler, controls: ctlRound,
                                                         ban: banSec ? op.banSectionAfterPlan : [], seed: seed0 + 1000 * it + 1, guard: nil, onToken: onToken))
                 rounds.append(Round(round: it, rem: rem, banSection: banSec, maxTs: st.maxTs, newChars: new.utf16.count, stop: llm.lastStop, tokens: llm.lastTokens))
                 let (kept, hit) = OnePassLane.metaGuard(new, meta)
@@ -116,13 +134,14 @@ final class OptionCDecoder {
         // ---- a reply that stopped, was extended and ran out of tokens finishes by itself
         if !fin && pass1Fin == "stop" && !(cut?.hasPrefix("ext:") ?? false) && !metaCut && !rounds.isEmpty {
             let st = RestartGuard.state(RestartGuard.splitPlan(raw).body)
-            let banSec = st.todoSeen || (tEnd > 0 && Double(st.maxTs) >= 0.82 * Double(tEnd))
+            let banSec = st.todoSeen || (!postHoc && st.sections >= maxSections) || (tEnd > 0 && Double(st.maxTs) >= 0.82 * Double(tEnd))
             beforeRound()
             sync()
             natural = true
             let g: RestartGuard.Online? = postHoc ? nil : RestartGuard.Online(mode: .v21, prefix: raw, keepRaw: true)
+            let r: RestartGuard.RollbackOnline? = postHoc ? nil : RestartGuard.RollbackOnline(inner: g, tStart: tStart, tEnd: tEnd, prefix: raw)
             let new = before(llm.generateControlled(maxTokens: 300, sampler: sampler, controls: DecodeControls(minProseChars: 0),
-                                                    ban: banSec ? op.banSectionAfterPlan : [], seed: seed0 + 7, guard: g, onToken: onToken))
+                                                    ban: banSec ? op.banSectionAfterPlan : [], seed: seed0 + 7, guard: r, onToken: onToken))
             let (next, why) = cutOrRaw(raw + new)
             raw = why != nil ? next : raw + new
             fin = why != nil || llm.lastStop

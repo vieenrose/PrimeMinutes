@@ -174,7 +174,7 @@ final class MfaEngine {
     /// `banIds` (on from the start until `setBan(false)`). `breakers`: DRY sequence-breaker ids; `historySeed`: tokens
     /// the penalties count as history before the reply's.
     func generateEx(_ ids: [Int], maxNew: Int, sampler p: ModelCard.Sampler, breakers: [Int], banIds: [Int], historySeed: [Int] = [],
-                    seed: UInt32, v21Features: Int32 = 0, minProse: Int32 = 0, onToken: (Int) -> Bool = { _ in true }) throws -> [Int] {
+                    seed: UInt32, v21Features: Int32 = 0, minProse: Int32 = 0, tStart: Int32 = 0, tEnd: Int32 = 0, onToken: (Int) -> Bool = { _ in true }) throws -> [Int] {
         guard let h else { throw ReaderError(description: "engine closed") }
         let a = ids.map { Int32($0) }, br = breakers.map { Int32($0) }, ban = banIds.map { Int32($0) }, hs = historySeed.map { Int32($0) }
         let bias = p.logitBias.sorted { $0.key < $1.key }, bi = bias.map { Int32($0.key) }, bv = bias.map(\.value)
@@ -197,6 +197,7 @@ final class MfaEngine {
                     s.history_seed = hsp.baseAddress; s.n_history_seed = Int32(hsp.count)
                     s.min_p = p.minP; s.softcap = p.softcap; s.chain = p.chain ? 1 : 0; s.history_prompt_tail = Int32(p.historyPromptTail)
                     s.v21_features = v21Features; s.min_prose_chars = minProse
+                    s.t_start = tStart; s.t_end = tEnd
                     return withUnsafeMutablePointer(to: &box) { ptr in
                         mfa_generate_ex(h, a, Int32(a.count), Int32(maxNew), &s, seed,
                                         { id, user in user!.assumingMemoryBound(to: CB.self).pointee(Int(id)) ? 1 : 0 },
@@ -268,6 +269,21 @@ final class MfaSession: ReaderLlm {
     func resume() { cancelledLock.lock(); cancelled = false; cancelledLock.unlock() }
 
     func idsContaining(_ chars: String) -> Set<Int> { Set(tok.idsContaining(chars)) }
+    private lazy var texts: [String] = {
+        let (blob, off) = tok.tokenTexts()
+        guard off.count >= 2 else { return [] }
+        return (0..<(off.count - 1)).map { i in
+            let lo = Int(off[i]), hi = Int(off[i + 1])
+            return String(decoding: blob[lo..<hi], as: UTF8.self)
+        }
+    }()
+    private var whereCache: [String: Set<Int>] = [:]
+    func idsWhere(_ key: String, _ pred: (String) -> Bool) -> Set<Int> {
+        if let cached = whereCache[key] { return cached }
+        let s = Set(texts.indices.filter { pred(texts[$0]) }).subtracting(template.stopIds)
+        whereCache[key] = s
+        return s
+    }
 
     func generateGuarded(maxTokens: Int, stop: String, sampler: ModelCard.Sampler, ban: Set<Int> = [], `guard` g: GenerationGuard? = nil, onToken: (String) -> Void) -> String {
         generateProfiled(maxTokens: maxTokens, stop: stop, sampler: sampler, ban: ban, seed: sampler.seed, guard: g, onToken: onToken)
@@ -384,9 +400,11 @@ extension MfaSession: OnePassLlm {
         // History: the prompt's tail when the card names one (the engine takes history_prompt_tail), else the older
         // iOS flag; the reply's tokens follow.
         let hist = p.historyPromptTail == 0 && p.historyFromPrompt ? Array(seq.suffix(max(p.repeatLastN, p.dryLastN))) : []
+        let ts = Int32(controls?.tStart ?? 0), te = Int32(controls?.tEnd ?? 0)
         var gen: [Int] = [], shown = "", acc = "", stopped = false
         let ids = (try? engine.generateEx(seq, maxNew: min(maxTokens, room), sampler: p, breakers: breakers, banIds: ban.sorted(),
-                                          historySeed: hist, seed: UInt32(truncatingIfNeeded: seed), v21Features: features, minProse: minProse) { [tok, engine] id in
+                                          historySeed: hist, seed: UInt32(truncatingIfNeeded: seed), v21Features: features, minProse: minProse,
+                                          tStart: te > ts ? ts : 0, tEnd: te > ts ? te : 0) { [tok, engine] id in
             gen.append(id)
             var stable = tok.decode(gen); while stable.hasSuffix("\u{FFFD}") { stable.removeLast() }
             if stable.utf16.count > shown.utf16.count && stable.hasPrefix(shown) {

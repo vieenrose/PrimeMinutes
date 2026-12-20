@@ -77,6 +77,7 @@ int mfa_generate_ex(mfa_engine* h, const int* ids, int n, int max_new, const mfa
     p.history_seed = vec(s->history_seed, s->n_history_seed);
     p.min_p = s->min_p; p.softcap = s->softcap; p.chain = s->chain != 0; p.history_prompt_tail = s->history_prompt_tail;
     p.v21_features = s->v21_features; p.min_prose_chars = s->min_prose_chars;
+    p.t_start = s->t_start; p.t_end = s->t_end;
     mfa::Stats st;
     try {
         std::vector<int> r = h->e->generate(std::vector<int>(ids, ids + n), max_new, p,

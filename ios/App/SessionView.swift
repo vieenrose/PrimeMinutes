@@ -156,7 +156,8 @@ struct SessionView: View {
     private var names: [(String, Color)] { let v = v; return Array(Set(v.lines.map(\.speaker))).sorted().map { (SpeakerRefs.unbreakable(v.name($0)), tint($0)) } }
     /// Model text as shown: its S1, S2 become the transcript's speaker names (Android refs(screen = true)).
     private func refs(_ t: String, screen: Bool = true) -> String {
-        let v = v; return SpeakerRefs.resolve(t, label: { v.name($0) }, known: Set(v.lines.map(\.speaker)), wrap: screen ? SpeakerRefs.unbreakable : { $0 })
+        let v = v
+        return SpeakerRefs.resolveNeutral(t, named: { id in v.speakerNames?[String(id)].flatMap { $0.isEmpty ? nil : $0 } }, known: Set(v.lines.map(\.speaker)), wrap: screen ? SpeakerRefs.unbreakable : { $0 })
     }
     private func tint(_ spk: Int) -> Color { Self.palette[max(0, spk) % Self.palette.count] }
     /// Lexical matches, plus (≈ on) the utterances of the semantic chunks the index ranks for the query, in transcript order.
@@ -574,7 +575,9 @@ struct SessionView: View {
             scrollPage(proxy)
                 .overlay(alignment: .bottom) { nowPlayingJump(proxy) }
         }
-        .environment(\.speakerRefs, { [v] t in SpeakerRefs.resolve(t, label: { v.name($0) }, known: Set(v.lines.map(\.speaker)), wrap: SpeakerRefs.unbreakable) })
+        .environment(\.speakerRefs, { [v] t in
+            SpeakerRefs.resolveNeutral(t, named: { id in v.speakerNames?[String(id)].flatMap { $0.isEmpty ? nil : $0 } }, known: Set(v.lines.map(\.speaker)), wrap: SpeakerRefs.unbreakable)
+        })
         .navigationTitle(refs(v.title, screen: false)).navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar() }
         .sheet(item: $sharing) { t in MeetingShareSheet(target: t) { sharing = nil } }

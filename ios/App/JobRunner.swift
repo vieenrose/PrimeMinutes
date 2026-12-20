@@ -348,8 +348,11 @@ import os
             if await stoppedReading() { return }
             let t = readError == nil ? onePassOut?.title : nil
             let prose = readError == nil ? onePassOut.flatMap { $0.minutes.isEmpty ? nil : $0.minutes } : nil
-            // ZhTidy after the post-processing (Gate A unaffected), before the script conversion (item 243).
-            let (fl, ft, fp) = (conv.utterances(final), conv.text(t.map { ZhTidy.title($0, minutes: prose ?? "") } ?? ""), prose.map { conv.text(ZhTidy.prose($0)) } ?? "")
+            // ZhTidy + cross-section dedup after post-processing (Gate A unaffected), OpenCC, then TW lexicon + 「」 quotes (item 243/245).
+            let polishTw: (String) -> String = { s in isSimplified ? s : MinutesTidy.quotes(MinutesTidy.twLexicon(s)) }
+            let fl = conv.utterances(final)
+            let ft = polishTw(conv.text(t.map { ZhTidy.title($0, minutes: prose ?? "") } ?? ""))
+            let fp = prose.map { polishTw(conv.text(MinutesTidy.dedup(ZhTidy.prose($0)))) } ?? ""
             let summaryText = !summarize ? "" : fp.isEmpty && !fl.isEmpty && readError == nil ? L("summary_no_notes") : fp
             let why = readError.map { String(String(describing: $0).split(separator: "\n").first ?? "").prefix(120) }
             let (finalTitle, finalSummary): (String, String) = await MainActor.run {

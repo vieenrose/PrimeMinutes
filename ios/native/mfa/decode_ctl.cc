@@ -67,10 +67,13 @@ bool in_ranges(char32_t c, const std::pair<char32_t, char32_t>* r, size_t n) {
 }
 
 const std::pair<char32_t, char32_t> kScripts[] = {
-    {0xAC00, 0xD7A3}, {0x1100, 0x11FF}, {0x3130, 0x318F}, {0xA960, 0xA97F}, {0xD7B0, 0xD7FF},   // Hangul
-    {0x0400, 0x04FF}, {0x0600, 0x06FF}, {0x0E00, 0x0E7F}, {0x0900, 0x097F},                      // Cyrillic, Arabic, Thai, Devanagari
+    {0xAC00, 0xD7AF}, {0x1100, 0x11FF}, {0x3130, 0x318F}, {0xA960, 0xA97F}, {0xD7B0, 0xD7FF}, {0xFFA0, 0xFFDC},   // Hangul
+    {0x0400, 0x052F}, {0x0600, 0x06FF}, {0x0E00, 0x0E7F}, {0x0900, 0x097F},                                        // Cyrillic, Arabic, Thai, Devanagari
 };
-const std::pair<char32_t, char32_t> kKana[] = {{0x3040, 0x30FF}};
+// Katakana middle dot U+30FB '・' is spared (used in zh-TW foreign names).
+const std::pair<char32_t, char32_t> kKana[] = {
+    {0x3040, 0x30FA}, {0x30FC, 0x30FF}, {0x31F0, 0x31FF}, {0xFF66, 0xFF9F},
+};
 
 // NUM_ANCHOR_CHARS of lt_server_v2_1.py
 bool num_anchor_char(char32_t c) {
@@ -104,7 +107,7 @@ TokenTables::TokenTables(std::vector<std::string> texts, int vocab_, const std::
         for (char32_t c : u) {
             if (c < 0x0400) continue;
             if (in_ranges(c, kScripts, sizeof kScripts / sizeof *kScripts)) script = true;
-            if (in_ranges(c, kKana, 1)) kana = true;
+            if (in_ranges(c, kKana, sizeof kKana / sizeof *kKana)) kana = true;
         }
         if (script) script_ids.push_back(i);
         if (kana) kana_ids.push_back(i);
@@ -120,9 +123,10 @@ TokenTables::TokenTables(std::vector<std::string> texts, int vocab_, const std::
 
 // ---- controller ----------------------------------------------------------------------------------
 
-DecodeCtl::DecodeCtl(std::shared_ptr<const TokenTables> t, int features, int min_prose_chars, std::vector<int> stops)
+DecodeCtl::DecodeCtl(std::shared_ptr<const TokenTables> t, int features, int min_prose_chars, std::vector<int> stops, int t_start, int t_end)
     : t_(std::move(t)), exempt_on_((features & V21_EXEMPT) != 0), script_((features & V21_SCRIPT_BAN) != 0),
-      kana_((features & V21_KANA_BAN) != 0), divider_((features & V21_DIVIDER_BAN) != 0), minp_(min_prose_chars), stops_(std::move(stops)) {}
+      kana_((features & V21_KANA_BAN) != 0), divider_((features & V21_DIVIDER_BAN) != 0), minp_(min_prose_chars),
+      t_start_(t_start), t_end_(t_end), stops_(std::move(stops)) {}
 
 void DecodeCtl::line_guard_ids(const std::u32string& tail, std::vector<int>& out) const {
     const size_t nl = tail.rfind(U'\n');
@@ -192,6 +196,7 @@ int DecodeCtl::stall() {
 
 bool DecodeCtl::eos_masked(int pos, int nout, int max_new, int ctx) {
     if (!minp_ || body_ >= minp_) return false;
+    if (covered_) { st_.released = 6; return false; }
     if (pos >= ctx - 64) { st_.released = 1; return false; }
     if (nout >= max_new - 32) { st_.released = 2; return false; }
     if (nout % 16 == 0 && loop()) { st_.released = 3; return false; }
@@ -231,12 +236,42 @@ void DecodeCtl::push(int tok) {
             in_plan_ = is_plan_prefix(g) ? 1 : 0;
         }
         if (in_plan_ == 1) {
-            if (ch == U'\n') in_plan_ = 0;
+            if (ch == U'\n') { in_plan_ = 0; line_buf_.clear(); }
             continue;
         }
-        if (ch == U'[') in_anchor_ = true;
+        if (ch == U'\n') {
+            line_buf_.clear();
+        } else if (line_buf_.size() < 4) {
+            line_buf_.push_back(ch);
+            if (line_buf_ == U"## ") { sec_max_ts_ = -1; covered_ = false; }
+        }
+        if (ch == U'[') { in_anchor_ = true; anchor_buf_.clear(); }
         if (in_anchor_) {
-            if (ch == U']') in_anchor_ = false;
+            if (ch == U']') {
+                in_anchor_ = false;
+                if (t_end_ > t_start_ && !anchor_buf_.empty()) {
+                    int groups = 0, digits = 0, sec = 0, part = 0;
+                    bool ok = true;
+                    for (char32_t a : anchor_buf_) {
+                        if (a >= U'0' && a <= U'9') { part = part * 10 + (int)(a - U'0'); ++digits; }
+                        else if (a == U':') {
+                            if (digits == 0 || (groups == 0 && digits > 3) || (groups > 0 && digits != 2)) { ok = false; break; }
+                            sec = sec * 60 + part; part = 0; ++groups; digits = 0;
+                        } else { ok = false; break; }
+                    }
+                    if (ok && (groups == 1 || groups == 2) && digits == 2) {
+                        sec = sec * 60 + part;
+                        if (sec > sec_max_ts_) sec_max_ts_ = sec;
+                        const int64_t span = (int64_t)t_end_ - (int64_t)t_start_;
+                        if (((int64_t)sec_max_ts_ - (int64_t)t_start_) * 100 >= span * 88 || sec_max_ts_ + 30 >= t_end_) {
+                            covered_ = true;
+                        }
+                    }
+                }
+                anchor_buf_.clear();
+            } else if (ch != U'[') {
+                if (anchor_buf_.size() < 12) anchor_buf_.push_back(ch);
+            }
             continue;
         }
         if (!py_isspace(ch)) ++body_;

@@ -100,6 +100,16 @@ struct ModelCard {
         var stop: String? = nil
         var longPrompt: String? = nil
         var maxWords: Int? = nil
+        /// Ban the tokens holding a letter of a foreign script (Hangul, Kana except ・, Cyrillic, Arabic, Thai, Devanagari)
+        /// while the title is written (card `script_ban`, item 245: 優화).
+        var scriptBan: Bool = false
+        /// The title's length controller (card `length_ctl`), nil: off.
+        var lengthCtl: LengthCtl? = nil
+
+        /// Item 245 (titles of 33-37 characters): lengths in display units (Han / fullwidth 2, else 1).
+        struct LengthCtl: Equatable {
+            let eosFrom: Int, hardStop: Int, boost: [Float], connectors: [String], connectorPenalty: Float
+        }
 
         private static let quotePairs: [(Character, Character)] = [
             ("\"", "\""), ("'", "'"), ("「", "」"), ("『", "』"), ("《", "》"), ("“", "”"), ("‘", "’")
@@ -182,6 +192,15 @@ struct ModelCard {
             "隨和", "随和", "講和", "讲和", "求和", "議和", "议和", "共和", "中和", "飽和", "饱和", "違和", "违和",
             "合並", "吞並", "兼並", "歸並", "一並", "抑或",
         ]
+        /// Item 245: function words a cut title may not end on (dropped after a cut), and the words ending in one that stay.
+        private static let part = Set("的之是對於对于".unicodeScalars.map(\.value))
+        private static let part2: Set<String> = ["關於", "對於", "由於", "至於", "基於", "針對", "有關", "及其", "关于", "对于", "由于", "至于", "基于", "针对", "有关"]
+        private static let partBlock: Set<String> = [
+            "目的", "標的", "标的", "有的", "別的", "别的", "總之", "总之", "反之", "但是", "就是", "還是", "还是", "可是", "或是", "總是", "总是",
+            "凡是", "於是", "于是", "正是", "真是", "也是", "都是", "只是", "不是", "面對", "面对", "絕對", "绝对", "相對", "相对", "應對", "应对",
+            "核對", "核对", "比對", "比对", "配對", "配对", "反對", "反对", "等於", "等于", "終於", "终于", "屬於", "属于", "在於", "在于",
+            "位於", "位于", "處於", "处于", "善於", "善于", "易於", "易于", "過於", "过于", "便於", "便于", "樂於", "乐于", "勇於", "勇于",
+        ]
         private static let stopWords: Set<String> = ["and", "or", "of", "the", "for", "with", "to", "a", "an", "in", "on", "at", "by", "from", "vs"]
         /// Spaces for the cut, the same set as Android (Java's and Swift's whitespace tables differ).
         private static func isWs(_ c: UInt32) -> Bool { c == 0x20 || (0x09...0x0D).contains(c) || c == 0xA0 || c == 0x3000 }
@@ -219,8 +238,11 @@ struct ModelCard {
                 var n = out.count
                 while n > 0 {
                     let x = out[n - 1]
-                    let dropConn = conn.contains(x) && (n < 2 || !connBlock.contains(str(out[(n - 2)...(n - 1)])))
-                    if sep.contains(x) || open.contains(x) || isWs(x) || dropConn { n -= 1 } else { break }
+                    let pair = n >= 2 ? str(out[(n - 2)...(n - 1)]) : ""
+                    let dropConn = conn.contains(x) && (n < 2 || !connBlock.contains(pair))
+                    if n >= 2 && part2.contains(pair) { n -= 2; continue }
+                    let dropPart = part.contains(x) && (n < 2 || !partBlock.contains(pair))
+                    if sep.contains(x) || open.contains(x) || isWs(x) || dropConn || dropPart { n -= 1 } else { break }
                 }
                 // An opening bracket left without its close: cut before it.
                 var openAt = -1, depth = 0
@@ -385,11 +407,15 @@ struct ModelCard {
             let prompt: String, max_tokens: Int, max_chars: Int?
             let sampler: S?, `guard`: BG?, swa_snapshots: Int?
         }
+        struct LC: Decodable {
+            let eos_from: Int, hard_stop: Int, boost: [Float], connectors: [String], connector_penalty: Float
+        }
         struct Ti: Decodable {
             let prompt: String, max_tokens: Int, label: String?
             let max_chars: Int?, min_chars: Int?, exclude_chars: String?
             let source: String?, stop: String?
             let long_prompt: String?, max_words: Int?
+            let script_ban: Bool?, length_ctl: LC?
         }
         struct A: Decodable {
             let answer_tokens: Int, no_excerpts: String, system: [String: String], answer_in: [String: String]?, speaker_line: String?
@@ -471,7 +497,9 @@ struct ModelCard {
             excludeChars: ti.exclude_chars ?? "\n#[]「」\"",
             source: titleSrc, stop: ti.stop.flatMap { $0.isEmpty ? nil : $0 },
             longPrompt: ti.long_prompt.flatMap { $0.isEmpty ? nil : $0 },
-            maxWords: ti.max_words)
+            maxWords: ti.max_words,
+            scriptBan: ti.script_ban ?? false,
+            lengthCtl: ti.length_ctl.map { TitleCard.LengthCtl(eosFrom: $0.eos_from, hardStop: $0.hard_stop, boost: $0.boost, connectors: $0.connectors, connectorPenalty: $0.connector_penalty) })
         let a = j.ask
         guard let askOrder = AskCard.Order(rawValue: a.order ?? "rank") else {
             throw ReaderError(description: "ask order \(a.order ?? "")")
@@ -663,4 +691,280 @@ enum ZhTidy {
         "高高 長長 长长 深深 遠遠 远远 緩緩 缓缓 悄悄 靜靜 静静 淡淡 足足 整整 白白 區區 区区 每每 頭頭 头头 面面 洋洋 熊熊 " +
         "亭亭 楚楚 落落 濟濟 济济 赫赫 鼎鼎 蒸蒸 欣欣 勃勃 綿綿 绵绵 隆隆 重重 層層 茫茫 冉冉 翩翩 姍姍 姗姗 喃喃 嘖嘖 啧啧"
     ).split(separator: " ").map(String.init))
+}
+
+/// Deterministic repairs of the one-pass minutes after post-processing (item 245, Prime Minutes 0.59.2), twin of Android
+/// `core/text/MinutesTidy.kt`. Integer-only scalar scans (no regex, no float, no locale), so Android and iOS give the same bytes;
+/// shared vectors in `tests/golden/minutes_tidy_vectors.json`.
+enum MinutesTidy {
+    private static let jSameTs = 28
+    private static let jNearTs = 40
+    private static let jAny = 60
+    private static let nearS = 12
+    private static let minBigrams = 4
+
+    static func isHan(_ c: UInt32) -> Bool { ZhTidy.isHan(c) }
+    private static func isEnd(_ c: UInt32) -> Bool { c == 0x3002 || c == 0xFF01 || c == 0xFF1F }   // 。！？
+    private static func str(_ v: ArraySlice<UInt32>) -> String {
+        var u = String.UnicodeScalarView(); for x in v { if let s = Unicode.Scalar(x) { u.append(s) } }; return String(u)
+    }
+
+    /// Anchors `[d:dd]` / `[d:dd:dd]` (1-3 leading digits) as seconds, in order.
+    static func anchors(_ s: String) -> [Int] {
+        let c = s.unicodeScalars.map(\.value)
+        var out: [Int] = []
+        var i = 0
+        while i < c.count {
+            if c[i] == 0x5B {   // '['
+                var j = i + 1, groups = 0, digits = 0, ok = true
+                while j < c.count && c[j] != 0x5D {   // ']'
+                    let x = c[j]
+                    if x >= 0x30 && x <= 0x39 { digits += 1 }
+                    else if x == 0x3A {
+                        if digits == 0 || (groups == 0 && digits > 3) || (groups > 0 && digits != 2) { ok = false; break }
+                        groups += 1; digits = 0
+                    } else { ok = false; break }
+                    j += 1
+                }
+                if ok && j < c.count && (groups == 1 || groups == 2) && digits == 2 {
+                    var t = 0
+                    for p in str(c[(i + 1)..<j]).split(separator: ":") { t = t * 60 + (Int(p) ?? 0) }
+                    out.append(t); i = j + 1; continue
+                }
+            }
+            i += 1
+        }
+        return out
+    }
+
+    private struct Sent { let bigrams: [UInt64]; let ts: [Int] }
+
+    private static func bigrams(_ s: String) -> [UInt64] {
+        let c = s.unicodeScalars.map(\.value)
+        var set = Set<UInt64>()
+        if c.count >= 2 {
+            for k in 0..<(c.count - 1) where isHan(c[k]) && isHan(c[k + 1]) {
+                set.insert((UInt64(c[k]) << 32) | UInt64(c[k + 1]))
+            }
+        }
+        return set.sorted()
+    }
+
+    private static func inter(_ a: [UInt64], _ b: [UInt64]) -> Int {
+        var i = 0, j = 0, n = 0
+        while i < a.count && j < b.count {
+            if a[i] == b[j] { n += 1; i += 1; j += 1 }
+            else if a[i] < b[j] { i += 1 }
+            else { j += 1 }
+        }
+        return n
+    }
+
+    private static func minGap(_ a: [Int], _ b: [Int]) -> Int {
+        var g = Int.max
+        for x in a { for y in b { let d = x > y ? x - y : y - x; if d < g { g = d } } }
+        return g
+    }
+
+    private static func isDup(_ prev: Sent, _ cur: Sent, sameSection: Bool) -> Bool {
+        if prev.bigrams.count < minBigrams || cur.bigrams.count < minBigrams { return false }
+        let i = Int64(inter(prev.bigrams, cur.bigrams))
+        let u = Int64(prev.bigrams.count + cur.bigrams.count) - i
+        if u <= 0 { return false }
+        if i * 100 >= Int64(jAny) * u { return true }
+        if sameSection { return false }
+        let gap = minGap(prev.ts, cur.ts)
+        if gap == 0 && i * 100 >= Int64(jSameTs) * u { return true }
+        return gap <= nearS && i * 100 >= Int64(jNearTs) * u
+    }
+
+    private static func splitSents(_ line: String) -> [String] {
+        let c = line.unicodeScalars.map(\.value)
+        var out: [String] = []
+        var start = 0
+        for k in 0..<c.count where isEnd(c[k]) { out.append(str(c[start...k])); start = k + 1 }
+        if start < c.count { out.append(str(c[start..<c.count])) }
+        return out
+    }
+
+    private static func blank(_ s: String) -> Bool { s.unicodeScalars.allSatisfy { $0.value == 0x20 || $0.value == 0x09 || $0.value == 0x3000 } }
+    private static func isList(_ heading: String) -> Bool {
+        heading.hasPrefix("決定") || heading.hasPrefix("待辦") || heading.hasPrefix("决定") || heading.hasPrefix("待办")
+    }
+
+    private final class Section {
+        let heading: String?; var lines: [String]
+        init(_ heading: String?, _ lines: [String]) { self.heading = heading; self.lines = lines }
+    }
+
+    private static func sections(_ text: String) -> [Section] {
+        var out: [Section] = []
+        var cur = Section(nil, [])
+        for l in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+            if l.hasPrefix("## ") { out.append(cur); cur = Section(l, []) } else { cur.lines.append(l) }
+        }
+        out.append(cur)
+        return out
+    }
+
+    private static func sentenceCount(_ s: Section) -> Int {
+        s.lines.reduce(0) { acc, l in acc + splitSents(l).filter { !blank($0) }.count }
+    }
+
+    /// Cross-section sentence dedup (integer Jaccard on Han bigrams + timestamp proximity), dropping empty headings
+    /// and folding a shrunk 1-sentence section into the previous section.
+    static func dedup(_ text: String) -> String {
+        let secs = sections(text)
+        var seen: [(Int, Sent)] = []
+        var changed = false
+        var shrunk = Set<Int>()
+        for (si, s) in secs.enumerated() {
+            if let h = s.heading, isList(String(h.dropFirst(3)).trimmingCharacters(in: .whitespaces)) { continue }
+            for li in 0..<s.lines.count {
+                let parts = splitSents(s.lines[li])
+                var kept = ""
+                var drop = false
+                for p in parts {
+                    if blank(p) { kept += p; continue }
+                    let sent = Sent(bigrams: bigrams(p), ts: anchors(p))
+                    if seen.contains(where: { isDup($0.1, sent, sameSection: $0.0 == si) }) { drop = true; continue }
+                    seen.append((si, sent))
+                    kept += p
+                }
+                if drop {
+                    changed = true; shrunk.insert(si)
+                    var k = kept
+                    while k.hasPrefix(" ") || k.hasPrefix("\u{3000}") { k.removeFirst() }
+                    s.lines[li] = k
+                }
+            }
+        }
+        if !changed { return text }
+        var out: [Section] = []
+        for (si, s) in secs.enumerated() {
+            let n = sentenceCount(s)
+            if s.heading != nil && shrunk.contains(si) && n == 0 { continue }
+            if s.heading != nil && shrunk.contains(si) && n == 1,
+               let prev = out.last, let ph = prev.heading,
+               !isList(String(ph.dropFirst(3)).trimmingCharacters(in: .whitespaces)) {
+                let body = s.lines.filter { !blank($0) }.joined()
+                if let last = prev.lines.lastIndex(where: { !blank($0) }) { prev.lines[last] += body } else { prev.lines.append(body) }
+                continue
+            }
+            out.append(s)
+        }
+        var joined = ""
+        var first = true
+        for s in out {
+            if let h = s.heading { if !first { joined += "\n" }; joined += h; first = false }
+            for l in s.lines { if !first { joined += "\n" }; joined += l; first = false }
+        }
+        var res: [String] = []
+        for l in joined.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+            if !(blank(l) && !(res.last.map { !blank($0) } ?? true)) { res.append(l) }
+        }
+        var r = res.joined(separator: "\n")
+        while r.hasSuffix("\n") || r.hasSuffix(" ") { r.removeLast() }
+        return r
+    }
+
+    /// “…” holding at least one Han character becomes 「…」 (pairs scanned left to right; an unpaired “ is left).
+    static func quotes(_ text: String) -> String {
+        guard text.contains("\u{201C}") else { return text }
+        var c = text.unicodeScalars.map(\.value)
+        var k = 0, changed = false
+        while k < c.count {
+            if c[k] == 0x201C {
+                var e = k + 1
+                while e < c.count && c[e] != 0x201D && c[e] != 0x201C && c[e] != 0x0A { e += 1 }
+                if e < c.count && c[e] == 0x201D {
+                    var han = false
+                    for m in (k + 1)..<e where isHan(c[m]) { han = true; break }
+                    if han { c[k] = 0x300C; c[e] = 0x300D; changed = true }
+                    k = e + 1; continue
+                }
+            }
+            k += 1
+        }
+        return changed ? str(c[...]) : text
+    }
+
+    /// High-precision Taiwan lexicon fixup run AFTER OpenCC `s2twp` on Traditional Chinese output (item 245, Carbon 3).
+    /// Longest-match over `twLexiconMap` with identity guards. Twin of Android `MinutesTidy.twLexicon`.
+    static func twLexicon(_ text: String) -> String {
+        guard !text.isEmpty, ZhTidy.isChinese(text) else { return text }
+        let c = Array(text)
+        let n = c.count
+        var out: String? = nil
+        var i = 0
+        while i < n {
+            var matched = false
+            let maxLen = min(twMaxKey, n - i)
+            for len in stride(from: maxLen, through: 1, by: -1) {
+                let key = String(c[i..<(i + len)])
+                if let rep = twLexiconMap[key] {
+                    if rep != key {
+                        if out == nil { out = String(c[0..<i]) }
+                        out! += rep
+                    } else {
+                        out? += key
+                    }
+                    i += len
+                    matched = true
+                    break
+                }
+            }
+            if !matched {
+                if out != nil { out!.append(c[i]) }
+                i += 1
+            }
+        }
+        return out ?? text
+    }
+
+    private static let twLexiconMap: [String: String] = [
+        // Identity guards (longest-match wins)
+        "集大成": "集大成",
+        "積體電路": "積體電路",
+        "好消息": "好消息",
+        "壞消息": "壞消息",
+        "最新消息": "最新消息",
+        "消息人士": "消息人士",
+        "質量守恆": "質量守恆",
+        "優化": "優化",
+        // High-precision TW conversions (observed on 0.59.1 + Carbon 3)
+        "遠程程式設計": "遠端程式設計",
+        "遠程控制": "遠端控制",
+        "遠程辦公": "遠端辦公",
+        "遠程連線": "遠端連線",
+        "遠程": "遠端",
+        "用戶友好": "使用者友善",
+        "用戶體驗": "使用者體驗",
+        "用戶介面": "使用者介面",
+        "用戶界面": "使用者介面",
+        "用戶": "使用者",
+        "發送消息": "傳送訊息",
+        "發送訊息": "傳送訊息",
+        "傳遞消息": "傳遞訊息",
+        "收到消息": "收到訊息",
+        "即時消息": "即時訊息",
+        "推播消息": "推播訊息",
+        "語音消息": "語音訊息",
+        "消息佇列": "訊息佇列",
+        "語音識別": "語音辨識",
+        "人臉識別": "人臉辨識",
+        "圖像識別": "影像辨識",
+        "響應速度": "回應速度",
+        "響應時間": "回應時間",
+        "響應": "回應",
+        "集成": "整合",
+        "示例": "範例",
+        "圖像控制": "畫面控制",
+        "丟失": "遺失",
+        "默認": "預設",
+        "交互": "互動",
+        "反饋": "回饋",
+        "質量": "品質",
+    ]
+    private static let twMaxKey: Int = twLexiconMap.keys.map(\.count).max() ?? 1
 }

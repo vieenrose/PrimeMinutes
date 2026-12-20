@@ -67,6 +67,8 @@ struct SamplerParams {
     std::shared_ptr<const TokenTables> tables;
     int v21_features = 0;
     int min_prose_chars = 0;
+    int t_start = 0;                    // optional transcript span (s) for EOS unlock by time coverage (0,0 = off)
+    int t_end = 0;
     std::vector<int> eos_mask_ids;      // ids masked while the body is short (the engine fills its stop ids when empty)
 
     bool v21() const { return tables && (v21_features != 0 || min_prose_chars > 0); }
