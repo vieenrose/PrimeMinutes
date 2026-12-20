@@ -6,6 +6,8 @@ R=$D/../App/Reader
 swiftc -parse-as-library -O $D/../App/Keywords.swift $D/KeywordsTests.swift -o $O/keywords-tests && $O/keywords-tests
 swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/DownloadPlan.swift $D/GuardAndPlanTests.swift -o $O/guard-tests
 VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/guard-tests
+swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $D/TitleFitTests.swift -o $O/title-fit-tests
+VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/title-fit-tests $D/golden
 swiftc -parse-as-library -O $R/MfaCompute.swift $R/ResumePlan.swift $D/EngineAndResumeTests.swift -o $O/engine-tests && $O/engine-tests
 swiftc -parse-as-library -O $D/../App/AskSelect.swift $R/ReaderProtocol.swift $D/AskSelectTests.swift -o $O/ask-select-tests && $O/ask-select-tests
 swiftc -parse-as-library -O $D/../App/AskSelect.swift $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $D/AskAbstentionTests.swift -o $O/ask-abstention-tests && VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/ask-abstention-tests

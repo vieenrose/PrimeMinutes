@@ -36,6 +36,27 @@ enum AppLanguage { case test; static let current = AppLanguage.test; var script:
                                       "generated-simplified": .generated(.simplified), "transcript-simplified": .transcript(.simplified)]
         for r in rows { eq(conv[r[0]]!.convert(r[1]), r[2], "bench \(r[0]) \(r[1])") }
         n += rows.count
+        // Item 243: 網絡 / 髮卡 slips (same cases as Android OpenCcMainlandSlipTest).
+        let slipsGen = [
+            ("電信公司網絡施工預計二月二十五號開始", "電信公司網路施工預計二月二十五號開始"),
+            ("三月七號當天下午網絡將中斷，需提前存檔", "三月七號當天下午網路將中斷，需提前存檔"),
+            ("網路與設施準備", "網路與設施準備"), ("會議播放視頻並更新軟件", "會議播放影片並更新軟體"), ("移動網絡覆蓋", "行動網路覆蓋"),
+            ("說明了網絡架構", "說明了網路架構"), ("討論了解決方案", "討論了解決方案"),
+            ("门禁卡三月四号发卡", "門禁卡三月四號發卡"), ("她买了一个发卡", "她買了一個髮卡"),
+        ]
+        for (i, o) in slipsGen { eq(OpenCC.generated(.traditional).convert(i), o, "slip s2twp \(i)") }
+        let slipsTr = [
+            ("大楼管理处说三月四号可以发卡", "大樓管理處說三月四號可以發卡"), ("银行发卡", "銀行發卡"),
+            ("统一发卡，再到柜台领取", "統一發卡，再到櫃檯領取"), ("她买了一个发卡", "她買了一個髮卡"),
+            ("下来是网络新办公室的网络什么时候会好", "下來是網絡新辦公室的網絡什麼時候會好"), ("網絡施工", "網絡施工"),
+        ]
+        for (i, o) in slipsTr { eq(OpenCC.transcript(.traditional).convert(i), o, "slip s2tw \(i)") }
+        n += slipsGen.count + slipsTr.count
+        // A stray Hangul letter made OpenCC skip a zh title (奖 left); ZhTidy runs first (item 243).
+        let w = "尾牙活動規劃聚焦於流程優優與預算控制；場地佈置與抽奖系統優화是主要方向"
+        eq(OpenCC.generated(.traditional).convert(w), w, "hangul guard")
+        eq(OpenCC.generated(.traditional).convert(ZhTidy.title(w, minutes: "## 抽獎流程優化與攝影師需求")), "尾牙活動規劃聚焦於流程優與預算控制；場地佈置與抽獎系統優是主要方向", "tidied title converted")
+        n += 2
         // Target-script text passes through untouched.
         let trad = "我們討論了解決方案，他說明了原因。我們不應該干涉他們；皇后出席了典禮！距離只有五公里 文件 權限 數據 項目"
         eq(OpenCC.generated(.traditional).convert(trad), trad, "trad passthrough"); eq(OpenCC.transcript(.traditional).convert(trad), trad, "trad passthrough tr")

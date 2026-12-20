@@ -1,0 +1,138 @@
+{
+ "comment": "Title fit (ModelCard.TitleCard.fit): shared vectors, same file on Android (app/src/test/resources/title_fit_vectors.json) and iOS (ios/tests/golden/title_fit_vectors.json).",
+ "cases": [
+  {
+   "name": "item 242 title (model ran past the brief)",
+   "in": "搬遷決策確立搬家公司與新辦公室佈置；設施準備及流程安排皆在規劃中並規劃搬遷時程",
+   "max": 36,
+   "min": 4,
+   "out": "搬遷決策確立搬家公司與新辦公室佈置"
+  },
+  {
+   "name": "fits: unchanged",
+   "in": "會議重點與後續安排",
+   "max": 36,
+   "min": 4,
+   "out": "會議重點與後續安排"
+  },
+  {
+   "name": "exactly at the limit: unchanged",
+   "in": "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六",
+   "max": 36,
+   "min": 4,
+   "out": "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六"
+  },
+  {
+   "name": "one over, next char a separator: clean hard cut",
+   "in": "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六，尾",
+   "max": 36,
+   "min": 4,
+   "out": "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六"
+  },
+  {
+   "name": "no boundary at all: hard cut",
+   "in": "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十",
+   "max": 36,
+   "min": 4,
+   "out": "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六"
+  },
+  {
+   "name": "comma clause",
+   "in": "新辦公室搬遷時程與預算控制確認，停車位抽籤門禁卡發放名片印製檔案清點茶會安排與致謝",
+   "max": 36,
+   "min": 4,
+   "out": "新辦公室搬遷時程與預算控制確認"
+  },
+  {
+   "name": "conjunction only",
+   "in": "新辦公室搬遷時程確認預算控制調整停車位抽籤安排及門禁卡發放名片印製檔案清點作業",
+   "max": 36,
+   "min": 4,
+   "out": "新辦公室搬遷時程確認預算控制調整停車位抽籤安排"
+  },
+  {
+   "name": "以及: cut before 以",
+   "in": "新辦公室搬遷時程確認預算控制調整停車位抽籤安排以及門禁卡發放名片印製檔案清點作業",
+   "max": 36,
+   "min": 4,
+   "out": "新辦公室搬遷時程確認預算控制調整停車位抽籤安排"
+  },
+  {
+   "name": "參與 is not a conjunction",
+   "in": "新辦公室搬遷時程確認預算控制與停車位抽籤安排請各部門主管參與門禁卡發放名片印製作業",
+   "max": 36,
+   "min": 4,
+   "out": "新辦公室搬遷時程確認預算控制"
+  },
+  {
+   "name": "English: last word boundary",
+   "in": "Office move plan budget review and the parking lottery for next month",
+   "max": 36,
+   "min": 4,
+   "out": "Office move plan budget review"
+  },
+  {
+   "name": "English: trailing function word dropped",
+   "in": "Office move plan, movers budget and the parking lottery next month",
+   "max": 36,
+   "min": 4,
+   "out": "Office move plan, movers budget"
+  },
+  {
+   "name": "English clause",
+   "in": "Office move: movers, budget and parking lottery for the new office next month",
+   "max": 36,
+   "min": 4,
+   "out": "Office move: movers, budget"
+  },
+  {
+   "name": "mixed script: CJK/Latin boundary",
+   "in": "第三季財報檢討確認營收目標調整客服流程導入AI自動回覆系統新辦公室搬遷時程",
+   "max": 36,
+   "min": 4,
+   "out": "第三季財報檢討確認營收目標調整客服流程導入AI"
+  },
+  {
+   "name": "unclosed bracket cut off",
+   "in": "年度預算檢討與調整方案（含投影機採購、會議室設備與清潔費用的調整方案說明）",
+   "max": 36,
+   "min": 4,
+   "out": "年度預算檢討與調整方案"
+  },
+  {
+   "name": "closed bracket kept",
+   "in": "會議室設備採購與年度預算檢討（投影機）清潔費用調整方案搬遷時程安排確認作業流程",
+   "max": 36,
+   "min": 4,
+   "out": "會議室設備採購與年度預算檢討（投影機）"
+  },
+  {
+   "name": "trailing separator after the cut",
+   "in": "新辦公室搬遷規劃確認、預算控制、停車位、門禁卡、名片印製、檔案清點、茶會安排",
+   "max": 36,
+   "min": 4,
+   "out": "新辦公室搬遷規劃確認、預算控制、停車位、門禁卡、名片印製、檔案清點"
+  },
+  {
+   "name": "simplified script",
+   "in": "新办公室搬迁规划确认与预算控制；停车位抽签门禁卡发放名片印制档案清点茶会安排",
+   "max": 36,
+   "min": 4,
+   "out": "新办公室搬迁规划确认与预算控制"
+  },
+  {
+   "name": "no-break space before the limit",
+   "in": "Office move plan budget review and the parking lottery for next month",
+   "max": 36,
+   "min": 4,
+   "out": "Office move plan budget review"
+  },
+  {
+   "name": "ideographic space",
+   "in": "新辦公室搬遷規劃確認與預算控制　停車位抽籤門禁卡發放名片印製檔案清點茶會安排",
+   "max": 36,
+   "min": 4,
+   "out": "新辦公室搬遷規劃確認與預算控制"
+  }
+ ]
+}
