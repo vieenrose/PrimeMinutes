@@ -16,6 +16,12 @@ reference's output exactly.
 3. `compare_replay.py APP_OUT REPLAY_DIR GEN_DIR` — 0 token (every request's prompt, every fed token) and 0 character
    (raw, plan, merge6 prose, pass-1 raw) differences, or exit 1.
 
+Online (the production lane): `ONLINE=1 rc2replay.sh ...` / `VOX_RC2_ONLINE=1`, outputs `<sid>.replay.online.json` (rename to
+`.replay.json` for the comparator). raw / plan / prose must still be 0-diff; pass 1 stops at the guard's first restart, so its
+pass-1 raw and token count are shorter where the reference cut post-hoc (unused recorded steps, by design). Continuation rounds
+are never guarded online: the reference runs the meta guard before the restart guard (golden vector
+`app/src/test/resources/restart_guard/moneyshow_20260616_p0_online.json`).
+
 `shrink_k.py` keeps the top K of a recording (a smaller transfer; an insufficient K shows up as a STEP MISMATCH).
 
 ## Gate B — engine parity on one ISA

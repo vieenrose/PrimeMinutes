@@ -1,6 +1,7 @@
 package studio.primeminutes.reader
 
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -20,6 +21,7 @@ import studio.primeminutes.core.reader.OnePassLane
 import studio.primeminutes.core.reader.OptionC
 import studio.primeminutes.core.reader.OptionCDecoder
 import studio.primeminutes.core.reader.ReaderLlm
+import studio.primeminutes.core.reader.ReaderProtocol
 import studio.primeminutes.core.reader.RestartGuard
 import java.util.concurrent.Executors
 
@@ -160,6 +162,26 @@ class OptionCDecoderTest {
         assertTrue(d.info!!.metaCut)
         assertTrue(raw.endsWith("補一句內容 [0:10]。"))
         assertFalse(raw.contains("備註"))
+    }
+
+    /** Gate A online golden vector (moneyshow_20260616__p0): the reference's round 0 replays facts and then writes meta lines;
+     *  the meta guard runs first and keeps the text up to them, the restart guard never stops it. Online (production) and
+     *  post-hoc must both give the reference's reply: rounds are never guarded online. */
+    @Test fun roundsRunTheMetaGuardBeforeTheRestartGuard() {
+        val v = JSONObject(checkNotNull(javaClass.getResourceAsStream("/restart_guard/moneyshow_20260616_p0_online.json")).use { it.readBytes().toString(Charsets.UTF_8) })
+        val tx = v.getString("transcript")
+        val kn = tx.lines().mapNotNull(ReaderProtocol::parseLine).map { ReaderProtocol.formatTs(it.startS) }.toSet()
+        assertEquals(v.getInt("min_prose"), OptionC.minProse(OptionC.cjkChars(tx)))
+        for (postHoc in listOf(false, true)) {
+            val llm = Llm(listOf(v.getString("pass1") to true, v.getString("round0") to true))
+            val d = decoder(llm, postHoc)
+            val raw = d.decode(tx, kn, {})
+            assertEquals("postHoc=$postHoc", v.getString("raw"), raw)
+            assertEquals(listOf(!postHoc, false), llm.calls.map { it.guarded })      // pass 1 online, rounds never
+            assertEquals(v.getInt("rem"), llm.calls[1].controls!!.minProseChars)
+            assertTrue(d.info!!.metaCut)
+            assertEquals("pass1:sent_replay", d.info!!.cut)                       // the round itself is not cut
+        }
     }
 
     /** At most two rounds; a reply that stopped, was extended and ran out of tokens gets the 300-token natural finish. */

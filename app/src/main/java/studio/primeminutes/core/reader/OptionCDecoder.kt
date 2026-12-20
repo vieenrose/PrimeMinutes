@@ -16,7 +16,8 @@ import studio.primeminutes.core.models.ModelCard
  *  2. While it stopped below the minimum (anchors and plan excluded, whitespace kept: [OptionC.bodyChars]), up to 2
  *     continuation rounds from the (possibly cut) reply: the `<eos>` mask for the missing characters, `## ` banned once
  *     `## 待辦` / `## 決定` exists or the reply cites a time past 82 % of the part, the meta guard, the guard again. A cut or
- *     a meta hit ends the part.
+ *     a meta hit ends the part. The rounds always run the guard post-hoc (meta guard first, as the reference): bounded by
+ *     their token budget max(96, 1.6 * missing + 96).
  *  3. A reply that stopped, was extended and ended on the token budget gets one more 300-token continuation (no mask) so that
  *     it finishes by itself.
  *
@@ -92,10 +93,11 @@ class OptionCDecoder(
                 val n = maxOf(96, (1.6 * rem).toInt() + 96)
                 beforeRound()
                 sync()
-                val g = RestartGuard.Online(RestartGuard.Mode.V2_1, prefix = raw, keepRaw = true).takeUnless { postHoc }
+                // No online guard here: the reference applies the meta guard BEFORE the restart guard, and an online stop
+                // would cut a round whose later meta line keeps the replayed text (Gate A online, moneyshow_20260616__p0).
                 val new = llm.generateControlled(n, end, sampler, DecodeControls(rem),
-                    if (banSec) op.banSectionAfterPlan else emptySet(), g, seed0 + 1000 * it + 1, onToken).substringBefore(end)
-                rounds += Round(it, rem, banSec, st.maxTs, new.length, llm.lastStop || g?.stopped == true, llm.lastTokens)
+                    if (banSec) op.banSectionAfterPlan else emptySet(), null, seed0 + 1000 * it + 1, onToken).substringBefore(end)
+                rounds += Round(it, rem, banSec, st.maxTs, new.length, llm.lastStop, llm.lastTokens)
                 val (kept, hit) = OnePass.metaGuard(new, meta)
                 if (hit) { raw = OptionC.dropTrailingDividers(raw + kept); fin = true; metaCut = true; break }
                 val (next, why) = cutOrRaw(raw + new)
