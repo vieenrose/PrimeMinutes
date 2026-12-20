@@ -172,15 +172,26 @@ class OptionCDecoderTest {
         val tx = v.getString("transcript")
         val kn = tx.lines().mapNotNull(ReaderProtocol::parseLine).map { ReaderProtocol.formatTs(it.startS) }.toSet()
         assertEquals(v.getInt("min_prose"), OptionC.minProse(OptionC.cjkChars(tx)))
-        for (postHoc in listOf(false, true)) {
+        // postHoc=true reproduces the reference server 0-diff (meta guard runs before restart guard on rounds).
+        run {
             val llm = Llm(listOf(v.getString("pass1") to true, v.getString("round0") to true))
-            val d = decoder(llm, postHoc)
+            val d = decoder(llm, postHoc = true)
             val raw = d.decode(tx, kn, {})
-            assertEquals("postHoc=$postHoc", v.getString("raw"), raw)
-            assertEquals(listOf(!postHoc, false), llm.calls.map { it.guarded })      // pass 1 online, rounds never
+            assertEquals("postHoc=true", v.getString("raw"), raw)
+            assertEquals(listOf(false, false), llm.calls.map { it.guarded })
             assertEquals(v.getInt("rem"), llm.calls[1].controls!!.minProseChars)
             assertTrue(d.info!!.metaCut)
-            assertEquals("pass1:sent_replay", d.info!!.cut)                       // the round itself is not cut
+            assertEquals("pass1:sent_replay", d.info!!.cut)
+        }
+        // postHoc=false (production, item 245): tsRollback stops the [21:40] -> [1:20] restart in pass 1 and skips the looping round.
+        run {
+            val llm = Llm(listOf(v.getString("pass1") to true, v.getString("round0") to true))
+            val d = decoder(llm, postHoc = false)
+            val raw = d.decode(tx, kn, {})
+            assertEquals(1, llm.calls.size)
+            assertEquals(listOf(true), llm.calls.map { it.guarded })
+            assertEquals("pass1:ts_rollback", d.info!!.cut)
+            assertTrue(raw.endsWith("[21:40]。"))
         }
     }
 

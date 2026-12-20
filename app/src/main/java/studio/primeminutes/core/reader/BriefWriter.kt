@@ -120,9 +120,12 @@ class BriefWriter(
         private fun runTitle(llm: ReaderLlm, card: ModelCard, toks: IntArray, resetCacheAfter: Boolean): String? {
             val tc = card.title
             if (llm.append(toks) < 0) return null
-            val ban = if (tc.excludeChars.isEmpty()) emptySet() else llm.idsContaining(tc.excludeChars) - llm.template.stopIds
+            var ban = if (tc.excludeChars.isEmpty()) emptySet() else llm.idsContaining(tc.excludeChars) - llm.template.stopIds
+            if (tc.scriptBan) ban = ban + llm.idsWhere("title-script", TitleLength::hasForeign)
             val end = llm.template.end
-            val raw = if (ban.isEmpty()) llm.generateContinue(tc.maxTokens, end, 0f) {}
+            val lc = tc.lengthCtl
+            val raw = if (lc != null) lengthControlled(llm, tc, lc, ban)
+                else if (ban.isEmpty()) llm.generateContinue(tc.maxTokens, end, 0f) {}
                 else llm.generateWith(tc.maxTokens, end, GREEDY, ban) {}
             if (resetCacheAfter) llm.resetCache()
             var reply = raw.substringBefore(end)
@@ -167,6 +170,24 @@ class BriefWriter(
                     return runTitle(llm, card, toks, resetCacheAfter = true)
                 }
             }
+        }
+
+        /**
+         * Item 245: the title in two greedy phases on the same sequence. Phase 1 as before up to `eosFrom` display units (or its
+         * end); phase 2 continues with the tokens starting with a connector (與 及 並 以及 、 ，…) at -penalty and the stop ids
+         * boosted by the card's ramp ([TitleLength]), ending at `hardStop`. Returns the reply (end-of-turn piece included when
+         * the model wrote it).
+         */
+        private fun lengthControlled(llm: ReaderLlm, tc: ModelCard.TitleCard, lc: ModelCard.TitleCard.LengthCtl, ban: Set<Int>): String {
+            val end = llm.template.end
+            val g1 = TitleLength.UpTo(lc)
+            val first = llm.generateControlled(tc.maxTokens, end, GREEDY, studio.primeminutes.core.llm.DecodeControls(), ban, g1) {}
+            val used = llm.lastTokens.size
+            if (!g1.reached || first.contains(end) || llm.lastStop || used >= tc.maxTokens) return first
+            val conn = llm.idsWhere("title-conn:" + lc.connectors.joinToString("|")) { TitleLength.startsWithConnector(it, lc.connectors) } - ban
+            val sp = GREEDY.copy(logitBias = conn.associateWith { -lc.connectorPenalty })
+            val second = llm.generateControlled(tc.maxTokens - used, end, sp, studio.primeminutes.core.llm.DecodeControls(), ban, TitleLength.Ramp(lc, first)) {}
+            return first + second
         }
 
         /** The title call's sampler: greedy, no penalties (upstream T 0). */

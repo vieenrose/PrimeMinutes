@@ -235,6 +235,75 @@ object RestartGuard {
         return Cut(kept, null, null)
     }
 
+    // ---- ts_rollback (item 245, Prime Minutes 0.59.2; not part of the reference) -------------------------------------
+
+    /**
+     * The timestamp-rollback cut: the offset in [prose] (the body, plan line excluded) of the first sentence that restarts
+     * the meeting from its beginning, or null. AMI IS1009c (0.59.1): the last section reached `[9:51]` (the part's last line)
+     * and the same paragraph went on with `[0:00]`, `[0:24]`… summarizing the whole meeting a second time.
+     *
+     * A section is "covered" once one of its anchors reaches the part's end ([tEnd], within 12 % of the part's span or 30 s).
+     * In a covered section, a sentence citing an anchor more than 120 s before the section's latest one AND inside the first
+     * quarter of the part ([tStart]..[tEnd]) is a restart. Only inside one section: a new `## ` topic may legitimately go
+     * back in time (the prompt asks for topics, not chronology). Integer arithmetic; sentences end at 。！？ or a line end.
+     */
+    fun tsRollback(prose: String, tStart: Int, tEnd: Int): Int? {
+        val span = tEnd - tStart
+        if (span <= 0) return null
+        var secMax = -1
+        var covered = false
+        var pos = 0
+        for (l in prose.split("\n")) {
+            if (pyStrip(l).startsWith("## ")) { secMax = -1; covered = false; pos += l.length + 1; continue }
+            var k = 0
+            while (k < l.length) {
+                var e = k
+                while (e < l.length && l[e] != '。' && l[e] != '！' && l[e] != '？') e++
+                val end = if (e < l.length) e + 1 else e
+                val sent = l.substring(k, end)
+                for (a in studio.primeminutes.core.text.MinutesTidy.anchors(sent)) {
+                    if (covered && a + 120 < secMax && (a - tStart) * 4 <= span) return pos + k
+                    if (a > secMax) secMax = a
+                    if ((secMax - tStart) * 100 >= span * 88 || secMax + 30 >= tEnd) covered = true
+                }
+                k = end
+            }
+            pos += l.length + 1
+        }
+        return null
+    }
+
+    /** [tsRollback] on a whole reply (plan line first): the reply cut before the restart (plan line kept), or no cut. */
+    fun cutTsRollback(text: String, tStart: Int, tEnd: Int): Cut {
+        val (pl, body) = splitPlan(pyStrip(text))
+        val k = tsRollback(body, tStart, tEnd) ?: return Cut(text, null, null)
+        val kept = pyRstrip(DANGLING_TITLE.replace(pyRstrip(body.substring(0, k)), ""))
+        return Cut((if (pl != null) pl + "\n\n" else "") + kept, null, "ts_rollback")
+    }
+
+    /**
+     * [tsRollback] while a reply streams: checked each time a sentence or a line completes; the generation stops at the
+     * restart (the post-hoc [cutTsRollback] gives the kept text). [inner]: the restart guard it runs after (its stop wins).
+     */
+    class RollbackOnline(private val inner: GenerationGuard?, private val tStart: Int, private val tEnd: Int, private val prefix: String = "") : GenerationGuard {
+        var stopped = false
+            private set
+        private var checked = 0
+        override fun step(text: String): GenerationGuard.Step {
+            val st = inner?.step(text) ?: GenerationGuard.Step()
+            if (st.stop) return st
+            val full = prefix + text
+            var last = -1
+            for (i in full.length - 1 downTo checked) { val c = full[i]; if (c == '。' || c == '！' || c == '？' || c == '\n') { last = i; break } }
+            if (last >= checked) {
+                checked = last + 1
+                if (cutTsRollback(full.substring(0, last + 1), tStart, tEnd).reason != null) { stopped = true; return GenerationGuard.Step(stop = true) }
+            }
+            return st
+        }
+        override fun finish(text: String): String = inner?.finish(text) ?: text
+    }
+
     /** `restart_guard_v2_1.state`: the latest `[m:ss]` cited, whether `## 待辦` / `## 決定` was opened, the `## ` sections. */
     data class State(val maxTs: Int, val todoSeen: Boolean, val sections: Int)
 

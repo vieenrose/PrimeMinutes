@@ -1,0 +1,54 @@
+{
+  "comment": "Shared TitleLength vectors (item 245): Android app/src/test/resources/title_length_vectors.json, iOS ios/tests/golden/title_length_vectors.json.",
+  "units": [
+    { "in": "中文標題", "units": 8 },
+    { "in": "iOS與Android", "units": 12 },
+    { "in": "Q4規劃\n", "units": 6 }
+  ],
+  "foreign": [
+    { "in": "優化", "foreign": false },
+    { "in": "優화", "foreign": true },
+    { "in": "馬克・祖克柏", "foreign": false },
+    { "in": "▁測試", "foreign": false },
+    { "in": "「」。、", "foreign": false },
+    { "in": "テスト", "foreign": true },
+    { "in": "てすと", "foreign": true },
+    { "in": "Привет", "foreign": true },
+    { "in": "مرحبا", "foreign": true },
+    { "in": "ไทย", "foreign": true },
+    { "in": "हिंदी", "foreign": true },
+    { "in": "S24 Ultra", "foreign": false }
+  ],
+  "step": {
+    "eosFrom": 18,
+    "hardStop": 28,
+    "boost": [1.0, 2.0, 3.25, 4.5, 6.0, 7.5, 9.5, 12.0, 15.0, 20.0],
+    "cases": [
+      { "units": 35, "boost": 0.0, "stop": false },
+      { "units": 36, "boost": 1.0, "stop": false },
+      { "units": 38, "boost": 2.0, "stop": false },
+      { "units": 54, "boost": 20.0, "stop": false },
+      { "units": 56, "boost": 0.0, "stop": true }
+    ]
+  },
+  "fitParticles": [
+    {
+      "in": "新辦公室搬遷與網路部署以及相關的預算調整與行政通知",
+      "max": 20,
+      "min": 4,
+      "out": "新辦公室搬遷與網路部署以及相關的預算調整"
+    },
+    {
+      "in": "產品設計開發重點關於、後續使用者介面調整與安排",
+      "max": 12,
+      "min": 4,
+      "out": "產品設計開發重點"
+    },
+    {
+      "in": "尾牙活動規劃聚焦於流程優化與預算控制的，細節再議",
+      "max": 21,
+      "min": 4,
+      "out": "尾牙活動規劃聚焦於流程優化與預算控制"
+    }
+  ]
+}

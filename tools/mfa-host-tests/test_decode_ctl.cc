@@ -1,5 +1,6 @@
 // Replays tools/mfa-host-tests/decode_ctl_ref.py's cases (lt_server_v2_1.py's Ctl over a synthetic vocabulary)
 // against app/src/main/cpp/mfa/decode_ctl.cc. usage: test_decode_ctl cases.txt
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -83,6 +84,28 @@ int main(int argc, char** argv) {
         }
     }
     delete ctl;
+    // Extra item 245 checks: '・' (U+30FB) spared from kana_ids/script_ids; time coverage unlocks EOS.
+    {
+        std::vector<std::string> tx = {"<pad>", "<eos>", "・", "ア", "한", "會議", "[9:51]", "。", "\n", "## ", "預算"};
+        auto tb = std::make_shared<mfa::TokenTables>(tx, (int)tx.size(), std::vector<int>{1}, std::vector<int>{});
+        CHECK(std::find(tb->kana_ids.begin(), tb->kana_ids.end(), 2) == tb->kana_ids.end(), "U+30FB must be spared from kana_ids");
+        CHECK(std::find(tb->script_ids.begin(), tb->script_ids.end(), 2) == tb->script_ids.end(), "U+30FB must be spared from script_ids");
+        CHECK(std::find(tb->kana_ids.begin(), tb->kana_ids.end(), 3) != tb->kana_ids.end(), "Katakana must be in kana_ids");
+        CHECK(std::find(tb->script_ids.begin(), tb->script_ids.end(), 4) != tb->script_ids.end(), "Hangul must be in script_ids");
+        mfa::DecodeCtl dc(tb, mfa::V21_SCRIPT_BAN | mfa::V21_KANA_BAN, 850, {1}, 0, 591);
+        std::vector<float> L(tx.size(), 0.f);
+        dc.mask(L.data(), tx.size(), 100, 0, 2000, 32768);
+        CHECK(L[1] == NEG, "EOS masked before coverage");
+        dc.push(5); dc.push(6); dc.push(7);   // "會議[9:51]。" -> 100% covered!
+        std::fill(L.begin(), L.end(), 0.f);
+        dc.mask(L.data(), tx.size(), 103, 3, 2000, 32768);
+        CHECK(L[1] != NEG && dc.stats().released == 6, "EOS unlocked by coverage (released=%d)", dc.stats().released);
+        // New section resets coverage
+        dc.push(8); dc.push(9); dc.push(10);  // "\n## 預算"
+        std::fill(L.begin(), L.end(), 0.f);
+        dc.mask(L.data(), tx.size(), 106, 6, 2000, 32768);
+        CHECK(L[1] == NEG, "EOS re-masked on new section");
+    }
     printf("decode_ctl  %d cases, %ld steps, %d failures\n", cases, steps, fails);
     return fails ? 1 : 0;
 }

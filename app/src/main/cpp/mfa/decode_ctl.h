@@ -51,7 +51,7 @@ struct CtlStats {
     int eos_masked_steps = 0;
     int line_guard_hits = 0;
     int body_chars = 0;
-    int released = 0;          // 0 none, 1 ctx, 2 max_tokens, 3 loop, 4 rep_stall, 5 anchor_stall (the last release)
+    int released = 0;          // 0 none, 1 ctx, 2 max_tokens, 3 loop, 4 rep_stall, 5 anchor_stall, 6 coverage (the last release)
     int rep_stall_checks = 0;
     float rep_stall_max = 0.f;
     int anchor_stall_max = 0;
@@ -60,7 +60,8 @@ struct CtlStats {
 class DecodeCtl {
 public:
     // features: V21_* bits; min_prose_chars 0 = no <eos> mask; stops: the ids masked while the body is short.
-    DecodeCtl(std::shared_ptr<const TokenTables> t, int features, int min_prose_chars, std::vector<int> stops);
+    // t_start / t_end: optional transcript span (s); when t_end > t_start, EOS unlocks once a section cites >= 88 % of the span or within 30 s of t_end.
+    DecodeCtl(std::shared_ptr<const TokenTables> t, int features, int min_prose_chars, std::vector<int> stops, int t_start = 0, int t_end = 0);
 
     // Mask [L] (vocab entries) for the coming step. pos: the reference server's `pos` (index of the token the
     // step will produce, = position of the fed token + 1), nout: tokens generated so far, max_new: the request's
@@ -88,11 +89,14 @@ private:
     std::shared_ptr<const TokenTables> t_;
     bool exempt_on_, script_, kana_, divider_;
     int minp_;
+    int t_start_, t_end_;
     std::vector<int> stops_;
-    std::u32string tail_, gen_;
+    std::u32string tail_, gen_, anchor_buf_, line_buf_;
     int body_ = 0;
     int in_plan_ = -1;        // -1 undecided, 0 no, 1 yes
     bool in_anchor_ = false;
+    int sec_max_ts_ = -1;
+    bool covered_ = false;
     CtlStats st_;
 };
 

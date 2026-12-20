@@ -152,8 +152,21 @@ data class ModelCard(
         val longPrompt: String? = null,
         /** Optional word cap (e.g. EN `<= 10` words) applied alongside [maxChars]. */
         val maxWords: Int? = null,
+        /** Ban the tokens holding a letter of a foreign script (Hangul, Kana except ・, Cyrillic, Arabic, Thai, Devanagari)
+         *  while the title is written (card `script_ban`, item 245: 優화). */
+        val scriptBan: Boolean = false,
+        /** The title's length controller (card `length_ctl`), null: off. */
+        val lengthCtl: LengthCtl? = null,
     ) {
         enum class Source { OUTLINE, TRANSCRIPT }
+
+        /**
+         * Item 245 (titles of 33-37 characters): lengths in display units, a Han / fullwidth character 2, any other 1 (so
+         * [eosFrom] 18 = 18 Han characters). From [eosFrom] the stop ids get [boost] (indexed by the half-characters past
+         * [eosFrom] / 2, clamped to its last entry) and the tokens starting with one of [connectors] get -[connectorPenalty]
+         * (no second clause); the title ends at [hardStop].
+         */
+        data class LengthCtl(val eosFrom: Int, val hardStop: Int, val boost: List<Float>, val connectors: List<String>, val connectorPenalty: Float)
         /** The reply as a title: headings/timestamps/label/wrapping quotes off, excluded characters removed, first line, at most [maxWords] / [maxChars]; null under [minChars]. */
         fun clean(reply: String): String? {
             var t = reply.substringBefore("<turn|>").let { s ->
@@ -227,6 +240,16 @@ data class ModelCard(
                 "合並", "吞並", "兼並", "歸並", "一並", "抑或",
             )
 
+            /** Item 245: function words a cut title may not end on (dropped after a cut), and the words ending in one that stay. */
+            private const val PART = "的之是對於对于"
+            private val PART2 = setOf("關於", "對於", "由於", "至於", "基於", "針對", "有關", "及其", "关于", "对于", "由于", "至于", "基于", "针对", "有关")
+            private val PART_BLOCK = setOf(
+                "目的", "標的", "标的", "有的", "別的", "别的", "總之", "总之", "反之", "但是", "就是", "還是", "还是", "可是", "或是", "總是", "总是",
+                "凡是", "於是", "于是", "正是", "真是", "也是", "都是", "只是", "不是", "面對", "面对", "絕對", "绝对", "相對", "相对", "應對", "应对",
+                "核對", "核对", "比對", "比对", "配對", "配对", "反對", "反对", "等於", "等于", "終於", "终于", "屬於", "属于", "在於", "在于",
+                "位於", "位于", "處於", "处于", "善於", "善于", "易於", "易于", "過於", "过于", "便於", "便于", "樂於", "乐于", "勇於", "勇于",
+            )
+
             /** Spaces for the cut, the same set on iOS (Java's and Swift's whitespace tables differ). */
             private fun isWs(c: Int) = c == 0x20 || c in 0x09..0x0D || c == 0xA0 || c == 0x3000
             private fun isLatin(c: Int) = c in 'A'.code..'Z'.code || c in 'a'.code..'z'.code
@@ -262,8 +285,11 @@ data class ModelCard(
                     var n = out.size
                     while (n > 0) {
                         val x = out[n - 1]
-                        val dropConn = inSet(CONN, x) && (n < 2 || String(intArrayOf(out[n - 2], x), 0, 2) !in CONN_BLOCK)
-                        if (inSet(SEP, x) || inSet(OPEN, x) || isWs(x) || dropConn) n-- else break
+                        val pair = if (n >= 2) String(intArrayOf(out[n - 2], x), 0, 2) else ""
+                        val dropConn = inSet(CONN, x) && (n < 2 || pair !in CONN_BLOCK)
+                        if (n >= 2 && pair in PART2) { n -= 2; continue }
+                        val dropPart = inSet(PART, x) && (n < 2 || pair !in PART_BLOCK)
+                        if (inSet(SEP, x) || inSet(OPEN, x) || isWs(x) || dropConn || dropPart) n-- else break
                     }
                     // An opening bracket left without its close: cut before it.
                     var open = -1; var depth = 0
@@ -374,6 +400,15 @@ data class ModelCard(
                     stop = ti.optString("stop").ifEmpty { null },
                     longPrompt = if (!ti.isNull("long_prompt")) ti.optString("long_prompt").ifEmpty { null } else null,
                     maxWords = if (!ti.isNull("max_words")) ti.getInt("max_words") else null,
+                    scriptBan = ti.optBoolean("script_ban", false),
+                    lengthCtl = ti.optJSONObject("length_ctl")?.let { l ->
+                        TitleCard.LengthCtl(
+                            eosFrom = l.getInt("eos_from"), hardStop = l.getInt("hard_stop"),
+                            boost = l.getJSONArray("boost").let { b -> (0 until b.length()).map { b.getDouble(it).toFloat() } },
+                            connectors = l.getJSONArray("connectors").let { b -> (0 until b.length()).map { b.getString(it) } },
+                            connectorPenalty = l.getDouble("connector_penalty").toFloat(),
+                        )
+                    },
                 ),
                 ask = AskCard(a.getInt("answer_tokens"), a.getString("no_excerpts"), sys.keys().asSequence().associateWith { sys.getString(it) },
                     a.optJSONObject("answer_in")?.let { ai -> ai.keys().asSequence().associateWith { ai.getString(it) } } ?: emptyMap(),

@@ -166,6 +166,7 @@ if(DEFINED LITERT_SO_DIR AND EXISTS "${LITERT_SO_DIR}/${ANDROID_ABI}/libLiteRt.s
     add_library(primeminutes-mfa SHARED mfa/mfa_jni.cpp mfa/mfa_engine.cc mfa/sampler.cc mfa/decode_ctl.cc mfa/i8_attn.cc mfa/split_attn.cc mfa/embedder.cc mfa/embedder_jni.cpp)
     target_compile_features(primeminutes-mfa PRIVATE cxx_std_17)
     target_compile_options(primeminutes-mfa PRIVATE -O3 -fexceptions -fopenmp)
+    set_source_files_properties(mfa/sampler.cc mfa/decode_ctl.cc PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     if(ANDROID_ABI STREQUAL "arm64-v8a")
         target_compile_options(primeminutes-mfa PRIVATE -march=${PRIMEMINUTES_ARM_ARCH})
     endif()

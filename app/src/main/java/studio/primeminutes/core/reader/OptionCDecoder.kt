@@ -31,6 +31,8 @@ class OptionCDecoder(
     private val op: ModelCard.OnePassCard,
     /** Run the guard on the whole reply after it ends (the reference's order) instead of as lines complete: the parity run. */
     private val postHoc: Boolean = false,
+    /** item 245 engine fixes (rollback guard, EOS unlock, section bound); false = the pre-0.59.2 decode, for the online Gate A parity run. */
+    private val carbon: Boolean = true,
 ) {
     data class Round(val round: Int, val rem: Int, val banSection: Boolean, val maxTs: Int, val newChars: Int, val stop: Boolean, val tokens: IntArray)
 
@@ -54,23 +56,33 @@ class OptionCDecoder(
         val seed0 = sampler.seed
         val minP = OptionC.minProse(OptionC.cjkChars(partText))
         val tEnd = known.maxOfOrNull { RestartGuard.toSec(it) } ?: 0
+        val tStart = known.minOfOrNull { RestartGuard.toSec(it) } ?: 0
         // The card's meta-line regex, compiled `re.M` as the reference's (the shipped one-pass path matches `^` / `$` on the whole text)
         val meta = op.metaCut?.let { Regex(it.pattern, setOf(RegexOption.MULTILINE)) }
         val promptLen = llm.seqLength()
 
         // ---- pass 1
         val g1 = RestartGuard.Online(RestartGuard.Mode.V2_1, keepRaw = true).takeUnless { postHoc }
-        val gen1 = llm.generateControlled(op.maxTokens, end, sampler, DecodeControls(minP), emptySet(), g1, seed0, onToken).substringBefore(end)
+        // item 245: the timestamp-rollback guard (a covered section restarting from the meeting's start) runs with it,
+        // and the dynamic <eos> mask unlocks once the transcript span is covered (only outside post-hoc Gate A parity).
+        val rb1 = if (postHoc || !carbon) null else RestartGuard.RollbackOnline(g1, tStart, tEnd)
+        val r1: GenerationGuard? = rb1 ?: g1
+        val ctlPass1 = if (postHoc || !carbon) DecodeControls(minP) else DecodeControls(minP, tStart = tStart, tEnd = tEnd)
+        val gen1 = llm.generateControlled(op.maxTokens, end, sampler, ctlPass1, emptySet(), r1, seed0, onToken).substringBefore(end)
         val tokens1 = llm.lastTokens
         val ctl1 = llm.lastCtl
         val engineStop = llm.lastStop
         var raw = gen1
-        var fin = engineStop || g1?.stopped == true               // an online stop is a cut: "stop" as the reference's
+        var fin = engineStop || g1?.stopped == true || rb1?.stopped == true   // an online stop is a cut: "stop" as the reference's
         val pass1Fin = if (fin) "stop" else "length"
         var cut: String? = null
         val c1 = RestartGuard.cutV21(raw)
         if (c1.reason != null) { fin = true; cut = "pass1:${c1.reason}" }
         raw = if (c1.reason != null || RestartGuard.pyStrip(c1.text) != RestartGuard.pyStrip(raw)) c1.text else raw
+        // A restart from the meeting's start ends the part: no continuation round (it would restart again).
+        // Skipped when postHoc = true so Gate A post-hoc stays 0-diff with the reference server.
+        var rolled = false
+        if (!postHoc && carbon) RestartGuard.cutTsRollback(raw, tStart, tEnd).let { if (it.reason != null) { raw = it.text; fin = true; rolled = true; cut = "pass1:${it.reason}" } }
         val rounds = ArrayList<Round>()
         var metaCut = false
         var natural = false
@@ -79,23 +91,29 @@ class OptionCDecoder(
         fun sync() = llm.replaceReply(promptLen, raw)   // always: the reference re-tokenizes the text (Gate A, ivod_17061)
         fun cutOrRaw(text: String): Pair<String, String?> {
             val c = RestartGuard.cutV21(text)
-            return if (c.reason != null) RestartGuard.pyRstrip(c.text) to c.reason
+            val (t, why) = if (c.reason != null) RestartGuard.pyRstrip(c.text) to c.reason
             else (if (RestartGuard.pyStrip(c.text) != RestartGuard.pyStrip(text)) c.text else text) to null
+            if (postHoc || !carbon) return t to why
+            val r = RestartGuard.cutTsRollback(t, tStart, tEnd)
+            return if (r.reason != null) RestartGuard.pyRstrip(r.text) to (why ?: r.reason) else t to why
         }
 
         // ---- continuation rounds
-        if (fin && OptionC.bodyChars(raw) < minP) {
+        // item 245: bound plan sections by transcript density (Carbon 1a) during continuation rounds (outside post-hoc parity).
+        val maxSections = (partText.lines().count { it.isNotBlank() } / 15).coerceIn(2, op.maxTopics)
+        if (fin && !rolled && OptionC.bodyChars(raw) < minP) {
             for (it in 0 until 2) {
                 if (OptionC.bodyChars(raw) >= minP) break
                 val st = RestartGuard.state(RestartGuard.splitPlan(raw).second)
                 val rem = minP - OptionC.bodyChars(raw)
-                val banSec = st.todoSeen || (tEnd > 0 && st.maxTs >= 0.82 * tEnd)
+                val banSec = st.todoSeen || (!postHoc && carbon && st.sections >= maxSections) || (tEnd > 0 && st.maxTs >= 0.82 * tEnd)
                 val n = maxOf(96, (1.6 * rem).toInt() + 96)
                 beforeRound()
                 sync()
                 // No online guard here: the reference applies the meta guard BEFORE the restart guard, and an online stop
                 // would cut a round whose later meta line keeps the replayed text (Gate A online, moneyshow_20260616__p0).
-                val new = llm.generateControlled(n, end, sampler, DecodeControls(rem),
+                val ctlRound = if (postHoc || !carbon) DecodeControls(rem) else DecodeControls(rem, tStart = tStart, tEnd = tEnd)
+                val new = llm.generateControlled(n, end, sampler, ctlRound,
                     if (banSec) op.banSectionAfterPlan else emptySet(), null, seed0 + 1000 * it + 1, onToken).substringBefore(end)
                 rounds += Round(it, rem, banSec, st.maxTs, new.length, llm.lastStop, llm.lastTokens)
                 val (kept, hit) = OnePass.metaGuard(new, meta)
@@ -109,13 +127,14 @@ class OptionCDecoder(
         // ---- a reply that stopped, was extended and ran out of tokens finishes by itself
         if (!fin && pass1Fin == "stop" && cut?.startsWith("ext:") != true && !metaCut && rounds.isNotEmpty()) {
             val st = RestartGuard.state(RestartGuard.splitPlan(raw).second)
-            val banSec = st.todoSeen || (tEnd > 0 && st.maxTs >= 0.82 * tEnd)
+            val banSec = st.todoSeen || (!postHoc && carbon && st.sections >= maxSections) || (tEnd > 0 && st.maxTs >= 0.82 * tEnd)
             beforeRound()
             sync()
             natural = true
             val g = RestartGuard.Online(RestartGuard.Mode.V2_1, prefix = raw, keepRaw = true).takeUnless { postHoc }
+            val r: GenerationGuard? = if (postHoc || !carbon) g else RestartGuard.RollbackOnline(g, tStart, tEnd, prefix = raw)
             val new = llm.generateControlled(300, end, sampler, DecodeControls(0),
-                if (banSec) op.banSectionAfterPlan else emptySet(), g, seed0 + 7, onToken).substringBefore(end)
+                if (banSec) op.banSectionAfterPlan else emptySet(), r, seed0 + 7, onToken).substringBefore(end)
             val (next, why) = cutOrRaw(raw + new)
             raw = if (why != null) next else raw + new
             fin = why != null || llm.lastStop

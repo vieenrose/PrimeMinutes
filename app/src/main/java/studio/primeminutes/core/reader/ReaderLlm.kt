@@ -13,6 +13,10 @@ interface ReaderLlm {
     /** Ids of the tokens whose piece contains any of [chars] (to ban them, e.g. the title grammar); empty when unknown. */
     fun idsContaining(chars: String): Set<Int> = emptySet()
 
+    /** Ids whose text (the tokenizer's `decode([id])`: byte pieces above 0x7F read U+FFFD, so they never match) satisfies
+     *  [pred]; [key] caches the result per session. Empty when unknown (fakes). */
+    fun idsWhere(key: String, pred: (String) -> Boolean): Set<Int> = emptySet()
+
     /** Token ids of [text] without BOS; [special] parses template pieces (`<|turn>` …). */
     fun tokenize(text: String, special: Boolean): IntArray
 

@@ -19,11 +19,11 @@ class ModelCardTest {
         }
     }
 
-    /** The title grammar `[^\n#\[\]「」"]{4,36}` from the card, the same on both Prime6 cards. */
+    /** The title grammar `[^\n#\[\]「」"]{4,26}` (item 245) from the card. */
     @Test fun titleGrammarFromTheCard() {
         val cards = LlmRegistry.OFFERED.map { it.card }
         cards.forEach { c ->
-            assertEquals(c.name, 36, c.title.maxChars)
+            assertEquals(c.name, 26, c.title.maxChars)
             assertEquals(c.name, 4, c.title.minChars)
             assertEquals(c.name, "\n#[]「」\"", c.title.excludeChars)
             assertEquals(c.name, 64, c.title.maxTokens)
@@ -37,7 +37,7 @@ class ModelCardTest {
         assertEquals("尾牙節目與預算", t.clean("標題：尾牙「節目」與預算"))
         assertEquals("季度營收檢討", t.clean("# 季度營收[檢討]"))
         val long = "一二三四五六七八九十".repeat(6)
-        assertEquals(36, t.clean(long)!!.length)
+        assertEquals(26, t.clean(long)!!.length)
         assertNull(t.clean("「短」"))
         assertNull(t.clean("  \n "))
     }
