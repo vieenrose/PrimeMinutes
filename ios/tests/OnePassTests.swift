@@ -280,6 +280,23 @@ final class FakeOnePass: OnePassLlm {
             let raw = OptionCDecoder(llm: f, card: rc2, op: rc2.onePass!, postHoc: true).decode(partText: part, known: known, onToken: { _ in })
             check(f.replaced.map { $0.keep } == [0, 0] && f.replaced.map { $0.text } == [short, short + ext1], "v2.1 rounds start from the re-tokenized text (\(f.replaced.count) edits)")
             check(raw == short + ext1 + ext2, "v2.1 rounds: the reply is the three calls' text")
+            // Gate A online golden vector (moneyshow_20260616__p0, byte-identical copy of the Android test resource): the reference's
+            // round 0 replays facts and then writes meta lines; the meta guard runs first and keeps the text up to them. Online
+            // (production) and post-hoc must both give the reference's reply: rounds are never guarded online.
+            let vp = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("golden/restart_guard/moneyshow_20260616_p0_online.json")
+            if let d = try? Data(contentsOf: vp), let v = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let tx = v["transcript"] as? String, let p1 = v["pass1"] as? String, let r0 = v["round0"] as? String, let want = v["raw"] as? String {
+                let kn = Set(tx.components(separatedBy: "\n").compactMap(ReaderProtocol.parseLine).map { ReaderProtocol.formatTs($0.startS) }).sorted()
+                for postHoc in [false, true] {
+                    let g = FakeOnePass()
+                    g.reply = { [p1, r0][min($0, 2) - 1] }
+                    let dec = OptionCDecoder(llm: g, card: rc2, op: rc2.onePass!, postHoc: postHoc)
+                    let got = dec.decode(partText: tx, known: kn, onToken: { _ in })
+                    check(got == want, "moneyshow golden (postHoc \(postHoc)): \(got.utf16.count) vs \(want.utf16.count) chars")
+                    check(g.generated.count == 2 && g.streamed.count == (postHoc ? 0 : 1), "moneyshow golden: only pass 1 guarded online (\(g.streamed.count))")
+                    check(dec.info?.metaCut == true, "moneyshow golden: meta cut")
+                }
+            } else { check(false, "moneyshow golden vector at \(vp.path)") }
         }
         print(fails == 0 ? "one-pass: all passed" : "one-pass: \(fails) failed"); exit(fails == 0 ? 0 : 1)
     }

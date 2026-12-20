@@ -28,7 +28,8 @@ struct CtlInfo: Equatable {
 ///     at the first restart; its post-hoc cut is the same text) unless `postHoc`.
 ///  2. While it stopped below the minimum, up to 2 continuation rounds from the (possibly cut) reply: the `<eos>` mask for the missing
 ///     characters, `## ` banned once `## 待辦` / `## 決定` exists or the reply cites a time past 82 % of the part, the meta guard,
-///     the guard again. A cut or a meta hit ends the part.
+///     the guard again. A cut or a meta hit ends the part. The rounds always run the guard post-hoc (meta guard first, as the
+///     reference): bounded by their token budget max(96, 1.6 * missing + 96).
 ///  3. A reply that stopped, was extended and ended on the token budget gets one more 300-token continuation (no mask).
 final class OptionCDecoder {
     struct Round { var round: Int, rem: Int, banSection: Bool, maxTs: Int, newChars: Int, stop: Bool, tokens: [Int] }
@@ -99,10 +100,11 @@ final class OptionCDecoder {
                 let n = max(96, Int(1.6 * Double(rem)) + 96)
                 beforeRound()
                 sync()
-                let g: RestartGuard.Online? = postHoc ? nil : RestartGuard.Online(mode: .v21, prefix: raw, keepRaw: true)
+                // No online guard here: the reference applies the meta guard BEFORE the restart guard, and an online stop
+                // would cut a round whose later meta line keeps the replayed text (Gate A online, moneyshow_20260616__p0).
                 let new = before(llm.generateControlled(maxTokens: n, sampler: sampler, controls: DecodeControls(minProseChars: rem),
-                                                        ban: banSec ? op.banSectionAfterPlan : [], seed: seed0 + 1000 * it + 1, guard: g, onToken: onToken))
-                rounds.append(Round(round: it, rem: rem, banSection: banSec, maxTs: st.maxTs, newChars: new.utf16.count, stop: llm.lastStop || g?.stopped == true, tokens: llm.lastTokens))
+                                                        ban: banSec ? op.banSectionAfterPlan : [], seed: seed0 + 1000 * it + 1, guard: nil, onToken: onToken))
+                rounds.append(Round(round: it, rem: rem, banSection: banSec, maxTs: st.maxTs, newChars: new.utf16.count, stop: llm.lastStop, tokens: llm.lastTokens))
                 let (kept, hit) = OnePassLane.metaGuard(new, meta)
                 if hit { raw = OptionC.dropTrailingDividers(raw + kept); fin = true; metaCut = true; break }
                 let (next, why) = cutOrRaw(raw + new)
