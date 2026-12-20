@@ -31,11 +31,11 @@ def _exempt(i):
     return all(c in NUM_ANCHOR_CHARS for c in q)
 
 
-SCRIPT_RANGES = [(0xAC00, 0xD7A3), (0x1100, 0x11FF), (0x3130, 0x318F), (0xA960, 0xA97F), (0xD7B0, 0xD7FF), (0x0400, 0x04FF), (0x0600, 0x06FF), (0x0E00, 0x0E7F), (0x0900, 0x097F)]
-KANA = (0x3040, 0x30FF)
+SCRIPT_RANGES = [(0xAC00, 0xD7AF), (0x1100, 0x11FF), (0x3130, 0x318F), (0xA960, 0xA97F), (0xD7B0, 0xD7FF), (0xFFA0, 0xFFDC), (0x0400, 0x052F), (0x0600, 0x06FF), (0x0E00, 0x0E7F), (0x0900, 0x097F)]
+KANA_RANGES = [(0x3040, 0x30FA), (0x30FC, 0x30FF), (0x31F0, 0x31FF), (0xFF66, 0xFF9F)]
 _inr = lambda s, rg: any(lo <= ord(c) <= hi for c in s for lo, hi in rg)
 SCRIPT_IX = [i for i in range(V) if _inr(TXT[i], SCRIPT_RANGES)]
-KANA_IX = [i for i in range(V) if _inr(TXT[i], [KANA])]
+KANA_IX = [i for i in range(V) if _inr(TXT[i], KANA_RANGES)]
 DIV_IX = [i for i in range(V) if TXT[i] in ("---", "----", "***", "___")]
 RUNC = "-*_"; LEAD = {c: {1: [], 2: [], 3: []} for c in RUNC}
 for i in range(V):

@@ -348,7 +348,7 @@ private fun AgentLine(
     val ctx = LocalContext.current
     val known = utterances.mapNotNull { u -> u.speaker }.toSet().ifEmpty { null }
     CompositionLocalProvider(LocalSpeakerRefs provides { t ->
-        studio.primeminutes.core.reader.SpeakerRefs.resolve(t, { id -> ctx.getString(R.string.speaker_n, id + 1) }, known)
+        studio.primeminutes.core.reader.SpeakerRefs.resolveNeutral(t, named = { null }, known = known)
     }) {
         val pal = LocalPrimeMinutesPalette.current
         CaptureAgentNotes(

@@ -1,4 +1,5 @@
 // sampler.cc - see sampler.h. Portable C++17, no platform headers.
+#pragma STDC FP_CONTRACT OFF
 #include "sampler.h"
 
 #include "decode_ctl.h"
@@ -12,7 +13,7 @@
 namespace mfa {
 
 Sampler::Sampler(const SamplerParams& p) : p_(p), hist_(p.history_seed), rng_(p.seed) {
-    if (p_.v21()) ctl_.reset(new DecodeCtl(p_.tables, p_.v21_features, p_.min_prose_chars, p_.eos_mask_ids));
+    if (p_.v21()) ctl_.reset(new DecodeCtl(p_.tables, p_.v21_features, p_.min_prose_chars, p_.eos_mask_ids, p_.t_start, p_.t_end));
 }
 
 Sampler::~Sampler() = default;
@@ -86,7 +87,8 @@ int draw(const float* L, size_t vocab, float temp, int top_k, float top_p, std::
     const int k = std::min<int>(top_k > 0 ? top_k : 64, (int)vocab);
     cand.resize(vocab);
     for (size_t i = 0; i < vocab; ++i) cand[i] = {L[i], (int)i};
-    std::partial_sort(cand.begin(), cand.begin() + k, cand.end(), [](auto& a, auto& b) { return a.first > b.first; });
+    std::partial_sort(cand.begin(), cand.begin() + k, cand.end(),
+                      [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
     double sum = 0; std::vector<double> p(k);
     for (int i = 0; i < k; ++i) sum += p[i] = std::exp((cand[i].first - cand[0].first) / temp);
     int keep = k; double acc = 0;
@@ -102,7 +104,8 @@ int draw_chain(const float* L, size_t vocab, float temp, int top_k, float top_p,
     const int k = top_k > 0 ? std::min<int>(top_k, (int)vocab) : (int)vocab;
     cand.resize(vocab);
     for (size_t i = 0; i < vocab; ++i) cand[i] = {L[i], (int)i};
-    std::partial_sort(cand.begin(), cand.begin() + k, cand.end(), [](auto& a, auto& b) { return a.first > b.first; });
+    std::partial_sort(cand.begin(), cand.begin() + k, cand.end(),
+                      [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
     // top-p at T 1: keep = #(cumsum < top_p) + 1
     std::vector<double> p(k); double sum = 0;
     for (int i = 0; i < k; ++i) sum += p[i] = std::exp((double)cand[i].first - cand[0].first);

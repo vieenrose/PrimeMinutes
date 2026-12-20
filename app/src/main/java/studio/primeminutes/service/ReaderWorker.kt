@@ -426,9 +426,19 @@ internal class ReaderWorker(private val host: Host) {
             val elapsedMs = android.os.SystemClock.elapsedRealtime() - t0
             Log.i("primeminutes-reader", "one-pass: ${res.parts} part(s), $elapsedMs ms after the end")
             if (task.aborted || task.preempted) throw CancellationException("reading stopped")
-            // ZhTidy after the post-processing (Gate A unaffected), before the script conversion (item 243).
-            val minutes = res.minutes?.let { convFn(ZhTidy.prose(it)) } ?: ctx.getString(R.string.summary_no_notes)
-            val title = res.title?.let { convFn(ZhTidy.title(it, res.minutes.orEmpty())) }
+            // ZhTidy + cross-section dedup after post-processing (Gate A unaffected), OpenCC, then TW lexicon + 「」 quotes (item 243/245).
+            val isTradOutput = scriptPolicy.language != studio.primeminutes.core.reader.TranscriptLanguage.ZH_CN &&
+                task.converter !== OpenCcConverter.get(ctx, studio.primeminutes.core.text.ChineseScript.SIMPLIFIED)
+            fun polishTw(s: String): String =
+                if (isTradOutput) studio.primeminutes.core.text.MinutesTidy.quotes(
+                    studio.primeminutes.core.text.MinutesTidy.twLexicon(s)
+                ) else s
+            val minutes = res.minutes?.let {
+                polishTw(convFn(studio.primeminutes.core.text.MinutesTidy.dedup(ZhTidy.prose(it))))
+            } ?: ctx.getString(R.string.summary_no_notes)
+            val title = res.title?.let {
+                polishTw(convFn(ZhTidy.title(it, res.minutes.orEmpty())))
+            }
             title?.let {
                 host.emitEvent(TranscriptEvent.TitleReady(it))
                 host.emitEvent(TranscriptEvent.Title(it))

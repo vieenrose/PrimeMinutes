@@ -1302,8 +1302,12 @@ private fun TranscribeScreen(
     /** Model text (title, summary, actions, notes) as shown and exported: its S1, S2 become the
      *  transcript's speaker names, in the app's language. The saved text keeps S1, S2. */
     fun refs(text: String?, screen: Boolean = false): String? = text?.let { t ->
-        studio.primeminutes.core.reader.SpeakerRefs.resolve(t, speakerLabel, s.utterances.mapNotNull { it.speaker }.toSet().ifEmpty { null },
-            wrap = if (screen) ::unbreakable else ({ n -> n }))
+        studio.primeminutes.core.reader.SpeakerRefs.resolveNeutral(
+            t,
+            named = { sid -> s.speakerNames[sid]?.name?.takeIf { it.isNotBlank() } },
+            known = s.utterances.mapNotNull { it.speaker }.toSet().ifEmpty { null },
+            wrap = if (screen) ::unbreakable else ({ n -> n }),
+        )
     }
     // Shared documents carry an old meeting's saved action items (new meetings have none: notes and actions
     // were retired with the v4 reader).
@@ -1729,7 +1733,13 @@ private fun TranscribeScreen(
             utts = c.utterances
             label = { sid -> c.speakerNames[sid]?.name?.takeIf { it.isNotBlank() } ?: context.getString(R.string.speaker_n, sid + 1) }
             val known = utts.mapNotNull { it.speaker }.toSet().ifEmpty { null }
-            val r: (String?) -> String? = { t -> t?.let { studio.primeminutes.core.reader.SpeakerRefs.resolve(it, label, known) } }
+            val r: (String?) -> String? = { t -> t?.let {
+                studio.primeminutes.core.reader.SpeakerRefs.resolveNeutral(
+                    it,
+                    named = { sid -> c.speakerNames[sid]?.name?.takeIf { n -> n.isNotBlank() } },
+                    known = known,
+                )
+            } }
             val actH = context.getString(R.string.export_heading_actions)
             val acts = studio.primeminutes.core.export.ExportNotes.actions(actH, c.actionItems) { r(it) ?: it }
                 ?: c.notes?.let { studio.primeminutes.core.llm.MeetingNotes.parse(it) }?.actions?.takeIf { it.isNotEmpty() }

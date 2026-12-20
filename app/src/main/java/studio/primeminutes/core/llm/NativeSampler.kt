@@ -39,10 +39,16 @@ class NativeSampler(
                 if (v.lineGuard || v.dividerIds.isNotEmpty()) features = features or FEATURE_DIVIDER_BAN
             }
             val minProse = if (v != null) controls?.minProseChars ?: 0 else 0
+            val tStart = if (v != null && controls != null && controls.tEnd > controls.tStart) controls.tStart else 0
+            val tEnd = if (v != null && controls != null && controls.tEnd > controls.tStart) controls.tEnd else 0
             val base = intArrayOf(p.topK, seed, p.repeatLastN, p.dryAllowedLength, p.dryLastN, if (p.chain) 1 else 0, p.historyPromptTail)
             return NativeSampler(
                 f = floatArrayOf(temp, p.topP, p.repeatPenalty, p.dryMultiplier, p.dryBase, p.minP, p.softcap),
-                i = if (features == 0 && minProse == 0) base else base + intArrayOf(features, minProse),
+                i = when {
+                    tEnd > tStart -> base + intArrayOf(features, minProse, tStart, tEnd)
+                    features == 0 && minProse == 0 -> base
+                    else -> base + intArrayOf(features, minProse)
+                },
                 breakers = breakers.toIntArray(),
                 biasIds = bias.map { it.key }.toIntArray(),
                 biasValues = bias.map { it.value }.toFloatArray(),
@@ -63,12 +69,12 @@ class NativeSampler(
  * generated body (plan line, `[m:ss]` anchors and whitespace excluded) holds that many characters (released on a loop,
  * repetition, near the context or token budget: cpp/mfa/decode_ctl.h); [kanaBan]: the prompt holds fewer than 3 Kana.
  */
-data class DecodeControls(val minProseChars: Int = 0, val kanaBan: Boolean = false)
+data class DecodeControls(val minProseChars: Int = 0, val kanaBan: Boolean = false, val tStart: Int = 0, val tEnd: Int = 0)
 
 /** What the engine's v2.1 controller did in the last call (diagnostics, the on-device parity run). */
 data class CtlInfo(
     val eosMaskedSteps: Int, val lineGuardHits: Int, val bodyChars: Int, val released: Int,
     val repStallChecks: Int, val repStallMax: Double, val anchorStallMax: Int,
 ) {
-    val releasedName: String? get() = listOf(null, "ctx", "max_tokens", "loop", "rep_stall", "anchor_stall").getOrNull(released)
+    val releasedName: String? get() = listOf(null, "ctx", "max_tokens", "loop", "rep_stall", "anchor_stall", "coverage").getOrNull(released)
 }

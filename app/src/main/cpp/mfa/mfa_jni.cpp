@@ -149,6 +149,7 @@ Java_studio_primeminutes_core_llm_MfaEngine_nativeGenerateEx(JNIEnv* env, jclass
     p.top_k = iv[0]; p.seed = (unsigned)iv[1]; p.repeat_last_n = iv[2]; p.dry_allowed_length = iv[3]; p.dry_last_n = iv[4];
     p.min_p = fv[5]; p.softcap = fv[6]; p.chain = iv[5] != 0; p.history_prompt_tail = iv[6];
     if (iv.size() >= 9) { p.v21_features = iv[7]; p.min_prose_chars = iv[8]; }   // SamplerProfile v2.1 (decode_ctl.h)
+    if (iv.size() >= 11) { p.t_start = iv[9]; p.t_end = iv[10]; }                 // EOS unlock by time coverage (item 245)
     p.dry_breakers = ivec(jbreakers);
     for (size_t i = 0; i < biasIds.size(); ++i) p.bias.emplace_back(biasIds[i], biasVals[i]);
     p.ban_ids = ivec(jban);

@@ -51,10 +51,10 @@ class OptionCCardTest {
         }
     }
 
-    /** The RC2 card's prompt is the Prime6 prompt (byte-identical to the reference's RD_SFT_NL=1 RD_NOEX=1 plan prompt). */
+    /** The RC2 card's one-pass prompt is Prime6's; its title prompt asks for a 12-22 char noun phrase (item 245). */
     @Test fun promptIsPrime6s() {
         assertEquals(LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID).card.onePass!!.prompt, card.onePass!!.prompt)
-        assertEquals(LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID).card.title.prompt, card.title.prompt)
+        assertTrue(card.title.prompt.contains("12 至 22 字"))
         assertFalse(card.onePass!!.prompt.contains(Regex("[\u3040-\u30ff]")))   // the prompt holds no Kana: the Kana ban counts the transcript
     }
 

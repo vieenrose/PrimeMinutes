@@ -132,7 +132,7 @@ class MfaSession(
         val v21 = sampler.v21
         val ctl = if (v21 != null && v21.scriptBan) {
             val kana = KANA.findAll(tok.decode(seq.toIntArray())).count()
-            DecodeControls(controls?.minProseChars ?: 0, kana < v21.kanaBanBelow)
+            DecodeControls(controls?.minProseChars ?: 0, kana < v21.kanaBanBelow, controls?.tStart ?: 0, controls?.tEnd ?: 0)
         } else controls
         val ns = NativeSampler.of(sampler, sampler.temp, seed, ban, ctl, { tok.idsContainingText(it) }) { tok.idsContaining(it) }
         if (ns.features != 0 || ns.minProse != 0) sampler.v21?.let { engine.setTokenTables(tok, it.dividerIds, template.stopIds) }
@@ -159,6 +159,14 @@ class MfaSession(
     private val KANA = Regex("[\u3040-\u30ff]")
 
     override fun idsContaining(chars: String): Set<Int> = tok.idsContaining(chars).toSet()
+
+    private val texts: List<String> by lazy {
+        val (bytes, off) = tok.tokenTexts()
+        (0 until off.size - 1).map { String(bytes, off[it], off[it + 1] - off[it], Charsets.UTF_8) }
+    }
+    private val whereCache = HashMap<String, Set<Int>>()
+    override fun idsWhere(key: String, pred: (String) -> Boolean): Set<Int> =
+        whereCache.getOrPut(key) { texts.indices.filter { pred(texts[it]) }.toSet() - template.stopIds }
 
     override var lastStop: Boolean = false
         private set
