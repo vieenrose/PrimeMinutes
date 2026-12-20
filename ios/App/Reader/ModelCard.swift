@@ -132,7 +132,7 @@ struct ModelCard {
         }
 
         /// The reply as a title: first non-empty line, `<turn|>`/`stop` trimmed, label/timestamps/headings/wrapping quotes
-        /// stripped in a loop, excluded characters removed, cut to `maxWords` (EN) or `maxChars` (CJK/default); nil under `minChars`.
+        /// stripped in a loop, excluded characters removed, cut to `maxWords` (EN) or fit to `maxChars` (CJK/default, `fit`); nil under `minChars`.
         func clean(_ reply: String) -> String? {
             var raw = reply.components(separatedBy: "<turn|>")[0]
             if let stop, !stop.isEmpty {
@@ -162,10 +162,92 @@ struct ModelCard {
                 if words.count > maxWords {
                     t = words.prefix(maxWords).joined(separator: " ")
                 }
-            } else if t.count > maxChars {
-                t = String(t.prefix(maxChars)).trimmingCharacters(in: .whitespaces)
+            } else {
+                t = Self.fit(t, maxChars, minChars)
             }
             return t.count >= minChars ? t : nil
+        }
+
+        /// Clause separators: a title is cut just before one (and never ends on one after a cut).
+        private static let sep = Set("，。！？、；：,.!?;:…—–|｜/／·".unicodeScalars.map(\.value))
+        private static let open = Set("（(《〈【「『［[“‘".unicodeScalars.map(\.value))
+        private static let close = Set("）)》〉】」』］]”’".unicodeScalars.map(\.value))
+        /// CJK conjunctions a title may be cut before (以及 = before 以).
+        private static let conn = Set("與及並和暨或".unicodeScalars.map(\.value))
+        /// Words ending in a `conn` character: no cut inside them.
+        private static let connBlock: Set<String> = [
+            "參與", "給與", "贈與", "授與", "賦與", "参与", "给与", "赠与", "授与", "赋与",
+            "涉及", "普及", "波及", "危及", "顧及", "顾及", "提及", "觸及", "触及", "論及", "论及", "遍及", "溯及", "不及", "以及",
+            "溫和", "温和", "緩和", "缓和", "調和", "调和", "平和", "總和", "总和", "柔和", "謙和", "谦和", "祥和", "附和",
+            "隨和", "随和", "講和", "讲和", "求和", "議和", "议和", "共和", "中和", "飽和", "饱和", "違和", "违和",
+            "合並", "吞並", "兼並", "歸並", "一並", "抑或",
+        ]
+        private static let stopWords: Set<String> = ["and", "or", "of", "the", "for", "with", "to", "a", "an", "in", "on", "at", "by", "from", "vs"]
+        /// Spaces for the cut, the same set as Android (Java's and Swift's whitespace tables differ).
+        private static func isWs(_ c: UInt32) -> Bool { c == 0x20 || (0x09...0x0D).contains(c) || c == 0xA0 || c == 0x3000 }
+        private static func isLatin(_ c: UInt32) -> Bool { (0x41...0x5A).contains(c) || (0x61...0x7A).contains(c) }
+        private static func isHan(_ c: UInt32) -> Bool { (0x3400...0x9FFF).contains(c) || (0xF900...0xFAFF).contains(c) || (0x20000...0x2FFFF).contains(c) }
+        private static func str(_ v: ArraySlice<UInt32>) -> String {
+            var u = String.UnicodeScalarView(); for x in v { if let s = Unicode.Scalar(x) { u.append(s) } }; return String(u)
+        }
+
+        /// The title at most `max` Unicode scalars (Android: code points), cut at a clean place (item 243: `…並規劃搬`).
+        /// Unchanged when it fits. Otherwise the longest prefix of at least `max(min, max / 3)` scalars that ends at a clause
+        /// separator, a bracket, a space or a CJK/Latin letter boundary; failing that, before a CJK conjunction (與及並和暨或,
+        /// not inside 參與 / 涉及 / 緩和…; 以及 before 以); failing that, the hard cut. Trailing separators, spaces, opening
+        /// brackets, conjunctions and English function words (and, of, the…) are then dropped, and an unclosed bracket is cut
+        /// off. Same algorithm as Android `ModelCard.TitleCard.fit`, shared vectors in `tests/golden/title_fit_vectors.json`.
+        static func fit(_ t: String, _ max: Int, _ min: Int) -> String {
+            let c = t.unicodeScalars.map(\.value)
+            if c.count <= max || max <= 0 { return t }
+            let keep = Swift.max(min, max / 3)
+            func strong(_ i: Int) -> Bool {
+                let a = c[i - 1], b = c[i]
+                return sep.contains(b) || open.contains(b) || close.contains(a) || isWs(b) ||
+                    (isLatin(a) && isHan(b)) || (isHan(a) && isLatin(b))
+            }
+            func weak(_ i: Int) -> Bool {
+                let b = c[i]
+                if b == 0x4EE5, i + 1 < c.count, c[i + 1] == 0x53CA { return true }   // 以及
+                guard conn.contains(b) else { return false }
+                return !connBlock.contains(str(c[(i - 1)...i]))
+            }
+            let range = Array(stride(from: max, through: keep, by: -1))
+            let cut = range.first(where: strong) ?? range.first(where: weak)
+            var out = Array(c.prefix(cut ?? max))
+            if cut != nil {
+                var n = out.count
+                while n > 0 {
+                    let x = out[n - 1]
+                    let dropConn = conn.contains(x) && (n < 2 || !connBlock.contains(str(out[(n - 2)...(n - 1)])))
+                    if sep.contains(x) || open.contains(x) || isWs(x) || dropConn { n -= 1 } else { break }
+                }
+                // An opening bracket left without its close: cut before it.
+                var openAt = -1, depth = 0
+                var i = n - 1
+                while i >= 0 {
+                    if close.contains(out[i]) { depth += 1 } else if open.contains(out[i]) { if depth == 0 { openAt = i; break } else { depth -= 1 } }
+                    i -= 1
+                }
+                if openAt >= 0 { n = openAt; while n > 0 && (sep.contains(out[n - 1]) || isWs(out[n - 1])) { n -= 1 } }
+                out = Array(out.prefix(n))
+                while true {   // a trailing English function word ("budget and")
+                    var e = out.count
+                    while e > 0 && isWs(out[e - 1]) { e -= 1 }
+                    var k = e
+                    while k > 0 && isLatin(out[k - 1]) { k -= 1 }
+                    if k > 0 && k < e && isWs(out[k - 1]) && stopWords.contains(str(out[k..<e]).lowercased()) {
+                        var m = k
+                        while m > 0 && isWs(out[m - 1]) { m -= 1 }
+                        out = Array(out.prefix(m))
+                    } else { break }
+                }
+                if out.count < min { out = Array(c.prefix(max)) }
+            }
+            var a = 0, e = out.count
+            while a < e && isWs(out[a]) { a += 1 }
+            while e > a && isWs(out[e - 1]) { e -= 1 }
+            return str(out[a..<e])
         }
     }
 

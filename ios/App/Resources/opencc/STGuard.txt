@@ -1,6 +1,23 @@
 # Prime Minutes S->T exceptions, applied over STPhrases/STCharacters (longest match wins). Same file on Android and iOS.
 # Format: simplified (or mixed) key<TAB>OpenCC s2t Traditional form (Taiwan variants such as 着->著 come later).
-# 发卡 is 髮卡 (hair clip) in STPhrases; a card issuer is 發卡.
+# 发卡 is 髮卡 (hair clip) in STPhrases; a card issuer is 發卡, and so is issuing cards after a date, a modal or a
+# verb of scheduling (门禁卡三月四号发卡, 可以发卡, 统一发卡; item 243). 买了一个发卡 keeps the hair clip.
+号发卡	號發卡
+日发卡	日發卡
+可以发卡	可以發卡
+会发卡	會發卡
+再发卡	再發卡
+统一发卡	統一發卡
+开始发卡	開始發卡
+负责发卡	負責發卡
+重新发卡	重新發卡
+当天发卡	當天發卡
+前发卡	前發卡
+后发卡	後發卡
+发卡时间	發卡時間
+发卡日期	發卡日期
+发卡流程	發卡流程
+发卡作业	發卡作業
 银行发卡	銀行發卡
 发卡银行	發卡銀行
 发卡机构	發卡機構

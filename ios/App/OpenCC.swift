@@ -9,11 +9,13 @@ enum ChineseScript: String, CaseIterable { case traditional = "zh-Hant", simplif
 /// character of the source script (one the S→T, resp. T→S, character table changes), so text already in the target
 /// script passes through untouched (說明了 → 說明瞭, 干涉 → 幹涉 on Traditional input).
 final class OpenCC: @unchecked Sendable {
-    private let stages: [[String: String]], maxKey: Int, gate: Set<UInt32>, force: [String]
+    private let stages: [[String: String]], maxKey: Int, gate: Set<UInt32>, force: [String], localForce: [String]
     /// `force`: STForce/TSForce words (放松, 信息, 一目瞭然…) written with characters valid in both scripts but
     /// belonging to one; a span holding one converts too. Same files as Android.
-    private init(_ s: [[String: String]], gate g: Set<UInt32>, force f: [String]) {
-        stages = s; gate = g; force = f; maxKey = s.flatMap(\.keys).map { $0.unicodeScalars.count }.max() ?? 1
+    /// `localForce`: TWForce words (generated Traditional only): a span holding one of these Traditional-form mainland
+    /// words, but no Simplified character, goes through the LAST stage only (the Taiwan stage): 網絡 → 網路.
+    private init(_ s: [[String: String]], gate g: Set<UInt32>, force f: [String], localForce lf: [String] = []) {
+        stages = s; gate = g; force = f; localForce = lf; maxKey = s.flatMap(\.keys).map { $0.unicodeScalars.count }.max() ?? 1
     }
 
     func convert(_ text: String) -> String {
@@ -31,6 +33,8 @@ final class OpenCC: @unchecked Sendable {
                 var cur = span
                 for d in stages where !d.isEmpty { cur = Self.apply(cur, d, maxKey) }
                 out.append(contentsOf: cur)
+            } else if let last = stages.last, !last.isEmpty, Self.holds(span, localForce) {
+                out.append(contentsOf: Self.apply(span, last, maxKey))
             } else { out.append(contentsOf: span) }
         }
         for (i, c) in sc.enumerated() where c.properties.isWhitespace || Self.delims.contains(c.value) {
@@ -38,6 +42,12 @@ final class OpenCC: @unchecked Sendable {
         }
         flush(sc.count)
         var v = String.UnicodeScalarView(); v.append(contentsOf: out); return String(v)
+    }
+
+    private static func holds(_ span: [Unicode.Scalar], _ words: [String]) -> Bool {
+        guard !words.isEmpty else { return false }
+        var v = String.UnicodeScalarView(); v.append(contentsOf: span); let t = String(v)
+        return words.contains { t.contains($0) }
     }
 
     /// Span boundaries (whitespace is tested separately); same set as Android.
@@ -129,7 +139,7 @@ final class OpenCC: @unchecked Sendable {
                 // TWLexicon (curated, ~270 rows, same file as Android) replaces OpenCC TWPhrases, whose software
                 // vocabulary rewrote meeting prose (文件→檔案, 權限→許可權, 優化→最佳化, 數據→資料, 項目→專案).
                 var tw: [String: String] = [:]; load("TWVariants", into: &tw); load("TWVariantsPhrases", into: &tw); load("TWLexicon", into: &tw)
-                return OpenCC([s2t(), tw], gate: simpGate(), force: words("STForce"))
+                return OpenCC([s2t(), tw], gate: simpGate(), force: words("STForce"), localForce: words("TWForce"))
             case .simplified:
                 // Lexicon reversed, first row wins (介面 → 界面, 預設 → 默认); identity rows guard 地點選, 軟體動物….
                 var rev: [String: String] = [:]
