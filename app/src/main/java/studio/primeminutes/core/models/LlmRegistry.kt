@@ -190,40 +190,44 @@ object LlmRegistry {
         E4B_MOBILE_ID to "Gemma-4-E4B meeting agent (zh)",
         E4B_MOBILE_V2_ID to "Prime4",
     )
-    /** Prime6-2GB: the default everywhere but on phones from [PRIME6_MIN_RAM]. */
-    const val DEFAULT_ID = "prime6-2gb"
+    /** Prime6 v2 RC2 (owner GO 2026-12-20, item 164): the ONLY current summarizer, on phones from [RC2_MIN_RAM];
+     *  smaller phones get no summarizer (no Prime6-2GB fallback): their meetings are transcribed only. */
+    const val RC2_ID = "prime6-v2-rc2"
+    const val DEFAULT_ID = RC2_ID
 
     /** Prime6-3.5GB (Nemotron-3.5-Bolt-E4B D2_S12): the first v6 model, a one-pass 32k summarizer
-     *  (integration note §12). */
+     *  (integration note §12). Replaced by [RC2_ID]: kept for the provenance of the meetings it wrote. */
     const val PRIME6_ID = "prime6-3.5gb"
-    /** Prime6-2GB: the smaller v6 one-pass summarizer, for phones under the [PRIME6_MIN_RAM] gate. */
+    /** Prime6-2GB: the smaller v6 one-pass summarizer. Replaced by [RC2_ID], as [PRIME6_ID]. */
     const val PRIME6_2GB_ID = "prime6-2gb"
-    val V6_IDS = listOf(PRIME6_ID, PRIME6_2GB_ID)
+    /** The current summarizers (one). */
+    val V6_IDS = listOf(RC2_ID)
+    /** The earlier v6 summarizers, replaced by RC2 (never offered nor run; their files go once RC2 is installed). */
+    val LEGACY_V6_IDS = listOf(PRIME6_ID, PRIME6_2GB_ID)
     /** Prime8 day4e (brief mode, SUMMARY_BRIEF_500): a SCAFFOLD entry, never offered nor downloaded
      *  ([LlmSpec.pendingArtifacts]) until its weights are on HF (docs/design/prime8-scaffold.md). */
     const val PRIME8_ID = "prime8-d4e"
 
-    /** The v6 model a phone with [totalMem] bytes runs: Prime6-3.5GB from [PRIME6_MIN_RAM], else Prime6-2GB
-     *  (owner decision 2026-12-05: 2GB is the default on every smaller phone). */
-    fun v6For(totalMem: Long): String = when {
-        totalMem >= PRIME6_MIN_RAM -> PRIME6_ID
-        else -> PRIME6_2GB_ID
-    }
+    /** Whether a phone with [totalMem] bytes runs a summarizer at all: RC2 from [RC2_MIN_RAM] (owner decision
+     *  2026-12-20: no fallback below it). Unknown RAM ([totalMem] <= 0, JVM tests) counts as supported. */
+    fun summarizerSupported(totalMem: Long): Boolean = totalMem <= 0L || totalMem >= RC2_MIN_RAM
+
+    /** The v6 model a phone runs: RC2 (the only one; [summarizerSupported] says whether it runs at all). */
+    @Suppress("UNUSED_PARAMETER")
+    fun v6For(totalMem: Long): String = RC2_ID
 
     /**
-     * The summarizer a saved choice [id] stands for on a phone with [totalMem] bytes (§13: the v6 models replace
-     * every earlier summarizer): every phone with known RAM resolves to [v6For].
-     * [totalMem] <= 0 (unknown) keeps a non-pending v6 choice and maps anything else (including null) to [DEFAULT_ID].
+     * The summarizer a saved choice [id] stands for (§13 and the RC2 release: one current model): always RC2, whatever
+     * was saved (Prime6-3.5GB / Prime6-2GB / Prime8 / a Gemma reader). Whether it runs is [summarizerSupported].
      */
-    fun readerChoice(id: String?, totalMem: Long): String {
-        if (totalMem <= 0L) return ALL.firstOrNull { it.id == id }?.takeUnless { it.pendingArtifacts }?.id ?: DEFAULT_ID
-        return v6For(totalMem)
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun readerChoice(id: String?, totalMem: Long): String = RC2_ID
 
-    /** The v6 summarizers Settings lists on a phone with [totalMem] bytes: the one [v6For] picks. */
-    fun pickable(totalMem: Long): List<LlmSpec> = listOf(byId(v6For(totalMem)))
+    /** The summarizers Settings lists on a phone with [totalMem] bytes: RC2, or none below [RC2_MIN_RAM]. */
+    fun pickable(totalMem: Long): List<LlmSpec> = if (summarizerSupported(totalMem)) listOf(byId(RC2_ID)) else emptyList()
 
     val ALL: List<LlmSpec> = listOf(
+        rc2(),
         prime6Large(),
         prime6Small(),
         prime8(),
@@ -254,6 +258,8 @@ object LlmRegistry {
         // A model whose artifacts are still placeholders is never run: the default stands in.
         val want = current(id).takeUnless { it.pendingArtifacts } ?: byId(DEFAULT_ID)
         if (ready(want)) return want
+        // RC2 is the only summarizer (owner decision 2026-12-20): a replaced Prime6 never stands in while it downloads.
+        if (want.id == RC2_ID) return want
         return ALL.firstOrNull { it.replacedBy != null && it.id != want.id && current(it.id).id == want.id && ready(it) } ?: want
     }
 
@@ -289,11 +295,51 @@ object LlmRegistry {
     const val PRIME6_2GB_MIN_RAM = 5L * 1024 * 1024 * 1024
     const val PRIME6_2GB_MIN_RAM_GB = 6
 
+    /**
+     * RC2 (Prime6 v2, ~3 bpw): 2.11 GiB VmHWM at 32k on the Note10+ (main graph 1.90 GB + the shared embedders), plus
+     * the live speech engine. Owner decision 2026-12-20: offered from 7 GiB of totalMem (8 GB phones) only, with no
+     * smaller model below it. Same value gates live (concurrent) reading.
+     */
+    const val RC2_MIN_RAM = 7L * 1024 * 1024 * 1024
+    /** The phone size Settings names for [RC2_MIN_RAM] (an "8 GB" phone reads ~7.3 GiB). */
+    const val RC2_MIN_RAM_GB = 8
+
     /** See [LlmSpec.auxCtx]. */
     const val AUX_CTX = 4096
 
     /** A placeholder for an artifact field the maintainer's export will fill (never a real hash). */
     const val TODO_SHA = "TODO-sha256-from-maintainer-export"
+
+    /** The HF repo folder RC2 is published in (Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT @ 69436ad5, `v2-rc2/`). */
+    private const val RC2_DIR = "v2-rc2"
+
+    /**
+     * Prime6 v2 RC2 (Option C, `optC_phaseB_opd80`; package `optC_phaseB_opd80.litertlm`, sha256 34f4607e…c2c10, not
+     * downloaded: the app runs the split files), as published in the `v2-rc2/` folder of the Prime6-2GB repo (owner GO
+     * 2026-12-20, item 164; `v2-rc2/manifest.json`). Same split layout, engine, embedders, RoPE/mask model and tokenizer
+     * as Prime6 (byte-identical, copied into the folder so the engine finds them next to the graph); its own main graph
+     * and `.ids` (= Prime6-2GB's). Decoding: SamplerProfile v2.1 (the card's `sampler`, [OptionCDecoder]).
+     */
+    private fun rc2(): LlmSpec = LlmSpec(
+        id = RC2_ID, displayName = "Prime6 v2 one-pass summarizer (RC2)", shortName = "Prime6 v2",
+        dirName = "prime6-v2-rc2-litert",
+        revision = "https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/resolve/69436ad573f2ac386afe648ab8ee1032c179c588",
+        files = mapOf(
+            "$RC2_DIR/auxiliary.tflite" to (2_792_660L to "a38e79f2ccf8ce4bea6488192e83ac51ef03f3b30c7d7d8b3ad1346bb26f20c2"),
+            "$RC2_DIR/embedder_quantized.tflite" to (348_137_600L to "ea2311b93a48e405e1fc1f130bfb48f86cc86af11816339da7e7d0271dc33f64"),
+            "$RC2_DIR/per_layer_embedder_quantized.tflite" to (1_421_880_640L to "22d61d92b9f8dd2e7a2340130bdf06390bc6d477d79205b284fa1d4cee521ccd"),
+            "$RC2_DIR/optC_phaseB_opd80_main.tflite" to (1_896_874_508L to "e2e6ae621017bc0e452fbbd1468087eeeb2b681de213f758e230d5c810b9d739"),
+            "$RC2_DIR/optC_phaseB_opd80_main.tflite.ids" to (126_944L to "e8c6a7998b85b5224a38760459ef9cb23edab64297df9fdbb0803c28e0c5b340"),
+            "$RC2_DIR/tokenizer.spiece" to (4_689_013L to "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),
+        ),
+        mainFile = "$RC2_DIR/optC_phaseB_opd80_main.tflite",
+        tokenizerFile = "$RC2_DIR/tokenizer.spiece",
+        maxCtx = 32768,
+        card = ModelCard.load("prime6-v2-rc2"),
+        minRam = RC2_MIN_RAM,
+        liveMinRam = RC2_MIN_RAM,
+        generation = "v6",
+    )
 
     /**
      * Prime6-3.5GB, as published (HF `Luigi/Prime6-3.5GB-meeting-summarizer-zh-LiteRT` @ 33c54830, `manifest.json`;
@@ -317,6 +363,7 @@ object LlmRegistry {
         tokenizerFile = "tokenizer.spiece",
         maxCtx = 32768,
         card = ModelCard.load("prime6-3.5gb-v6"),
+        replacedBy = RC2_ID,
         minRam = PRIME6_MIN_RAM,
         liveMinRam = PRIME6_MIN_RAM,
         generation = "v6",
@@ -344,6 +391,7 @@ object LlmRegistry {
         tokenizerFile = "tokenizer.spiece",
         maxCtx = 32768,
         card = ModelCard.load("prime6-2gb-v6"),
+        replacedBy = RC2_ID,
         // Measured 2026-12-05: reader VmHWM 2.44 GB (A53, 32k one-pass, 90-min meeting) + ~0.33 GB for the live speech
         // engine (Note10+ co-resident run: 4.11 GB with the 3.5GB reader at 3.79 GB). A 6 GB phone holds ~2.8 GB;
         // a 4 GB phone (~3.6 GiB) would be at the low-memory killer's edge: it summarizes after transcription.

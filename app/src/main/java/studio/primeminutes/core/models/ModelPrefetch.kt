@@ -85,7 +85,8 @@ object ModelPrefetch {
     fun pending(context: Context): DownloadPlan.Pending {
         val mm = ModelManager(context)
         val llm = LlmRegistry.byId(ConfigStore.load(context).llmModelId)
-        val ready = mm.llmReady(llm)
+        // Below RC2's RAM gate there is no summarizer to fetch (owner decision 2026-12-20): only the speech engine.
+        val ready = !LlmRegistry.summarizerSupported(ConfigStore.totalMem(context)) || mm.llmReady(llm)
         // A replaced model still installed (E4B mobile-v1 while mobile-v2 is fetched) keeps the reader working.
         val replacedReady = !ready && mm.readerSpec(llm.id).id != llm.id
         val asrMs = ConfigStore.load(context).asrLatencyMs

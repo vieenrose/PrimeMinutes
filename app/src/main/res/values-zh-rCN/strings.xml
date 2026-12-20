@@ -359,6 +359,10 @@
     <string name="reader_model_prime6_2gb">Prime6-2GB（v6）</string>
     <string name="reader_model_prime6_hint">Prime6（v6）：录音时就开始读逐字稿，一次写出整场会议的摘要。Prime6-2GB 可在所有支持的手机上运行；Prime6-3.5GB 提供给 %1$d GB 以上内存的手机。</string>
     <string name="reader_model_prime6_pending">尚未开放。</string>
+    <string name="reader_model_rc2">Prime6 v2</string>
+    <string name="reader_model_rc2_hint">Prime6 v2：录音时就开始读逐字稿，一次写出整场会议的摘要。需要 %1$d GB 以上内存的手机。</string>
+    <string name="reader_model_unsupported">这台手机的内存不到 %1$d GB：会议只会转写成文本，不会生成摘要。</string>
+    <string name="svc_summary_unsupported">此手机不支持摘要（需 %1$d GB 内存）——转写文本已保存</string>
     <string name="summary_no_notes">这段录音没有需要记下的决议、待办或数字。</string>
     <string name="agent_simple_reading_all">逐段阅读转写文本中</string>
     <string name="agent_writing_part">正在撰写第 %1$d 段的摘要…</string>

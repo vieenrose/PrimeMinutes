@@ -365,6 +365,10 @@
     <string name="reader_model_prime6_2gb">Prime6-2GB (v6)</string>
     <string name="reader_model_prime6_hint">Prime6 (v6): minutes of the whole meeting in one pass, prefilled while you record. Prime6-2GB runs on every supported phone; Prime6-3.5GB is offered on phones with %1$d GB of RAM or more.</string>
     <string name="reader_model_prime6_pending">Not available yet.</string>
+    <string name="reader_model_rc2">Prime6 v2</string>
+    <string name="reader_model_rc2_hint">Prime6 v2: minutes of the whole meeting in one pass, prefilled while you record. Needs a phone with %1$d GB of RAM or more.</string>
+    <string name="reader_model_unsupported">This phone has less than %1$d GB of RAM: meetings are transcribed without a summary.</string>
+    <string name="svc_summary_unsupported">No summary on this phone (needs %1$d GB of RAM) — the transcript is saved</string>
     <string name="summary_no_notes">Nothing to note in this recording: no decisions, actions or figures.</string>
     <string name="agent_simple_reading_all">Reading the transcript, part by part</string>
     <string name="agent_writing_part">Writing the minutes of part %1$d…</string>
