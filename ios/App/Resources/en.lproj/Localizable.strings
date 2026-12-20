@@ -169,6 +169,10 @@
 "reader_model_prime6" = "Prime6 3.5 GB";
 "reader_model_prime6_small" = "Prime6 2 GB";
 "reader_model_prime6_hint" = "Prime6 (v6) reads the whole meeting in one pass, prefilled while you record, and writes the minutes by topic. The 3.5 GB model needs a phone with 8 GB of RAM; smaller phones get the 2 GB model.";
+"reader_model_rc2" = "Prime6 v2";
+"reader_model_rc2_hint" = "Prime6 v2 reads the whole meeting in one pass, prefilled while you record, and writes the minutes by topic. It needs an iPhone with 6 GB of RAM or more.";
+"reader_model_unsupported" = "This iPhone has less than 6 GB of RAM: meetings are transcribed without a summary.";
+"summary_unsupported" = "No summary on this iPhone (needs 6 GB of RAM) — the transcript is saved";
 "model_kind_asr" = "Transcription model";
 "model_kind_llm" = "Summary model";
 "model_kind_other" = "Other";

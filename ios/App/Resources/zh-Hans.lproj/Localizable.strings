@@ -169,6 +169,10 @@
 "reader_model_prime6" = "Prime6 3.5 GB";
 "reader_model_prime6_small" = "Prime6 2 GB";
 "reader_model_prime6_hint" = "Prime6（v6）录音时就开始读逐字稿，一次按主题写出整场会议纪要。3.5 GB 模型需要 8 GB 内存的手机；内存较小的手机使用 2 GB 模型。";
+"reader_model_rc2" = "Prime6 v2";
+"reader_model_rc2_hint" = "Prime6 v2 录音时就开始读逐字稿，一次按主题写出整场会议纪要。需要 6 GB 以上内存的 iPhone。";
+"reader_model_unsupported" = "这台 iPhone 的内存不到 6 GB：会议只会转写成文本，不会生成摘要。";
+"summary_unsupported" = "此 iPhone 不支持摘要（需 6 GB 内存）——转写文本已保存";
 "model_kind_asr" = "转录模型";
 "model_kind_llm" = "摘要模型";
 "model_kind_other" = "其他";

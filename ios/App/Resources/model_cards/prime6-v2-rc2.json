@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "name": "prime6-v2-rc2",
- "about": "Prime6 v2 ~3 bpw, Option C release candidate RC2 (package optC_phaseB_opd80.litertlm, sha256 34f4607e85c5c5efbe3758ce9ab0c666bbb50857fc21559a57eba205c6ca2c10). Same prompts, template and engine as Prime6-2GB / Prime6-3.5GB (prompt byte-identical to the reference's RD_SFT_NL=1 RD_NOEX=1 plan prompt); the decoding is the published sampler_profile.json (SamplerProfile v2.1: T 0, the repeat-penalty exemption, DRY 2 / 0.8 with the `##` breaker, script and divider bans, the dynamic <eos> mask, restart_guard v2.1, post-processing v2nocap) read verbatim as the `sampler` section. Not registered in LlmRegistry yet: no Hugging Face revision is pinned for the weights; see docs/design/prime6-v2-option-c.md.",
+ "about": "Prime6 v2 ~3 bpw, Option C release candidate RC2 (package optC_phaseB_opd80.litertlm, sha256 34f4607e85c5c5efbe3758ce9ab0c666bbb50857fc21559a57eba205c6ca2c10). Same prompts, template and engine as Prime6-2GB / Prime6-3.5GB (prompt byte-identical to the reference's RD_SFT_NL=1 RD_NOEX=1 plan prompt); the decoding is the published sampler_profile.json (SamplerProfile v2.1: T 0, the repeat-penalty exemption, DRY 2 / 0.8 with the `##` breaker, script and divider bans, the dynamic <eos> mask, restart_guard v2.1, post-processing v2nocap) read verbatim as the `sampler` section. Published on Hugging Face (Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT, folder v2-rc2/); the current summarizer of Prime Minutes (Android totalMem >= 7 GiB, iPhone >= 6 GB), see docs/design/prime6-v2-option-c.md.",
  "mode": "one_pass",
  "template": {
   "bos": "<bos>",

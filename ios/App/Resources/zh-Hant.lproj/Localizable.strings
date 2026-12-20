@@ -169,6 +169,10 @@
 "reader_model_prime6" = "Prime6 3.5 GB";
 "reader_model_prime6_small" = "Prime6 2 GB";
 "reader_model_prime6_hint" = "Prime6（v6）錄音時就開始讀逐字稿，一次依主題寫出整場會議紀錄。3.5 GB 模型需要 8 GB 記憶體的手機；記憶體較小的手機使用 2 GB 模型。";
+"reader_model_rc2" = "Prime6 v2";
+"reader_model_rc2_hint" = "Prime6 v2 錄音時就開始讀逐字稿，一次依主題寫出整場會議紀錄。需要 6 GB 以上記憶體的 iPhone。";
+"reader_model_unsupported" = "這支 iPhone 的記憶體不到 6 GB：會議只會轉成逐字稿，不會產生摘要。";
+"summary_unsupported" = "此 iPhone 不支援摘要（需 6 GB 記憶體）——逐字稿已儲存";
 "model_kind_asr" = "轉錄模型";
 "model_kind_llm" = "摘要模型";
 "model_kind_other" = "其他";
