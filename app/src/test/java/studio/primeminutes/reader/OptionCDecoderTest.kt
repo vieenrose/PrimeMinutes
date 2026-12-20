@@ -126,6 +126,18 @@ class OptionCDecoderTest {
         assertEquals(1, d.info!!.rounds.size)
     }
 
+    /** Gate A (ivod_17061): every round starts from the reply's TEXT re-tokenized, even when no cut changed it — the
+     *  reference's server tokenizes the rendered prompt, and generated tokens can tokenize differently. */
+    @Test fun everyRoundStartsFromTheRetokenizedText() {
+        val short = plan + "## 甲\n\n" + filler(3, "甲")
+        val ext1 = "\n" + filler(4, "補一")
+        val ext2 = "\n" + filler(45, "補二")
+        val llm = Llm(listOf(short to true, ext1 to true, ext2 to true))
+        val raw = decoder(llm, postHoc = true).decode(part, known, {})
+        assertEquals(listOf(0 to short, 0 to short + ext1), llm.replaced)        // before round 0 and round 1, unchanged text included
+        assertEquals(short + ext1 + ext2, raw)
+    }
+
     /** `##` is banned in a round once 待辦 exists or the reply cites a time past 82 % of the part. */
     @Test fun sectionBanFromLateCitationOrTodo() {
         val late = plan + "## 甲\n\n" + filler(3, "甲") + "晚期內容 [0:51]。"       // part ends at 0:55: 51 >= 0.82 * 55

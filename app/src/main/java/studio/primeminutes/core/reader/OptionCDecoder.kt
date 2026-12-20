@@ -20,8 +20,9 @@ import studio.primeminutes.core.models.ModelCard
  *  3. A reply that stopped, was extended and ended on the token budget gets one more 300-token continuation (no mask) so that
  *     it finishes by itself.
  *
- * The continuation starts from the generated tokens when the text is unchanged, else from the cut text re-tokenized
- * (as the reference does for every round; the engine recomputes only what differs).
+ * Every continuation starts from the reply's TEXT re-tokenized, as the reference does for every round (its server tokenizes
+ * the rendered prompt): the generated tokens can tokenize differently (two pieces the tokenizer merges), and that changes
+ * the logits from there on. The engine recomputes only from the first token that differs.
  */
 class OptionCDecoder(
     private val llm: ReaderLlm,
@@ -63,7 +64,6 @@ class OptionCDecoder(
         val ctl1 = llm.lastCtl
         val engineStop = llm.lastStop
         var raw = gen1
-        var generated = gen1                                      // the text the session's reply holds
         var fin = engineStop || g1?.stopped == true               // an online stop is a cut: "stop" as the reference's
         val pass1Fin = if (fin) "stop" else "length"
         var cut: String? = null
@@ -75,7 +75,7 @@ class OptionCDecoder(
         var natural = false
         if (raw.isBlank()) { info = Info(minP, tEnd, gen1, tokens1, pass1Fin, ctl1, cut, rounds, false, 0, "stop", cut, false); return raw }
 
-        fun sync() { if (raw != generated) { llm.replaceReply(promptLen, raw); generated = raw } }
+        fun sync() = llm.replaceReply(promptLen, raw)   // always: the reference re-tokenizes the text (Gate A, ivod_17061)
         fun cutOrRaw(text: String): Pair<String, String?> {
             val c = RestartGuard.cutV21(text)
             return if (c.reason != null) RestartGuard.pyRstrip(c.text) to c.reason
@@ -97,10 +97,10 @@ class OptionCDecoder(
                     if (banSec) op.banSectionAfterPlan else emptySet(), g, seed0 + 1000 * it + 1, onToken).substringBefore(end)
                 rounds += Round(it, rem, banSec, st.maxTs, new.length, llm.lastStop || g?.stopped == true, llm.lastTokens)
                 val (kept, hit) = OnePass.metaGuard(new, meta)
-                if (hit) { raw = OptionC.dropTrailingDividers(raw + kept); generated = ""; fin = true; metaCut = true; break }
+                if (hit) { raw = OptionC.dropTrailingDividers(raw + kept); fin = true; metaCut = true; break }
                 val (next, why) = cutOrRaw(raw + new)
-                if (why != null) { raw = next; generated = ""; fin = true; cut = "ext:$why"; break }
-                generated = raw + new; raw = next
+                if (why != null) { raw = next; fin = true; cut = "ext:$why"; break }
+                raw = next
                 fin = llm.lastStop
             }
         }
