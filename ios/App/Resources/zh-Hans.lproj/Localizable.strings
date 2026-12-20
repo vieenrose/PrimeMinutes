@@ -363,6 +363,7 @@
 "dl_consent_waiting_wifi" = "连接 Wi‑Fi 后会自动下载模型。";
 "dl_prefetching" = "正在下载模型…";
 "first_run_download_notice" = "第一次录音会下载语音与摘要模型（%1$@）— 建议使用 Wi‑Fi。";
+"first_run_download_notice_speech" = "第一次录音会下载语音模型（%1$@）— 建议使用 Wi‑Fi。摘要需要 6 GB 以上内存的手机。";
 "ask_stage_searching" = "正在搜索会议… %1$d 秒";
 "ask_stage_reading" = "正在阅读 %1$d 段摘录… %2$d 秒";
 "ask_stage_answering" = "正在回答… %1$d 秒";

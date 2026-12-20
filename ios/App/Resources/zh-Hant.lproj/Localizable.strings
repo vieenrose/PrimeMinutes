@@ -363,6 +363,7 @@
 "dl_consent_waiting_wifi" = "連上 Wi‑Fi 後會自動下載模型。";
 "dl_prefetching" = "正在下載模型…";
 "first_run_download_notice" = "第一次錄音會下載語音與摘要模型（%1$@）— 建議使用 Wi‑Fi。";
+"first_run_download_notice_speech" = "第一次錄音會下載語音模型（%1$@）— 建議使用 Wi‑Fi。摘要需要 6 GB 以上記憶體的手機。";
 "ask_stage_searching" = "正在搜尋會議… %1$d 秒";
 "ask_stage_reading" = "正在閱讀 %1$d 段摘錄… %2$d 秒";
 "ask_stage_answering" = "正在回答… %1$d 秒";

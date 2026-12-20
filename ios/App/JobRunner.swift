@@ -134,7 +134,8 @@ import os
                 do { try await self.downloads.fetch(rm, "reader", onPause: { self.downloads.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } } }
                 catch { await MainActor.run { self.screen.status = L("download_failed", "\(error)") }; return }
             }
-            let stored = summarize && (await self.downloads.store.isComplete(rm)) ? await self.downloads.store.dir(rm).path : nil
+            let complete = summarize ? await self.downloads.store.isComplete(rm) : false
+            let stored = complete ? await self.downloads.store.dir(rm).path : nil
             let readerDir = Dev.env["VOX_READER_DIR"].map { $0.hasPrefix("/") ? $0 : NSHomeDirectory() + "/" + $0 } ?? stored
             guard readerDir != nil || !summarize else { await MainActor.run { self.screen.status = L("load_failed") }; return }
             let r: (llm: ReaderLlm, systemPrompt: String, real: Bool) = summarize ? ReaderFactory.make(dir: readerDir, model: rm) : (NoSummaryLlm(), "", false)

@@ -125,10 +125,11 @@ enum Prefs {
         if readerTarget.id == ReaderModel.rc2Id { return .rc2 }
         return .byId(ReaderChoice.runnable(readerId, replacedBy: ReaderModel.replacements, ready: { Storage.ready(.byId($0)) }))
     }
-    /// Whether this phone runs a summarizer at all: RC2 from the 6 GB class (no fallback below it; VOX_NO_SUMMARIZER=1
-    /// simulates a smaller phone in DEV builds).
+    /// Whether this phone runs a summarizer at all: RC2 from the 6 GB class (no fallback below it). DEV builds:
+    /// VOX_NO_SUMMARIZER=1 simulates a smaller phone, =0 forces RC2 on a 4 GB test phone.
     static var summarizerSupported: Bool {
-        Dev.env["VOX_NO_SUMMARIZER"] != "1" && ReaderModel.summarizerSupported(physical: ProcessInfo.processInfo.physicalMemory)
+        if let f = Dev.env["VOX_NO_SUMMARIZER"] { return f != "1" }
+        return ReaderModel.summarizerSupported(physical: ProcessInfo.processInfo.physicalMemory)
     }
     /// The model to load now (a reading or Ask): `reader`, or its fallback when too little memory is left for it
     /// this time (ReaderGate.forLoad); logged, never fatal.

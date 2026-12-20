@@ -363,6 +363,7 @@
 "dl_consent_waiting_wifi" = "The models will download as soon as you are on Wi‑Fi.";
 "dl_prefetching" = "Downloading the models…";
 "first_run_download_notice" = "The first recording downloads the speech and summary models (%1$@) — Wi‑Fi recommended.";
+"first_run_download_notice_speech" = "The first recording downloads the speech model (%1$@) — Wi‑Fi recommended. Summaries need a phone with 6 GB of memory or more.";
 "ask_stage_searching" = "Searching the meetings… %1$d s";
 "ask_stage_reading" = "Reading %1$d excerpts… %2$d s";
 "ask_stage_answering" = "Answering… %1$d s";

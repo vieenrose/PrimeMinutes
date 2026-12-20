@@ -24,19 +24,19 @@
 | | 怎麼裝 | 需求 | 掃碼 |
 |---|---|---|:---:|
 | **Android** | 到 [Releases](https://github.com/vieenrose/PrimeMinutes/releases/latest) 下載 APK，App 每天會自動檢查新版 | Android 8.0 以上；RAM 5 GB 以上（8 GB 以上最順） | <img src="docs/screenshots/qr-android.png" width="100" alt="Android 下載 QR code"> |
-| **iPhone** | 先裝 TestFlight，再開啟[公開測試連結](https://testflight.apple.com/join/saH9YxEA) | iOS 17.0 以上；RAM 4 GB 以上（6 GB 以上最順） | <img src="docs/screenshots/qr-ios.png" width="100" alt="iOS TestFlight QR code"> |
+| **iPhone** | 先裝 TestFlight，再開啟[公開測試連結](https://testflight.apple.com/join/saH9YxEA) | iOS 17.0 以上；RAM 4 GB 以上（摘要需 6 GB 以上） | <img src="docs/screenshots/qr-ios.png" width="100" alt="iOS TestFlight QR code"> |
 
-第一次開啟會先下載模型（4–6 GB RAM 機型使用 Prime6‑2GB，約 2 GB；8 GB 以上機型使用 Prime6‑3.5GB，約 3.5 GB；可設定只用 Wi‑Fi；開啟「向會議提問」時另載 Prime4 / E2B）。iPhone 更新由 TestFlight 負責。
+第一次開啟會先下載模型（摘要模型 Prime6 v2，約 3.7 GB，只在 RAM 6 GB 以上的機型提供；4 GB 機型只轉錄、不產生摘要；可設定只用 Wi‑Fi；開啟「向會議提問」時另載 Prime4 / E2B）。iPhone 更新由 TestFlight 負責。
 
 RAM 4 GB 以上的機型（iOS 17 以上）：
 
 | | 機型 |
 |---|---|
-| **iPhone（4 GB）** | XS、XS Max、11、11 Pro、11 Pro Max、12 mini、12、13 mini、13、SE（第 3 代） |
-| **iPhone（6 GB，較順）** | 12 Pro、12 Pro Max、13 Pro、13 Pro Max、14、14 Plus、14 Pro、14 Pro Max、15、15 Plus |
-| **iPhone（8 GB 以上，最順）** | 15 Pro、15 Pro Max、16、16 Plus、16 Pro、16 Pro Max、16e、17、17 Pro、17 Pro Max、17e、Air |
+| **iPhone（4 GB，只轉錄、無摘要）** | XS、XS Max、11、11 Pro、11 Pro Max、12 mini、12、13 mini、13、SE（第 3 代） |
+| **iPhone（6 GB，含摘要）** | 12 Pro、12 Pro Max、13 Pro、13 Pro Max、14、14 Plus、14 Pro、14 Pro Max、15、15 Plus |
+| **iPhone（8 GB 以上，含摘要，最順）** | 15 Pro、15 Pro Max、16、16 Plus、16 Pro、16 Pro Max、16e、17、17 Pro、17 Pro Max、17e、Air |
 
-實機測試過 iPhone 13（4 GB，Prime6‑2GB）、iPhone 14 Pro Max 與 iPhone 17e（8 GB，Prime6‑3.5GB）；其他機型依記憶體容量列出，XS、XS Max 的晶片（A12）較慢。3 GB 機型（如 iPhone XR）無法執行。
+實機測試過 iPhone 13（4 GB，只轉錄）、iPhone 14 Pro Max 與 iPhone 17e；其他機型依記憶體容量列出，XS、XS Max 的晶片（A12）較慢。3 GB 機型（如 iPhone XR）無法執行。
 
 ## 能做什麼
 
