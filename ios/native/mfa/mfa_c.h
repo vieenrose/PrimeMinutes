@@ -46,6 +46,8 @@ typedef struct mfa_sampler {
     // SamplerProfile v2.1 (decode_ctl.h; the JNI's i[7..8]): feature bits (1 repeat exemption, 2 script ban, 4 Kana ban,
     // 8 divider ban) and the dynamic <eos> mask's minimum body characters (0 = off). Needs mfa_set_token_tables.
     int v21_features; int min_prose_chars;
+    // Optional transcript span (s) for EOS unlock by time coverage (item 245; 0,0 = off).
+    int t_start; int t_end;
 } mfa_sampler;
 void mfa_sampler_default(mfa_sampler* s);   // temp 0, top_k 40, top_p 0.95, every extension off, all arrays NULL
 

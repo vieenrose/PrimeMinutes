@@ -50,7 +50,9 @@ swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/Summa
 VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/prime8-title-tests
 swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/ReaderGate.swift $D/Prime6ReviewTests.swift -o $O/prime6-review-tests
 VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/prime6-review-tests
-clang++ -std=c++17 -O2 -I$D/../native/mfa $D/../native/mfa/sampler.cc $D/../native/mfa/decode_ctl.cc $D/SamplerTests.cpp -o $O/sampler-tests && $O/sampler-tests
+swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/ReaderWorker.swift $R/BriefGuard.swift $R/BriefWriter.swift $R/OnePassLane.swift $R/RestartGuard.swift $R/RestartGuardV21.swift $R/PostProcV2.swift $R/OptionCDecoder.swift $R/ReaderGate.swift $D/../App/SpeakerRefs.swift $D/../App/People.swift $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $D/CarbonFixTests.swift -o $O/carbon-fix-tests
+VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/carbon-fix-tests $D/golden
+clang++ -std=c++17 -O2 -ffp-contract=off -I$D/../native/mfa $D/../native/mfa/sampler.cc $D/../native/mfa/decode_ctl.cc $D/SamplerTests.cpp -o $O/sampler-tests && $O/sampler-tests
 
 swiftc -parse-as-library -O $R/SummaryProgress.swift $D/JobProgressAllocatorTests.swift -o $O/job-progress-tests && $O/job-progress-tests
 swiftc -parse-as-library -O $R/SummaryStreamSanitizer.swift $D/SummaryStreamSanitizerTests.swift -o $O/stream-sanitizer-tests && $O/stream-sanitizer-tests

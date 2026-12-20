@@ -47,6 +47,113 @@ enum SpeakerRefs {
         }
         return out
     }
+
+    // ---- Neutral anonymization for summaries / titles (item 245, Carbon 2; twin of Android SpeakerRefs.resolveNeutral) ----
+    // Self-contained (no dependency on ModelCard.swift so standalone Swift test targets compile).
+    private static let rolePrefix = try! NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9_./-])S(\d{1,2})\s*(強調|表示|提到|認為|指出|補充|說明|建議|詢問|回應|分享|提出)作為([\u3400-\u9FFF\uF900-\uFAFF]{2,8})([，。；\n])"#
+    )
+    private static let coordPair = try! NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9_./-])S(\d{1,2})\s*(?:與|和|及|、)\s*S(\d{1,2})(?![A-Za-z0-9._+-])"#
+    )
+    private static let neutralRef = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_./-])S(\d{1,2})(?![A-Za-z0-9._+-])"#)
+    private static let badPrefixes = ["Galaxy ", "AWS ", "iPhone ", "第", "Q"]
+    private static let unitNouns = ["階段", "版本", "型號", "賽季", "晶片", "季", "代", "級", "區", "棟"]
+    private static let actionCues = ["明日", "明天", "下週", "下周", "這週", "这周", "將", "将", "會", "会", "負責", "负责", "預計", "预计", "承諾", "承诺", "需", "須", "须"]
+
+    private static func isChineseText(_ s: String) -> Bool {
+        var han = 0, foreign = 0
+        for sc in s.unicodeScalars {
+            let v = sc.value
+            if (0x3400...0x9FFF).contains(v) || (0xF900...0xFAFF).contains(v) || (0x20000...0x2FFFF).contains(v) { han += 1 }
+            else if (0xAC00...0xD7A3).contains(v) || (0x1100...0x11FF).contains(v) || (0x3130...0x318F).contains(v) ||
+                (0x3041...0x3096).contains(v) || (0x30A1...0x30FA).contains(v) { foreign += 1 }
+        }
+        return han > 0 && foreign * 10 <= han
+    }
+
+    private static func isFalsePositive(_ text: String, _ start: String.Index, _ end: String.Index) -> Bool {
+        let before = text[..<start]
+        for p in badPrefixes {
+            if before.count >= p.count {
+                let tail = String(before.suffix(p.count))
+                if p == "第" ? tail == p : tail.lowercased() == p.lowercased() { return true }
+            }
+        }
+        var j = end
+        while j < text.endIndex && (text[j] == " " || text[j] == "\u{3000}") { j = text.index(after: j) }
+        if j < text.endIndex {
+            let rest = text[j...]
+            if unitNouns.contains(where: { rest.hasPrefix($0) }) { return true }
+        }
+        return false
+    }
+
+    /// Resolve `S1`, `S2`, ... for summaries and titles: named speakers keep their name; unnamed speakers render with
+    /// Carbon's neutral wording (`與會者` / `一位與會者` / `與會人員` / `<role>強調`) instead of `語者 1`.
+    static func resolveNeutral(_ text: String, named: (Int) -> String?, known: Set<Int>?, wrap: (String) -> String = { $0 }) -> String {
+        guard text.contains("S") else { return text }
+        let chinese = isChineseText(text)
+        func knownId(_ id: Int) -> Bool { id >= 0 && (known.map { $0.contains(id) } ?? true) }
+        var s = text
+        if chinese {
+            // 1. "S2強調作為介面設計師，" → "介面設計師強調，" (unnamed only)
+            var out1 = "", last1 = s.startIndex
+            for m in rolePrefix.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
+                guard let r = Range(m.range, in: s), let g1 = Range(m.range(at: 1), in: s),
+                      let g2 = Range(m.range(at: 2), in: s), let g3 = Range(m.range(at: 3), in: s),
+                      let g4 = Range(m.range(at: 4), in: s), let n = Int(s[g1]) else { continue }
+                let id = n - 1
+                out1 += s[last1..<r.lowerBound]; last1 = r.upperBound
+                if !knownId(id) || named(id) != nil || isFalsePositive(s, r.lowerBound, g1.upperBound) { out1 += s[r] }
+                else { out1 += "\(s[g3])\(s[g2])\(s[g4])" }
+            }
+            s = out1 + s[last1...]
+            // 2. "S1與S2" / "S1、S2" / "S1和S2" / "S1及S2" → "與會人員" (both unnamed)
+            var out2 = "", last2 = s.startIndex
+            for m in coordPair.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
+                guard let r = Range(m.range, in: s), let g1 = Range(m.range(at: 1), in: s),
+                      let g2 = Range(m.range(at: 2), in: s), let n1 = Int(s[g1]), let n2 = Int(s[g2]) else { continue }
+                let id1 = n1 - 1, id2 = n2 - 1
+                out2 += s[last2..<r.lowerBound]; last2 = r.upperBound
+                if !knownId(id1) || !knownId(id2) || named(id1) != nil || named(id2) != nil || isFalsePositive(s, r.lowerBound, r.upperBound) {
+                    out2 += s[r]
+                } else {
+                    if out2.hasSuffix(" "), out2.count >= 2, han(out2[out2.index(out2.endIndex, offsetBy: -2)]) { out2.removeLast() }
+                    out2 += "與會人員"
+                }
+            }
+            s = out2 + s[last2...]
+        }
+        // 3. Remaining single S\d+ tags
+        var out = "", last = s.startIndex
+        for m in neutralRef.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
+            guard let r = Range(m.range, in: s), let g = Range(m.range(at: 1), in: s), let n = Int(s[g]) else { continue }
+            let id = n - 1
+            if !knownId(id) || isFalsePositive(s, r.lowerBound, r.upperBound) {
+                out += s[last..<r.upperBound]; last = r.upperBound; continue
+            }
+            if let userName = named(id) {
+                out += s[last..<r.lowerBound]; last = r.upperBound
+                if out.hasSuffix(" "), out.count >= 2, han(out[out.index(out.endIndex, offsetBy: -2)]), let f = userName.first, han(f) { out.removeLast() }
+                out += wrap(userName)
+                if let l = userName.last, l.isLetter || l.isNumber, !han(l), r.upperBound < s.endIndex, han(s[r.upperBound]) { out += " " }
+                continue
+            }
+            out += s[last..<r.lowerBound]
+            if !chinese {
+                out += "a participant"; last = r.upperBound; continue
+            }
+            var after = r.upperBound
+            while after < s.endIndex && (s[after] == " " || s[after] == "\u{3000}") { after = s.index(after: after) }
+            let rest = s[after...]
+            let lbl = actionCues.contains(where: { rest.hasPrefix($0) }) ? "一位與會者" : "與會者"
+            if out.hasSuffix(" "), out.count >= 2, han(out[out.index(out.endIndex, offsetBy: -2)]) { out.removeLast() }
+            out += lbl
+            last = (after > r.upperBound && after < s.endIndex && han(s[after])) ? after : r.upperBound
+        }
+        return out + s[last...]
+    }
 }
 
 /// The live screen's speaker names — Android's `SessionState.speakerNames` while a run is going. Keyed by speaker id

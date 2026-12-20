@@ -152,10 +152,13 @@ final class BriefWriter {
         let tc = card.title
         if hardResetBefore, let op = llm as? OnePassLlm { op.hardReset() } else { llm.reset() }
         guard toks.count + tc.maxTokens + 8 <= ctx, llm.append(toks) >= 0 else { return nil }
-        let ban = tc.excludeChars.isEmpty ? Set<Int>() : llm.idsContaining(tc.excludeChars).subtracting(llm.template.stopIds)
+        var ban = tc.excludeChars.isEmpty ? Set<Int>() : llm.idsContaining(tc.excludeChars).subtracting(llm.template.stopIds)
+        if tc.scriptBan { ban.formUnion(llm.idsWhere("title-script", TitleLength.hasForeign)) }
         let end = llm.template.end
         let raw: String
-        if ban.isEmpty {
+        if let lc = tc.lengthCtl, let op = llm as? OnePassLlm {
+            raw = lengthControlled(llm: op, tc: tc, lc: lc, ban: ban)
+        } else if ban.isEmpty {
             raw = llm.generateContinue(maxTokens: tc.maxTokens, stop: end, temp: 0) { _ in }
         } else {
             raw = llm.generateGuarded(maxTokens: tc.maxTokens, stop: end, sampler: greedy, ban: ban, guard: nil) { _ in }
@@ -171,5 +174,74 @@ final class BriefWriter {
         return tc.clean(reply)
     }
 
+    /// Item 245: the title in two greedy phases on the same sequence (twin of Android `BriefWriter.lengthControlled`).
+    private static func lengthControlled(llm: OnePassLlm, tc: ModelCard.TitleCard, lc: ModelCard.TitleCard.LengthCtl, ban: Set<Int>) -> String {
+        let end = llm.template.end
+        let g1 = TitleLength.UpTo(c: lc)
+        let first = llm.generateControlled(maxTokens: tc.maxTokens, sampler: greedy, controls: DecodeControls(), ban: ban, seed: 0, guard: g1) { _ in }
+        let used = llm.lastTokens.count
+        if !g1.reached || first.contains(end) || llm.lastStop || used >= tc.maxTokens { return first }
+        let conn = llm.idsWhere("title-conn:" + lc.connectors.joined(separator: "|")) { TitleLength.startsWithConnector($0, lc.connectors) }.subtracting(ban)
+        var sp = greedy
+        sp.logitBias = Dictionary(uniqueKeysWithValues: conn.map { ($0, -lc.connectorPenalty) })
+        let second = llm.generateControlled(maxTokens: tc.maxTokens - used, sampler: sp, controls: DecodeControls(), ban: ban, seed: 0, guard: TitleLength.Ramp(c: lc, prefix: first)) { _ in }
+        return first + second
+    }
+
     private static let greedy = ModelCard.Sampler(topK: 1, topP: 1, temp: 0)
+}
+
+/// The title's length controller (item 245, `ModelCard.TitleCard.LengthCtl`): twin of Android `TitleLength.kt`.
+/// Shared vectors in `tests/golden/title_length_vectors.json`.
+enum TitleLength {
+    /// Display units: a Han, Kana/Hangul or fullwidth character (U+2E80 and above, except halfwidth forms) is 2, newline 0, else 1.
+    static func units(_ t: String) -> Int {
+        var n = 0
+        for s in t.unicodeScalars {
+            let c = s.value
+            if c >= 0x2E80 && !(0xFF61...0xFFDC).contains(c) { n += 2 }
+            else if c != 0x0A { n += 1 }
+        }
+        return n
+    }
+
+    static func step(_ c: ModelCard.TitleCard.LengthCtl, units: Int) -> GenerationGuardStep {
+        if units >= 2 * c.hardStop { return GenerationGuardStep(eosBoost: 0, stop: true) }
+        if units < 2 * c.eosFrom || c.boost.isEmpty { return GenerationGuardStep() }
+        let idx = min(c.boost.count - 1, (units - 2 * c.eosFrom) / 2)
+        return GenerationGuardStep(eosBoost: c.boost[idx], stop: false)
+    }
+
+    final class Ramp: GenerationGuard {
+        private let c: ModelCard.TitleCard.LengthCtl
+        private let prefix: String
+        init(c: ModelCard.TitleCard.LengthCtl, prefix: String) { self.c = c; self.prefix = prefix }
+        func step(_ text: String) -> GenerationGuardStep { TitleLength.step(c, units: TitleLength.units(prefix + text)) }
+    }
+
+    final class UpTo: GenerationGuard {
+        private let c: ModelCard.TitleCard.LengthCtl
+        private(set) var reached = false
+        init(c: ModelCard.TitleCard.LengthCtl) { self.c = c }
+        func step(_ text: String) -> GenerationGuardStep {
+            if TitleLength.units(text) >= 2 * c.eosFrom { reached = true; return GenerationGuardStep(eosBoost: 0, stop: true) }
+            return GenerationGuardStep()
+        }
+    }
+
+    /// A scalar the title may not hold (Hangul, Kana except ・ U+30FB, Cyrillic, Arabic, Thai, Devanagari).
+    static func foreign(_ c: UInt32) -> Bool {
+        (0xAC00...0xD7AF).contains(c) || (0x1100...0x11FF).contains(c) || (0x3130...0x318F).contains(c) ||
+            (0xA960...0xA97F).contains(c) || (0xD7B0...0xD7FF).contains(c) || (0xFFA0...0xFFDC).contains(c) ||
+            (0x3040...0x309F).contains(c) || ((0x30A0...0x30FF).contains(c) && c != 0x30FB) ||
+            (0x31F0...0x31FF).contains(c) || (0xFF66...0xFF9F).contains(c) || (0x0400...0x052F).contains(c) ||
+            (0x0600...0x06FF).contains(c) || (0x0900...0x097F).contains(c) || (0x0E00...0x0E7F).contains(c)
+    }
+
+    static func hasForeign(_ t: String) -> Bool { t.unicodeScalars.contains { foreign($0.value) } }
+
+    static func startsWithConnector(_ t: String, _ connectors: [String]) -> Bool {
+        let s = String(t.drop { $0 == " " })
+        return !s.isEmpty && connectors.contains { s.hasPrefix($0) }
+    }
 }

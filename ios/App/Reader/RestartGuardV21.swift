@@ -173,4 +173,76 @@ extension RestartGuard {
         let c = guardV21(body, plan: plan ?? "")
         return Cut(text: (plan.map { $0 + "\n\n" } ?? "") + c.text, line: c.line, reason: c.reason)
     }
+
+    // ---- ts_rollback (item 245, Prime Minutes 0.59.2; twin of Android RestartGuard.tsRollback) ----
+
+    static func tsRollback(_ prose: String, tStart: Int, tEnd: Int) -> Int? {
+        let span = tEnd - tStart
+        guard span > 0 else { return nil }
+        var secMax = -1
+        var covered = false
+        var pos = 0
+        for l in prose.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+            if pyStrip(l).hasPrefix("## ") { secMax = -1; covered = false; pos += l.utf16.count + 1; continue }
+            let chars = Array(l.utf16)
+            var k = 0
+            while k < chars.count {
+                var e = k
+                while e < chars.count && chars[e] != 0x3002 && chars[e] != 0xFF01 && chars[e] != 0xFF1F { e += 1 }
+                let end = e < chars.count ? e + 1 : e
+                let sent = String(decoding: chars[k..<end], as: UTF16.self)
+                for a in MinutesTidy.anchors(sent) {
+                    if covered && a + 120 < secMax && (a - tStart) * 4 <= span { return pos + k }
+                    if a > secMax { secMax = a }
+                    if (secMax - tStart) * 100 >= span * 88 || secMax + 30 >= tEnd { covered = true }
+                }
+                k = end
+            }
+            pos += l.utf16.count + 1
+        }
+        return nil
+    }
+
+    static func cutTsRollback(_ text: String, tStart: Int, tEnd: Int) -> Cut {
+        let (pl, body) = splitPlan(pyStrip(text))
+        guard let k = tsRollback(body, tStart: tStart, tEnd: tEnd) else { return Cut(text: text, line: nil, reason: nil) }
+        let idx = body.utf16.index(body.utf16.startIndex, offsetBy: k)
+        let prefix = pyRstrip(String(body[..<idx]))
+        let kept = pyRstrip(replace(danglingTitle, prefix, ""))
+        return Cut(text: (pl.map { $0 + "\n\n" } ?? "") + kept, line: nil, reason: "ts_rollback")
+    }
+
+    final class RollbackOnline: GenerationGuard {
+        private let inner: GenerationGuard?
+        private let tStart: Int, tEnd: Int
+        private let prefix: String
+        private(set) var stopped = false
+        private var checked = 0
+        init(inner: GenerationGuard?, tStart: Int, tEnd: Int, prefix: String = "") {
+            self.inner = inner; self.tStart = tStart; self.tEnd = tEnd; self.prefix = prefix
+        }
+        func step(_ text: String) -> GenerationGuardStep {
+            let st = inner?.step(text) ?? GenerationGuardStep()
+            if st.stop { return st }
+            let full = prefix + text
+            let u = Array(full.utf16)
+            var last = -1
+            if u.count > checked {
+                for i in stride(from: u.count - 1, through: checked, by: -1) {
+                    let c = u[i]
+                    if c == 0x3002 || c == 0xFF01 || c == 0xFF1F || c == 0x0A { last = i; break }
+                }
+            }
+            if last >= checked {
+                checked = last + 1
+                let idx = full.utf16.index(full.utf16.startIndex, offsetBy: checked)
+                if RestartGuard.cutTsRollback(String(full[..<idx]), tStart: tStart, tEnd: tEnd).reason != nil {
+                    stopped = true
+                    return GenerationGuardStep(eosBoost: 0, stop: true)
+                }
+            }
+            return st
+        }
+        func finish(_ text: String) -> String { inner?.finish(text) ?? text }
+    }
 }

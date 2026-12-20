@@ -36,7 +36,9 @@ enum Export {
     static func mmss(_ t: Double) -> String { let x = max(0, Int(t)); return x >= 3600 ? String(format: "%d:%02d:%02d", x / 3600, x % 3600 / 60, x % 60) : String(format: "%d:%02d", x / 60, x % 60) }
 
     /// Android: exported title, summary, notes and action items carry speaker names, not the raw S1/S2 refs the screen resolves.
-    static func refs(_ t: String, _ s: Session) -> String { SpeakerRefs.resolve(t, label: { s.name($0) }, known: Set(s.lines.map(\.speaker))) }
+    static func refs(_ t: String, _ s: Session) -> String {
+        SpeakerRefs.resolveNeutral(t, named: { id in s.speakerNames?[String(id)].flatMap { $0.isEmpty ? nil : $0 } }, known: Set(s.lines.map(\.speaker)))
+    }
     /// The LRC lyrics embedded in a shared .pmin's audio (players show the transcript with it); not a user-visible export.
     static func lrc(_ s: Session) -> String {
         let title = refs(s.title, s)

@@ -34,7 +34,7 @@ struct CaptureView: View {
                 transcript(found)
                 AgentStrip(agent: m.screen.agent)
                     .environment(\.speakerRefs, { [known = Set(m.screen.lines.map(\.speaker))] t in
-                        SpeakerRefs.resolve(t, label: { L("speaker_n", $0 + 1) }, known: known.isEmpty ? nil : known) })
+                        SpeakerRefs.resolveNeutral(t, named: { _ in nil }, known: known.isEmpty ? nil : known) })
                     .onTapGesture { agentOpen = true }
                     .accessibilityAddTraits(.isButton)
                 controls

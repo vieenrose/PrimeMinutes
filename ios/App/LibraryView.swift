@@ -544,7 +544,9 @@ struct LiveJobView: View {
     private func runPage(_ proxy: ScrollViewProxy) -> some View {
         let v = shownSession, speakers = Array(Set(v.lines.map(\.speaker))).sorted()
         let names = speakers.map { (SpeakerRefs.unbreakable(m.screen.name($0)), tint($0)) }
-        let refs: (String) -> String = { [known = Set(speakers)] t in SpeakerRefs.resolve(t, label: { m.screen.name($0) }, known: known.isEmpty ? nil : known, wrap: SpeakerRefs.unbreakable) }
+        let refs: (String) -> String = { [known = Set(speakers)] t in
+            SpeakerRefs.resolveNeutral(t, named: { id in m.screen.names[id].flatMap { let n = $0.name.trimmingCharacters(in: .whitespacesAndNewlines); return n.isEmpty ? nil : n } }, known: known.isEmpty ? nil : known, wrap: SpeakerRefs.unbreakable)
+        }
         let seekPlay: (Double) -> Void = { if player.available { player.seekPlay($0) } }
         let summary = SessionSummaryTab(session: v, busy: true, showActions: false, showProcess: false, palette: Self.palette, names: names, refs: refs,
             playerAvailable: player.available, onSeekPlay: seekPlay, onCopySummary: {}, onEditSummary: {}, onCopyActions: {}, onEditActions: {},
@@ -593,7 +595,7 @@ struct LiveJobView: View {
         // Names arrive mid-run, so the reader's S-numbers resolve to them on screen: wrapped unbreakable, as the
         // watched run renders them on Android (MainActivity summary cards: refs(screen = true) / unbreakable).
         .environment(\.speakerRefs, { [known = Set(m.screen.lines.map(\.speaker))] t in
-            SpeakerRefs.resolve(t, label: { m.screen.name($0) }, known: known.isEmpty ? nil : known, wrap: SpeakerRefs.unbreakable) })
+            SpeakerRefs.resolveNeutral(t, named: { id in m.screen.names[id].flatMap { let n = $0.name.trimmingCharacters(in: .whitespacesAndNewlines); return n.isEmpty ? nil : n } }, known: known.isEmpty ? nil : known, wrap: SpeakerRefs.unbreakable) })
         .navigationTitle(m.screen.agent.liveTitle ?? job?.title ?? L("meeting")).navigationBarTitleDisplayMode(.inline).contentTransition(.opacity)
         // 看過程: the reader's journal, live (the finished meeting opens its saved reading the same way).
         .sheet(isPresented: $agentOpen) {

@@ -1,0 +1,54 @@
+{
+  "comment": "Shared SpeakerRefs.resolveNeutral vectors (item 245): Android app/src/test/resources/speaker_neutral_vectors.json, iOS ios/tests/golden/speaker_neutral_vectors.json.",
+  "cases": [
+    {
+      "name": "action_cue_tomorrow",
+      "in": "S1 明日會回覆兩家樂團的報價 [1:51]。",
+      "names": {},
+      "known": [0, 1],
+      "out": "一位與會者明日會回覆兩家樂團的報價 [1:51]。"
+    },
+    {
+      "name": "action_cue_will",
+      "in": "S1 將於這週五前定案飯店菜單 [7:04]。",
+      "names": {},
+      "known": [0, 1],
+      "out": "一位與會者將於這週五前定案飯店菜單 [7:04]。"
+    },
+    {
+      "name": "speech_verb",
+      "in": "S1提到小型物品很重要 [0:00]。",
+      "names": {},
+      "known": [0, 1],
+      "out": "與會者提到小型物品很重要 [0:00]。"
+    },
+    {
+      "name": "role_prefix_unnamed",
+      "in": "S2強調作為介面設計師，應側重外觀 [3:35]。",
+      "names": {},
+      "known": [0, 1],
+      "out": "介面設計師強調，應側重外觀 [3:35]。"
+    },
+    {
+      "name": "coord_pair_unnamed",
+      "in": "S1與S2確認了時程，S1、S2皆同意。",
+      "names": {},
+      "known": [0, 1],
+      "out": "與會人員確認了時程，與會人員皆同意。"
+    },
+    {
+      "name": "named_speaker_kept",
+      "in": "S1 明日會回覆，S2提到預算。",
+      "names": { "0": "王經理" },
+      "known": [0, 1],
+      "out": "王經理 明日會回覆，與會者提到預算。"
+    },
+    {
+      "name": "false_positives_kept",
+      "in": "會議討論 Galaxy S24、AWS S3 儲存桶、S1階段目標與 S10+ 記憶體，以及 S20X 型號。",
+      "names": {},
+      "known": [0, 1, 2],
+      "out": "會議討論 Galaxy S24、AWS S3 儲存桶、S1階段目標與 S10+ 記憶體，以及 S20X 型號。"
+    }
+  ]
+}

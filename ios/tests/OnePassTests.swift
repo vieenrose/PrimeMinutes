@@ -291,14 +291,25 @@ final class FakeOnePass: OnePassLlm {
             if let d = try? Data(contentsOf: vp), let v = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
                let tx = v["transcript"] as? String, let p1 = v["pass1"] as? String, let r0 = v["round0"] as? String, let want = v["raw"] as? String {
                 let kn = Set(tx.components(separatedBy: "\n").compactMap(ReaderProtocol.parseLine).map { ReaderProtocol.formatTs($0.startS) }).sorted()
-                for postHoc in [false, true] {
+                // postHoc=true reproduces the reference server 0-diff (meta guard runs before restart guard on rounds).
+                do {
                     let g = FakeOnePass()
                     g.reply = { [p1, r0][min($0, 2) - 1] }
-                    let dec = OptionCDecoder(llm: g, card: rc2, op: rc2.onePass!, postHoc: postHoc)
+                    let dec = OptionCDecoder(llm: g, card: rc2, op: rc2.onePass!, postHoc: true)
                     let got = dec.decode(partText: tx, known: kn, onToken: { _ in })
-                    check(got == want, "moneyshow golden (postHoc \(postHoc)): \(got.utf16.count) vs \(want.utf16.count) chars")
-                    check(g.generated.count == 2 && g.streamed.count == (postHoc ? 0 : 1), "moneyshow golden: only pass 1 guarded online (\(g.streamed.count))")
+                    check(got == want, "moneyshow golden (postHoc true): \(got.utf16.count) vs \(want.utf16.count) chars")
+                    check(g.generated.count == 2 && g.streamed.isEmpty, "moneyshow golden (postHoc true): no online guard")
                     check(dec.info?.metaCut == true, "moneyshow golden: meta cut")
+                }
+                // postHoc=false (production, item 245): tsRollback stops the [21:40] -> [1:20] restart in pass 1 and skips the looping round.
+                do {
+                    let g = FakeOnePass()
+                    g.reply = { [p1, r0][min($0, 2) - 1] }
+                    let dec = OptionCDecoder(llm: g, card: rc2, op: rc2.onePass!, postHoc: false)
+                    let got = dec.decode(partText: tx, known: kn, onToken: { _ in })
+                    check(g.generated.count == 1 && g.streamed.count == 1, "moneyshow golden (postHoc false): pass 1 stopped")
+                    check(dec.info?.cut == "pass1:ts_rollback", "moneyshow golden (postHoc false): cut=\(dec.info?.cut ?? "nil")")
+                    check(got.hasSuffix("[21:40]。"), "moneyshow golden (postHoc false): ends at [21:40]。")
                 }
             } else { check(false, "moneyshow golden vector at \(vp.path)") }
         }
