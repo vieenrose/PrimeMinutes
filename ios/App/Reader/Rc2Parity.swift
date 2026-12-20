@@ -183,7 +183,7 @@ enum Rc2Parity {
             let prefillS = Date().timeIntervalSince(t0)
             say("\(sid) prompt \(ids.count) tok appended=\(n) prefill \(Int(prefillS)) s (\(Int(Double(ids.count) / prefillS)) tok/s) footprint \(Int(footprintMB())) MB")
             guard n == ids.count else { throw ReaderError(description: "append refused: \(n)") }
-            let d = OptionCDecoder(llm: r.session, card: r.card, op: op, postHoc: !online)
+            let d = OptionCDecoder(llm: r.session, card: r.card, op: op, postHoc: !online, carbon: Dev.env["VOX_RC2_CARBON"] != "0")
             let t1 = Date()
             var nTok = 0; let tDec = Date()
             let raw = d.decode(partText: tx, known: known, onToken: { _ in

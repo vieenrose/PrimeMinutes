@@ -45,10 +45,12 @@ final class OptionCDecoder {
     private let card: ModelCard
     private let op: OnePassCard
     private let postHoc: Bool
+    /// item 245 engine fixes (rollback guard, EOS unlock, section bound); false = the pre-0.59.2 decode, for the online Gate A parity run.
+    private let carbon: Bool
     private(set) var info: Info?
 
-    init(llm: OnePassLlm, card: ModelCard, op: OnePassCard, postHoc: Bool = false) {
-        self.llm = llm; self.card = card; self.op = op; self.postHoc = postHoc
+    init(llm: OnePassLlm, card: ModelCard, op: OnePassCard, postHoc: Bool = false, carbon: Bool = true) {
+        self.llm = llm; self.card = card; self.op = op; self.postHoc = postHoc; self.carbon = carbon
     }
 
     /// The reply of the part whose prompt is in the session, `partText` its rendered transcript, `known` its line times, `onToken`
@@ -67,21 +69,22 @@ final class OptionCDecoder {
 
         // ---- pass 1
         let g1: RestartGuard.Online? = postHoc ? nil : RestartGuard.Online(mode: .v21, keepRaw: true)
-        let r1: RestartGuard.RollbackOnline? = postHoc ? nil : RestartGuard.RollbackOnline(inner: g1, tStart: tStart, tEnd: tEnd)
-        let ctlPass1 = postHoc ? DecodeControls(minProseChars: minP) : DecodeControls(minProseChars: minP, tStart: tStart, tEnd: tEnd)
+        let rb1: RestartGuard.RollbackOnline? = (postHoc || !carbon) ? nil : RestartGuard.RollbackOnline(inner: g1, tStart: tStart, tEnd: tEnd)
+        let r1: GenerationGuard? = rb1 ?? g1
+        let ctlPass1 = (postHoc || !carbon) ? DecodeControls(minProseChars: minP) : DecodeControls(minProseChars: minP, tStart: tStart, tEnd: tEnd)
         let gen1 = before(llm.generateControlled(maxTokens: op.maxTokens, sampler: sampler, controls: ctlPass1, ban: [],
                                                  seed: seed0, guard: r1, onToken: onToken))
         let tokens1 = llm.lastTokens
         let ctl1 = llm.lastCtl
         var raw = gen1
-        var fin = llm.lastStop || g1?.stopped == true || r1?.stopped == true   // an online stop is a cut: "stop" as the reference's
+        var fin = llm.lastStop || g1?.stopped == true || rb1?.stopped == true   // an online stop is a cut: "stop" as the reference's
         let pass1Fin = fin ? "stop" : "length"
         var cut: String? = nil
         let c1 = RestartGuard.cutV21(raw)
         if let r = c1.reason { fin = true; cut = "pass1:\(r)" }
         raw = (c1.reason != nil || RestartGuard.pyStrip(c1.text) != RestartGuard.pyStrip(raw)) ? c1.text : raw
         var rolled = false
-        if !postHoc {
+        if !postHoc && carbon {
             let rb1 = RestartGuard.cutTsRollback(raw, tStart: tStart, tEnd: tEnd)
             if let r = rb1.reason { raw = rb1.text; fin = true; rolled = true; cut = "pass1:\(r)" }
         }
@@ -99,7 +102,7 @@ final class OptionCDecoder {
             let (t, why): (String, String?) = c.reason != nil
                 ? (RestartGuard.pyRstrip(c.text), c.reason)
                 : ((RestartGuard.pyStrip(c.text) != RestartGuard.pyStrip(text) ? c.text : text), nil)
-            if postHoc { return (t, why) }
+            if postHoc || !carbon { return (t, why) }
             let rb = RestartGuard.cutTsRollback(t, tStart: tStart, tEnd: tEnd)
             if let rr = rb.reason { return (RestartGuard.pyRstrip(rb.text), why ?? rr) }
             return (t, why)
@@ -113,13 +116,13 @@ final class OptionCDecoder {
                 if OptionC.bodyChars(raw) >= minP { break }
                 let st = RestartGuard.state(RestartGuard.splitPlan(raw).body)
                 let rem = minP - OptionC.bodyChars(raw)
-                let banSec = st.todoSeen || (!postHoc && st.sections >= maxSections) || (tEnd > 0 && Double(st.maxTs) >= 0.82 * Double(tEnd))
+                let banSec = st.todoSeen || (!postHoc && carbon && st.sections >= maxSections) || (tEnd > 0 && Double(st.maxTs) >= 0.82 * Double(tEnd))
                 let n = max(96, Int(1.6 * Double(rem)) + 96)
                 beforeRound()
                 sync()
                 // No online guard here: the reference applies the meta guard BEFORE the restart guard, and an online stop
                 // would cut a round whose later meta line keeps the replayed text (Gate A online, moneyshow_20260616__p0).
-                let ctlRound = postHoc ? DecodeControls(minProseChars: rem) : DecodeControls(minProseChars: rem, tStart: tStart, tEnd: tEnd)
+                let ctlRound = (postHoc || !carbon) ? DecodeControls(minProseChars: rem) : DecodeControls(minProseChars: rem, tStart: tStart, tEnd: tEnd)
                 let new = before(llm.generateControlled(maxTokens: n, sampler: sampler, controls: ctlRound,
                                                         ban: banSec ? op.banSectionAfterPlan : [], seed: seed0 + 1000 * it + 1, guard: nil, onToken: onToken))
                 rounds.append(Round(round: it, rem: rem, banSection: banSec, maxTs: st.maxTs, newChars: new.utf16.count, stop: llm.lastStop, tokens: llm.lastTokens))
@@ -134,12 +137,12 @@ final class OptionCDecoder {
         // ---- a reply that stopped, was extended and ran out of tokens finishes by itself
         if !fin && pass1Fin == "stop" && !(cut?.hasPrefix("ext:") ?? false) && !metaCut && !rounds.isEmpty {
             let st = RestartGuard.state(RestartGuard.splitPlan(raw).body)
-            let banSec = st.todoSeen || (!postHoc && st.sections >= maxSections) || (tEnd > 0 && Double(st.maxTs) >= 0.82 * Double(tEnd))
+            let banSec = st.todoSeen || (!postHoc && carbon && st.sections >= maxSections) || (tEnd > 0 && Double(st.maxTs) >= 0.82 * Double(tEnd))
             beforeRound()
             sync()
             natural = true
             let g: RestartGuard.Online? = postHoc ? nil : RestartGuard.Online(mode: .v21, prefix: raw, keepRaw: true)
-            let r: RestartGuard.RollbackOnline? = postHoc ? nil : RestartGuard.RollbackOnline(inner: g, tStart: tStart, tEnd: tEnd, prefix: raw)
+            let r: GenerationGuard? = (postHoc || !carbon) ? g : RestartGuard.RollbackOnline(inner: g, tStart: tStart, tEnd: tEnd, prefix: raw)
             let new = before(llm.generateControlled(maxTokens: 300, sampler: sampler, controls: DecodeControls(minProseChars: 0),
                                                     ban: banSec ? op.banSectionAfterPlan : [], seed: seed0 + 7, guard: r, onToken: onToken))
             let (next, why) = cutOrRaw(raw + new)
