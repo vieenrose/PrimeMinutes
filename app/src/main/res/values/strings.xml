@@ -284,6 +284,7 @@
     <string name="tab_transcript">Transcript</string>
     <string name="summary_pending_hint">No summary yet — it appears here once processing finishes.</string>
     <string name="summary_missing_hint">No summary for this session — choose Re-summarize in the ⋮ menu to try again.</string>
+    <string name="summary_unsupported_hint">No summary on this phone: summaries need %1$d GB of RAM or more. The transcript is saved.</string>
 
     <string name="mic_capture_failed">Microphone failed — nothing was recorded. Close other apps using the mic and try again.</string>
     <string name="rec_storage_failed">Recording stopped — storage is full. Free some space and try again.</string>
@@ -390,6 +391,7 @@
     <string name="dl_consent_speech">• Speech recognition: %1$s</string>
     <string name="dl_consent_reader">• Summary model: %1$s</string>
     <string name="dl_consent_body">Downloaded once; after that every meeting is transcribed and summarized on this phone, offline.</string>
+    <string name="dl_consent_body_speech">Downloaded once; after that every meeting is transcribed on this phone, offline. This phone has too little memory for summaries, so meetings are saved as transcripts only.</string>
     <string name="dl_consent_metered">You are not on Wi‑Fi: this download may use your mobile data.</string>
     <string name="dl_consent_now">Download now</string>
     <string name="dl_consent_wifi_only">Wi‑Fi only</string>
@@ -745,6 +747,8 @@
     <string name="dl_part_speech">Speech recognition + speakers</string>
     <string name="dl_part_reader">Summary reader</string>
     <string name="dl_part_done">Done</string>
+    <string name="dl_part_ask">Ask model</string>
+    <string name="dl_error_dismiss">OK</string>
     <string name="settings_general">General</string>
     <string name="settings_ai_group">AI models</string>
     <string name="agent_status_summary_done">AI summary done</string>

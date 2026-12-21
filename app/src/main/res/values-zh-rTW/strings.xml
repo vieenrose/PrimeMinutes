@@ -276,6 +276,7 @@
     <string name="tab_transcript">逐字稿</string>
     <string name="summary_pending_hint">尚無摘要——處理完成後會顯示在這裡。</string>
     <string name="summary_missing_hint">此場次沒有摘要——可從選單選「重新摘要」再試一次。</string>
+    <string name="summary_unsupported_hint">這支手機不提供摘要：摘要需要 %1$d GB 以上記憶體。逐字稿已儲存。</string>
 
     <string name="mic_capture_failed">麥克風失效——未錄到任何聲音。請關閉其他使用麥克風的 App 後重試。</string>
     <string name="rec_storage_failed">錄音已停止——儲存空間已滿。請釋出空間後再試。</string>
@@ -384,6 +385,7 @@
     <string name="dl_consent_speech">• 語音辨識模型：%1$s</string>
     <string name="dl_consent_reader">• 摘要模型：%1$s</string>
     <string name="dl_consent_body">只需下載一次，之後所有會議都在這支手機上離線轉寫與摘要。</string>
+    <string name="dl_consent_body_speech">只需下載一次，之後所有會議都在這支手機上離線轉寫。這支手機的記憶體不足以產生摘要，會議只會儲存逐字稿。</string>
     <string name="dl_consent_metered">目前未連上 Wi‑Fi，下載可能會使用行動數據。</string>
     <string name="dl_consent_now">立即下載</string>
     <string name="dl_consent_wifi_only">僅限 Wi‑Fi</string>
@@ -731,6 +733,8 @@
     <string name="dl_part_speech">語音辨識＋講者</string>
     <string name="dl_part_reader">摘要模型</string>
     <string name="dl_part_done">完成</string>
+    <string name="dl_part_ask">問答模型</string>
+    <string name="dl_error_dismiss">好</string>
     <string name="settings_general">一般</string>
     <string name="settings_ai_group">AI 模型</string>
     <string name="agent_status_summary_done">AI 摘要已完成</string>

@@ -41,6 +41,10 @@ object ModelPrefetch {
     private val _progress = MutableStateFlow<Float?>(null)
     /** Fraction of the prefetch done while it runs, else null. */
     val progress: StateFlow<Float?> = _progress
+    private val _error = MutableStateFlow<String?>(null)
+    /** Why the last prefetch (or the Ask model fetch) stopped for good (disk full, gone), until dismissed or a new one starts. */
+    val error: StateFlow<String?> = _error
+    fun dismissError() { _error.value = null }
     /** Per-model fractions of the running prefetch (kind → bytes, fraction), in download order. */
     private val parts = java.util.LinkedHashMap<String, Part>()
     private fun part(kind: String, f: Float) { synchronized(parts) { parts[kind]?.let { parts[kind] = it.copy(fraction = f.coerceIn(0f, 1f)) } } }
@@ -113,6 +117,7 @@ object ModelPrefetch {
     @Synchronized private fun start(app: Context, p: DownloadPlan.Pending) {
         if (job?.isActive == true) return
         job = scope.launch {
+            _error.value = null
             Log.i(TAG, "prefetch ${SizeFormat.bytes(p.total)} (speech ${SizeFormat.bytes(p.speechBytes)}, AI notes ${SizeFormat.bytes(p.readerBytes)})")
             val agg = DownloadAggregate()
             report(0f, p.total)
@@ -148,7 +153,7 @@ object ModelPrefetch {
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        if (mm.isPermanent(e)) { Log.w(TAG, "prefetch stopped: ${e.message}"); break }
+                        if (mm.isPermanent(e)) { Log.w(TAG, "prefetch stopped: ${e.message}"); _error.value = e.message; break }
                         attempt++
                         Log.w(TAG, "prefetch paused ($attempt): ${e.message}")
                         report(last, p.total, paused = true)
@@ -184,7 +189,20 @@ object ModelPrefetch {
         askMutex.withLock {
             if (mm.llmReady(ask)) return
             Log.i(TAG, "fetching the Ask model ${ask.id}")
-            runCatching { mm.ensureLlmModel(ask) { } }.onFailure { Log.w(TAG, "Ask model fetch: ${it.message}") }
+            // Item 247: the Ask model shows its progress (a card line of its own) and a failure reaches the UI.
+            synchronized(parts) { parts["ask"] = Part("ask", ask.totalBytes, 0f) }
+            report(0f, ask.totalBytes)
+            try {
+                mm.ensureLlmModel(ask) { f -> part("ask", f); report(f, ask.totalBytes) }
+                part("ask", 1f)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Ask model fetch: ${e.message}")
+                _error.value = e.message?.let { "Ask: $it" }
+            } finally {
+                synchronized(parts) { parts.remove("ask") }
+                if (job?.isActive != true) report(null, 0L)
+            }
         }
     }
     private val askMutex = kotlinx.coroutines.sync.Mutex()

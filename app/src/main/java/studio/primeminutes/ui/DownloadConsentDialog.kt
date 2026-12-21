@@ -29,6 +29,7 @@ import studio.primeminutes.ui.theme.Spacing
 fun DownloadConsentDialog(
     pending: DownloadPlan.Pending,
     unmetered: Boolean,
+    summarize: Boolean = true,
     onNow: () -> Unit,
     onWifiOnly: () -> Unit,
     onLater: () -> Unit,
@@ -45,7 +46,7 @@ fun DownloadConsentDialog(
                 if (pending.speechBytes > 0) Text(stringResource(R.string.dl_consent_speech, SizeFormat.bytes(pending.speechBytes)))
                 if (pending.readerBytes > 0) Text(stringResource(R.string.dl_consent_reader, SizeFormat.bytes(pending.readerBytes)))
                 Spacer(Modifier.height(Spacing.sm))
-                Text(stringResource(R.string.dl_consent_body), style = MaterialTheme.typography.bodySmall, color = pal.Slate400)
+                Text(stringResource(if (summarize) R.string.dl_consent_body else R.string.dl_consent_body_speech), style = MaterialTheme.typography.bodySmall, color = pal.Slate400)
                 if (!unmetered) {
                     Spacer(Modifier.height(Spacing.sm))
                     Text(stringResource(R.string.dl_consent_metered), color = pal.WarningText, fontWeight = FontWeight.SemiBold)

@@ -119,6 +119,34 @@
    "in": "## 회의\n예산은 이십만 원입니다 [1:00].",
    "minutes": "",
    "out": "## 회의\n예산은 이십만 원입니다 [1:00]."
+  },
+  {
+   "fn": "title",
+   "name": "item 247: dangling 優 (first char of 優化) dropped",
+   "in": "尾牙活動規劃聚焦於外部專業樂團與抽賞流程優",
+   "minutes": "",
+   "out": "尾牙活動規劃聚焦於外部專業樂團與抽賞流程"
+  },
+  {
+   "fn": "title",
+   "name": "item 247: trailing 與 and a comma dropped",
+   "in": "預算控制與場地佈置與，",
+   "minutes": "",
+   "out": "預算控制與場地佈置"
+  },
+  {
+   "fn": "title",
+   "name": "item 247: whole word 最優 / 目的 kept",
+   "in": "搬遷方案最優",
+   "minutes": "",
+   "out": "搬遷方案最優"
+  },
+  {
+   "fn": "title",
+   "name": "item 247: 涉及 kept",
+   "in": "會議主題涉及",
+   "minutes": "",
+   "out": "會議主題涉及"
   }
  ]
 }

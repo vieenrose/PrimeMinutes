@@ -667,6 +667,7 @@ fun StudioScreen(
                     modifier = Modifier.padding(start = Gutter, end = Gutter, top = Spacing.sm),
                 )
             }
+            studio.primeminutes.ui.components.ModelDownloadError(Modifier.padding(start = Gutter, end = Gutter, top = Spacing.sm))
 
             // Status filter chips — pairs with multi-select for "clear all junk" (New → Select all → Delete).
             // A chip that would list exactly what "All" lists is noise, so it is left out; with
