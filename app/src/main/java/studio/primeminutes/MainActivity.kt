@@ -1153,6 +1153,7 @@ private fun TranscribeScreen(
     dlAsk?.let { (p, action) ->
         DownloadConsentDialog(
             pending = p, unmetered = dlUnmetered,
+            summarize = studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)),
             onNow = {
                 dlAsk = null
                 ModelPrefetch.setConsent(context, DownloadPlan.Consent.ANY_NETWORK)
@@ -1693,7 +1694,10 @@ private fun TranscribeScreen(
                     }
                 } else {
                     Text(
-                        stringResource(if (utterances.isEmpty()) R.string.status_no_speech else R.string.summary_missing_hint),
+                        if (utterances.isEmpty()) stringResource(R.string.status_no_speech)
+                        else if (!studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)))
+                            stringResource(R.string.summary_unsupported_hint, studio.primeminutes.core.models.LlmRegistry.RC2_MIN_RAM_GB)
+                        else stringResource(R.string.summary_missing_hint),
                         color = pal.Slate400,
                         modifier = Modifier.padding(top = Spacing.xxl),
                     )

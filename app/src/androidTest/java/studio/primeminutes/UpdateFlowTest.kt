@@ -38,12 +38,12 @@ class UpdateFlowTest {
     }
 
     @Test(timeout = 180_000) fun downloadsTheRealSignedReleaseApk() = runBlocking {
-        val url = "https://github.com/vieenrose/PrimeMinutes/releases/download/v0.4.2/primeminutes-v0.4.2.apk"
+        val url = "https://github.com/vieenrose/PrimeMinutes/releases/download/v0.59.2/primeminutes-v0.59.2.apk"
         var progress = 0f
         val apk = UpdateInstaller.download(ctx, url) { progress = it }
         Log.i(TAG, "downloaded ${apk.length()} bytes (progress=$progress)")
         assertTrue("the APK was written", apk.exists())
-        assertTrue("plausible APK size (~35 MB), got ${apk.length()}", apk.length() > 10_000_000)
+        assertTrue("plausible APK size (~8 MB, R8), got ${apk.length()}", apk.length() > 3_000_000)
         assertEquals("download reported 100%", 1f, progress, 0.001f)
         // An APK is a ZIP — it must start with the PK signature.
         val head = apk.inputStream().use { ByteArray(4).also { b -> it.read(b) } }

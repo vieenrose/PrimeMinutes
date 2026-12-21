@@ -367,6 +367,15 @@ class ModelManager(context: Context) {
         check(!spec.pendingArtifacts) { "${spec.id}: artifacts not published yet" }
         val dir = llmDir(spec).apply { mkdirs() }
         val marked = beginSet(dir, spec.revision, spec.files.keys + WEIGHT_CACHE)
+        // Item 247: refuse before the first byte when the phone cannot hold what is still missing (a 3.7 GB model would
+        // otherwise run for minutes and die on ENOSPC). Files another installed model already has are copied, not fetched,
+        // but a copy needs the space too, so they count.
+        val missing = spec.files.entries.sumOf { (rel, meta) ->
+            val dest = File(dir, rel)
+            if (marked && dest.length() == meta.first) 0L
+            else meta.first - File(dir, rel + PART_SUFFIX).length().coerceAtMost(meta.first)
+        }
+        requireSpace(dir, missing, spec.displayName)
         val total = spec.totalBytes
         var done = 0L
         spec.files.forEach { (rel, meta) ->
@@ -514,8 +523,19 @@ class ModelManager(context: Context) {
      *  a suspended app, a 5xx) is worth resuming from the partial file. */
     fun isPermanent(e: Throwable): Boolean {
         var t: Throwable? = e
-        while (t != null) { if (t is ModelNotFound) return true; t = t.cause }
+        while (t != null) { if (t is ModelNotFound || t is InsufficientStorage) return true; t = t.cause }
         return isOutOfSpace(e)
+    }
+
+    /** Not enough free space for a download: permanent (retrying cannot help), with the message the user reads. */
+    class InsufficientStorage(message: String) : java.io.IOException(message)
+
+    /** Throws [InsufficientStorage] when [dir]'s volume has less than [needed] bytes plus a safety margin free. */
+    fun requireSpace(dir: File, needed: Long, name: String) {
+        if (needed <= 0) return
+        val free = runCatching { android.os.StatFs(dir.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        if (free < needed + SPACE_MARGIN) throw InsufficientStorage(
+            "Not enough storage to download $name: it needs ${SizeFormat.bytes(needed + SPACE_MARGIN)} free and the phone has ${SizeFormat.bytes(free)}. Free up space and try again.")
     }
 
     /** True if [e] (or a cause) is an out-of-disk-space failure — retrying the download can't help. */
@@ -650,6 +670,8 @@ class ModelManager(context: Context) {
         // Mirrors models/manifest.json. All FOSS-licensed. LLM specs live in LlmRegistry.
         /** Suffix of the temp file a download streams into before it's verified and renamed into place. */
         private const val PART_SUFFIX = ".part"
+        /** Free space kept beyond a download's size (the app's own writes during and after it). */
+        private const val SPACE_MARGIN = 300L shl 20
 
         /** Dirs of backends dropped in 2026-07 (SenseVoice LiteRT + sherpa, Qwen3) and 2026-08
          *  (Nemotron — a held-out zh-TW bench showed it ~2x worse CER than X-ASR, and the app

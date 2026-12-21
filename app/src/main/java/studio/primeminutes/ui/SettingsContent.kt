@@ -125,6 +125,7 @@ fun SettingsContent(
         // The first-use model download in progress, with Cancel: Settings covers the library while it runs.
         val prefetch by studio.primeminutes.core.models.ModelPrefetch.status.collectAsState()
         prefetch?.let { st -> studio.primeminutes.ui.components.ModelDownloadCard(st, onCancel = { studio.primeminutes.core.models.ModelPrefetch.cancel() }) }
+        studio.primeminutes.ui.components.ModelDownloadError()
         // Redesign: the top level is one-line rows in grouped hairline blocks; a row opens its detail page.
         // The host (ConfigSheet) owns the page so its top-bar back and scroll follow it.
         val ownPage = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }

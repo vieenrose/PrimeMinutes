@@ -117,6 +117,13 @@ class CaptureSearchUiTest {
         return top >= list.top - 1 && bottom <= list.bottom + 1
     }
 
+    /** [shows], waited for: the list scrolls to a match with an animation, and in a full-suite run (a busier device) a read right
+     *  after waitForIdle() can land mid-scroll (item 247: the flaky findsBothScriptsAndStepsWithWraparound). */
+    private fun assertShows(unique: String, start: Int, end: Int) {
+        runCatching { compose.waitUntil(5_000) { runCatching { shows(unique, start, end) }.getOrDefault(false) } }
+        assertTrue("$unique [$start,$end) not inside the list", shows(unique, start, end))
+    }
+
     /** The highlighted ranges of the line holding [unique]; the current match is the opaque one. */
     private fun marks(unique: String): List<Pair<IntRange, Boolean>> {
         val text = line(unique)!!.config[SemanticsProperties.Text].first()
@@ -128,25 +135,25 @@ class CaptureSearchUiTest {
         host(meeting(60))
         openSearch("预算")
         counter(3, 3)   // following: the latest match first
-        assertTrue(shows("最後確認預算", 4, 6))
+        assertShows("最後確認預算", 4, 6)
         assertEquals(listOf((4 until 6) to true), marks("最後確認預算"))
         tap(R.string.search_prev)
         counter(2, 3)
-        assertTrue(shows("预算要再讨论", 0, 2))
+        assertShows("预算要再讨论", 0, 2)
         tap(R.string.search_prev)
         counter(1, 3)
-        assertTrue(shows("今年的預算", 3, 5))
+        assertShows("今年的預算", 3, 5)
         assertEquals(listOf((3 until 5) to true), marks("今年的預算"))
         tap(R.string.search_prev)
         counter(3, 3)   // wrapped around
-        assertTrue(shows("最後確認預算", 4, 6))
+        assertShows("最後確認預算", 4, 6)
         tap(R.string.search_next)
         counter(1, 3)
         // Latin text: any case.
         compose.onNode(hasSetTextAction()).performTextReplacement("BUDGET")
         compose.waitForIdle()
         counter(1, 1)
-        assertTrue(shows("The budget is final", 4, 10))
+        assertShows("The budget is final", 4, 10)
     }
 
     @Test fun newLinesChangeTheCountButNeitherTheViewNorTheMatch() {
@@ -211,19 +218,19 @@ class CaptureSearchUiTest {
         compose.runOnUiThread { window.layout(0, 0, 2200, 1080) }   // landscape
         compose.waitForIdle()
         counter(2, 3)
-        assertTrue(shows("预算要再讨论", 0, 2))
+        assertShows("预算要再讨论", 0, 2)
         tap(R.string.search_next)
         counter(3, 3)
-        assertTrue(shows("最後確認預算", 4, 6))
+        assertShows("最後確認預算", 4, 6)
         snapshot(meeting(64, said + mapOf(62 to "预算外的事情")))
         counter(3, 4)
         compose.runOnUiThread { window.layout(0, 0, 1080, 2200) }   // portrait again
         compose.waitForIdle()
         counter(3, 4)
-        assertTrue(shows("最後確認預算", 4, 6))
+        assertShows("最後確認預算", 4, 6)
         tap(R.string.search_next)
         counter(4, 4)
-        assertTrue(shows("预算外的事情", 0, 2))
+        assertShows("预算外的事情", 0, 2)
     }
 
     @Test fun aMatchDeepInALongLineShowsAtLargeText() {
@@ -232,6 +239,6 @@ class CaptureSearchUiTest {
         openSearch("預算")
         counter(1, 1)
         val at = long.indexOf("預算")
-        assertTrue(shows("開場白很長", at, at + 2))
+        assertShows("開場白很長", at, at + 2)
     }
 }

@@ -1,5 +1,7 @@
 package studio.primeminutes.ui.components
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,7 +50,7 @@ fun ModelDownloadCard(status: ModelPrefetch.Status, onCancel: () -> Unit, modifi
         // Redesign: one line + bar per model (speech, AI notes), then the overall state below.
         status.parts.forEach { pt ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(end = Spacing.sm, top = 4.dp)) {
-                Text(stringResource(if (pt.kind == "asr") R.string.dl_part_speech else R.string.dl_part_reader),
+                Text(stringResource(when (pt.kind) { "asr" -> R.string.dl_part_speech; "ask" -> R.string.dl_part_ask; else -> R.string.dl_part_reader }),
                     color = pal.Slate200, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 Text(if (pt.fraction >= 1f) stringResource(R.string.dl_part_done) else "${(pt.fraction * 100).toInt()}% · ${SizeFormat.bytes(pt.bytes)}",
                     color = if (pt.fraction >= 1f) studio.primeminutes.ui.theme.PrimeMinutesPalette.Success else pal.Slate400,
@@ -62,5 +64,19 @@ fun ModelDownloadCard(status: ModelPrefetch.Status, onCancel: () -> Unit, modifi
             // Interrupted (network lost, phone asleep): the partial files stay and it continues by itself.
             DownloadStatusBar(R.string.dl_paused, status.fraction, Modifier.padding(end = Spacing.sm))
         } else DownloadStatusBar(R.string.dl_prefetching, status.fraction, Modifier.padding(end = Spacing.sm))
+    }
+}
+
+/** Why a download stopped for good (not enough storage, gone from the server…): a dismissible line, nothing when there is no failure. */
+@Composable
+fun ModelDownloadError(modifier: Modifier = Modifier) {
+    val pal = LocalPrimeMinutesPalette.current
+    val err by ModelPrefetch.error.collectAsState()
+    err?.let { msg ->
+        Row(modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(pal.Fill).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(msg, color = pal.WarningText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = { ModelPrefetch.dismissError() }) { Text(stringResource(R.string.dl_error_dismiss)) }
+        }
     }
 }

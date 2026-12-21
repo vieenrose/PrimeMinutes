@@ -14,7 +14,26 @@ object ZhTidy {
     /** Title: stray Hangul / Kana letters out, spaces between two Han characters out, and a Han character written twice in a
      *  row once (優優 → 優) when that pair is nowhere in [minutes], the text the title was written from (董事會會議, 學生生活
      *  stay when the minutes have them), nor in [REDUP] (常常, 謝謝, 漸漸…). */
-    fun title(t: String, minutes: String): String = if (!isChinese(t)) t else collapseDoubles(joinHan(stripForeign(t)), minutes)
+    fun title(t: String, minutes: String): String = if (!isChinese(t)) t else trimTail(collapseDoubles(joinHan(stripForeign(t)), minutes))
+
+    /** Item 247: the title ends on a clean word. A title the model stopped early can end on the first character of a word
+     *  (`…抽賞流程優` for 優化 / 優於), a conjunction or a particle: those and trailing clause marks are dropped (the pairs of
+     *  [TAIL_BLOCK] are whole words and stay). Never empties the title below two characters. */
+    fun trimTail(t: String): String {
+        val c = t.codePoints().toArray()
+        var n = c.size
+        while (n > 2) {
+            val x = c[n - 1]
+            val pair = String(intArrayOf(c[n - 2], x), 0, 2)
+            val drop = x in TAIL_MARKS || (x in TAIL_DANGLE && isHan(c[n - 2]) && pair !in TAIL_BLOCK) || isGap(x)
+            if (drop) n-- else break
+        }
+        return if (n == c.size) t else String(c, 0, n)
+    }
+    private val TAIL_MARKS = "，、；：,;:".codePoints().toArray().toSet()
+    private val TAIL_DANGLE = "優針按依透與及並暨的之".codePoints().toArray().toSet()
+    private val TAIL_BLOCK = setOf("最優", "擇優", "卓優", "指針", "方針", "秒針", "時針", "分針", "打針", "磁針", "參與", "給與", "涉及", "普及",
+        "提及", "顧及", "波及", "目的", "標的", "有的", "別的", "總之", "反之", "之之", "的的")
 
     /** Minutes: stray Hangul / Kana letters out, spaces between two Han characters out (no de-duplication: prose has
      *  more legitimate reduplications than a title). Line breaks are kept. */

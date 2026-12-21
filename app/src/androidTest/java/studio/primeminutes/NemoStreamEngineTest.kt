@@ -38,6 +38,8 @@ class NemoStreamEngineTest {
         val inst = InstrumentationRegistry.getInstrumentation()
         val models = ModelManager(inst.targetContext)
         if (!models.asrReady(studio.primeminutes.core.models.AsrRegistry.DEFAULT_MS)) models.ensureAsrModels(studio.primeminutes.core.models.AsrRegistry.DEFAULT_MS) { }
+        // Item 247: a device without the host engine files (the x86_64 emulator image) skips instead of failing.
+        org.junit.Assume.assumeTrue("ASR host engine files missing", models.asrEngineFiles(studio.primeminutes.core.models.AsrRegistry.DEFAULT_MS) != null)
         val pcm = readWav16kMono(inst.context.assets.open("two-speaker.wav").use { it.readBytes() })
         val chunks = flow {
             var i = 0
@@ -82,6 +84,8 @@ class NemoStreamEngineTest {
         val inst = InstrumentationRegistry.getInstrumentation()
         val models = ModelManager(inst.targetContext)
         if (!models.asrReady(studio.primeminutes.core.models.AsrRegistry.DEFAULT_MS)) models.ensureAsrModels(studio.primeminutes.core.models.AsrRegistry.DEFAULT_MS) { }
+        // Item 247: a device without the host engine files (the x86_64 emulator image) skips instead of failing.
+        org.junit.Assume.assumeTrue("ASR host engine files missing", models.asrEngineFiles(studio.primeminutes.core.models.AsrRegistry.DEFAULT_MS) != null)
         val lit = models.asrEngineFiles(studio.primeminutes.core.models.AsrRegistry.DEFAULT_MS)?.litert ?: error("LiteRT ASR graphs missing")
         val files = models.asrEngineFiles(studio.primeminutes.core.models.AsrRegistry.DEFAULT_MS)!!.host
         val pcm = readWav16kMono(inst.context.assets.open("two-speaker.wav").use { it.readBytes() })
