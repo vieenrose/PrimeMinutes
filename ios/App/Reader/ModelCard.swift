@@ -632,7 +632,24 @@ enum ZhTidy {
     /// Title: stray Hangul / Kana letters out, spaces between two Han characters out, and a Han character written twice in a
     /// row once (優優 → 優) when that pair is nowhere in `minutes`, the text the title was written from (董事會會議, 學生生活 stay
     /// when the minutes have them), nor in `redup` (常常, 謝謝, 漸漸…).
-    static func title(_ t: String, minutes: String) -> String { isChinese(t) ? collapseDoubles(joinHan(stripForeign(t)), minutes) : t }
+    static func title(_ t: String, minutes: String) -> String { isChinese(t) ? trimTail(collapseDoubles(joinHan(stripForeign(t)), minutes)) : t }
+    /// Item 247: the title ends on a clean word (`…抽賞流程優` for 優化 / 優於): a trailing first-character-of-a-word, conjunction or
+    /// particle and trailing clause marks are dropped; the pairs of `tailBlock` are whole words and stay. Never below two characters.
+    static func trimTail(_ t: String) -> String {
+        let c = Array(t.unicodeScalars.map { $0.value })
+        var n = c.count
+        while n > 2 {
+            let x = c[n - 1]
+            let pair = str([c[n - 2], x])
+            let drop = tailMarks.contains(x) || (tailDangle.contains(x) && isHan(c[n - 2]) && !tailBlock.contains(pair)) || isGap(x)
+            if drop { n -= 1 } else { break }
+        }
+        return n == c.count ? t : str(Array(c[0..<n]))
+    }
+    private static let tailMarks: Set<UInt32> = Set("，、；：,;:".unicodeScalars.map { $0.value })
+    private static let tailDangle: Set<UInt32> = Set("優針按依透與及並暨的之".unicodeScalars.map { $0.value })
+    private static let tailBlock: Set<String> = ["最優", "擇優", "卓優", "指針", "方針", "秒針", "時針", "分針", "打針", "磁針", "參與", "給與", "涉及", "普及",
+        "提及", "顧及", "波及", "目的", "標的", "有的", "別的", "總之", "反之", "之之", "的的"]
     /// Minutes: stray Hangul / Kana letters out, spaces between two Han characters out (no de-duplication). Line breaks kept.
     static func prose(_ t: String) -> String { isChinese(t) ? joinHan(stripForeign(t)) : t }
 

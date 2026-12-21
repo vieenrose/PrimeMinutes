@@ -185,8 +185,12 @@ import Network
             defer { Task { @MainActor in self.askTask = nil } }
             guard !(await store.isComplete(ask)), await store.isComplete(reader) else { return }
             StatusLog.add("fetching Ask model \(ask.id)")
-            do { try await self.fetch(ask, "prefetch ask", onPause: { _ in }) { _, _ in } }
-            catch { StatusLog.add("ask model fetch: \(error)") }
+            // Item 247: the Ask model shows its progress in the status line and a failure reaches the UI.
+            do {
+                try await self.fetch(ask, "prefetch ask", onPause: { _ in }) { d, t in Task { @MainActor in self.screen.status = L("download_ask_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } }
+                await MainActor.run { self.screen.status = "" }
+            }
+            catch { StatusLog.add("ask model fetch: \(error)"); await MainActor.run { self.screen.status = L("download_failed", "\(error)") } }
         }
     }
     /// Cancel button on the progress card: stops both parts of the prefetch (the partial file stays for a resume).

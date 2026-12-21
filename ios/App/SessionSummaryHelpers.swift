@@ -206,7 +206,7 @@ private struct StaticSessionSummaryBody: View {
                         .padding(.top, 8)
                     }
                 } else {
-                    Vox.hint(L(busy ? "summary_pending_hint" : session.lines.isEmpty ? "status_no_speech" : "summary_missing_hint")).padding(.top, 12)
+                    Vox.hint(L(busy ? "summary_pending_hint" : session.lines.isEmpty ? "status_no_speech" : !Prefs.summarizerSupported ? "summary_unsupported" : "summary_missing_hint")).padding(.top, 12)
                 }
             }
         }.padding(.horizontal, Vox.gutter)
