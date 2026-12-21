@@ -1,0 +1,29 @@
+Prime Open-Source License (POSL) v1.0
+
+SPDX-License-Identifier: LicenseRef-Prime-Open-Source-1.0
+
+Copyright (c) 2026 Luigi LIU
+
+1. GRANT. Permission is hereby granted, free of charge, to any person or entity (a "Licensee") obtaining a copy of this software and associated documentation files (the "Work"), to deal in the Work without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Work, and to permit persons to whom the Work is furnished to do so, subject to the following conditions:
+
+2. COMMERCIAL USE REVENUE LIMIT.
+
+(a) The rights granted under this License for Commercial Use are conditioned on the Licensee and its Affiliates having Revenue below the Revenue Threshold.
+
+(b) "Commercial Use" means any use of the Work for direct or indirect commercial advantage or monetary compensation.
+
+(c) "Revenue" means the consolidated revenue of the Licensee and its Affiliates for the most recent four fiscal quarters, or, if greater, the most recent annualized revenue run-rate or annual revenue figure publicly announced or reported by the Licensee or its Affiliates.
+
+(d) "Revenue Threshold" means USD 50,000,000,000 (fifty billion United States dollars).
+
+(e) Any Commercial Use of the Work or a derivative work by or on behalf of a Licensee whose Revenue is at or above the Revenue Threshold is not licensed under this License; no license, permission, or right is granted for such Commercial Use.
+
+(f) Use for non-commercial, research, evaluation, or educational purposes is not restricted by this Section 2, regardless of Revenue.
+
+(g) "Affiliates" means any entities that control, are controlled by, or are under common control with the Licensee. "Control" means ownership of more than fifty percent (50%) of the voting interests or the power to direct management or policies.
+
+(h) A Licensee's rights for Commercial Use are determined by its Revenue at the time of use. If Revenue falls below the Revenue Threshold, rights for Commercial Use resume prospectively. Each recipient's rights under this License are determined by that recipient's own Revenue and Affiliates.
+
+3. NOTICE. The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Work.
+
+4. DISCLAIMER. THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK OR THE USE OR OTHER DEALINGS IN THE WORK.
