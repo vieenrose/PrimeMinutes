@@ -36,12 +36,15 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null || true
           yes | "$SDKM" "platform-tools" "platforms;android-37.1" "build-tools;35.0.0"
 
-      - name: Unit tests + instrumented suite compiles
-        run: ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --stacktrace
+      - name: Unit tests + instrumented suite compiles + lint
+        run: ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug --no-daemon --stacktrace
 
-      - name: Test report
+      - name: Test & lint reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: test-report
-          path: app/build/reports/tests/
+          name: ci-reports
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml

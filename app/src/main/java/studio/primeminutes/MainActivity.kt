@@ -152,6 +152,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import studio.primeminutes.ui.confirm
 import studio.primeminutes.ui.reject
 import studio.primeminutes.ui.toggleOn
@@ -631,6 +632,9 @@ private fun TranscribeScreen(
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val context = LocalContext.current
+    val resources = LocalResources.current
+    val currentResources by androidx.compose.runtime.rememberUpdatedState(resources)
+    val configuration = LocalConfiguration.current
     val s by vm.state.collectAsState()
     // The meeting-reading agent's live state, and the queue drain's (folded even while nobody watches).
     val agent = vm.agent
@@ -816,7 +820,7 @@ private fun TranscribeScreen(
                             f?.also { updateApk = it }
                         }
                         if (apk == null) {
-                            val msg = context.getString(R.string.update_download_failed)
+                            val msg = resources.getString(R.string.update_download_failed)
                             studio.primeminutes.ui.AppSnackbar.show(msg)
                         } else UpdateInstaller.install(context, apk)
                     }
@@ -1126,7 +1130,7 @@ private fun TranscribeScreen(
     fun processDownloaded(e: SessionLibrary.Entry) {
         if (RunRegistry.busy || vm.now.isRecording) {
             studio.primeminutes.online.ImportDownloads.markReady(e.id)
-            vm.notify(context.getString(R.string.dl_will_start))
+            vm.notify(resources.getString(R.string.dl_will_start))
         } else withModels { vm.processDownloaded(e) }
     }
     LaunchedEffect(Unit) {
@@ -1195,16 +1199,16 @@ private fun TranscribeScreen(
                 }, keepId)
             }
             vm.setStatus("")
-            if (entry == null) { vm.notify(context.getString(R.string.import_failed)); return@launch }
+            if (entry == null) { vm.notify(currentResources.getString(R.string.import_failed)); return@launch }
             vm.bumpRecents()
-            if (vm.now.isRecording || (vm.now.running && !vm.now.watchingQueue)) vm.notify(context.getString(R.string.share_received))
+            if (vm.now.isRecording || (vm.now.running && !vm.now.watchingQueue)) vm.notify(currentResources.getString(R.string.share_received))
             else vm.openSessionUri(Uri.fromFile(entry.sessionFile))
             // Quick Share / Files leave the original where it landed (Downloads): ours is a copy. Said once.
             val prefs = context.getSharedPreferences("share", android.content.Context.MODE_PRIVATE)
             if (fromOutside && !prefs.getBoolean("hint_original_shown", false)) {
                 prefs.edit().putBoolean("hint_original_shown", true).apply()
                 delay(1500)
-                vm.notify(context.getString(R.string.share_hint_original))
+                vm.notify(currentResources.getString(R.string.share_hint_original))
             }
         }
     }
@@ -1234,7 +1238,7 @@ private fun TranscribeScreen(
             if (u == null) return@collect
             // Consume exactly the value we observed (latest-share-wins, no lost update).
             if (!MainActivity.sharedAudioUri.compareAndSet(u, null)) return@collect
-            vm.setStatus(context.getString(R.string.status_importing))
+            vm.setStatus(currentResources.getString(R.string.status_importing))
             val local = withContext(Dispatchers.IO) { runCatching { copyToAppAudio(context, u) }.getOrNull() }
             if (local != null) {
                 val luri = Uri.fromFile(local)
@@ -1252,20 +1256,20 @@ private fun TranscribeScreen(
                             runCatching { context.contentResolver.getType(u) }.getOrNull(),
                             SessionViewModel.documentLabel(context, u), u.scheme == "content")
                     }) {
-                    local.delete(); vm.setStatus(context.getString(R.string.empty_status))
-                    vm.notify(context.getString(R.string.share_not_meeting))
+                    local.delete(); vm.setStatus(currentResources.getString(R.string.empty_status))
+                    vm.notify(currentResources.getString(R.string.share_not_meeting))
                     return@collect
                 }
                 // Written by a newer app: say so, then import it as plain audio.
-                if (man != null) vm.notify(context.getString(R.string.share_too_new))
+                if (man != null) vm.notify(currentResources.getString(R.string.share_too_new))
                 ImportRecovery.markStarted(context, local, SessionViewModel.documentLabel(context, u))
                 // Importing supersedes the open session/recording: a share arriving mid-recording
                 // must not silently kill a live capture — confirm first.
                 if (vm.now.isRecording || (vm.now.running && !vm.now.watchingQueue)) importConfirm = luri
                 else withModels { vm.launchAudio(luri) }
             } else {
-                vm.setStatus(context.getString(R.string.empty_status))
-                vm.notify(context.getString(R.string.import_failed))
+                vm.setStatus(currentResources.getString(R.string.empty_status))
+                vm.notify(currentResources.getString(R.string.import_failed))
             }
         }
     }
@@ -1274,7 +1278,7 @@ private fun TranscribeScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) vm.beginRecording()
-        else vm.notify(context.getString(R.string.mic_permission_required))
+        else vm.notify(currentResources.getString(R.string.mic_permission_required))
     }
     fun requestRecord() = withModels {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -1298,7 +1302,7 @@ private fun TranscribeScreen(
     }
 
     // --- Transcript text exports (portable TXT / SRT / VTT / Markdown + copy & share). ---
-    val speakerLabel: (Int) -> String = { sid -> s.speakerNames[sid]?.name ?: context.getString(R.string.speaker_n, sid + 1) }
+    val speakerLabel: (Int) -> String = { sid -> s.speakerNames[sid]?.name ?: resources.getString(R.string.speaker_n, sid + 1) }
     /** Model text (title, summary, actions, notes) as shown and exported: its S1, S2 become the
      *  transcript's speaker names, in the app's language. The saved text keeps S1, S2. */
     fun refs(text: String?, screen: Boolean = false): String? = text?.let { t ->
@@ -1312,7 +1316,7 @@ private fun TranscribeScreen(
     // Shared documents carry an old meeting's saved action items (new meetings have none: notes and actions
     // were retired with the v4 reader).
     fun exportActions(): studio.primeminutes.core.export.ExportNotes.Section? =
-        studio.primeminutes.core.export.ExportNotes.documentActions(context.getString(R.string.export_heading_actions), s.actionItems, null) { refs(it) ?: it }
+        studio.primeminutes.core.export.ExportNotes.documentActions(resources.getString(R.string.export_heading_actions), s.actionItems, null) { refs(it) ?: it }
     // Active utterance for the synced highlight: the line whose [start, end] holds the playhead.
     // In an inter-utterance gap (silence), switch to the next line at the gap's MIDPOINT so the
     // highlight anticipates upcoming speech instead of staying a line behind during the pause.
@@ -1580,7 +1584,7 @@ private fun TranscribeScreen(
         val cm = context.getSystemService(android.content.ClipboardManager::class.java)
         cm?.setPrimaryClip(android.content.ClipData.newPlainText("Prime Minutes summary", refs(sm)))
         copySummaryHaptic.confirm()
-        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.summary_copied)) }
+        scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.summary_copied)) }
     }
     val summaryCards: @Composable () -> Unit = {
         CompositionLocalProvider(
@@ -1716,14 +1720,14 @@ private fun TranscribeScreen(
     fun shareTitle(e: SessionLibrary.Entry) = e.title?.takeIf { it.isNotBlank() } ?: SessionLibrary.defaultTitle(context, e.createdAt)
     /** The PDF's content: the open meeting as shown (live AI notes included), any other from its file. */
     suspend fun pdfDocFor(e: SessionLibrary.Entry): studio.primeminutes.core.export.PdfExport.Doc? {
-        val loc = context.resources.configuration.locales[0]
+        val loc = configuration.locales[0]
         val open = s.libraryDir?.name == e.id && s.utterances.isNotEmpty()
         val utts: List<studio.primeminutes.core.events.TranscriptEvent.Utterance>
         val label: (Int) -> String
         val doc: studio.primeminutes.core.export.PdfExport.Doc
-        val sumH = context.getString(R.string.export_heading_summary)
-        val txH = context.getString(R.string.export_heading_transcript)
-        val back = context.getString(R.string.share_pdf_back)
+        val sumH = resources.getString(R.string.export_heading_summary)
+        val txH = resources.getString(R.string.export_heading_transcript)
+        val back = resources.getString(R.string.share_pdf_back)
         if (open) {
             utts = s.utterances; label = speakerLabel
             doc = studio.primeminutes.core.export.PdfExport.Doc(utts, label, refs(s.title) ?: shareTitle(e), emptyList(), refs(s.summary), sumH, txH,
@@ -1731,7 +1735,7 @@ private fun TranscribeScreen(
         } else {
             val c = withContext(Dispatchers.IO) { PrimeMinutesSession.peek(e.sessionFile)?.let { SessionLibrary.Content.of(it) } } ?: return null
             utts = c.utterances
-            label = { sid -> c.speakerNames[sid]?.name?.takeIf { it.isNotBlank() } ?: context.getString(R.string.speaker_n, sid + 1) }
+            label = { sid -> c.speakerNames[sid]?.name?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.speaker_n, sid + 1) }
             val known = utts.mapNotNull { it.speaker }.toSet().ifEmpty { null }
             val r: (String?) -> String? = { t -> t?.let {
                 studio.primeminutes.core.reader.SpeakerRefs.resolveNeutral(
@@ -1740,7 +1744,7 @@ private fun TranscribeScreen(
                     known = known,
                 )
             } }
-            val actH = context.getString(R.string.export_heading_actions)
+            val actH = resources.getString(R.string.export_heading_actions)
             val acts = studio.primeminutes.core.export.ExportNotes.actions(actH, c.actionItems) { r(it) ?: it }
                 ?: c.notes?.let { studio.primeminutes.core.llm.MeetingNotes.parse(it) }?.actions?.takeIf { it.isNotEmpty() }
                     ?.let { l -> studio.primeminutes.core.export.ExportNotes.actions(actH, l.joinToString("\n") { "- $it" }) { r(it) ?: it } }
@@ -1752,8 +1756,8 @@ private fun TranscribeScreen(
         val sec = maxOf(e.durationSec.toDouble(), utts.maxOfOrNull { it.endSec } ?: 0.0)
         val mins = maxOf(1, Math.round(sec / 60.0).toInt())
         val speakers = utts.mapNotNull { it.speaker }.distinct().map(label)
-        val meta = listOf("$date · " + context.getString(R.string.share_pdf_minutes, mins)) +
-            listOfNotNull(speakers.takeIf { it.isNotEmpty() }?.let { context.getString(R.string.share_pdf_speakers, it.joinToString(", ")) })
+        val meta = listOf("$date · " + resources.getString(R.string.share_pdf_minutes, mins)) +
+            listOfNotNull(speakers.takeIf { it.isNotEmpty() }?.let { resources.getString(R.string.share_pdf_speakers, it.joinToString(", ")) })
         return doc.copy(meta = meta)
     }
     /** The PDF and the .docx of [e], side by side in cache/share_pdf (built when the sheet opens: their sizes are shown). */
@@ -1779,7 +1783,7 @@ private fun TranscribeScreen(
         }
     }
     fun openShare(e: SessionLibrary.Entry) {
-        if (s.running && s.libraryDir?.name == e.id) { vm.notify(context.getString(R.string.session_share_failed)); return }
+        if (s.running && s.libraryDir?.name == e.id) { vm.notify(resources.getString(R.string.session_share_failed)); return }
         sharePdf = null; shareDocx = null; shareFor = e
         if (e.sessionFile.isFile) scope.launch { val (p, w) = buildDocs(e); if (shareFor?.id == e.id) { sharePdf = p; shareDocx = w } }
     }
@@ -1821,10 +1825,10 @@ private fun TranscribeScreen(
         sharePrep = scope.launch {
             try {
                 val files = prepareShare(e, what, attach, format)
-                if (files.isNullOrEmpty()) { vm.notify(context.getString(R.string.session_share_failed)); return@launch }
+                if (files.isNullOrEmpty()) { vm.notify(resources.getString(R.string.session_share_failed)); return@launch }
                 shareFor = null
                 run {
-                        val send = sendIntent(files, subject) ?: run { vm.notify(context.getString(R.string.session_share_failed)); return@launch }
+                        val send = sendIntent(files, subject) ?: run { vm.notify(resources.getString(R.string.session_share_failed)); return@launch }
                         when (where) {
                             studio.primeminutes.core.share.ShareKit.Where.NEARBY -> {
                                 // Quick Share: Samsung's (sharelive) or Google's (Play services' Nearby Share) activity.
@@ -1836,31 +1840,31 @@ private fun TranscribeScreen(
                                 if (qs != null) {
                                     send.setClassName(qs.activityInfo.packageName, qs.activityInfo.name)
                                     runCatching { context.startActivity(send) }.onFailure {
-                                        context.startActivity(Intent.createChooser(send.setComponent(null), context.getString(R.string.share_title)))
+                                        context.startActivity(Intent.createChooser(send.setComponent(null), resources.getString(R.string.share_title)))
                                     }
                                 } else {
-                                    vm.notify(context.getString(R.string.share_nearby_missing))
-                                    runCatching { context.startActivity(Intent.createChooser(send, context.getString(R.string.share_title))) }
+                                    vm.notify(resources.getString(R.string.share_nearby_missing))
+                                    runCatching { context.startActivity(Intent.createChooser(send, resources.getString(R.string.share_title))) }
                                 }
                             }
                             studio.primeminutes.core.share.ShareKit.Where.MAIL -> {
-                                send.putExtra(Intent.EXTRA_TEXT, context.getString(R.string.share_mail_body, subject))
+                                send.putExtra(Intent.EXTRA_TEXT, resources.getString(R.string.share_mail_body, subject))
                                 // Only mail apps (those answering SENDTO mailto:), each sent the SEND with the files attached.
                                 // (A SENDTO selector on a SEND_MULTIPLE matches nothing in the chooser.)
                                 val pm = context.packageManager
                                 val mailPkgs = pm.queryIntentActivities(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")), 0)
                                     .map { it.activityInfo.packageName }.distinct()
                                     .filter { pkg -> pm.queryIntentActivities(Intent(send).setPackage(pkg), 0).isNotEmpty() }
-                                if (mailPkgs.isEmpty()) vm.notify(context.getString(R.string.share_mail_none))
+                                if (mailPkgs.isEmpty()) vm.notify(resources.getString(R.string.share_mail_none))
                                 else {
                                     val targeted = mailPkgs.map { Intent(send).setPackage(it) }
                                     val go = if (targeted.size == 1) targeted[0]
-                                        else Intent.createChooser(targeted[0], context.getString(R.string.share_where_mail))
+                                        else Intent.createChooser(targeted[0], resources.getString(R.string.share_where_mail))
                                             .putExtra(Intent.EXTRA_INITIAL_INTENTS, targeted.drop(1).toTypedArray())
-                                    runCatching { context.startActivity(go) }.onFailure { vm.notify(context.getString(R.string.share_mail_none)) }
+                                    runCatching { context.startActivity(go) }.onFailure { vm.notify(resources.getString(R.string.share_mail_none)) }
                                 }
                             }
-                            else -> runCatching { context.startActivity(Intent.createChooser(send, context.getString(R.string.share_title))) }
+                            else -> runCatching { context.startActivity(Intent.createChooser(send, resources.getString(R.string.share_title))) }
                         }
                 }
             } catch (c: kotlinx.coroutines.CancellationException) {
@@ -2051,7 +2055,7 @@ private fun TranscribeScreen(
             utterances = utterances,
             stable = s.liveStable,
             agent = agent,
-            notice = s.status.takeIf { it != context.getString(R.string.status_recording) },
+            notice = s.status.takeIf { it != stringResource(R.string.status_recording) },
             onNextTalk = { vm.nextTalk() },
             onStop = { vm.stop() },
             onBack = { vm.showScreen(Screen.Studio) },
@@ -2156,7 +2160,7 @@ private fun TranscribeScreen(
                 onSettings = { vm.showConfigSheet(true) },
                 // No pre-decode here; the picker callback hands the build+write to the service.
                 onAskMeeting = if (askMeetingAvailable) ({ askMeeting = "" }) else null,
-                onShare = s.libraryDir?.takeIf { !s.running }?.let { d -> { SessionLibrary.byId(context, d.name)?.let { openShare(it) } ?: vm.notify(context.getString(R.string.session_share_failed)) } },
+                onShare = s.libraryDir?.takeIf { !s.running }?.let { d -> { SessionLibrary.byId(context, d.name)?.let { openShare(it) } ?: vm.notify(resources.getString(R.string.session_share_failed)) } },
                 scrollBehavior = sessionBarScroll,
                 // Redesign: the title sits in the content header (portrait); ⋯ gains rename, copy/edit summary, delete.
                 showTitle = twoPane,
@@ -2302,7 +2306,7 @@ private fun TranscribeScreen(
                 else MeetingHeader(
                     title = refs(s.title, screen = true) ?: meetingEntry?.let { it.title ?: SessionLibrary.defaultTitle(context, it.createdAt) } ?: "",
                     meta = listOfNotNull(
-                        meetingEntry?.let { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, context.resources.configuration.locales[0]).format(java.util.Date(SessionLibrary.meetingStart(it) ?: it.createdAt)) },
+                        meetingEntry?.let { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, configuration.locales[0]).format(java.util.Date(SessionLibrary.meetingStart(it) ?: it.createdAt)) },
                         (durationMs.takeIf { it > 0 } ?: meetingEntry?.durationSec?.times(1000))?.takeIf { it > 0 }?.let { fmtMs(it) },
                     ).joinToString(" · "),
                     speakers = speakerIds.map { it to speakerLabel(it) },
@@ -2407,8 +2411,8 @@ private fun TranscribeScreen(
         // Only on the Session screen: this snackbar carries a Re-summarize action.
         if (s.transcriptDirty && (!s.summary.isNullOrBlank() || s.actionItems != null) && !s.running && s.screen == Screen.Session) {
             val res = snackbarHostState.showSnackbar(
-                message = context.getString(R.string.transcript_changed_resummarize),
-                actionLabel = context.getString(R.string.re_summarize),
+                message = resources.getString(R.string.transcript_changed_resummarize),
+                actionLabel = resources.getString(R.string.re_summarize),
                 duration = SnackbarDuration.Long,
             )
             vm.clearTranscriptDirty()
@@ -2439,15 +2443,15 @@ private fun TranscribeScreen(
             // Informational only — deliberately NO action button: re-transcribing discards the
             // summary, hand edits and speaker names; the user takes that step through the ⋮ menu.
             snackbarHostState.showSnackbar(
-                message = context.getString(R.string.asr_language_changed),
+                message = resources.getString(R.string.asr_language_changed),
                 duration = SnackbarDuration.Long,
             )
         }
         if (!s.showConfigSheet && s.summaryStale && !s.summary.isNullOrBlank() && !s.running && s.screen == Screen.Session) {
             vm.clearSummaryStale()
             val res = snackbarHostState.showSnackbar(
-                message = context.getString(R.string.summary_settings_changed),
-                actionLabel = context.getString(R.string.re_summarize),
+                message = resources.getString(R.string.summary_settings_changed),
+                actionLabel = resources.getString(R.string.re_summarize),
                 duration = SnackbarDuration.Long,
             )
             if (res == SnackbarResult.ActionPerformed) vm.askRerun(studio.primeminutes.session.RerunAsk.REGENERATE_STALE)   // re-titles + re-extracts too
@@ -2506,7 +2510,7 @@ private fun TranscribeScreen(
     }
     val dlFailure by studio.primeminutes.online.ImportDownloads.failure.collectAsState()
     LaunchedEffect(dlFailure) {
-        dlFailure?.let { vm.notify(context.getString(R.string.dl_failed_reason, it)); studio.primeminutes.online.ImportDownloads.consumeFailure() }
+        dlFailure?.let { vm.notify(resources.getString(R.string.dl_failed_reason, it)); studio.primeminutes.online.ImportDownloads.consumeFailure() }
     }
     if (s.showPodcastSheet) androidx.compose.runtime.CompositionLocalProvider(studio.primeminutes.ui.LocalScreenScript provides screenScript) {
         PodcastSheet(onDismiss = { vm.showPodcastSheet(false) }, onOpenShow = { subsOpenId = it; subsOpen = true })
@@ -2516,7 +2520,7 @@ private fun TranscribeScreen(
         if (seamIdx !in 1 until us.size) { boundarySeam = null; return@let }
         val a = us[seamIdx - 1]; val b = us[seamIdx]
         val sm = remember(a, b) { studio.primeminutes.data.BoundaryEdits.seam(a, b) }
-        val nm = { sid: Int? -> sid?.let { s.speakerNames[it]?.name ?: context.getString(R.string.speaker_n, it + 1) } ?: "" }
+        val nm = { sid: Int? -> sid?.let { s.speakerNames[it]?.name ?: resources.getString(R.string.speaker_n, it + 1) } ?: "" }
         val col = { sid: Int? -> Color(speakerColorOn(sid ?: 0, pal.isDark)) }
         studio.primeminutes.ui.BoundaryEditorSheet(
             tokens = sm.tokens, starts = sm.starts, end = sm.end, initialSplit = sm.split,
@@ -2534,7 +2538,7 @@ private fun TranscribeScreen(
         val u = us[li]
         val toks = remember(u) { studio.primeminutes.data.BoundaryEdits.tokenize(u.text) }
         val starts = remember(u) { studio.primeminutes.data.BoundaryEdits.tokenStarts(u, toks) }
-        val nm = { sid: Int -> s.speakerNames[sid]?.name ?: context.getString(R.string.speaker_n, sid + 1) }
+        val nm = { sid: Int -> s.speakerNames[sid]?.name ?: resources.getString(R.string.speaker_n, sid + 1) }
         val col = { sid: Int -> Color(speakerColorOn(sid, pal.isDark)) }
         // The likeliest owner of the rest first: the neighbouring lines' other speaker, then the others,
         // then a new speaker.
@@ -2552,7 +2556,7 @@ private fun TranscribeScreen(
         )
     }
     mergeAsk?.let { (from, into) ->
-        val name = { sid: Int -> s.speakerNames[sid]?.name ?: context.getString(R.string.speaker_n, sid + 1) }
+        val name = { sid: Int -> s.speakerNames[sid]?.name ?: resources.getString(R.string.speaker_n, sid + 1) }
         AlertDialog(
             onDismissRequest = { mergeAsk = null },
             icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.MergeType, contentDescription = null) },
@@ -2699,7 +2703,7 @@ private fun TranscribeScreen(
             if (vm.now.exporting) {
                 vm.setExporting(false)
                 snackbarHostState.showSnackbar(
-                    message = context.getString(R.string.export_interrupted),
+                    message = currentResources.getString(R.string.export_interrupted),
                     duration = SnackbarDuration.Long,
                 )
             }

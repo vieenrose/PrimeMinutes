@@ -239,7 +239,7 @@ fun AskSheet(
                     stringResource(R.string.ask_meeting_earlier), style = MaterialTheme.typography.labelSmall,
                     color = pal.Slate400, modifier = Modifier.padding(top = 10.dp),
                 )
-                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val resources = androidx.compose.ui.platform.LocalResources.current
                 // The answer, the passages and the titles in the app's script; the questions stay as typed.
                 val cc = LocalScreenScript.current
                 val gen: (String) -> String = { cc?.gen?.invoke(it) ?: it }
@@ -262,7 +262,7 @@ fun AskSheet(
                     if (t.answer.isNotBlank()) androidx.compose.foundation.text.selection.SelectionContainer {
                         Text(
                             answerText(gen(t.answer), t.pool, pal.Sky, onOpenAt, withTitle = scope == null, title = gen,
-                                speakerN = { n -> ctx.getString(R.string.speaker_n, n) }),
+                                speakerN = { n -> resources.getString(R.string.speaker_n, n) }),
                             style = studio.primeminutes.ui.theme.TypeRole.readingBody(), color = pal.Slate200,
                         )
                     }
@@ -274,7 +274,7 @@ fun AskSheet(
                         t.excerpts.distinctBy { it.entry.id to it.sec / 60 }.forEach { x ->
                             Text(
                                 // In-meeting: the time and the passage's first words (the meeting is known; a saved turn has no text).
-                                if (scope != null) ReaderProtocol.formatTs(x.sec) + named(x.copy(text = cc?.tr?.invoke(x.text) ?: x.text), speakerN = { n -> ctx.getString(R.string.speaker_n, n) }).trim().replace('\n', ' ').let { if (it.isEmpty()) "" else "  $it" }
+                                if (scope != null) ReaderProtocol.formatTs(x.sec) + named(x.copy(text = cc?.tr?.invoke(x.text) ?: x.text), speakerN = { n -> resources.getString(R.string.speaker_n, n) }).trim().replace('\n', ' ').let { if (it.isEmpty()) "" else "  $it" }
                                 else "${x.entry.title?.let(gen) ?: x.entry.id} · ${ReaderProtocol.formatTs(x.sec)}",
                                 style = MaterialTheme.typography.labelMedium, color = pal.Sky,
                                 // Two lines: at large font a long meeting title ate the timestamp, so sources looked identical.

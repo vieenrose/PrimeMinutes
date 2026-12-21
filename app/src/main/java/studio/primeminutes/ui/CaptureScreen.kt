@@ -345,7 +345,6 @@ private fun AgentLine(
     readerDeferred: Boolean = false,
 ) {
     // The live notes name speakers as the booth does (S2 → 語者 2 / 说话人 2 / Speaker 2).
-    val ctx = LocalContext.current
     val known = utterances.mapNotNull { u -> u.speaker }.toSet().ifEmpty { null }
     CompositionLocalProvider(LocalSpeakerRefs provides { t ->
         studio.primeminutes.core.reader.SpeakerRefs.resolveNeutral(t, named = { null }, known = known)
