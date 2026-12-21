@@ -26,6 +26,8 @@
 "archive_of" = "Archive of %@";
 "download_speech" = "Speech models %1$@ / %2$@";
 "download_reader_p" = "Summary model %1$@ / %2$@";
+"download_ask_p" = "Ask model %1$@ / %2$@";
+"storage_insufficient" = "Not enough storage: the download needs %1$@ free and the iPhone has %2$@. Free up space and try again.";
 "reader_ready" = "Summary model ready";
 "download_failed" = "Download: %@";
 "load_failed" = "Loading failed";
@@ -356,6 +358,7 @@
 "dl_consent_speech" = "• Speech recognition: %1$@";
 "dl_consent_reader" = "• Summary model: %1$@";
 "dl_consent_body" = "Downloaded once; after that every meeting is transcribed and summarized on this phone, offline.";
+"dl_consent_body_speech" = "Downloaded once; after that every meeting is transcribed on this phone, offline. This iPhone has too little memory for summaries, so meetings are saved as transcripts only.";
 "dl_consent_metered" = "You are not on Wi‑Fi: this download may use your mobile data.";
 "dl_consent_now" = "Download now";
 "dl_consent_wifi_only" = "Wi‑Fi only";

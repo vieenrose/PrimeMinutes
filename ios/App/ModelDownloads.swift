@@ -106,6 +106,7 @@ import Network
             consentRequest = ConsentRequest(pending: DownloadPlan.pending(speechReady: false, speechBytes: ReaderModel.speech.totalBytes + Prefs.asrTarget.totalBytes, readerReady: false, readerBytes: Prefs.reader.totalBytes), unmetered: g == "wifi", action: nil)
             return
         }
+        if let c = Dev.env["VOX_DLCONSENT"] { consent = c == "wifi" ? .wifiOnly : .anyNetwork }   // DEV: a scripted run answers the size prompt itself
         let p = pending   // scripted runs (Dev.quiet) never get the size prompt over the screen under test: VOX_DLGATE is the way to show it
         if !Dev.quiet, gate.mayAutoPrompt(consent, p) { consentRequest = ConsentRequest(pending: p, unmetered: unmetered, action: nil) }
         else { maybePrefetch() }
@@ -185,8 +186,12 @@ import Network
             defer { Task { @MainActor in self.askTask = nil } }
             guard !(await store.isComplete(ask)), await store.isComplete(reader) else { return }
             StatusLog.add("fetching Ask model \(ask.id)")
-            do { try await self.fetch(ask, "prefetch ask", onPause: { _ in }) { _, _ in } }
-            catch { StatusLog.add("ask model fetch: \(error)") }
+            // Item 247: the Ask model shows its progress in the status line and a failure reaches the UI.
+            do {
+                try await self.fetch(ask, "prefetch ask", onPause: { _ in }) { d, t in Task { @MainActor in self.screen.status = L("download_ask_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } }
+                await MainActor.run { self.screen.status = "" }
+            }
+            catch { StatusLog.add("ask model fetch: \(error)"); await MainActor.run { self.screen.status = L("download_failed", "\(error)") } }
         }
     }
     /// Cancel button on the progress card: stops both parts of the prefetch (the partial file stays for a resume).

@@ -119,7 +119,17 @@ enum Dev {
     /// A scripted run (README shots, XCUITest, `simctl launch` over ssh) that nobody can answer a system permission
     /// alert for: every permission request the app makes on its own (notifications, contacts) and the download-size prompt
     /// stand down, so no alert opens over the screen under test. VOX_NONOTIF / VOX_SHOTS were the two older switches; VOX_UITEST is the test target's.
-    static var quiet: Bool { env["VOX_UITEST"] != nil || env["VOX_SHOTS"] != nil || env["VOX_NONOTIF"] != nil }
+    /// Item 247: on the Simulator these switches are read from the process environment even in a build without VOX_DEV (the
+    /// release-configuration simulator app a scripted run installs): there the `env` above is empty, the notification alert
+    /// stayed up and no import started. A device build never reads them (the Simulator is not a place a user installs from).
+    static var quiet: Bool {
+        #if targetEnvironment(simulator)
+        let e = ProcessInfo.processInfo.environment
+        #else
+        let e = env
+        #endif
+        return e["VOX_UITEST"] != nil || e["VOX_SHOTS"] != nil || e["VOX_NONOTIF"] != nil
+    }
 }
 
 enum StopFlag { nonisolated(unsafe) static var on = false }

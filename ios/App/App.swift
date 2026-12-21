@@ -222,7 +222,7 @@ struct DownloadConsent: ViewModifier {
         var lines = [L("dl_consent_total", SizeFormat.bytes(r.pending.total))]
         if r.pending.speechBytes > 0 { lines.append(L("dl_consent_speech", SizeFormat.bytes(r.pending.speechBytes))) }
         if r.pending.readerBytes > 0 { lines.append(L("dl_consent_reader", SizeFormat.bytes(r.pending.readerBytes))) }
-        lines.append(""); lines.append(L("dl_consent_body"))
+        lines.append(""); lines.append(L(Prefs.summarizerSupported ? "dl_consent_body" : "dl_consent_body_speech"))
         if !r.unmetered { lines.append(""); lines.append(L("dl_consent_metered")) }
         return lines.joined(separator: "\n")
     }

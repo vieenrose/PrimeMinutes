@@ -278,7 +278,20 @@ struct ReaderModel {
     }
 }
 
-enum ModelStoreError: Error { case badStatus(Int), size(String), hash(String), unpinned(String) }
+enum ModelStoreError: Error, CustomStringConvertible {
+    case badStatus(Int), size(String), hash(String), unpinned(String)
+    /// Item 247: not enough free space for what is left to download (needed includes a margin).
+    case insufficientStorage(needed: Int64, free: Int64)
+    var description: String {
+        switch self {
+        case .insufficientStorage(let n, let f): return L("storage_insufficient", SizeFormat.bytes(n), SizeFormat.bytes(f))
+        case .badStatus(let c): return "badStatus(\(c))"
+        case .size(let s): return "size(\(s))"
+        case .hash(let s): return "hash(\(s))"
+        case .unpinned(let s): return "unpinned(\(s))"
+        }
+    }
+}
 
 actor ModelStore {
     let root: URL
@@ -327,6 +340,15 @@ actor ModelStore {
             try? fm.removeItem(at: stamp)
         }
         let total = m.files.reduce(0) { $0 + $1.size }; var done: Int64 = 0
+        // Item 247: refuse before the first byte when the volume cannot hold what is still missing (+ 300 MB margin).
+        let missing = m.files.reduce(Int64(0)) { acc, f in
+            let p = d.appendingPathComponent(f.name)
+            if (try? fm.attributesOfItem(atPath: p.path)[.size] as? Int64) == f.size { return acc }
+            let part = (try? fm.attributesOfItem(atPath: p.appendingPathExtension("part").path)[.size] as? Int64) ?? 0
+            return acc + max(0, f.size - min(part, f.size))
+        }
+        if missing > 0, let free = try? d.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
+           free < missing + (300 << 20) { throw ModelStoreError.insufficientStorage(needed: missing + (300 << 20), free: free) }
         for f in m.files {
             let base = done
             try await fetch(m, f) { got in progress(base + got, total) }

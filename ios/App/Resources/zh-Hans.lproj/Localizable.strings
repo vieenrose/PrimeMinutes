@@ -26,6 +26,8 @@
 "archive_of" = "归档于 %@";
 "download_speech" = "语音模型 %1$@ / %2$@";
 "download_reader_p" = "摘要模型 %1$@ / %2$@";
+"download_ask_p" = "问答模型 %1$@ / %2$@";
+"storage_insufficient" = "存储空间不足：下载需要 %1$@ 可用空间，目前只有 %2$@。请先释放空间再试一次。";
 "reader_ready" = "摘要模型已就绪";
 "download_failed" = "下载失败：%@";
 "load_failed" = "加载失败";
@@ -356,6 +358,7 @@
 "dl_consent_speech" = "• 语音识别模型：%1$@";
 "dl_consent_reader" = "• 摘要模型：%1$@";
 "dl_consent_body" = "只需下载一次，之后所有会议都在这台手机上离线转写与摘要。";
+"dl_consent_body_speech" = "只需下载一次，之后所有会议都在这台手机上离线转写。这台 iPhone 的内存不足以生成摘要，会议只会保存转写文本。";
 "dl_consent_metered" = "当前未连接 Wi‑Fi，下载可能会使用移动数据。";
 "dl_consent_now" = "立即下载";
 "dl_consent_wifi_only" = "仅限 Wi‑Fi";
