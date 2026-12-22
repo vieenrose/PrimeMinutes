@@ -71,7 +71,14 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import studio.primeminutes.R
+import studio.primeminutes.core.ask.AskCitations
 import studio.primeminutes.core.ask.AskEngine
+import studio.primeminutes.core.ask.EtaEstimator
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.customActions
 import studio.primeminutes.core.embed.LibrarySearch
 import studio.primeminutes.core.reader.SpeakerRefs
 import studio.primeminutes.core.ask.AskHistory
@@ -81,7 +88,6 @@ import kotlinx.coroutines.launch
 import studio.primeminutes.core.library.SessionLibrary
 import studio.primeminutes.core.reader.ReaderProtocol
 import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
-import studio.primeminutes.ui.theme.PrimeMinutesPalette
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import studio.primeminutes.ui.theme.Spacing
@@ -90,8 +96,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import studio.primeminutes.core.library.LibraryCollections
-
-private val TOO_LONG = Regex("does not fit|too long|context", RegexOption.IGNORE_CASE)
 
 /** `[[entryId@sec]]` as AskEngine publishes the model's `[[k]]` tags (and a tolerant `[[id@sec]`/`[id@sec]`). */
 private val CITE_RE = Regex("""\[{1,2}([A-Za-z0-9_\-]+)@(\d+)]{1,2}""")
@@ -105,7 +109,7 @@ private val BULLET_RE = Regex("""(?m)^[ \t]*[*-][ \t]+""")
 /**
  * Ask (RAG, experimental): one conversation over the whole library. Opens with [question]
  * already asked; follow-ups go through the field at the bottom. Citations render as
- * "title · m:ss" and open the meeting there. Dismissing the sheet frees the reader model.
+ * `[n · m:ss]` and open the meeting there. Dismissing the sheet frees the reader model.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,6 +122,12 @@ fun AskSheet(
     scope: SessionLibrary.Entry? = null,
     /** Where it may look (≤ 3 levels, the first = where it was opened): a switch at the top; empty: [entries] / [scope]. */
     levels: List<LibraryCollections.AskLevel> = emptyList(),
+    /** Ask is refused while a job runs: the transcript search for the same words, one tap away. */
+    onSearch: ((String) -> Unit)? = null,
+    /** The running job's progress (0..1), for the wait shown while Ask is refused; null: unknown. */
+    jobFraction: Float? = null,
+    /** Which job that is: another job starts its time estimate over. */
+    jobKey: Any? = null,
 ) {
     var levelAt by remember { mutableStateOf(0) }
     val level = levels.getOrNull(levelAt)
@@ -141,7 +151,14 @@ fun AskSheet(
     // AskEngine.turns and are saved by the engine.
     var history by remember { mutableStateOf<List<AskEngine.Turn>>(emptyList()) }
     LaunchedEffect(scope?.id) {
-        history = scope?.let { e -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AskHistory.turns(e, AskHistory.load(e.dir)) } } ?: emptyList()
+        history = scope?.let { e ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { studio.primeminutes.core.embed.LibrarySearch.load(context, e) }
+                val lines = studio.primeminutes.core.embed.LibrarySearch.speakerLines(e)?.second.orEmpty()
+                // The saved history keeps times only: the snippet is read back from the transcript.
+                AskHistory.turns(e, AskHistory.load(e.dir)) { at -> lines.asSequence().dropWhile { it.endSec <= at }.take(3).joinToString(" ") { it.text } }
+            }
+        } ?: emptyList()
     }
     // Opened on an empty field: load the search model while the question is typed (its cold load was most of the retrieval).
     LaunchedEffect(Unit) { if (question.isBlank() && studio.primeminutes.core.embed.EmbedHost.ready(context)) studio.primeminutes.core.embed.EmbedHost.preload(context, 2) }
@@ -172,9 +189,16 @@ fun AskSheet(
         val l = levels[i]
         if (q.isNotBlank()) AskEngine.ask(context, l.entries, q, lang, l.meeting)
     }
+    // The refused question, kept so it can be searched or sent again once the job ends.
+    var refused by remember { mutableStateOf("") }
     fun send() {
         val q = followUp.trim(); if (q.isEmpty() || busy) return
-        followUp = ""; AskEngine.ask(context, entries, q, lang, scope)
+        followUp = ""; refused = q; AskEngine.ask(context, entries, q, lang, scope)
+    }
+    val eta = remember(jobKey) { EtaEstimator() }
+    var etaSec by remember(jobKey) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(jobKey, jobFraction) {
+        etaSec = jobFraction?.let { eta.add(it, android.os.SystemClock.elapsedRealtime()) }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = pal.Slate800) {
@@ -233,7 +257,7 @@ fun AskSheet(
                     Icon(Icons.Filled.Refresh, contentDescription = stringResource(if (scope != null) R.string.ask_meeting_clear else R.string.ask_reset), tint = pal.Slate400)
                 }
             }
-            if (levels.size > 1) AskScopeSwitch(levels, levelAt, enabled = !busy, onPick = ::switchLevel)
+            if (levels.isNotEmpty()) AskScopeSwitch(levels, levelAt, enabled = !busy, onPick = ::switchLevel)
             Column(
                 Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
             ) {
@@ -261,30 +285,39 @@ fun AskSheet(
                         )
                     }
                     // Selectable (long-press, then copy) like iOS's `.textSelection`; a tap on a citation still opens it.
+                    val answer = remember(t.answer) { AskCitations.normalize(t.answer) }
+                    val cited = remember(answer, t.pool) { AskCitations.cited(answer, t.pool) }
+                    // TalkBack cannot describe an inline link: each cited passage is also an action of the answer.
+                    val jumps = cited.map { x ->
+                        CustomAccessibilityAction(stringResource(R.string.ask_source_cd, x.sec / 60, x.sec % 60)) { onOpenAt(x.entry, x.at); true }
+                    }
                     if (t.answer.isNotBlank()) androidx.compose.foundation.text.selection.SelectionContainer {
                         Text(
-                            answerText(gen(t.answer), t.pool, pal.Sky, onOpenAt, withTitle = scope == null, title = gen,
+                            answerText(gen(answer), t.pool, cited, pal.Sky, onOpenAt,
                                 speakerN = { n -> resources.getString(R.string.speaker_n, n) }),
                             style = studio.primeminutes.ui.theme.TypeRole.readingBody(), color = pal.Slate200,
+                            modifier = Modifier.semantics { customActions = jumps },
                         )
                     }
-                    if (t.done && t.excerpts.isNotEmpty()) {
+                    if (t.done && t.excerpts.isNotEmpty()) AskSources(
+                        cited = cited, others = AskCitations.uncited(t.excerpts, cited), title = gen,
+                        snippet = { x -> named(x.copy(text = cc?.tr?.invoke(x.text) ?: x.text), speakerN = { n -> resources.getString(R.string.speaker_n, n) }).trim().replace('\n', ' ') },
+                        inMeeting = scope != null, onOpenAt = onOpenAt,
+                    )
+                }
+                // Nothing asked yet: three questions to start from.
+                if (history.isEmpty() && turns.isEmpty() && !busy) {
+                    val starters = if (scope != null) listOf(R.string.ask_starter_meeting_1, R.string.ask_starter_meeting_2, R.string.ask_starter_meeting_3)
+                    else listOf(R.string.ask_starter_library_1, R.string.ask_starter_library_2, R.string.ask_starter_library_3)
+                    starters.forEach { id ->
+                        val q = stringResource(id)
                         Text(
-                            stringResource(R.string.ask_sources), style = MaterialTheme.typography.labelSmall,
-                            color = pal.Slate400, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                            q, style = MaterialTheme.typography.bodyMedium, color = pal.Slate200,
+                            modifier = Modifier.padding(top = Spacing.sm).clip(CircleShape).background(pal.Fill)
+                                .clickable(role = Role.Button) { followUp = q; send() }
+                                .heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically)
+                                .padding(horizontal = 16.dp, vertical = 8.dp).testTag("ask-starter"),
                         )
-                        t.excerpts.distinctBy { it.entry.id to it.sec / 60 }.forEach { x ->
-                            Text(
-                                // In-meeting: the time and the passage's first words (the meeting is known; a saved turn has no text).
-                                if (scope != null) ReaderProtocol.formatTs(x.sec) + named(x.copy(text = cc?.tr?.invoke(x.text) ?: x.text), speakerN = { n -> resources.getString(R.string.speaker_n, n) }).trim().replace('\n', ' ').let { if (it.isEmpty()) "" else "  $it" }
-                                else "${x.entry.title?.let(gen) ?: x.entry.id} · ${ReaderProtocol.formatTs(x.sec)}",
-                                style = MaterialTheme.typography.labelMedium, color = pal.Sky,
-                                // Two lines: at large font a long meeting title ate the timestamp, so sources looked identical.
-                                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable(role = Role.Button) { onOpenAt(x.entry, x.at) }
-                                    .heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(vertical = 2.dp),
-                            )
-                        }
                     }
                 }
                 // The stage and the seconds since the question: a 20 s wait with a bare spinner looked hung.
@@ -293,23 +326,29 @@ fun AskSheet(
                     AskEngine.Phase.Retrieving -> stringResource(if (scope != null) R.string.ask_meeting_stage_searching else R.string.ask_stage_searching, secs)
                     is AskEngine.Phase.Reading -> stringResource(R.string.ask_stage_reading, p.excerpts, secs)
                     AskEngine.Phase.Answering -> stringResource(R.string.ask_stage_answering, secs)
-                    AskEngine.Phase.Busy -> stringResource(R.string.ask_busy)
+                    AskEngine.Phase.Busy -> stringResource(R.string.ask_busy) + etaSec?.let { e ->
+                        " · " + stringResource(R.string.ask_busy_eta, (e + 59) / 60)
+                    }.orEmpty()
                     is AskEngine.Phase.Failed -> stringResource(
                         // The engine's message is English and technical: say what to do about it instead.
-                        if (TOO_LONG.containsMatchIn(p.error)) R.string.ask_error_context else R.string.ask_failed)
+                        if (p.tooLong) R.string.ask_error_context else R.string.ask_error_generic)
                     AskEngine.Phase.Idle -> null
                 }
                 if (status != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
                     if (busy) { CircularProgressIndicator(Modifier.size(14.dp), color = pal.Sky, strokeWidth = 2.dp); Spacer(Modifier.width(Spacing.sm)) }
-                    // Polite live region: the stage and its seconds change under a streaming answer,
-                    // so a TalkBack user hears "searching 3 s" → "reading 5 s" → the failure without
-                    // hunting for the line (the transcript search's counter does the same).
+                    // Polite live region on the stage only: the description is the line as it was when the
+                    // stage began, so TalkBack is not interrupted by every second or ETA tick.
+                    val stage = remember(phase::class) { status }
                     Text(
                         status, style = MaterialTheme.typography.bodySmall,
-                        color = if (phase is AskEngine.Phase.Failed) PrimeMinutesPalette.Red else pal.Slate400,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = if (phase is AskEngine.Phase.Failed) pal.ErrorText else pal.Slate400,
+                        modifier = Modifier.semantics { contentDescription = stage; liveRegion = LiveRegionMode.Polite },
                     )
                 }
+                if (phase is AskEngine.Phase.Busy && onSearch != null) androidx.compose.material3.TextButton(
+                    onClick = { onSearch(refused.ifEmpty { followUp.ifBlank { question } }) },
+                    modifier = Modifier.testTag("ask-search-instead"),
+                ) { Text(stringResource(R.string.ask_search_instead)) }
                 Text(
                     stringResource(R.string.ask_disclaimer), style = MaterialTheme.typography.labelSmall,
                     color = pal.Slate400, modifier = Modifier.padding(top = Spacing.md),
@@ -347,7 +386,8 @@ fun AskSheet(
 @Composable
 private fun AskScopeSwitch(levels: List<LibraryCollections.AskLevel>, at: Int, enabled: Boolean, onPick: (Int) -> Unit) {
     val pal = LocalPrimeMinutesPalette.current
-    Row(Modifier.fillMaxWidth().padding(top = Spacing.sm).clip(CircleShape).background(pal.Fill).padding(3.dp).testTag("ask-scope")) {
+    Row(Modifier.fillMaxWidth().padding(top = Spacing.sm).clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
+        .background(pal.Fill).padding(3.dp).testTag("ask-scope")) {
         levels.forEachIndexed { i, l ->
             val on = i == at
             val name = stringResource(when (l.level) {
@@ -361,7 +401,7 @@ private fun AskScopeSwitch(levels: List<LibraryCollections.AskLevel>, at: Int, e
             })
             Text(
                 if (l.meeting != null) name else stringResource(R.string.ask_scope_count, name, l.entries.size),
-                style = MaterialTheme.typography.labelLarge, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                style = MaterialTheme.typography.labelLarge, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) pal.Slate200 else pal.Slate400,
                 modifier = Modifier.weight(1f).clip(CircleShape).background(if (on) pal.Slate800 else androidx.compose.ui.graphics.Color.Transparent)
                     .semantics { selected = on; role = Role.Tab }
@@ -382,16 +422,12 @@ private fun named(x: AskEngine.Excerpt, speakerN: (Int) -> String): String {
     return SpeakerRefs.resolve(x.text, { id -> names[id] ?: speakerN(id + 1) }, known.ifEmpty { null })
 }
 
-/** The answer with `[[id@sec]]` tags turned into superscript "title · m:ss" links. */
+/** The answer with `[[id@sec]]` tags turned into superscript `[n · m:ss]` links, n = the passage's place in [cited]. */
 private fun answerText(
-    raw: String, excerpts: List<AskEngine.Excerpt>, color: androidx.compose.ui.graphics.Color,
+    raw: String, excerpts: List<AskEngine.Excerpt>, cited: List<AskEngine.Excerpt>, color: androidx.compose.ui.graphics.Color,
     onOpenAt: (SessionLibrary.Entry, Double) -> Unit,
-    /** The meeting's title in the chip; the in-meeting Ask shows the time alone. */
-    withTitle: Boolean = true,
     /** The localized "Speaker N" (1-based) for a speaker without a custom name. */
     speakerN: ((Int) -> String)? = null,
-    /** A meeting title as shown (the app's script). */
-    title: (String) -> String = { it },
 ): AnnotatedString = buildAnnotatedString {
     var raw = BULLET_RE.replace(BOGUS_TAG_RE.replace(OPEN_TAG_RE.replace(raw, ""), ""), "• ").trimEnd()
     // The model writes speakers as its S-numbers (from the notes): name them as each cited meeting does.
@@ -400,9 +436,16 @@ private fun answerText(
         val (names, known) = LibrarySearch.speakers(e) ?: return@resolveCited null
         SpeakerRefs.Labels({ id -> names[id] ?: speakerN(id + 1) }, known.ifEmpty { null })
     }
+    raw = AskCitations.pairedBold(raw)
+    var bold = false
+    fun appendText(s: String) {
+        val runs = AskCitations.boldRuns(s, bold)
+        runs.forEach { (piece, b) -> if (b) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(piece) } else append(piece) }
+        bold = runs.last().second
+    }
     var last = 0
     for (m in CITE_RE.findAll(raw)) {
-        append(raw.substring(last, m.range.first).trimEnd(' '))
+        appendText(raw.substring(last, m.range.first).trimEnd(' '))
         last = m.range.last + 1
         // Checked against the excerpts the model was shown in this conversation: a tag pointing anywhere else is dropped silently.
         val x = AskEngine.cite(m.groupValues[1], m.groupValues[2].toIntOrNull() ?: 0, excerpts) ?: continue
@@ -414,7 +457,66 @@ private fun answerText(
             styles = TextLinkStyles(style = SpanStyle(color = color, background = color.copy(alpha = 0.12f), fontWeight = FontWeight.SemiBold,
                 fontSize = 0.68.em, baselineShift = BaselineShift(0.25f))),
             linkInteractionListener = { onOpenAt(e, x.at) },   // the passage's exact start (a tag carries whole seconds)
-        )) { append(if (withTitle) "\u2009${title(e.title ?: "").take(24)} · ${ReaderProtocol.formatTs(x.sec)}\u2009" else "\u2009${ReaderProtocol.formatTs(x.sec)}\u2009") }
+        )) { append("\u2009[${cited.indexOfFirst { it.entry.id == e.id && it.sec == x.sec } + 1}\u00A0·\u00A0${ReaderProtocol.formatTs(x.sec)}]\u2009") }
     }
-    append(raw.substring(last))
+    appendText(raw.substring(last))
+}
+
+/**
+ * The passages behind an answer: the cited ones under their meeting's title, numbered as their chips
+ * are; the others the search returned stay folded.
+ */
+@Composable
+private fun AskSources(
+    cited: List<AskEngine.Excerpt>, others: List<AskEngine.Excerpt>, title: (String) -> String,
+    snippet: (AskEngine.Excerpt) -> String, inMeeting: Boolean, onOpenAt: (SessionLibrary.Entry, Double) -> Unit,
+) {
+    val pal = LocalPrimeMinutesPalette.current
+    var open by remember { mutableStateOf(false) }
+    @Composable
+    fun source(x: AskEngine.Excerpt, label: String) {
+        val cd = stringResource(R.string.ask_source_cd, x.sec / 60, x.sec % 60)
+        val words = snippet(x)
+        Column(
+            Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = cd) { onOpenAt(x.entry, x.at) }
+                .heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(vertical = 4.dp),
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = pal.Sky)
+            if (words.isNotEmpty()) Text(
+                words, style = MaterialTheme.typography.bodySmall, color = pal.Slate400,
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+    }
+    @Composable
+    fun group(xs: List<AskEngine.Excerpt>, number: (AskEngine.Excerpt) -> String) {
+        xs.groupBy { it.entry.id }.values.forEach { ofOne ->
+            if (!inMeeting) ofOne.first().entry.let { e ->
+                Text(
+                    e.title?.let(title) ?: e.id, style = MaterialTheme.typography.labelMedium, color = pal.Slate200,
+                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            ofOne.forEach { source(it, number(it) + ReaderProtocol.formatTs(it.sec)) }
+        }
+    }
+    if (cited.isNotEmpty()) {
+        Text(
+            stringResource(R.string.ask_sources), style = MaterialTheme.typography.labelSmall,
+            color = pal.Slate400, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+        )
+        group(cited) { x -> "[${cited.indexOf(x) + 1}] " }
+    }
+    if (others.isNotEmpty()) {
+        Text(
+            stringResource(R.string.ask_other_sources, others.size) + if (open) " \u2303" else " \u2304",
+            style = MaterialTheme.typography.labelMedium, color = pal.Slate400,
+            modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }
+                // TalkBack reads "expanded" / "collapsed" from these actions.
+                .semantics { if (open) collapse { open = false; true } else expand { open = true; true } }
+                .heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).testTag("ask-other-sources"),
+        )
+        if (open) group(others) { "" }
+    }
 }

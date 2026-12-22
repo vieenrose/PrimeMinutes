@@ -677,7 +677,7 @@ object SessionReducer {
                 if (s.watchingQueue) s = s.copy(running = false)
                 s = s.copy(
                     watchingQueue = false, queueUtterances = emptyList(), queueTitle = null, queueSummary = null,
-                    queueItemId = queueItemId, queueFraction = 0f,
+                    queueItemId = queueItemId, queueFraction = 0f, queuePhase = SummaryPhase.IDLE,
                 )
                 emit(SessionEffect.QueueAgentReset(whole = true))
             }
@@ -687,6 +687,7 @@ object SessionReducer {
                     queueFraction = if (e.reset) e.fraction.coerceIn(0f, 0.99f) else maxOf(s.queueFraction, e.fraction.coerceAtMost(0.99f))
                 )
                 is TranscriptEvent.DownloadProgress -> s = s.copy(queueLabel = e.label, queueFraction = e.fraction)
+                is TranscriptEvent.PhaseChanged -> s = s.copy(queuePhase = e.phase)
                 is TranscriptEvent.Utterance -> s = s.copy(queueUtterances = s.queueUtterances + e)
                 is TranscriptEvent.UtteranceSnapshot -> s = s.copy(queueUtterances = e.utterances)
                 is TranscriptEvent.Title -> s = s.copy(queueTitle = e.title)

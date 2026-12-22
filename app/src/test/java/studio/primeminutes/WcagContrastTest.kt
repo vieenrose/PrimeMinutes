@@ -53,6 +53,11 @@ class WcagContrastTest {
     }
 
     @Test
+    fun runningStepSegmentStandsOutFromTheTrack() {
+        for ((theme, p) in themes) assertTrue("$theme running step", ratio(p.Sky, p.Slate700) >= 3f)
+    }
+
+    @Test
     fun speakerNamesReadOnTheirOwnWash() {
         val failures = mutableListOf<String>()
         for ((theme, p) in themes) for (speaker in SPEAKER_PAIRS.indices) {

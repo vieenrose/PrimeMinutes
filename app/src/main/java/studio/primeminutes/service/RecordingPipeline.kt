@@ -16,6 +16,7 @@ import studio.primeminutes.core.alerts.KeywordWatch
 import studio.primeminutes.core.asr.AsrEngine
 import studio.primeminutes.core.asr.SnapshotConverter
 import studio.primeminutes.core.audio.AudioRecorder
+import studio.primeminutes.core.audio.CaptureGuard
 import studio.primeminutes.core.audio.RecordingRecovery
 import studio.primeminutes.core.audio.WavIo
 import studio.primeminutes.core.audio.WavNormalizer
@@ -38,6 +39,8 @@ internal class RecordingPipeline(
     private val newRecorder: () -> AudioRecorder = { AudioRecorder(feed = devMicFeed(host.context)) },
 ) {
     private val ctx: Context get() = host.context
+
+    private fun freeBytes(): Long = runCatching { ctx.filesDir.usableSpace.takeIf { it > 0 } }.getOrNull() ?: -1L
 
     // Held so a stop request can end the capture promptly (the recorder polls it per block).
     @Volatile var stopRequested = false
@@ -71,6 +74,13 @@ internal class RecordingPipeline(
      * diarization + summarization over the full waveform.
      */
     suspend fun run() {
+        // Below the stop floor the capture would end at its first block: say why, and do not start.
+        if (CaptureGuard.lowDisk(freeBytes())) {
+            val msg = ctx.getString(R.string.capture_no_storage)
+            host.notifyCaptureStorage(msg)
+            host.emitEvent(TranscriptEvent.Failed(msg))
+            return
+        }
         val cfg = TranscriptionConfig.Holder.config
         val models = ModelManager(ctx)
         // NOT here: ensureEngineModels(). On a first run it downloads ~275 MB, and the mic used to
@@ -108,6 +118,14 @@ internal class RecordingPipeline(
         // process kill leaves the marker, which is exactly what signals "recover this recording".
         RecordingRecovery.markStarted(ctx, wav)
         RunRegistry.micLive(true)
+        // A call takes the mic: the notification says so (the in-app meter is all that showed it).
+        val releaseFocus = CaptureGuard.takeFocus(ctx) { lost ->
+            host.updateNotification(ctx.getString(when {
+                lost -> R.string.svc_paused_mic_in_use
+                !engineReady -> R.string.capture_offline_banner
+                else -> R.string.status_recording
+            }))
+        }
 
         // Set the live-capture status here (the engine no longer emits it), localized; this also
         // restores it after a model-download status was shown above.
@@ -126,8 +144,15 @@ internal class RecordingPipeline(
         val mic = kotlinx.coroutines.channels.Channel<FloatArray>(MIC_BUFFER_BLOCKS)
         val capture = host.scope.launch(Dispatchers.IO) {
             var lastLevelBucket = -1
+            // Polled per block (~128 ms); the free space is looked up every LOW_DISK_EVERY blocks.
+            var blocks = 0
+            var diskFull = false
+            val shouldStop = {
+                if (!diskFull && blocks++ % LOW_DISK_EVERY == 0) diskFull = CaptureGuard.lowDisk(freeBytes())
+                stopRequested || diskFull
+            }
             try {
-                recorder.record(wav) { stopRequested }.collect { chunk ->
+                recorder.record(wav, shouldStop).collect { chunk ->
                     var pk = 0f
                     for (v in chunk) { val a = if (v < 0f) -v else v; if (a > pk) pk = a }
                     val bucket = micLevelBucket(pk)
@@ -143,6 +168,12 @@ internal class RecordingPipeline(
                     // re-transcribable on request) and keep the mic draining + the graceful
                     // stop flag responsive.
                     if (!mic.trySend(chunk).isSuccess) liveDropped.set(true)
+                }
+                if (diskFull) {
+                    val msg = ctx.getString(R.string.capture_stopped_storage)
+                    studio.primeminutes.ui.AppSnackbar.show(msg)
+                    // Its own notification: the recording's is replaced by "processing" at once.
+                    host.notifyCaptureStorage(msg)
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -227,6 +258,7 @@ internal class RecordingPipeline(
             withContext(NonCancellable) { capture.cancelAndJoin() }
             alerts.close()
             RunRegistry.micLive(false)
+            releaseFocus()
             RecordingRecovery.clear(ctx)
             // Auto-save the finalized capture into the app library immediately — this `finally`
             // runs on a clean stop AND on cancellation (ACTION_STOP), so a recording can no longer
@@ -304,6 +336,7 @@ internal class RecordingPipeline(
         // the ASR decode before the mic loop is throttled. ~33 s absorbs slow segment decodes so live
         // capture never overruns the AudioRecord hardware buffer. See run().
         private const val MIC_BUFFER_BLOCKS = 256
+        private const val LOW_DISK_EVERY = 20
 
         /** Test builds (-PisolatedTestId) only: files/mic_feed.wav stands in for the mic, once. */
         fun devMicFeed(ctx: Context): File? = File(ctx.filesDir, "mic_feed.wav")

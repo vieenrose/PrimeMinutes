@@ -1,5 +1,8 @@
 package studio.primeminutes.ui
 
+import studio.primeminutes.R
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -227,6 +230,7 @@ fun CiteText(
         Text(text, style = style, color = color, modifier = modifier, maxLines = maxLines, overflow = overflow, onTextLayout = onTextLayout)
         return
     }
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val scale = MaterialTheme.typography.bodyLarge.fontSize.value / 16f
@@ -240,6 +244,8 @@ fun CiteText(
             val label = text.text.substring(range.start, range.end).trim()
             append(text.subSequence(last, range.start))
             val id = "cite-$i"
+            val secs = link.tag.removePrefix("anchor-").toIntOrNull() ?: 0
+            val spoken = resources.getString(R.string.cd_cite_seek, secs / 60, secs % 60)
             appendInlineContent(id, label)
             val size = measurer.measure(label, chip).size
             val height = with(density) { maxOf(20.dp.toPx(), size.height.toFloat()).toSp() }
@@ -247,7 +253,8 @@ fun CiteText(
             inline[id] = InlineTextContent(Placeholder(width, height, PlaceholderVerticalAlign.TextCenter)) {
                 Box(
                     Modifier.fillMaxSize().clip(RoundedCornerShape(Radius.Chip)).background(anchorColor.copy(alpha = 0.12f))
-                        .clickable(role = Role.Button) { link.linkInteractionListener?.onClick(link) },
+                        .clickable(role = Role.Button) { link.linkInteractionListener?.onClick(link) }
+                        .semantics { contentDescription = spoken },
                     contentAlignment = Alignment.Center,
                 ) { Text(label, style = chip, maxLines = 1) }
             }

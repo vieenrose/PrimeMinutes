@@ -212,15 +212,19 @@
     <string name="bg_open_oem">Open device settings</string>
 
     <!-- Interrupted-recording recovery dialog -->
-    <string name="recover_title">Recover interrupted recording?</string>
-    <string name="recover_message">A %s recording was interrupted before it finished. Finish transcribing it now?</string>
     <string name="recover_finish">Finish transcribing</string>
-    <string name="recover_discard">Discard</string>
-    <string name="resume_prompt_title">Resume the interrupted session?</string>
+    <string name="recovery_recording_queued">Your %s recording, interrupted last time, was saved and queued for transcription.</string>
+    <string name="recovery_recording_found">An interrupted %s recording was recovered.</string>
+    <string name="recovery_import_resumed">Continuing the import of “%s”, interrupted last time.</string>
+    <string name="recovery_busy">Finish this once the current recording or job is done.</string>
+    <string name="recovery_discard">Discard</string>
+    <string name="recovery_discard_title">Discard this import?</string>
+    <string name="recovery_discard_message">The app\'s copy of %1$s is deleted. The original file is not touched.</string>
+    <string name="recovery_import_found">Importing “%s” was interrupted. The file is kept.</string>
+    <string name="svc_paused_mic_in_use">Paused — microphone in use</string>
+    <string name="capture_no_storage">Not enough free storage to record. Free at least 80 MB and try again.</string>
+    <string name="capture_stopped_storage">Recording stopped and saved: storage is almost full</string>
     <string name="resume_prompt_message">“%s” was stopped before it finished. Resume where it left off?</string>
-    <string name="resume_prompt_later">Later</string>
-    <string name="recover_import_title">Finish the interrupted import?</string>
-    <string name="recover_import_message">Importing “%s” was interrupted before it finished. Transcribe it now?</string>
 
     <!-- Batch recording: "Next talk" + deferred processing queue -->
     <string name="cd_next_talk">Split &amp; next (save and start a new recording)</string>
@@ -345,6 +349,10 @@
     <string name="err_open_file">Could not open the file</string>
     <string name="err_no_decoder">This device has no decoder for %1$s audio</string>
     <string name="err_decode_failed">This device could not decode %1$s audio</string>
+    <string name="err_empty_media">This file is empty: it holds no audio.</string>
+    <string name="err_corrupt_media">This file cannot be decoded (damaged or unsupported format)</string>
+    <string name="pill_corrupt">Unreadable</string>
+    <string name="action_export_original">Export original file</string>
     <string name="network_error">Network error — check your connection and try again.</string>
     <plurals name="podcast_episodes">
         <item quantity="one">%d episode</item>
@@ -359,10 +367,19 @@
     <string name="ask_loading">Loading the model…</string>
     <string name="ask_thinking">Thinking…</string>
     <string name="ask_busy">Ask waits until the current recording, transcription or summary is done.</string>
+    <string name="ask_busy_eta">about %1$d min left</string>
     <string name="ask_no_model">The summary model is not downloaded yet (Settings › Storage).</string>
     <string name="ask_search_instead">Search transcripts</string>
     <string name="ask_unsupported_ram">Ask requires %1$d GB of RAM. Use Search to find anything in your transcripts.</string>
-    <string name="ask_failed">Couldn\'t answer this time. Please try again.</string>
+    <string name="ask_error_generic">Couldn\'t answer this time. Please try again.</string>
+    <string name="ask_source_cd">Jump to source at %1$d min %2$d s</string>
+    <string name="ask_other_sources">Show other retrieved passages (%d)</string>
+    <string name="ask_starter_meeting_1">What was decided?</string>
+    <string name="ask_starter_meeting_2">Who has to do what next?</string>
+    <string name="ask_starter_meeting_3">Which dates or amounts were mentioned?</string>
+    <string name="ask_starter_library_1">What was decided recently?</string>
+    <string name="ask_starter_library_2">What still needs to be done?</string>
+    <string name="ask_starter_library_3">Which meeting talked about the budget?</string>
     <string name="ask_error_context">Question or scope is too broad for on-device memory. Try narrowing the filter to fewer meetings.</string>
     <string name="ask_cancel">Stop</string>
     <string name="ask_followup_hint">Follow-up question…</string>
@@ -447,7 +464,9 @@
     <!-- People directory (docs/design/speaker-tags.md) -->
     <string name="people_who_is">Who is %s?</string>
     <string name="people_search_hint">Type a name…</string>
-    <string name="people_play_sample">Play this speaker</string>
+    <string name="people_sample_3s">Play 3 s sample</string>
+    <string name="cd_cite_seek">Jump to source at %1$d min %2$d s</string>
+    <string name="speaker_name_action">Name speakers</string>
     <string name="people_section_voice">Suggested by voice</string>
     <string name="people_section_here">In this meeting</string>
     <string name="people_section_recent">Recent</string>
@@ -851,10 +870,15 @@
     <string name="ask_scope_podcasts">Podcasts</string>
     <string name="ask_scope_meetings">Meetings</string>
     <string name="ask_scope_received">Received</string>
-    <string name="ask_scope_all">All</string>
+    <string name="ask_scope_all">All meetings</string>
     <string name="ask_scope_count">%1$s · %2$d</string>
     <string name="ask_scope_only">Answers only from these %d items</string>
-    <string name="queue_running">Processing · %1$s %2$d%%</string>
+    <string name="queue_step_1">Transcribing</string>
+    <string name="queue_step_2">Model reading</string>
+    <string name="queue_step_3">Writing summary</string>
+    <string name="queue_step_4">Title &amp; index</string>
+    <string name="queue_step_running">%1$d/4 %2$s · %3$s %4$d%%</string>
+    <string name="queue_paused_at">Paused at %1$d%% (audio and transcript kept)</string>
     <string name="queue_paused">Paused (%1$d)</string>
     <!-- Recording from outside the app: launcher shortcut, home-screen widget, Quick Settings tile. -->
     <string name="rec_entry_start">Start recording</string>

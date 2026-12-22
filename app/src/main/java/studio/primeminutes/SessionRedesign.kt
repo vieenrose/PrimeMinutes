@@ -1,5 +1,8 @@
 package studio.primeminutes
 
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.semantics.liveRegion
 import studio.primeminutes.core.events.SummaryPhase
 import studio.primeminutes.core.events.SummaryRunMeta
@@ -79,16 +82,28 @@ internal fun MeetingHeader(
     meta: String,
     speakers: List<Pair<Int, String>>,
     onTitleClick: (() -> Unit)?,
+    /** Set while no speaker has a name yet: offers to name them. */
+    onNameSpeakers: (() -> Unit)? = null,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val renameLabel = stringResource(R.string.action_rename)
     Column(Modifier.fillMaxWidth().padding(top = Spacing.xs, bottom = Spacing.md)) {
-        Text(
-            title, style = TypeRole.meetingTitle(), color = pal.Slate200,
-            modifier = Modifier.semantics { heading() }
-                .then(if (onTitleClick != null) Modifier.clickable(role = Role.Button, onClickLabel = renameLabel, onClick = onTitleClick) else Modifier)
-                .testTag("meeting-title"),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Two lines at most; a secondary clause (after ；) stays in the stored title, not in the header.
+            Text(
+                title.substringBefore('；').ifBlank { title }, style = TypeRole.meetingTitle(), color = pal.Slate200,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).semantics { heading() }
+                    .then(if (onTitleClick != null) Modifier.clickable(role = Role.Button, onClickLabel = renameLabel, onClick = onTitleClick) else Modifier)
+                    .testTag("meeting-title"),
+            )
+            // A visual cue only: the title itself carries the rename action for TalkBack.
+            if (onTitleClick != null) androidx.compose.material3.Icon(
+                Icons.Outlined.Edit, contentDescription = null, tint = pal.Ink3,
+                modifier = Modifier.padding(start = 6.dp).size(18.dp)
+                    .pointerInput(onTitleClick) { detectTapGestures { onTitleClick() } },
+            )
+        }
         Spacer(Modifier.height(Spacing.xs))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -97,6 +112,11 @@ internal fun MeetingHeader(
         ) {
             if (meta.isNotBlank()) Text(meta, style = TypeRole.meta(), color = pal.Slate400)
             speakers.forEach { (id, name) -> TintTag(name, Color(speakerColorOn(id, pal.isDark))) }
+            if (onNameSpeakers != null) Text(
+                stringResource(R.string.speaker_name_action), style = TypeRole.meta(), color = pal.Sky,
+                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onNameSpeakers)
+                    .heightIn(min = 48.dp).wrapContentHeight().padding(horizontal = Spacing.sm).testTag("meeting-name-speakers"),
+            )
         }
     }
 }

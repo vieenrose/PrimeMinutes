@@ -2,6 +2,8 @@ package studio.primeminutes.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +38,8 @@ fun DockedStrip(
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
     progress: Float? = null,
+    /** 1..4: a job's four steps as four segments, instead of the thin progress line. */
+    step: Int? = null,
     content: @Composable () -> Unit,
 ) {
     val pal = LocalPrimeMinutesPalette.current
@@ -53,7 +57,14 @@ fun DockedStrip(
             trailing?.invoke()
             Text("›", style = MaterialTheme.typography.titleMedium, color = pal.Slate400)
         }
-        if (progress != null && (progress > 0f || pal.isEink)) LinearProgressIndicator(
+        if (step != null) Row(Modifier.fillMaxWidth().height(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            for (i in 1..4) Box(Modifier.weight(1f).fillMaxHeight().background(when {
+                i < step -> PrimeMinutesPalette.Success
+                i == step -> pal.Sky   // the running step: >= 3:1 on the track
+                else -> pal.Slate700
+            }))
+        }
+        else if (progress != null && (progress > 0f || pal.isEink)) LinearProgressIndicator(
             progress = { progress }, color = PrimeMinutesPalette.Success, trackColor = pal.Slate700,
             modifier = Modifier.fillMaxWidth().height(2.dp),
         )

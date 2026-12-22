@@ -175,8 +175,9 @@ fun PersonPickerSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = pal.Slate200,
                     modifier = Modifier.weight(1f).semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (onPlaySample != null) IconButton(onClick = onPlaySample) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.people_play_sample), tint = pal.Sky)
+                if (onPlaySample != null) TextButton(onClick = onPlaySample, modifier = Modifier.testTag("speaker-sample")) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = pal.Sky)
+                    Text(stringResource(R.string.people_sample_3s), color = pal.Sky)
                 }
             }
             OutlinedTextField(
