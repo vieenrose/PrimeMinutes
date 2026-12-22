@@ -178,13 +178,11 @@ private struct SettingsAdvancedPage: View {
 private struct SettingsInferencePage: View {
     @ObservedObject var m: Model
     @State private var threads = Prefs.threads
-    @State private var benching = false
     @State private var benchTick = 0
-    @State private var benchFailed = false
     @State private var asrIndex = Double(AsrRegistry.latencies.firstIndex(of: Prefs.asrLatency) ?? 3)
     private var inferenceFooter: String {
         let capped: String = Prefs.capped ? "\n" + L("settings_inference_capped") : ""
-        let failed: String = benchFailed ? "\n" + L("settings_inference_failed") : ""
+        let failed: String = m.benchFailed ? "\n" + L("settings_inference_failed") : ""
         return L("threads_note", Prefs.effectiveThreads, Prefs.cores) + capped + failed + "\n" + L("settings_inference_hint")
     }
     var body: some View {
@@ -215,17 +213,18 @@ private struct SettingsInferencePage: View {
                     Stepper(L("threads_n", threads), value: Binding(get: { threads }, set: { threads = $0; Prefs.threads = $0 }), in: 2...max(2, Prefs.cores))
                 }
                 }.disabled(locked(m))
-                Button(L(benching ? "settings_inference_running" : "settings_inference_run")) {
+                Button(L(m.benching ? "settings_inference_running" : "settings_inference_run")) {
                     let previous = threads
-                    benching = true; benchFailed = false; threads = 0; Prefs.threads = 0
-                    Task {
+                    m.benching = true; m.benchFailed = false; threads = 0; Prefs.threads = 0
+                    Task { @MainActor [m] in
                         // No pick (benchmark failed): keep the user's previous choice and say so instead of silently going Auto.
-                        if await Prefs.runBench() == nil { threads = previous; Prefs.threads = previous; benchFailed = true }
-                        benchTick += 1; benching = false
+                        if await Prefs.runBench() == nil { Prefs.threads = previous; m.benchFailed = true }
+                        m.benching = false
                     }
-                }.disabled(benching || locked(m))
+                }.disabled(m.benching || locked(m))
             } header: { Text(L("settings_inference")) } footer: { Text(inferenceFooter).id(benchTick) }
         }
+        .onChange(of: m.benching) { threads = Prefs.threads; benchTick += 1 }
         .voxPage().navigationTitle(L("settings_advanced_inference")).navigationBarTitleDisplayMode(.inline)
     }
 }

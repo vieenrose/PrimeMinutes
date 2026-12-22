@@ -12,7 +12,7 @@ import AVFoundation
 
     @Published var recording = false { didSet { RunMarker.set(RunMarker.recording, recording); if !recording { micInterrupted = false; diskWatch?.cancel() } } }
     /// A call, Siri or another app holds the microphone: the recording stays open and resumes afterwards.
-    @Published private(set) var micInterrupted = false
+    @Published private(set) var micInterrupted = false { didSet { recorder?.interrupted = micInterrupted; if !micInterrupted { Notifier.micResumed() } } }
     /// The last recording was stopped because the disk was nearly full.
     @Published var diskStopped = false
     private var diskWatch: Task<Void, Never>?
@@ -32,7 +32,7 @@ import AVFoundation
     private let buffer = ChunkBuffer()
     private var liveBuffer: ChunkBuffer?
 
-    private var interruptObs: NSObjectProtocol?, activeObs: NSObjectProtocol?
+    private var interruptObs: NSObjectProtocol?, activeObs: NSObjectProtocol?, backgroundObs: NSObjectProtocol?
     /// Set from the tap until the recorder exists: a second tap during the permission prompt or the
     /// model download started a second recorder and a second job.
     private var startingRecord = false
@@ -98,9 +98,13 @@ import AVFoundation
             let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
             Task { @MainActor in
                 guard let self, self.recording else { return }
-                if type == .began { self.micInterrupted = true; if self.lostSince == nil { self.lostSince = Date() }; StatusLog.add("trace mic interrupted") }
+                if type == .began { self.micInterrupted = true; if self.lostSince == nil { self.lostSince = Date() }; StatusLog.add("trace mic interrupted"); if UIApplication.shared.applicationState != .active { Notifier.micPaused() } }
                 else if type == .ended { self.resumeMic() }
             }
+        }
+        // Interrupted in front, then left behind: nothing would say the recording is still paused.
+        backgroundObs = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in if let self, self.recording, self.micInterrupted { Notifier.micPaused() } }
         }
         activeObs = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.resumeMic() }

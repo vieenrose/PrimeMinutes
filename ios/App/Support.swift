@@ -23,6 +23,18 @@ enum Notifier {
         let c = UNMutableNotificationContent(); c.title = L("notif_session_ready"); c.body = title.isEmpty ? L("meeting") : title; c.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "session-ready", content: c, trigger: nil))
     }
+    /// A call took the mic and the app is not in front: the recording is paused until it is reopened.
+    /// Posted only with permission already given (never a prompt in the middle of a call).
+    static func micPaused() {
+        if Dev.quiet { return }
+        UNUserNotificationCenter.current().getNotificationSettings { s in
+            guard s.authorizationStatus == .authorized || s.authorizationStatus == .provisional else { return }
+            let c = UNMutableNotificationContent(); c.title = L("notif_mic_paused_title"); c.body = L("notif_mic_paused_body"); c.sound = .default
+            c.interruptionLevel = .timeSensitive
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "mic-paused", content: c, trigger: nil))
+        }
+    }
+    static func micResumed() { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["mic-paused"]) }
     /// Android: a queued item that could not be processed (it stays in the queue with Retry).
     static func failed(_ title: String) {
         let c = UNMutableNotificationContent(); c.title = L("svc_queue_item_failed", title); c.body = L("svc_queue_item_failed_hint"); c.sound = .default

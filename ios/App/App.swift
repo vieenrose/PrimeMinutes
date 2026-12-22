@@ -40,6 +40,9 @@ final class Model: ObservableObject {
     let runner: JobRunner
     let capture: CaptureController
     let imports: Imports
+    /// The CPU benchmark (Settings › Advanced): it outlives the page that started it.
+    @Published var benching = false
+    @Published var benchFailed = false
     /// A citation or a search passage opens this meeting at this time (consumed by the next SessionView).
     var openAt: (UUID, Double)?
     private var relays: [AnyCancellable] = []

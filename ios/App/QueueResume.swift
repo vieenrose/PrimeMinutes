@@ -62,6 +62,10 @@ enum MediaCheck {
         guard let s = seconds else { return true }
         return !(s.isFinite && s > 0)
     }
+    /// One failed open may be transient (the job is parked with a Retry); the second is permanent.
+    static func isPermanent(failedOpens: Int) -> Bool { failedOpens >= 2 }
+    /// A permanently corrupt file is not work: no background task, no place in the queue's count.
+    static func isWork(corrupt: Bool?) -> Bool { corrupt != true }
 }
 
 /// What the queue bar's "Process all" does with the waiting jobs. A job stopped by the user is parked (kept queued,
@@ -106,4 +110,11 @@ enum DiskGuard {
     static func free() -> Int64? {
         try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
     }
+}
+
+/// installTap raises an Objective-C exception (uncatchable from Swift) on a 0 Hz format: a call holds the input.
+enum MicTap {
+    static func usable(sampleRate: Double, channels: UInt32) -> Bool { sampleRate > 0 && channels > 0 }
+    /// A route change re-taps a live mic only; an interrupted one is re-tapped when the mic is taken back.
+    static func retapsOnRouteChange(interrupted: Bool) -> Bool { !interrupted }
 }

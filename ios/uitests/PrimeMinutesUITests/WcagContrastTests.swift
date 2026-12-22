@@ -64,6 +64,19 @@ final class WcagContrastTests: XCTestCase {
         XCTAssertLessThan(ratio(rgb(0xFFFFFF), rgb(P.accent.dark)), 4.5, "white on the dark accent is why the style exists")
     }
 
+    /// Wave 2: starter chips (accent on the tint), the accent wash, the warning notice and the edit pencil on a card.
+    func testWave2Pairs() {
+        for (mode, dark) in [("light", false), ("dark", true)] {
+            func v(_ p: P.Pair) -> [Double] { rgb(dark ? p.dark : p.light) }
+            XCTAssertGreaterThanOrEqual(ratio(v(P.accent), v(P.accentWash)), 4.5, "accent on the accent tint, \(mode)")
+            XCTAssertGreaterThanOrEqual(ratio(v(P.ink3), v(P.raised)), 4.5, "edit pencil on a card, \(mode)")
+            for (n, s) in [("bg", P.bg), ("raised", P.raised)] {
+                XCTAssertGreaterThanOrEqual(ratio(v(P.accent), mix(v(P.accent), v(s), 0.12)), 4.5, "accent on a 12% wash over \(n), \(mode)")
+                XCTAssertGreaterThanOrEqual(ratio(v(P.ink), mix(v(P.warning), v(s), 0.12)), 4.5, "ink on a warning notice over \(n), \(mode)")
+            }
+        }
+    }
+
     private func mix(_ top: [Double], _ under: [Double], _ a: Double) -> [Double] { zip(top, under).map { $0 * a + $1 * (1 - a) } }
 
     /// A speaker's name on its own 12 % wash, over the page and over a card.

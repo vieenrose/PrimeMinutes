@@ -29,7 +29,7 @@ import os
     @Published private(set) var reached = UserDefaults.standard.dictionary(forKey: "jobPercent") as? [String: Int] ?? [:]
     private func keepReached(_ d: [String: Int]) { reached = d; UserDefaults.standard.set(d, forKey: "jobPercent") }
     func syncQueue() async {
-        waiting = await queue.all; pending = waiting.count
+        waiting = await queue.all; pending = waiting.filter { MediaCheck.isWork(corrupt: $0.corrupt) }.count
         let ids = Set(waiting.map(\.id.uuidString)), kept = reached.filter { ids.contains($0.key) }
         if kept.count != reached.count { keepReached(kept) }
     }
@@ -497,8 +497,12 @@ import os
             let url = JobQueue.url(job)
             WavWriter.repair(url)
             let length = AudioDecode.duration(url)
-            guard let secs = length, !MediaCheck.isCorrupt(seconds: length) else { await corrupt(job); continue }
-            let left = await queue.count; pending = left; activeJob = job.id; jobProgress = 0; await syncQueue()
+            guard let secs = length, !MediaCheck.isCorrupt(seconds: length) else {
+                if await queue.openFailed(job.id) { await corrupt(job) }
+                else { parked.insert(job.id); failed[job.id] = L("queue_open_failed"); screen.status = L("queue_open_failed"); await syncQueue() }
+                continue
+            }
+            let left = await queue.workCount; pending = left; activeJob = job.id; jobProgress = 0; await syncQueue()
             if !continuedSubmitted { continuedSubmitted = true; BackgroundWork.continueInBackground(drain: drainCount) }
             if left > 1 { screen.status = L("queue_n", left) }
             let skipper = SilenceSkipper()

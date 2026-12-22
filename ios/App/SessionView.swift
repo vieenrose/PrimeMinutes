@@ -20,6 +20,7 @@ import AVFoundation
     }
     func toggle() {
         guard let p else { return }
+        abandonPreview()
         if p.isPlaying { p.pause(); playing = false; timer?.invalidate(); return }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default); try? AVAudioSession.sharedInstance().setActive(true)   // the recorder left .measurement, which plays very quietly
         p.play(); playing = true; engaged = true
@@ -37,25 +38,36 @@ import AVFoundation
     /// Playback speed (the compact bar's 1× button cycles 1 → 1.25 → 1.5 → 2 → 0.75).
     @Published var rate: Float = Float(Dev.env["VOX_RATE"] ?? "") ?? 1 { didSet { p?.rate = rate } }
     func cycleRate() { let r: [Float] = [1, 1.25, 1.5, 2, 0.75]; rate = r[((r.firstIndex(of: rate) ?? 0) + 1) % r.count] }
-    func seek(_ t: Double) { p?.currentTime = max(0, min(t, duration)); time = p?.currentTime ?? 0; engaged = true }
+    func seek(_ t: Double) { abandonPreview(); p?.currentTime = max(0, min(t, duration)); time = p?.currentTime ?? 0; engaged = true }
     /// A tap on a line or the end of a slider drag: the cursor moves there and playback starts from it.
     func seekPlay(_ t: Double) { seek(t); if !playing { toggle() } }
-    func stop() { previewStop?.cancel(); previewStop = nil; p?.stop(); timer?.invalidate(); playing = false }
-    func pause() { guard let p, p.isPlaying else { return }; p.pause(); playing = false; timer?.invalidate() }
-    /// Speaker-boundary editor preview: play [from, to] once, then pause (a newer preview cancels the older stop).
+    func stop() { abandonPreview(); p?.stop(); timer?.invalidate(); playing = false }
+    func pause() { abandonPreview(); guard let p, p.isPlaying else { return }; p.pause(); playing = false; timer?.invalidate() }
+    /// Speaker preview (voice sample, boundary editor): play [from, to] once at 1×, then give back the listening
+    /// position, the speed and whether it was playing. Any use of the player meanwhile keeps what the user chose.
     private var previewStop: Task<Void, Never>?
+    private var beforePreview: (time: Double, playing: Bool, engaged: Bool)?
     func preview(from a: Double, to b: Double) {
         guard let p else { return }
-        previewStop?.cancel()
+        let before = beforePreview ?? (p.currentTime, p.isPlaying, engaged)   // a second sample keeps the first position
         seek(a); if !p.isPlaying { toggle() }
+        p.rate = 1; beforePreview = before
         previewStop = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(max(0.3, b - a) * 1_000_000_000))
-            if Task.isCancelled { return }
-            self?.pause(); self?.previewStop = nil
+            if !Task.isCancelled { self?.endPreview() }
         }
     }
-    /// Closing the editor stops a preview that is still playing (it must not run on into the meeting).
-    func endPreview() { if previewStop != nil { previewStop?.cancel(); previewStop = nil; pause() } }
+    /// The sample is over, or its sheet closed (it must not run on into the meeting).
+    func endPreview() {
+        guard let before = beforePreview else { return }
+        pause()   // also ends the preview
+        seek(before.time); engaged = before.engaged
+        if before.playing { toggle() }
+    }
+    private func abandonPreview() {
+        guard beforePreview != nil else { return }
+        previewStop?.cancel(); previewStop = nil; beforePreview = nil; p?.rate = rate
+    }
 }
 
 /// One finished meeting: player, summary (timestamps seek), notes, searchable transcript, rename, share.

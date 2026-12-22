@@ -17,6 +17,8 @@ struct Job: Codable, Identifiable, Equatable {
     /// FAILED_CORRUPT: nothing can be decoded from the file. Permanent (persisted): never drained nor retried; the
     /// queue offers only to export the original or delete it.
     var corrupt: Bool? = nil
+    /// Opens that found nothing to decode (MediaCheck.isPermanent).
+    var failedOpens: Int? = nil
 }
 
 struct JobDownload: Codable, Equatable {
@@ -45,12 +47,21 @@ actor JobQueue {
     func contains(_ id: UUID) -> Bool { jobs.contains { $0.id == id } }
     func remove(_ id: UUID) { jobs.removeAll { $0.id == id }; persist() }
     /// The next job to process: one still downloading has no audio yet and waits for it.
-    func first(skipping: UUID? = nil) -> Job? { jobs.first { $0.id != skipping && $0.download == nil } }
+    func first(skipping: UUID? = nil) -> Job? { jobs.first { $0.id != skipping && $0.download == nil && MediaCheck.isWork(corrupt: $0.corrupt) } }
     func first(excluding: Set<UUID>) -> Job? { jobs.first { !excluding.contains($0.id) && $0.download == nil && $0.corrupt != true } }
+    /// Counts a failed open; true once the file is marked corrupt.
+    func openFailed(_ id: UUID) -> Bool {
+        guard let i = jobs.firstIndex(where: { $0.id == id }) else { return false }
+        jobs[i].failedOpens = (jobs[i].failedOpens ?? 0) + 1
+        let permanent = MediaCheck.isPermanent(failedOpens: jobs[i].failedOpens ?? 0)
+        if permanent { jobs[i].corrupt = true }
+        persist(); return permanent
+    }
     func markCorrupt(_ id: UUID) { if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].corrupt = true; persist() } }
     func update(_ j: Job) { if let i = jobs.firstIndex(where: { $0.id == j.id }) { jobs[i] = j; persist() } }
     func job(_ id: UUID) -> Job? { jobs.first { $0.id == id } }
     var count: Int { jobs.count }
+    var workCount: Int { jobs.filter { MediaCheck.isWork(corrupt: $0.corrupt) }.count }
     var all: [Job] { jobs }
     static func url(_ j: Job) -> URL { audioDir.appendingPathComponent(j.audio) }
 }

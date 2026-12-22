@@ -141,7 +141,7 @@ import Combine
                     let t = s.template
                     let asked = AskLanguage.asked(question, ui: ui, system: sys, answerIn: card.ask.answerIn)
                     let zh = want.hasPrefix("zh")
-                    var prompt = first ? t.p0 + card.withHeader(card.ask.system[sys] ?? Self.system(lang, card)) + t.p1 : t.p3
+                    var prompt = first ? t.p0 + card.withHeader(AskCite.systemPrompt(card.ask.system[sys] ?? Self.system(lang, card), answerKey: sys)) + t.p1 : t.p3
                     prompt += Self.excerptsAndQuestion(card, excerpts, zh, asked) + t.p2
                     let tPrompt = Date()
                     let toks = s.tokenize(prompt, special: true)
@@ -151,7 +151,7 @@ import Combine
                         || s.append(toks) < 0 {
                         StatusLog.add("ask: prompt does not fit the conversation (\(s.seqLength) + \(toks.count) + \(card.ask.answerTokens)): fresh conversation")
                         s.reset()
-                        let fresh = t.p0 + card.withHeader(card.ask.system[want] ?? Self.system(lang, card)) + t.p1 + Self.excerptsAndQuestion(card, excerpts, zh, AskLanguage.asked(question, ui: ui, system: want, answerIn: card.ask.answerIn)) + t.p2
+                        let fresh = t.p0 + card.withHeader(AskCite.systemPrompt(card.ask.system[want] ?? Self.system(lang, card), answerKey: want)) + t.p1 + Self.excerptsAndQuestion(card, excerpts, zh, AskLanguage.asked(question, ui: ui, system: want, answerIn: card.ask.answerIn)) + t.p2
                         DispatchQueue.main.async { AskEngine.shared.convKey = want }
                         if s.append(s.tokenize(fresh, special: true)) < 0 { throw ReaderError(description: "prompt does not fit") }
                     }
@@ -188,6 +188,7 @@ import Combine
                     let item = AskHistory.Item(q: question.trimmingCharacters(in: .whitespacesAndNewlines), a: a, t: Date().timeIntervalSince1970, x: excerpts.map { [Double($0.sec), $0.at] })
                     Task.detached { AskHistory.append(m.id, item) }
                 }
+            case .failure(let e) where Task.isCancelled: StatusLog.add("ask cancelled: \(e)")   // Cancel / a new question: no error to show
             case .failure(let e): publish(turns.last?.answer ?? "", done: true); StatusLog.add("ask failed: \(e)"); phase = .failed("\(e)")
             }
         }
@@ -280,7 +281,8 @@ final class AskHolder: @unchecked Sendable {
         let depth = p.routeMeetings > 0 ? max(p.perMeeting, p.routeDepth) : p.perMeeting
         let qv = EmbedHost.use(threads: 2, { $0.embed(EmbedPrompts.query(question)) }) ?? nil
         let dense = qv.map { LibrarySearch.dense(sessions, qv: $0, maxPassages: depth, snippetChars: 1200) } ?? []
-        let keyword = LibrarySearch.keyword(sessions, query: question, maxPassages: depth, snippetChars: 1200)
+        let english = Self.englishQuestion(question)
+        let keyword = Self.lexical(english, dense, LibrarySearch.keyword(sessions, query: question, maxPassages: depth, snippetChars: 1200))
         // "What did Mark say": the meetings Mark is linked in are routed first, and his lines get the note bonus
         // (retrieval only: the excerpts already carry "Mark:", the prompt is unchanged).
         let personMeetings = PeopleStore.meetingsNaming(question, sessions)
@@ -291,27 +293,28 @@ final class AskHolder: @unchecked Sendable {
         func trim(_ hs: [LibrarySearch.Hit]) -> [LibrarySearch.Hit] {
             hs.map { h in routed.contains(h.session.id.uuidString) ? h : LibrarySearch.Hit(session: h.session, score: h.score, passages: Array(h.passages.prefix(p.perMeeting))) }
         }
-        let english = Self.transcriptFirst(question, dense, keyword)
         let fused = AskEngine.fuse(trim(dense), trim(keyword), k: p.rrfK, noteBonus: english ? 0 : AskEngine.noteBonus) { id, sid in sid.map { personMeetings[id.uuidString]?.contains($0) == true } ?? false }
-        let ranked = Self.anchored(fused.filter { routed.contains($0.session.id.uuidString) } + fused.filter { !routed.contains($0.session.id.uuidString) }, question)
+        let inRoute: (AskEngine.Excerpt) -> Bool = { routed.contains($0.session.id.uuidString) }
+        let ranked = Self.anchored(fused.filter(inRoute) + fused.filter { !inRoute($0) }, question, routed: inRoute)
         let byId = Dictionary(sessions.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
         let items = ranked.map { AskSelect.Item(meeting: $0.session.id.uuidString, sec: $0.sec, at: $0.at, text: $0.text, score: $0.score, a: $0.a, b: $0.b) }
         func speak(_ x: AskSelect.Item) -> String { byId[x.meeting].map { Self.speakerText($0, x.a, x.b, x.text, card) } ?? x.text }
         var q = p
-        if english { q.noteShare = 0.15 }
+        q.noteShare = AskCite.noteShare(questionIsEnglish: english)
         let chosen = AskSelect.select(items, q, tokens: { self.count($0) }, src: AskTranscripts(byId: byId), prompt: speak)
         return chosen.compactMap { x in
             byId[x.meeting].map { AskEngine.Excerpt(session: $0, sec: x.sec, text: x.text, score: x.score, at: x.at, a: x.a, b: x.b, prompt: speak(x)) }
         }
     }
 
-    static func transcriptFirst(_ question: String, _ dense: [LibrarySearch.Hit], _ keyword: [LibrarySearch.Hit]) -> Bool {
-        AskCite.transcriptFirst(questionIsEnglish: AskLanguage.answerKey(question, ui: "") == "en",
-                                transcriptPassages: (dense + keyword).flatMap { $0.passages.filter { $0.kind == .chunk }.map(\.snippet) })
+    static func englishQuestion(_ question: String) -> Bool { AskLanguage.answerKey(question, ui: "") == "en" }
+    /// The keyword hits that join the ranking (AskCite.usesKeywords).
+    static func lexical(_ english: Bool, _ dense: [LibrarySearch.Hit], _ keyword: [LibrarySearch.Hit]) -> [LibrarySearch.Hit] {
+        AskCite.usesKeywords(questionIsEnglish: english, densePassages: dense.flatMap { $0.passages.filter { $0.kind == .chunk }.map(\.snippet) }) ? keyword : []
     }
     /// The fused passages with those holding the question's rare words first (AskCite.anchored).
-    static func anchored(_ xs: [AskEngine.Excerpt], _ question: String) -> [AskEngine.Excerpt] {
-        AskCite.anchored(xs, question: question, fold: { Keywords.fold($0, OpenCC.simplifiedChars) }, text: \.text)
+    static func anchored(_ xs: [AskEngine.Excerpt], _ question: String, routed: (AskEngine.Excerpt) -> Bool = { _ in true }) -> [AskEngine.Excerpt] {
+        AskCite.anchored(xs, question: question, fold: { Keywords.fold($0, OpenCC.simplifiedChars) }, text: \.text, routed: routed)
     }
 
     /// An excerpt's text as the model reads it when the card asks for speakers (Android AskEngine.speakerText): a
@@ -345,17 +348,17 @@ extension AskHolder {
         if !indexed, EmbedHost.ready, Dev.env["VOX_NOINDEX"] == nil { DispatchQueue.main.async { LibraryIndexer.shared.request(s) } }
         let qv = indexed ? (EmbedHost.use(threads: 2, { $0.embed(EmbedPrompts.query(question)) }) ?? nil) : nil
         let dense = qv.map { LibrarySearch.dense([s], qv: $0, maxPassages: depth, snippetChars: 1200) } ?? []
-        let keyword = LibrarySearch.keyword([s], query: question, maxPassages: depth, snippetChars: 1200, unindexed: true)
+        let english = Self.englishQuestion(question)
+        let keyword = Self.lexical(english, dense, LibrarySearch.keyword([s], query: question, maxPassages: depth, snippetChars: 1200, unindexed: true))
         StatusLog.add("ask this meeting: indexed \(indexed), dense \(dense.flatMap(\.passages).count), keyword \(keyword.flatMap(\.passages).count)")
         let speakers = PeopleStore.meetingsNaming(question, [s])[s.id.uuidString] ?? []
-        let english = Self.transcriptFirst(question, dense, keyword)
         let fused = AskEngine.fuse(dense, keyword, k: p.rrfK, noteBonus: english ? 0 : AskEngine.noteBonus) { _, sid in sid.map { speakers.contains($0) } ?? false }
         let ranked = Self.anchored(fused, question)
         let id = s.id.uuidString
         let items = ranked.map { AskSelect.Item(meeting: id, sec: $0.sec, at: $0.at, text: $0.text, score: $0.score, a: $0.a, b: $0.b) }
         func speak(_ x: AskSelect.Item) -> String { Self.speakerText(s, x.a, x.b, x.text, card) }
         var q = p
-        if english { q.noteShare = 0.15 }
+        q.noteShare = AskCite.noteShare(questionIsEnglish: english)
         let chosen = AskSelect.select(items, q, tokens: { self.countTokens($0) }, src: AskTranscripts(byId: [id: s], unindexed: true), prompt: speak)
         return chosen.map { AskEngine.Excerpt(session: s, sec: $0.sec, text: $0.text, score: $0.score, at: $0.at, a: $0.a, b: $0.b, prompt: speak($0)) }
     }
@@ -526,8 +529,8 @@ struct AskSheet: View {
             ForEach(1...3, id: \.self) { i in
                 let q = L((here != nil ? "ask_starter_meeting_" : "ask_starter_library_") + "\(i)")
                 Button { followup = q; send() } label: {
-                    Text(q).font(.subheadline).multilineTextAlignment(.leading).padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(Vox.accentTint, in: Capsule()).foregroundStyle(Vox.accent)
+                    Text(q).font(.subheadline).multilineTextAlignment(.leading).padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
+                        .background(Vox.accentTint, in: Capsule()).foregroundStyle(Vox.accent).contentShape(Capsule())
                 }.buttonStyle(.plain).accessibilityIdentifier("askStarter\(i)")
             }
         }
@@ -612,9 +615,9 @@ private struct AskSources: View {
     let open: (Session, Double) -> Void
     @State private var more = false
     var body: some View {
-        let cited = AskCite.cited(turn.answer, excerpts: turn.pool.map { AskCite.Ref($0.session.id.uuidString, $0.sec) }).map { turn.pool[$0] }
-        let ids = Set(cited.map(\.id))
-        let rest = turn.excerpts.filter { !ids.contains($0.id) }
+        let citedAt = AskCite.cited(turn.answer, excerpts: turn.pool.map { AskCite.Ref($0.session.id.uuidString, $0.sec) })
+        let cited = citedAt.map { turn.pool[$0] }
+        let rest = AskCite.uncited(excerpts: turn.excerpts.count, pool: turn.pool.count, cited: citedAt).map { turn.excerpts[$0] }
         var meetings: [Session] = []
         for x in cited where !meetings.contains(where: { $0.id == x.session.id }) { meetings.append(x.session) }
         return VStack(alignment: .leading, spacing: 8) {
@@ -666,6 +669,7 @@ private struct AskBusyRow: View {
             Button(L("search_transcript"), systemImage: "magnifyingglass", action: search).buttonStyle(.bordered).accessibilityIdentifier("askBusySearch")
         }
         .onAppear { first = (Date(), runner.jobProgress) }
+        .onChange(of: runner.activeJob) { _, _ in first = (Date(), runner.jobProgress) }   // another job: its own rate
     }
 }
 

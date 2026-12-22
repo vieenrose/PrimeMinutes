@@ -366,7 +366,7 @@ struct FlowLayout: Layout {
         arrange(proposal.width ?? .infinity, subviews).size
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (v, f) in zip(subviews, arrange(bounds.width, subviews).frames) {
+        for (v, f) in zip(subviews, arrange(bounds.width + 0.5, subviews).frames) {
             v.place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY), proposal: ProposedViewSize(f.size))
         }
     }

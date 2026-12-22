@@ -901,3 +901,6 @@
 "settings_page_advanced" = "進階與關於";
 "settings_advanced_inference" = "進階推論設定";
 "people_play_sample_3s" = "試聽 3 秒";
+"notif_mic_paused_title" = "錄音已暫停";
+"notif_mic_paused_body" = "通話或其他 App 正在使用麥克風。點一下重新開啟 Prime Minutes 以繼續錄音。";
+"queue_open_failed" = "無法開啟這個錄音，請再試一次。";

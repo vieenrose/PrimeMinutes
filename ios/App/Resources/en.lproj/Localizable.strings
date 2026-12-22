@@ -901,3 +901,6 @@
 "settings_page_advanced" = "Advanced and about";
 "settings_advanced_inference" = "Advanced inference";
 "people_play_sample_3s" = "Listen 3 s";
+"notif_mic_paused_title" = "Recording paused";
+"notif_mic_paused_body" = "A call or another app is using the microphone. Tap to reopen Prime Minutes and resume.";
+"queue_open_failed" = "Couldn’t open this recording. Try again.";

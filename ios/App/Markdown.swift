@@ -114,11 +114,11 @@ struct CiteText: View {
     @ViewBuilder private var content: some View {
         if #available(iOS 18.0, *) { marked().textRenderer(CiteCapsules()) } else { Text(text) }
     }
-    /// The `vox://<seconds>` anchors, once each: VoiceOver hears "jump to 1 min 12 s" instead of a bare number.
+    /// The `vox://` and `voxask://` anchors, once each: VoiceOver hears "jump to 1 min 12 s" instead of a bare number.
     private var cites: [(url: URL, secs: Int)] {
         var seen = Set<URL>()
         return text.runs.compactMap { run in
-            guard let u = run[Attr.Link.self], u.scheme == "vox", let s = u.host.flatMap(Int.init), seen.insert(u).inserted else { return nil }
+            guard let u = run[Attr.Link.self], let s = AskCite.seconds(of: u), seen.insert(u).inserted else { return nil }
             return (u, s)
         }
     }
