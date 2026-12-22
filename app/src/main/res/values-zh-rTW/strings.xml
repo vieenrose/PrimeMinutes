@@ -205,11 +205,17 @@
 
     <!-- 中斷錄音的復原 -->
     <string name="recover_finish">完成轉錄</string>
-    <string name="recovery_recording_queued">上次中斷的 %s 錄音已保存，並排入轉錄。</string>
+    <string name="recovery_recording_queued">上次中斷的 %s 錄音已儲存，並排入轉錄。</string>
     <string name="recovery_recording_found">已復原一段中斷的 %s 錄音。</string>
     <string name="recovery_import_resumed">繼續匯入上次中斷的「%s」。</string>
+    <string name="recovery_busy">請等目前的錄音或工作結束後再完成。</string>
+    <string name="recovery_discard">捨棄</string>
+    <string name="recovery_discard_title">要捨棄這次匯入嗎？</string>
+    <string name="recovery_discard_message">會刪除 App 內的 %1$s 複本，原始檔案不受影響。</string>
     <string name="recovery_import_found">「%s」的匯入中斷了，檔案仍保留著。</string>
-    <string name="capture_stopped_storage">儲存空間快滿了，錄音已停止並保存</string>
+    <string name="svc_paused_mic_in_use">已暫停 — 麥克風使用中</string>
+    <string name="capture_no_storage">儲存空間不足，無法錄音。請至少釋出 80 MB 後再試。</string>
+    <string name="capture_stopped_storage">儲存空間快滿了，錄音已停止並儲存</string>
     <string name="resume_prompt_message">「%s」在完成前被中斷。要從中斷處繼續嗎？</string>
 
     <!-- Batch recording: "Next talk" + deferred processing queue -->
@@ -338,6 +344,7 @@
     <string name="err_open_file">無法開啟檔案</string>
     <string name="err_no_decoder">此裝置無法解碼 %1$s 音訊（沒有對應的解碼器）</string>
     <string name="err_decode_failed">此裝置無法解碼 %1$s 音訊</string>
+    <string name="err_empty_media">這個檔案是空的，沒有任何音訊。</string>
     <string name="err_corrupt_media">無法解碼此檔案（已損毀或格式不支援）</string>
     <string name="pill_corrupt">無法讀取</string>
     <string name="action_export_original">匯出原檔</string>

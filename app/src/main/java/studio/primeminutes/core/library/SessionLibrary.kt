@@ -766,11 +766,29 @@ object SessionLibrary {
         }
     }.onFailure { Log.w(TAG, "could not move the decoded audio into ${entry.id}", it) }.getOrNull()
 
-    /** [file] (inside an entry) cannot be decoded: mark its entry so nothing retries it. False when [file]
-     *  is not a library file, or the mark could not be written. */
+    private const val DECODE_STRIKE = "decode_failed"
+
+    /** A decode of [dir]'s audio failed: true from the second time on. One failure may be the phone's
+     *  (media server restart, codecs exhausted), so it is not yet the file's. */
+    internal fun decodeStrike(dir: File): Boolean {
+        val f = File(dir, DECODE_STRIKE)
+        if (f.exists()) return true
+        runCatching { f.createNewFile() }
+        return false
+    }
+
+    /** "Try again" on an unreadable row. The strike stays: one more failure marks it again. */
+    fun clearCorrupt(entry: Entry): Boolean = synchronized(metaLock) {
+        val e = readMeta(entry.dir) ?: return false
+        runCatching { writeMeta(e.copy(corrupt = false)) }.isSuccess
+    }
+
+    /** [file] (inside an entry) cannot be decoded: after a second failure its entry is marked, so nothing
+     *  retries it by itself. True when it was marked. */
     fun markCorrupt(context: Context, file: File): Boolean = synchronized(metaLock) {
         val dir = file.parentFile?.takeIf { it.parentFile == root(context) } ?: return false
         val e = readMeta(dir) ?: return false
+        if (!decodeStrike(dir)) return false
         runCatching { writeMeta(e.copy(corrupt = true)) }.isSuccess
     }
 

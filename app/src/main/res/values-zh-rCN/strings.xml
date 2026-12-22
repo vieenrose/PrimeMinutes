@@ -208,7 +208,13 @@
     <string name="recovery_recording_queued">上次中断的 %s 录音已保存，并排队转写。</string>
     <string name="recovery_recording_found">已复原一段中断的 %s 录音。</string>
     <string name="recovery_import_resumed">继续导入上次中断的“%s”。</string>
+    <string name="recovery_busy">请等当前的录音或任务结束后再完成。</string>
+    <string name="recovery_discard">舍弃</string>
+    <string name="recovery_discard_title">要舍弃这次导入吗？</string>
+    <string name="recovery_discard_message">会删除 App 内的 %1$s 副本，原始文件不受影响。</string>
     <string name="recovery_import_found">“%s”的导入中断了，文件仍保留着。</string>
+    <string name="svc_paused_mic_in_use">已暂停 — 麦克风使用中</string>
+    <string name="capture_no_storage">存储空间不足，无法录音。请至少释放 80 MB 后再试。</string>
     <string name="capture_stopped_storage">存储空间快满了，录音已停止并保存</string>
     <string name="resume_prompt_message">“%s”在完成前被中断。要从中断处继续吗？</string>
 
@@ -338,6 +344,7 @@
     <string name="err_open_file">无法打开文件</string>
     <string name="err_no_decoder">此设备无法解码 %1$s 音频（没有对应的解码器）</string>
     <string name="err_decode_failed">此设备无法解码 %1$s 音频</string>
+    <string name="err_empty_media">这个文件是空的，没有任何音频。</string>
     <string name="err_corrupt_media">无法解码此文件（已损坏或格式不支持）</string>
     <string name="pill_corrupt">无法读取</string>
     <string name="action_export_original">导出原文件</string>

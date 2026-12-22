@@ -2,6 +2,7 @@ package studio.primeminutes.core.ask
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,7 +61,7 @@ object AskEngine {
         data class Reading(val excerpts: Int) : Phase()
         /** From the first token of the answer. */
         object Answering : Phase()
-        data class Failed(val error: String) : Phase()
+        data class Failed(val error: String, val tooLong: Boolean = false) : Phase()
 
         /** A question is being worked on (the sheet shows the stage and the seconds since [startedAt]). */
         val working: Boolean get() = this is Retrieving || this is Reading || this is Answering
@@ -99,6 +100,8 @@ object AskEngine {
         val routeMeetings: Int = 2,
         val routeDepth: Int = 16,
         val rrfK: Float = RRF_K,
+        /** Summary notes may take at most this share of [budgetTokens]; null: no cap. */
+        val noteShare: Float? = null,
     ) {
         companion object {
             /** The retrieval before meeting routing (8 fused passages, ≤ 1 500 tokens): DEV before/after timings. */
@@ -215,6 +218,7 @@ object AskEngine {
             }
             val n = price(c)
             if (used + n > p.budgetTokens) continue
+            if (c.a < 0 && p.noteShare != null && out.filter { it.a < 0 }.sumOf { cost.getValue(it) } + n > p.budgetTokens * p.noteShare) continue
             out += c; cost[c] = n; used += n
         }
         if (src == null) return out
@@ -350,7 +354,13 @@ object AskEngine {
                         s.reset()
                         convLang = answerLang
                         val fresh = t.p0 + system(answerLang, card) + t.p1 + excerptsAndQuestion(card, excerpts, answerLang, asked(card, question, uiLanguage, answerLang)) + t.p2
-                        if (s.append(s.tokenize(fresh, special = true)) < 0) error("prompt does not fit")
+                        val freshToks = s.tokenize(fresh, special = true)
+                        if (s.append(freshToks) < 0) {
+                            // A cancel also refuses the append: that is no error to show.
+                            kotlin.coroutines.coroutineContext.ensureActive()
+                            if (AskCitations.overflows(freshToks.size, engine?.context ?: 0)) throw PromptTooLong()
+                            error("the model refused the prompt")
+                        }
                     }
                     val pre = engine?.lastStats   // the prompt's prefill (append runs its own generate call)
                     val t0 = System.nanoTime()
@@ -385,10 +395,12 @@ object AskEngine {
             } catch (e: Exception) {
                 Log.w(TAG, "ask failed", e)
                 publish(currentAnswer(), done = true)
-                _phase.value = Phase.Failed(e.message ?: e.javaClass.simpleName)
+                _phase.value = Phase.Failed(e.message ?: e.javaClass.simpleName, tooLong = e is PromptTooLong)
             }
         }
     }
+
+    private class PromptTooLong : IllegalStateException("prompt does not fit")
 
     /** Stops the answer in progress (the model stays loaded for a follow-up). */
     fun cancel() { session?.cancel(); job?.cancel(); job = null }
@@ -432,7 +444,8 @@ object AskEngine {
         val qv = EmbedHost.use(app, 2) { it.embed(Embedder.Prompts.query(question)) }
         val t1 = System.nanoTime()
         val dense = if (qv != null) LibrarySearch.dense(app, entries, qv, maxPassages = depth, snippetChars = 1200) else emptyList()
-        val keyword = LibrarySearch.keyword(app, entries, question, maxPassages = depth, snippetChars = 1200)
+        val english = AskRanking.englishQuestion(question)
+        val keyword = lexical(english, dense, LibrarySearch.keyword(app, entries, question, maxPassages = depth, snippetChars = 1200))
         Log.d(TAG, "library: embed ${(t1 - t0) / 1_000_000} ms, passes ${(System.nanoTime() - t1) / 1_000_000} ms")
         // "What did Mark say": the meetings Mark is linked in are routed first, and his lines get the
         // note bonus (retrieval only: the excerpts already carry "Mark:", the prompt is unchanged).
@@ -457,8 +470,10 @@ object AskEngine {
         }
         if (routed.isNotEmpty()) Log.d(TAG, "routed to ${routed.joinToString()}" + if (named.isNotEmpty()) " (people ${named.size})" else "")
         val speak = speakerText(app, uiLanguage)
-        val ranked = calibrate(app, entries, question, routedFirst, trimmed, p, { t.encode(speak(it)).size }, src)
-        return withContext(Dispatchers.Default) { select(ranked, p, { t.encode(it).size }, src, speak).map { it.copy(prompt = speak(it)) } }
+        val inScope = if (routed.isEmpty()) entries else entries.filter { it.id in routed }
+        val ranked = calibrate(app, inScope, question, routedFirst, trimmed, p, { t.encode(speak(it)).size }, src, { it in routed || routed.isEmpty() }, personMeetings)
+        val q = if (english) p.copy(noteShare = AskRanking.EN_NOTE_SHARE) else p
+        return withContext(Dispatchers.Default) { select(ranked, q, { t.encode(it).size }, src, speak).map { it.copy(prompt = speak(it)) } }
     }
 
     /**
@@ -477,7 +492,8 @@ object AskEngine {
         val qv = if (indexed) EmbedHost.use(app, 2) { it.embed(Embedder.Prompts.query(question)) } else null
         val t1 = System.nanoTime()
         val dense = if (qv != null) LibrarySearch.dense(app, listOf(e), qv, maxPassages = depth, snippetChars = 1200) else emptyList()
-        val keyword = LibrarySearch.keyword(app, listOf(e), question, maxPassages = depth, snippetChars = 1200, unindexed = true)
+        val english = AskRanking.englishQuestion(question)
+        val keyword = lexical(english, dense, LibrarySearch.keyword(app, listOf(e), question, maxPassages = depth, snippetChars = 1200, unindexed = true))
         Log.d(TAG, "this meeting: embed ${(t1 - t0) / 1_000_000} ms, passes ${(System.nanoTime() - t1) / 1_000_000} ms, indexed $indexed")
         val named = studio.primeminutes.core.people.PeopleRouting.mentioned(
             question, studio.primeminutes.core.people.PeopleStore.doc.value, studio.primeminutes.core.people.PeopleStore.fold(app))
@@ -492,35 +508,42 @@ object AskEngine {
             }
         }
         val speak = speakerText(app, uiLanguage)
-        val ranked = calibrate(app, listOf(e), question, fused, keyword, p, { t.encode(speak(it)).size }, src)
-        return withContext(Dispatchers.Default) { select(ranked, p, { t.encode(it).size }, src, speak).map { it.copy(prompt = speak(it)) } }
+        val ranked = calibrate(app, listOf(e), question, fused, keyword, p, { t.encode(speak(it)).size }, src, { true }, mapOf(e.id to speakers))
+        val q = if (english) p.copy(noteShare = AskRanking.EN_NOTE_SHARE) else p
+        return withContext(Dispatchers.Default) { select(ranked, q, { t.encode(it).size }, src, speak).map { it.copy(prompt = speak(it)) } }
     }
 
+    private fun lexical(english: Boolean, dense: List<LibrarySearch.Hit>, keyword: List<LibrarySearch.Hit>): List<LibrarySearch.Hit> =
+        if (AskRanking.usesKeywords(english, dense.flatMap { h -> h.passages.filter { it.kind == SessionIndex.Kind.CHUNK }.map { it.snippet } })) keyword else emptyList()
+
     /**
-     * [AskRanking]'s two corrections of the fused ranking [fused]: an English question on English
-     * transcripts leads with the transcript's own matching utterances (old meetings' notes, written
-     * in Chinese, left out); otherwise the passages with the question's rare CJK name lead.
+     * [AskRanking]'s two corrections of the fused ranking [fused]: under an English question the
+     * English transcripts among [scope] (the routed meetings) lead with their own matching utterances,
+     * a named person's ([people]: meeting id to speaker ids) first; the passages with the question's
+     * rare name or identifier lead the rest, those of [routed] meetings first.
      */
     private suspend fun calibrate(
-        app: Context, entries: List<SessionLibrary.Entry>, question: String, fused: List<Excerpt>,
+        app: Context, scope: List<SessionLibrary.Entry>, question: String, fused: List<Excerpt>,
         keyword: List<LibrarySearch.Hit>, p: Retrieval, price: (Excerpt) -> Int, src: Transcripts,
+        routed: (String) -> Boolean, people: Map<String, Set<Int>>,
     ): List<Excerpt> = withContext(Dispatchers.Default) {
-        if (AskRanking.englishQuestion(question)) {
-            val meetings = entries.mapNotNull { e ->
-                LibrarySearch.speakerLines(e)?.second?.map { it.text }?.takeIf(AskRanking::englishTranscript)?.let { e to it }
-            }
-            val english = meetings.map { it.first.id }.toSet()
-            val hits = AskRanking.englishSpans(question, meetings.map { it.second })
-                .mapNotNull { s -> src.span(meetings[s.meeting].first, s.a, s.b)?.copy(score = s.score) }
-            if (hits.isNotEmpty()) {
-                val rest = fused.filter { it.a >= 0 || it.entry.id !in english }
-                return@withContext AskRanking.lead(hits, rest, p.budgetTokens, AskRanking.EN_SHARE) { price(it) + HEADER_TOKENS }
-            }
-        }
         val table = studio.primeminutes.core.text.OpenCcConverter.simplifiedChars(app)
         val kw = keyword.flatMap { h -> h.passages.map { h.entry to it } }.sortedByDescending { it.second.score }
             .map { (e, x) -> Excerpt(e, x.timeSec.toInt(), x.snippet, x.score, x.timeSec) }
-        AskRanking.anchored(question, fused, kw) { studio.primeminutes.core.embed.Keywords.fold(it, table) }
+        val anchored = AskRanking.anchored(
+            question, fused, kw, { studio.primeminutes.core.embed.Keywords.fold(it, table) }, { routed(it.entry.id) },
+        )
+        if (!AskRanking.englishQuestion(question)) return@withContext anchored
+        val meetings = scope.mapNotNull { e ->
+            LibrarySearch.speakerLines(e)?.second?.takeIf { us -> AskRanking.englishTranscript(us.map { it.text }) }?.let { e to it }
+        }
+        val named: ((Int, Int) -> Boolean)? = if (people.values.all { it.isEmpty() }) null else { m, i ->
+            meetings[m].second[i].speaker?.let { people[meetings[m].first.id]?.contains(it) } == true
+        }
+        val hits = AskRanking.englishSpans(question, meetings.map { (_, us) -> us.map { it.text } }, named)
+            .mapNotNull { s -> src.span(meetings[s.meeting].first, s.a, s.b)?.copy(score = s.score) }
+        if (hits.isEmpty()) anchored
+        else AskRanking.lead(hits, anchored, p.budgetTokens, AskRanking.EN_SHARE) { price(it) + HEADER_TOKENS }
     }
 
     /**

@@ -30,6 +30,8 @@ internal interface PipelineHost {
     val reader: ReaderWorker
     /** Emit a UI event stamped with the current coroutine's run generation (also drives the notification). */
     suspend fun emitEvent(e: TranscriptEvent)
+    /** A lasting notification about a recording storage stopped or refused. */
+    fun notifyCaptureStorage(text: String)
     fun updateNotification(text: String)
     /** Start/refresh the foreground service: microphone type while recording, else data sync. */
     fun startForegroundTyped(recording: Boolean, text: String)

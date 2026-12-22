@@ -25,15 +25,20 @@ object CaptureGuard {
         focusLost = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
     }
 
-    /** Takes the audio focus for a capture; the returned function gives it back. */
-    fun takeFocus(context: Context): () -> Unit {
+    /** Takes the audio focus for a capture; the returned function gives it back. [onLost] hears each
+     *  change of [focusLost]. */
+    fun takeFocus(context: Context, onLost: (Boolean) -> Unit = {}): () -> Unit {
         focusLost = false
         val request = runCatching {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val r = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                .setOnAudioFocusChangeListener(::onFocusChange)
+                .setOnAudioFocusChangeListener { change ->
+                    val was = focusLost
+                    onFocusChange(change)
+                    if (focusLost != was) onLost(focusLost)
+                }
                 .build()
             am.requestAudioFocus(r)
             am to r

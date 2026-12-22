@@ -76,6 +76,8 @@ import studio.primeminutes.core.ask.AskEngine
 import studio.primeminutes.core.ask.EtaEstimator
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.customActions
 import studio.primeminutes.core.embed.LibrarySearch
 import studio.primeminutes.core.reader.SpeakerRefs
@@ -86,7 +88,6 @@ import kotlinx.coroutines.launch
 import studio.primeminutes.core.library.SessionLibrary
 import studio.primeminutes.core.reader.ReaderProtocol
 import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
-import studio.primeminutes.ui.theme.PrimeMinutesPalette
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import studio.primeminutes.ui.theme.Spacing
@@ -125,6 +126,8 @@ fun AskSheet(
     onSearch: ((String) -> Unit)? = null,
     /** The running job's progress (0..1), for the wait shown while Ask is refused; null: unknown. */
     jobFraction: Float? = null,
+    /** Which job that is: another job starts its time estimate over. */
+    jobKey: Any? = null,
 ) {
     var levelAt by remember { mutableStateOf(0) }
     val level = levels.getOrNull(levelAt)
@@ -192,9 +195,9 @@ fun AskSheet(
         val q = followUp.trim(); if (q.isEmpty() || busy) return
         followUp = ""; refused = q; AskEngine.ask(context, entries, q, lang, scope)
     }
-    val eta = remember { EtaEstimator() }
-    var etaSec by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(jobFraction) {
+    val eta = remember(jobKey) { EtaEstimator() }
+    var etaSec by remember(jobKey) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(jobKey, jobFraction) {
         etaSec = jobFraction?.let { eta.add(it, android.os.SystemClock.elapsedRealtime()) }
     }
 
@@ -328,18 +331,18 @@ fun AskSheet(
                     }.orEmpty()
                     is AskEngine.Phase.Failed -> stringResource(
                         // The engine's message is English and technical: say what to do about it instead.
-                        if (AskCitations.tooLong(p.error)) R.string.ask_error_context else R.string.ask_error_generic)
+                        if (p.tooLong) R.string.ask_error_context else R.string.ask_error_generic)
                     AskEngine.Phase.Idle -> null
                 }
                 if (status != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
                     if (busy) { CircularProgressIndicator(Modifier.size(14.dp), color = pal.Sky, strokeWidth = 2.dp); Spacer(Modifier.width(Spacing.sm)) }
-                    // Polite live region: the stage and its seconds change under a streaming answer,
-                    // so a TalkBack user hears "searching 3 s" → "reading 5 s" → the failure without
-                    // hunting for the line (the transcript search's counter does the same).
+                    // Polite live region on the stage only: the description is the line as it was when the
+                    // stage began, so TalkBack is not interrupted by every second or ETA tick.
+                    val stage = remember(phase::class) { status }
                     Text(
                         status, style = MaterialTheme.typography.bodySmall,
-                        color = if (phase is AskEngine.Phase.Failed) PrimeMinutesPalette.Red else pal.Slate400,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = if (phase is AskEngine.Phase.Failed) pal.ErrorText else pal.Slate400,
+                        modifier = Modifier.semantics { contentDescription = stage; liveRegion = LiveRegionMode.Polite },
                     )
                 }
                 if (phase is AskEngine.Phase.Busy && onSearch != null) androidx.compose.material3.TextButton(
@@ -433,9 +436,16 @@ private fun answerText(
         val (names, known) = LibrarySearch.speakers(e) ?: return@resolveCited null
         SpeakerRefs.Labels({ id -> names[id] ?: speakerN(id + 1) }, known.ifEmpty { null })
     }
+    raw = AskCitations.pairedBold(raw)
+    var bold = false
+    fun appendText(s: String) {
+        val runs = AskCitations.boldRuns(s, bold)
+        runs.forEach { (piece, b) -> if (b) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(piece) } else append(piece) }
+        bold = runs.last().second
+    }
     var last = 0
     for (m in CITE_RE.findAll(raw)) {
-        append(raw.substring(last, m.range.first).trimEnd(' '))
+        appendText(raw.substring(last, m.range.first).trimEnd(' '))
         last = m.range.last + 1
         // Checked against the excerpts the model was shown in this conversation: a tag pointing anywhere else is dropped silently.
         val x = AskEngine.cite(m.groupValues[1], m.groupValues[2].toIntOrNull() ?: 0, excerpts) ?: continue
@@ -449,7 +459,7 @@ private fun answerText(
             linkInteractionListener = { onOpenAt(e, x.at) },   // the passage's exact start (a tag carries whole seconds)
         )) { append("\u2009[${cited.indexOfFirst { it.entry.id == e.id && it.sec == x.sec } + 1}\u00A0·\u00A0${ReaderProtocol.formatTs(x.sec)}]\u2009") }
     }
-    append(raw.substring(last))
+    appendText(raw.substring(last))
 }
 
 /**
@@ -503,6 +513,8 @@ private fun AskSources(
             stringResource(R.string.ask_other_sources, others.size) + if (open) " \u2303" else " \u2304",
             style = MaterialTheme.typography.labelMedium, color = pal.Slate400,
             modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }
+                // TalkBack reads "expanded" / "collapsed" from these actions.
+                .semantics { if (open) collapse { open = false; true } else expand { open = true; true } }
                 .heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).testTag("ask-other-sources"),
         )
         if (open) group(others) { "" }

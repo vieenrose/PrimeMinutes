@@ -104,6 +104,8 @@ internal class FakePipelineHost(
 
     override suspend fun emitEvent(e: TranscriptEvent) { events += e; onEvent(e) }
     override fun updateNotification(text: String) {}
+    val storageNotices: MutableList<String> = Collections.synchronizedList(ArrayList())
+    override fun notifyCaptureStorage(text: String) { storageNotices += text }
     override fun startForegroundTyped(recording: Boolean, text: String) { foreground += recording }
     override fun transcriptFingerprint(cfg: TranscriptionConfig) = FP
     override fun outputConverter(cfg: TranscriptionConfig): OpenCcConverter? = null

@@ -323,7 +323,7 @@ fun StudioScreen(
     }
     // A meeting held back for Undo no longer counts as waiting to be processed (back on Undo).
     @Suppress("NAME_SHADOWING")
-    val pendingCount = (pendingCount - entries.count { it.id in pendingDeletes && it.status == SessionLibrary.Status.RECORDED && it.wavFile.exists() && it.id !in queuedIds }).coerceAtLeast(0)
+    val pendingCount = (pendingCount - entries.count { it.id in pendingDeletes && it.status == SessionLibrary.Status.RECORDED && !it.corrupt && it.wavFile.exists() && it.id !in queuedIds }).coerceAtLeast(0)
     @Suppress("NAME_SHADOWING")
     val entries = if (pendingDeletes.isEmpty()) entries else entries.filter { it.id !in pendingDeletes }
     // A row's tap: a live run opens its live view (the queue's, or the screen's own run), a download item its
@@ -1184,7 +1184,12 @@ fun StudioScreen(
                     }
                 }
                 // Nothing to build a share from when the audio cannot be read: hand back the file as it came.
-                if (e.corrupt) ActionRow(Icons.Filled.Share, stringResource(R.string.action_export_original)) { actionsFor = null; onExportOriginal(e) }
+                if (e.corrupt) {
+                    ActionRow(Icons.Filled.Refresh, stringResource(R.string.retry)) {
+                        actionsFor = null; SessionLibrary.clearCorrupt(e); onProcessNow(e)
+                    }
+                    ActionRow(Icons.Filled.Share, stringResource(R.string.action_export_original)) { actionsFor = null; onExportOriginal(e) }
+                }
                 else ActionRow(Icons.Filled.Share, stringResource(R.string.share_title)) { actionsFor = null; onShare(e) }
                 ActionRow(Icons.Filled.Delete, stringResource(R.string.action_delete), PrimeMinutesPalette.Red) { actionsFor = null; requestDelete(e) }
                 }

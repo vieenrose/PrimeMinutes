@@ -126,6 +126,10 @@ object AudioDecoder {
         var codec: MediaCodec? = null
         try {
             val corrupt = { cause: Throwable? -> UndecodableMediaException(context.getString(studio.primeminutes.R.string.err_corrupt_media), cause) }
+            // Nothing in it: not "damaged", and said as such.
+            if (uri.scheme == "file" && uri.path?.let { File(it).isFile && File(it).length() == 0L } == true) {
+                throw UndecodableMediaException(context.getString(studio.primeminutes.R.string.err_empty_media))
+            }
             try {
                 extractor.setDataSource(context, uri, null)
             } catch (e: Exception) {

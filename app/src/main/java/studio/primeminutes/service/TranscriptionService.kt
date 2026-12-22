@@ -228,6 +228,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         override val reader: ReaderWorker get() = this@TranscriptionService.reader
         override suspend fun emitEvent(e: TranscriptEvent) = this@TranscriptionService.emitEvent(e)
         override fun updateNotification(text: String) = this@TranscriptionService.updateNotification(text)
+        override fun notifyCaptureStorage(text: String) = this@TranscriptionService.notifyCapture(text)
         override fun startForegroundTyped(recording: Boolean, text: String) =
             this@TranscriptionService.startForegroundTyped(recording, text)
         override fun transcriptFingerprint(cfg: TranscriptionConfig) = this@TranscriptionService.transcriptFingerprint(cfg)
@@ -433,6 +434,27 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         RunRegistry.pipelineEnded()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(lastStartId)
+    }
+
+    /** Storage stopped a recording, or kept one from starting: said where it stays until read. */
+    private fun notifyCapture(text: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        createChannel(nm, RESULTS_CHANNEL_ID)
+        val open = PendingIntent.getActivity(
+            this, 5, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        nm.notify(
+            NOTIF_ID + 5,
+            Notification.Builder(this, RESULTS_CHANNEL_ID)
+                .setContentTitle(getString(R.string.app_name))
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setSmallIcon(R.drawable.ic_stat_primeminutes)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
     }
 
     /** Dismissible heads-up that a long run was paused by the system's FGS time limit. */

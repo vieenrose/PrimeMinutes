@@ -60,7 +60,7 @@ fun DockedStrip(
         if (step != null) Row(Modifier.fillMaxWidth().height(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             for (i in 1..4) Box(Modifier.weight(1f).fillMaxHeight().background(when {
                 i < step -> PrimeMinutesPalette.Success
-                i == step -> PrimeMinutesPalette.Success.copy(alpha = 0.5f)
+                i == step -> pal.Sky   // the running step: >= 3:1 on the track
                 else -> pal.Slate700
             }))
         }

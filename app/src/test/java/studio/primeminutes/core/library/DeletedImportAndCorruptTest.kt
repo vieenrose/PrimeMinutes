@@ -49,10 +49,20 @@ class DeletedImportAndCorruptTest {
 
     @Test fun anUndecodableSourceMarksItsEntryForGood() {
         val e = waitingImport()
+        assertFalse("one failure can be a busy codec", SessionLibrary.markCorrupt(ctx, SessionLibrary.importSource(e)!!))
+        assertFalse(SessionLibrary.list(ctx).single().corrupt)
         assertTrue(SessionLibrary.markCorrupt(ctx, SessionLibrary.importSource(e)!!))
         val back = SessionLibrary.list(ctx).single()
         assertTrue(back.corrupt)
         assertEquals("the source is kept, for export", 1000L, SessionLibrary.importSource(back)!!.length())
+    }
+
+    @Test fun tryAgainClearsTheMarkAndOneMoreFailureRestoresIt() {
+        val source = SessionLibrary.importSource(waitingImport())!!
+        repeat(2) { SessionLibrary.markCorrupt(ctx, source) }
+        assertTrue(SessionLibrary.clearCorrupt(SessionLibrary.list(ctx).single()))
+        assertFalse(SessionLibrary.list(ctx).single().corrupt)
+        assertTrue(SessionLibrary.markCorrupt(ctx, source))
     }
 
     @Test fun aFileOutsideTheLibraryIsNotMarked() {

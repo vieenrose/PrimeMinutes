@@ -74,6 +74,13 @@ internal class RecordingPipeline(
      * diarization + summarization over the full waveform.
      */
     suspend fun run() {
+        // Below the stop floor the capture would end at its first block: say why, and do not start.
+        if (CaptureGuard.lowDisk(freeBytes())) {
+            val msg = ctx.getString(R.string.capture_no_storage)
+            host.notifyCaptureStorage(msg)
+            host.emitEvent(TranscriptEvent.Failed(msg))
+            return
+        }
         val cfg = TranscriptionConfig.Holder.config
         val models = ModelManager(ctx)
         // NOT here: ensureEngineModels(). On a first run it downloads ~275 MB, and the mic used to
@@ -111,7 +118,14 @@ internal class RecordingPipeline(
         // process kill leaves the marker, which is exactly what signals "recover this recording".
         RecordingRecovery.markStarted(ctx, wav)
         RunRegistry.micLive(true)
-        val releaseFocus = CaptureGuard.takeFocus(ctx)
+        // A call takes the mic: the notification says so (the in-app meter is all that showed it).
+        val releaseFocus = CaptureGuard.takeFocus(ctx) { lost ->
+            host.updateNotification(ctx.getString(when {
+                lost -> R.string.svc_paused_mic_in_use
+                !engineReady -> R.string.capture_offline_banner
+                else -> R.string.status_recording
+            }))
+        }
 
         // Set the live-capture status here (the engine no longer emits it), localized; this also
         // restores it after a model-download status was shown above.
@@ -158,7 +172,8 @@ internal class RecordingPipeline(
                 if (diskFull) {
                     val msg = ctx.getString(R.string.capture_stopped_storage)
                     studio.primeminutes.ui.AppSnackbar.show(msg)
-                    host.updateNotification(msg)
+                    // Its own notification: the recording's is replaced by "processing" at once.
+                    host.notifyCaptureStorage(msg)
                 }
             } catch (ce: CancellationException) {
                 throw ce

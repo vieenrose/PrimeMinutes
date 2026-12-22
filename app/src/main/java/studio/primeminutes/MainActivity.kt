@@ -194,8 +194,10 @@ import java.io.File
 import studio.primeminutes.R
 import studio.primeminutes.core.asr.AsrBackend
 import studio.primeminutes.core.audio.AudioDecoder
+import studio.primeminutes.core.audio.AudioContainer
 import studio.primeminutes.core.audio.ImportRecovery
 import studio.primeminutes.core.audio.RecordingRecovery
+import studio.primeminutes.core.audio.RecoveryGuard
 import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
 import studio.primeminutes.core.session.SessionAutosave
@@ -870,82 +872,6 @@ private fun TranscribeScreen(
         vm.bumpRecents()
     }
 
-    // --- Launch recovery, without questions. (1) An interrupted live recording: the repaired WAV is
-    // promoted into the app library and queued. (2) An interrupted import carries on from its saved
-    // progress, once; if that run dies too it is only offered. (3) A stopped session is only offered.
-    // One effect, so the paths can't race each other's RecordingRecovery.pending() side effects. ---
-    LaunchedEffect(Unit) {
-        // recordingJobActive is set on MAIN in onStartCommand — before any recreation could run
-        // this check — closing the window where recordingActive (set later, on the pipeline
-        // thread) was still false and pending() would "recover" (move!) a live capture's WAV.
-        if (RunRegistry.recordingActive || RunRegistry.recordingJobActive) return@LaunchedEffect
-        val res = resources
-        val recovered = withContext(Dispatchers.IO) {
-            RecordingRecovery.pending(context)?.let { wav ->
-                val secs = RecordingRecovery.seconds(wav)
-                val entry = SessionLibrary.promoteRecording(context, wav, secs)
-                if (entry != null) {
-                    ProcessingQueue.enqueue(context, listOf(entry.id))
-                    RecordingRecovery.clear(context)
-                }
-                Triple(entry, wav, secs)
-            }
-        }
-        recovered?.let { (entry, wav, secs) ->
-            vm.bumpRecents()
-            recoveryNotices += if (entry != null) {
-                RecoveryNotice(res.getString(R.string.recovery_recording_queued, fmtSec(secs)))
-            } else {
-                // Not in the library (no room?): the marker stays, and the file can be finished from here.
-                RecoveryNotice(res.getString(R.string.recovery_recording_found, fmtSec(secs)), res.getString(R.string.recover_finish)) {
-                    RecordingRecovery.clear(context)
-                    vm.launchAudio(Uri.fromFile(wav))
-                }
-            }
-        }
-        var importStarted = false
-        val pendingImport = if (RunRegistry.pipelineActive) null
-            else withContext(Dispatchers.IO) { ImportRecovery.pending(context) }
-        pendingImport?.let { (copy, name) ->
-            // Continue after the progress saved while it was transcribed, if any.
-            val finish = {
-                TranscriptionService.importResumeRequested = true
-                vm.launchAudio(Uri.fromFile(copy))
-            }
-            val prefs = context.getSharedPreferences("recovery", Context.MODE_PRIVATE)
-            if (!shareAtLaunch && prefs.getString("auto_import", null) != copy.absolutePath) {
-                prefs.edit().putString("auto_import", copy.absolutePath).apply()
-                importStarted = true
-                finish()
-                recoveryNotices += RecoveryNotice(res.getString(R.string.recovery_import_resumed, name))
-            } else {
-                recoveryNotices += RecoveryNotice(res.getString(R.string.recovery_import_found, name), res.getString(R.string.recover_finish), finish)
-            }
-        }
-        if (recovered == null && pendingImport == null && !RunRegistry.pipelineActive) {
-            withContext(Dispatchers.IO) {
-                val queued = ProcessingQueue.ids(context).toSet()
-                SessionLibrary.list(context)
-                    .filter { it.id !in queued && SessionLibrary.hasProgress(it) && it.wavFile.exists() }
-                    .maxByOrNull { it.createdAt }
-            }?.let { e ->
-                val title = e.title ?: SessionLibrary.defaultTitle(context, e.createdAt)
-                recoveryNotices += RecoveryNotice(res.getString(R.string.resume_prompt_message, title), res.getString(R.string.action_resume)) { vm.resumeEntry(e) }
-            }
-        }
-        // Podcast / YouTube items whose download a kill cut short carry on (from their partial file).
-        studio.primeminutes.online.ImportDownloads.kick(context)
-        // SessionAutosave is legacy: the library durably holds every session. Discard any old snapshot.
-        withContext(Dispatchers.IO) { SessionAutosave.clear(context) }
-        // Invariant: a non-empty queue means the user already asked for processing — so if no
-        // pipeline is live (process death mid-drain, or a kill before the post-run auto-resume),
-        // restart the drain. Runs even when a recording was recovered above: the queue's ⋮ menu has
-        // no "start" action, so returning early stranded every queued item.
-        // (An import just resumed above owns the pipeline; the queue follows it.)
-        if (!importStarted && !RunRegistry.pipelineActive &&
-            withContext(Dispatchers.IO) { ProcessingQueue.size(context) } > 0
-        ) onProcessQueue()
-    }
     // Find-in-transcript: search by meaning inside the open session ("≈" in the find bar) adds the
     // chunk starts whose vector matches the query to the match set.
     var semanticSearch by remember { mutableStateOf(false) }
@@ -1043,19 +969,31 @@ private fun TranscribeScreen(
 
     // Boundary editor preview: play [from, to] once, then pause (a newer preview cancels the older stop).
     var previewJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    fun boundaryPreview(from: Double, to: Double) {
+    // Where the player was before a voice sample (position, playing): the sample puts it back.
+    var previewBack by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
+    fun boundaryPreview(from: Double, to: Double, restore: Boolean = false) {
         if (vm.now.audioUri == null) return
         previewJob?.cancel()
+        // A second sample while one plays still returns to where the first one started.
+        val back = if (restore) previewBack ?: (pc.positionMs to pc.isPlaying) else null
+        previewBack = back
         pc.seekAndPlay((from * 1000).toInt())
         previewJob = scope.launch {
-            delay(((to - from) * 1000).toLong().coerceAtLeast(300))
+            // [from, to] is media time: at 2x it takes half as long.
+            delay(((to - from) * 1000 / playbackSpeed).toLong().coerceAtLeast(300))
             runCatching { pc.player?.pause() }; pc.isPlaying = false
+            if (back != null) {
+                previewBack = null
+                pc.positionMs = back.first
+                runCatching { pc.player?.seekTo(back.first) }
+                if (back.second) pc.resumeOrRecover(back.first)
+            }
         }
     }
     // Closing the editor stops a preview that is still playing (it must not run on into the meeting).
     fun stopBoundaryPreview() {
         if (previewJob?.isActive == true) { runCatching { pc.player?.pause() }; pc.isPlaying = false }
-        previewJob?.cancel(); previewJob = null
+        previewJob?.cancel(); previewJob = null; previewBack = null
     }
 
     // Also keyed on player: a source swap must cancel the old loop — its gentle start() retry
@@ -1110,21 +1048,6 @@ private fun TranscribeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    importConfirm?.let { uri ->
-        AlertDialog(
-            onDismissRequest = { importConfirm = null },
-            title = { Text(stringResource(R.string.import_confirm_title)) },
-            text = { Text(stringResource(if (s.isRecording) R.string.import_confirm_recording else R.string.import_confirm_running)) },
-            confirmButton = {
-                TextButton(onClick = { importConfirm = null; vm.launchAudio(uri) }) {
-                    Text(stringResource(R.string.import_confirm_ok))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { importConfirm = null; ImportRecovery.clear(context) }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
-    }
     // --- First-use model downloads (DownloadPlan): the size, and a warning off Wi-Fi, before any byte. ---
     // Shown once at first launch, and again before a recording or an import that would download.
     var dlAsk by remember { mutableStateOf<DownloadAsk?>(null) }
@@ -1177,6 +1100,151 @@ private fun TranscribeScreen(
         vm.bumpRecents()
         // With the speech model already here, the transcript need not wait for the summary model.
         if (speechReady) onProcessQueue()
+    }
+    /** The app's copy of an import that cannot run yet (no consent for its models on this network): kept in
+     *  the library and queued. The marker stays if that fails, so the next launch offers it. */
+    suspend fun queueImport(local: File) {
+        val queued = withContext(Dispatchers.IO) {
+            SessionLibrary.promoteImport(context, local, title = null,
+                captureStart = studio.primeminutes.core.audio.MediaDate.captureStartMs(context, Uri.fromFile(local)) ?: SessionLibrary.UNKNOWN_START)
+        }
+        vm.setStatus("")
+        if (queued != null) { ImportRecovery.clear(context); queueForWifi { listOf(queued.id) } }
+    }
+    importConfirm?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { importConfirm = null; ImportRecovery.clear(context) },
+            title = { Text(stringResource(R.string.import_confirm_title)) },
+            text = { Text(stringResource(if (s.isRecording) R.string.import_confirm_recording else R.string.import_confirm_running)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    importConfirm = null
+                    withModels(onWait = { uri.path?.let { queueImport(File(it)) } }) { vm.launchAudio(uri) }
+                }) {
+                    Text(stringResource(R.string.import_confirm_ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { importConfirm = null; ImportRecovery.clear(context) }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+    fun recoveryBusy() = RecoveryGuard.busy(vm.now.isRecording, RunRegistry.recordingJobActive,
+        MainActivity.startRecordingAsked.value, vm.now.running, vm.now.watchingQueue)
+    /** The one way a recovery offer starts a run: never over a live recording or another job (checked at
+     *  the tap, and again once the model check is done), and no download without consent. */
+    fun recoverGuarded(notice: RecoveryNotice, onWait: (suspend () -> Unit)? = null, launch: () -> Unit) {
+        if (recoveryBusy()) { vm.notify(currentResources.getString(R.string.recovery_busy)); return }
+        withModels(onWait = onWait?.let { wait -> suspend { recoveryNotices.remove(notice); wait() } }) {
+            if (recoveryBusy()) vm.notify(currentResources.getString(R.string.recovery_busy))
+            else { recoveryNotices.remove(notice); launch() }
+        }
+    }
+    /** An interrupted import the user was asked to drop: its marker and the app's copy. */
+    var discardImport by remember { mutableStateOf<Triple<RecoveryNotice, File, String>?>(null) }
+    discardImport?.let { (notice, copy, name) ->
+        AlertDialog(
+            onDismissRequest = { discardImport = null },
+            title = { Text(stringResource(R.string.recovery_discard_title)) },
+            text = { Text(stringResource(R.string.recovery_discard_message, name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    discardImport = null; recoveryNotices.remove(notice)
+                    ImportRecovery.clear(context); copy.delete()
+                }) { Text(stringResource(R.string.recovery_discard)) }
+            },
+            dismissButton = { TextButton(onClick = { discardImport = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
+    // --- Launch recovery, without questions. (1) An interrupted live recording: the repaired WAV is
+    // promoted into the app library and queued. (2) An interrupted import carries on from its saved
+    // progress, once, if nothing needs consent; else it is only offered. (3) A stopped session is only offered.
+    // One effect, so the paths can't race each other's RecordingRecovery.pending() side effects. ---
+    LaunchedEffect(Unit) {
+        // recordingJobActive is set on MAIN in onStartCommand — before any recreation could run
+        // this check — closing the window where recordingActive (set later, on the pipeline
+        // thread) was still false and pending() would "recover" (move!) a live capture's WAV.
+        if (RunRegistry.recordingActive || RunRegistry.recordingJobActive) return@LaunchedEffect
+        val res = resources
+        val recovered = withContext(Dispatchers.IO) {
+            RecordingRecovery.pending(context)?.let { wav ->
+                val secs = RecordingRecovery.seconds(wav)
+                val entry = SessionLibrary.promoteRecording(context, wav, secs)
+                if (entry != null) {
+                    ProcessingQueue.enqueue(context, listOf(entry.id))
+                    RecordingRecovery.clear(context)
+                }
+                Triple(entry, wav, secs)
+            }
+        }
+        recovered?.let { (entry, wav, secs) ->
+            vm.bumpRecents()
+            recoveryNotices += if (entry != null) {
+                RecoveryNotice(res.getString(R.string.recovery_recording_queued, fmtSec(secs)))
+            } else {
+                // Not in the library (no room?): the marker stays, and the file can be finished from here.
+                RecoveryNotice(res.getString(R.string.recovery_recording_found, fmtSec(secs)), res.getString(R.string.recover_finish), { n ->
+                    recoverGuarded(n) { RecordingRecovery.clear(context); vm.launchAudio(Uri.fromFile(wav)) }
+                })
+            }
+        }
+        var importStarted = false
+        val pendingImport = if (RunRegistry.pipelineActive) null
+            else withContext(Dispatchers.IO) { ImportRecovery.pending(context) }
+        pendingImport?.let { (copy, name) ->
+            // Continue after the progress saved while it was transcribed, if any.
+            val finish = {
+                TranscriptionService.importResumeRequested = true
+                vm.launchAudio(Uri.fromFile(copy))
+            }
+            val prefs = context.getSharedPreferences("recovery", Context.MODE_PRIVATE)
+            // Both models: a foreground import also fetches a missing summary model.
+            val ready = withContext(Dispatchers.IO) {
+                val mm = ModelManager(context)
+                mm.asrReady(s.config.asrLatencyMs) &&
+                    (!LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) ||
+                        mm.llmReady(mm.readerSpec(s.config.llmModelId)))
+            }
+            // Read on main, after the IO: a record shortcut or a tap may have started something meanwhile.
+            if (RecoveryGuard.autoResume(shareAtLaunch, prefs.getString("auto_import", null) == copy.absolutePath,
+                    recoveryBusy(), RunRegistry.pipelineActive, ready, ModelPrefetch.consent(context), ModelPrefetch.unmetered(context))
+            ) {
+                prefs.edit().putString("auto_import", copy.absolutePath).apply()
+                importStarted = true
+                finish()
+                recoveryNotices += RecoveryNotice(res.getString(R.string.recovery_import_resumed, name))
+            } else {
+                recoveryNotices += RecoveryNotice(res.getString(R.string.recovery_import_found, name), res.getString(R.string.recover_finish),
+                    { n -> recoverGuarded(n, onWait = { queueImport(copy) }) { finish() } },
+                    onDiscard = { n -> discardImport = Triple(n, copy, name) })
+            }
+        }
+        if (recovered == null && pendingImport == null && !RunRegistry.pipelineActive) {
+            withContext(Dispatchers.IO) {
+                val queued = ProcessingQueue.ids(context).toSet()
+                SessionLibrary.list(context)
+                    .filter { it.id !in queued && SessionLibrary.hasProgress(it) && it.wavFile.exists() }
+                    .maxByOrNull { it.createdAt }
+            }?.let { e ->
+                val title = e.title ?: SessionLibrary.defaultTitle(context, e.createdAt)
+                recoveryNotices += RecoveryNotice(res.getString(R.string.resume_prompt_message, title), res.getString(R.string.action_resume), { n ->
+                    recoverGuarded(n, onWait = { queueForWifi { listOf(e.id) } }) { vm.resumeEntry(e) }
+                })
+            }
+        }
+        // Podcast / YouTube items whose download a kill cut short carry on (from their partial file).
+        studio.primeminutes.online.ImportDownloads.kick(context)
+        // SessionAutosave is legacy: the library durably holds every session. Discard any old snapshot.
+        withContext(Dispatchers.IO) { SessionAutosave.clear(context) }
+        // Invariant: a non-empty queue means the user already asked for processing — so if no
+        // pipeline is live (process death mid-drain, or a kill before the post-run auto-resume),
+        // restart the drain. Runs even when a recording was recovered above: the queue's ⋮ menu has
+        // no "start" action, so returning early stranded every queued item.
+        // (An import just resumed above owns the pipeline; the queue follows it.)
+        if (!importStarted && !RunRegistry.pipelineActive &&
+            withContext(Dispatchers.IO) { ProcessingQueue.size(context) } > 0
+        ) onProcessQueue()
     }
     LaunchedEffect(dlAsk != null) { onDownloadPrompt(dlAsk != null) }
     var wasRecording by rememberSaveable { mutableStateOf(false) }
@@ -1338,15 +1406,7 @@ private fun TranscribeScreen(
                 // Importing supersedes the open session/recording: a share arriving mid-recording
                 // must not silently kill a live capture — confirm first.
                 if (vm.now.isRecording || (vm.now.running && !vm.now.watchingQueue)) importConfirm = luri
-                else withModels(onWait = {
-                    // Kept in the library and queued; the marker stays if that fails, so the next launch offers it.
-                    val queued = withContext(Dispatchers.IO) {
-                        SessionLibrary.promoteImport(context, local, title = null,
-                            captureStart = studio.primeminutes.core.audio.MediaDate.captureStartMs(context, luri) ?: SessionLibrary.UNKNOWN_START)
-                    }
-                    vm.setStatus("")
-                    if (queued != null) { ImportRecovery.clear(context); queueForWifi { listOf(queued.id) } }
-                }) { vm.launchAudio(luri) }
+                else withModels(onWait = { queueImport(local) }) { vm.launchAudio(luri) }
             } else {
                 vm.setStatus(currentResources.getString(R.string.empty_status))
                 vm.notify(currentResources.getString(R.string.import_failed))
@@ -2692,7 +2752,7 @@ private fun TranscribeScreen(
             speaker = me, speakers = pickerSpeakers,
             suggestions = voice.first, voiceNote = voice.second, voiceAction = voice.third,
             onPlaySample = if (s.audioUri != null) ({
-                studio.primeminutes.core.people.CleanSpeech.sampleStart(s.utterances, sid)?.let { t -> boundaryPreview(t, t + 3.0) }
+                studio.primeminutes.core.people.CleanSpeech.sampleStart(s.utterances, sid)?.let { t -> boundaryPreview(t, t + 3.0, restore = true) }
             }) else null,
             onLink = { p -> vm.linkPerson(sid, p.id) },
             onNew = { n, e, edit ->
@@ -2716,6 +2776,7 @@ private fun TranscribeScreen(
         s.running && !s.isRecording -> s.progress
         else -> null
     }?.takeIf { it > 0f }
+    val askJobKey: Any? = s.queueItemId ?: s.libraryDir
     askQuestion?.let { q ->
         // Ask waits for the summarizer's download, except on a phone that has none (below RC2's RAM gate).
         if (studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) &&
@@ -2731,6 +2792,7 @@ private fun TranscribeScreen(
                 onDismiss = { askQuestion = null; askLevels = emptyList() },
                 onSearch = { words -> askQuestion = null; askLevels = emptyList(); studioSearch = words },
                 jobFraction = askJobFraction,
+                jobKey = askJobKey,
             )
         }
     }
@@ -2759,6 +2821,7 @@ private fun TranscribeScreen(
             onDismiss = { askMeeting = null },
             onSearch = { words -> askMeeting = null; sessTab = 2; vm.setSearch(true, words) },
             jobFraction = askJobFraction,
+            jobKey = askJobKey,
         )
     }
     // DEV: `--es vox_ask_meeting "…"` opens the in-meeting Ask on the open meeting (device checks, screenshots).
@@ -2871,18 +2934,22 @@ private fun pausedPct(context: android.content.Context, itemId: String?, fractio
 
 /** An entry whose audio cannot be decoded: send its file, byte for byte, to another app. */
 private suspend fun exportOriginal(context: Context, e: SessionLibrary.Entry) {
+    var type: AudioContainer.Type? = null
     val out = withContext(Dispatchers.IO) {
         runCatching {
             val src = SessionLibrary.importSource(e) ?: e.wavFile
             val dir = File(context.cacheDir, "share_out").apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
             val name = (e.title ?: e.id).replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(60)
-            src.copyTo(File(dir, name), overwrite = true)
+            val head = ByteArray(AudioContainer.HEADER)
+            val n = src.inputStream().use { it.read(head) }
+            type = AudioContainer.sniff(head.copyOf(n.coerceAtLeast(0)))
+            src.copyTo(File(dir, AudioContainer.fileName(name, type)), overwrite = true)
         }.getOrNull()
     }
     val uri = out?.let { runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }.getOrNull() }
     if (uri == null) { studio.primeminutes.ui.AppSnackbar.show(context, R.string.session_share_failed); return }
-    val send = Intent(Intent.ACTION_SEND).setType("*/*").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val send = Intent(Intent.ACTION_SEND).setType(type?.mime ?: "*/*").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = android.content.ClipData.newRawUri(null, uri)
     runCatching { context.startActivity(Intent.createChooser(send, null)) }
 }
