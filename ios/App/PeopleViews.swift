@@ -74,7 +74,7 @@ struct PersonPickerSheet: View {
             HStack {
                 Text(title).font(.headline).lineLimit(2)
                 Spacer()
-                if let onPlaySample { Button(action: onPlaySample) { Image(systemName: "play.circle.fill").font(.title2) }.accessibilityLabel(L("people_play_sample")) }
+                if let onPlaySample { Button(action: onPlaySample) { Label(L("people_play_sample_3s"), systemImage: "play.fill").font(.subheadline.weight(.semibold)).frame(minHeight: 44) }.buttonStyle(.bordered).accessibilityIdentifier("picker-sample") }
             }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 8)
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)

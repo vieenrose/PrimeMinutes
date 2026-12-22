@@ -347,15 +347,56 @@ struct SpeakerStatsSegment: View {
     }
 }
 
+/// Lays its views left to right and wraps: every speaker stays visible, whatever the count or the text size.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+    private func arrange(_ width: CGFloat, _ subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, widest: CGFloat = 0
+        var frames: [CGRect] = []
+        for v in subviews {
+            let ideal = v.sizeThatFits(.unspecified)
+            let s = ideal.width > width ? v.sizeThatFits(ProposedViewSize(width: width, height: nil)) : ideal
+            if x > 0, x + s.width > width { x = 0; y += row + spacing; row = 0 }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: s))
+            x += s.width + spacing; row = max(row, s.height); widest = max(widest, x - spacing)
+        }
+        return (CGSize(width: widest, height: y + row), frames)
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(proposal.width ?? .infinity, subviews).size
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (v, f) in zip(subviews, arrange(bounds.width, subviews).frames) {
+            v.place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY), proposal: ProposedViewSize(f.size))
+        }
+    }
+}
+
+private struct RenameSpeakerKey: EnvironmentKey { static let defaultValue: ((Int) -> Void)? = nil }
+extension EnvironmentValues {
+    /// Set by a screen that can name speakers; nil: the legend only reads.
+    var renameSpeaker: ((Int) -> Void)? {
+        get { self[RenameSpeakerKey.self] }
+        set { self[RenameSpeakerKey.self] = newValue }
+    }
+}
+
 /// The per-speaker legend under the talk-time bar.
 struct SpeakerStatsLegend: View {
     let shares: [(spk: Int, pct: Double)]
     let names: [String: String]?
     let palette: [Color]
+    @Environment(\.renameSpeaker) private var rename
     var body: some View {
-        HStack(spacing: 14) {
+        FlowLayout(spacing: 8) {
             ForEach(shares, id: \.spk) { x in
-                SpeakerStatsLegendRow(spk: x.spk, pct: x.pct, names: names, palette: palette)
+                let row = SpeakerStatsLegendRow(spk: x.spk, pct: x.pct, names: names, palette: palette)
+                if let rename {
+                    Button { rename(x.spk) } label: {
+                        HStack(spacing: 6) { row; Image(systemName: "pencil").font(.caption2).foregroundStyle(Vox.ink3).accessibilityHidden(true) }
+                            .padding(.horizontal, 10).frame(minHeight: 44).background(Vox.card, in: Capsule()).contentShape(Capsule())
+                    }.buttonStyle(.plain).accessibilityHint(L("rename"))
+                } else { row }
             }
         }
     }

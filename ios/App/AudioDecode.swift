@@ -29,6 +29,9 @@ enum AudioDecode {
         return Double(max(0, f.length - prime)) / f.processingFormat.sampleRate
     }
 
+    /// Not one packet of the file could be read (FAILED_CORRUPT).
+    struct Undecodable: Error { let underlying: Error }
+
     /// `from` is a player time (seconds), matching the transcript's line times.
     static func stream(_ url: URL, from: Double = 0, onChunk: ([Float]) -> Bool) throws {
         let file = try AVAudioFile(forReading: url)
@@ -44,7 +47,7 @@ enum AudioDecode {
             // A bad packet mid-file (seen at 2422 s of a 45 min mp3: avfaudio 560164718) cannot be skipped by AVAudioFile:
             // keep what was decoded instead of discarding the whole recording.
             do { try file.read(into: inBuf, frameCount: inCap) } catch {
-                if file.framePosition == 0 { throw error }
+                if file.framePosition == 0 { throw Undecodable(underlying: error) }
                 StatusLog.add("trace audio decode stopped at \(Int(Double(file.framePosition - AVAudioFramePosition(prime)) / inFmt.sampleRate)) s: \(error)")
                 return
             }

@@ -105,8 +105,22 @@ enum Markdown {
 struct CiteText: View {
     let text: AttributedString
     init(_ text: AttributedString) { self.text = text }
+    @Environment(\.openURL) private var openURL
     var body: some View {
+        content.accessibilityActions {
+            ForEach(cites, id: \.url) { c in Button(L("cite_jump_a11y", c.secs / 60, c.secs % 60)) { openURL(c.url) } }
+        }
+    }
+    @ViewBuilder private var content: some View {
         if #available(iOS 18.0, *) { marked().textRenderer(CiteCapsules()) } else { Text(text) }
+    }
+    /// The `vox://<seconds>` anchors, once each: VoiceOver hears "jump to 1 min 12 s" instead of a bare number.
+    private var cites: [(url: URL, secs: Int)] {
+        var seen = Set<URL>()
+        return text.runs.compactMap { run in
+            guard let u = run[Attr.Link.self], u.scheme == "vox", let s = u.host.flatMap(Int.init), seen.insert(u).inserted else { return nil }
+            return (u, s)
+        }
     }
     @available(iOS 18.0, *)
     private func marked() -> Text {

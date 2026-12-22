@@ -235,7 +235,7 @@ struct ChannelPage: View {
         let pods = all.filter { LibrarySources.kind(received: $0.isReceived, source: ix[$0.id.uuidString]) == .podcast }
         return [AskScope(id: "channel", label: L("ask_scope_channel"), ids: Set(scoped.map(\.0.id)), count: scoped.count),
                 AskScope(id: "podcasts", label: L("source_podcasts"), ids: Set(pods.map(\.id)), count: pods.count),
-                AskScope(id: "all", label: L("source_all"), ids: nil, count: all.count)]
+                AskScope(id: "all", label: L("ask_scope_all"), ids: nil, count: all.count)]
     }
     private func searchAll() { let q = query; dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { NotificationCenter.default.post(name: .voxLibrarySearch, object: q) } }
 

@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		A1000000000000000003201 /* QueueResume.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000003202 /* QueueResume.swift */; };
 		A1000000000000000003101 /* QueueStartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000003102 /* QueueStartTests.swift */; };
+		A10000000000000000003301 /* Wave2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000003302 /* Wave2Tests.swift */; };
+		A10000000000000000003401 /* AskCite.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000003402 /* AskCite.swift */; };
 		A10000000000000000000001 /* ContactsMailUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* ContactsMailUITests.swift */; };
 		A10000000000000000000101 /* DynamicTypeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000102 /* DynamicTypeUITests.swift */; };
 		A10000000000000000000201 /* AirDropUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000202 /* AirDropUITests.swift */; };
@@ -28,6 +30,8 @@
 /* Begin PBXFileReference section */
 		A1000000000000000003202 /* QueueResume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = QueueResume.swift; path = ../../App/QueueResume.swift; sourceTree = "<group>"; };
 		A1000000000000000003102 /* QueueStartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueStartTests.swift; sourceTree = "<group>"; };
+		A10000000000000000003302 /* Wave2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Wave2Tests.swift; sourceTree = "<group>"; };
+		A10000000000000000003402 /* AskCite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AskCite.swift; path = ../../App/AskCite.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* ContactsMailUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsMailUITests.swift; sourceTree = "<group>"; };
 		A10000000000000000000102 /* DynamicTypeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicTypeUITests.swift; sourceTree = "<group>"; };
 		A10000000000000000000202 /* AirDropUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirDropUITests.swift; sourceTree = "<group>"; };
@@ -83,6 +87,8 @@
 				A10000000000000000000902 /* UiText.swift */,
 				A1000000000000000003202 /* QueueResume.swift */,
 				A1000000000000000003102 /* QueueStartTests.swift */,
+				A10000000000000000003302 /* Wave2Tests.swift */,
+				A10000000000000000003402 /* AskCite.swift */,
 			);
 			path = PrimeMinutesUITests;
 			sourceTree = "<group>";
@@ -174,6 +180,8 @@
 				A10000000000000000000901 /* UiText.swift in Sources */,
 				A1000000000000000003201 /* QueueResume.swift in Sources */,
 				A1000000000000000003101 /* QueueStartTests.swift in Sources */,
+				A10000000000000000003301 /* Wave2Tests.swift in Sources */,
+				A10000000000000000003401 /* AskCite.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

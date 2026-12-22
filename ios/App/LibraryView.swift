@@ -89,7 +89,7 @@ struct LibraryView: View {
             let bySource = all.filter { source.matches(kind($0)) }
             out.append(AskScope(id: "source", label: L("source_" + source.rawValue), ids: Set(bySource.map(\.id)), count: bySource.count))
         }
-        out.append(AskScope(id: "all", label: L("source_all"), ids: nil, count: all.count))
+        out.append(AskScope(id: "all", label: L("ask_scope_all"), ids: nil, count: all.count))
         return out
     }
     private func openAt(_ s: Session, _ t: Double) { Self.markSeen(s.id); seenRaw = UserDefaults.standard.string(forKey: "seenSessions") ?? ""; m.openAt = (s.id, t); path.append(.session(s)) }
@@ -239,7 +239,7 @@ struct LibraryView: View {
     private func jobCard(_ j: Job) -> AnyView { AnyView(jobCardBody(j)) }
     /// A queue row's status pill: 排隊中 / 轉寫 n% / 下載 n% / 處理中 / failed (text, never colour-only).
     private func jobPill(_ j: Job) -> VoxPill {
-        let failed = j.download?.error != nil || m.runner.failed[j.id] != nil, active = j.id == m.runner.activeJob
+        let failed = j.download?.error != nil || j.corrupt == true || m.runner.failed[j.id] != nil, active = j.id == m.runner.activeJob
         if failed { return VoxPill(text: L(j.download != nil ? "cd_status_download_failed" : "status_failed"), color: Vox.danger.color) }
         if j.download != nil {
             if let f = m.dlFraction(j) { return VoxPill(text: L("pill_download_pct", Int(f * 100)), color: Vox.accent) }
@@ -254,6 +254,9 @@ struct LibraryView: View {
     @ViewBuilder private func jobActions(_ j: Job) -> some View {
         if j.download != nil {
             DownloadActions(m: m, j: j, askDelete: { dlDeleteAsk = j.id })
+        } else if j.corrupt == true {
+            if FileManager.default.fileExists(atPath: JobQueue.url(j).path) { ShareLink(item: JobQueue.url(j)) { Label(L("queue_corrupt_export"), systemImage: "square.and.arrow.up") } }
+            Button(L("delete"), systemImage: "trash", role: .destructive) { m.runner.discard(j) }
         } else if j.id == m.runner.activeJob {
             Button(L("action_stop_processing"), systemImage: "stop.circle", role: .destructive) { m.runner.stopProcessing() }
         } else if m.runner.parked.contains(j.id) {
@@ -351,7 +354,8 @@ struct LibraryView: View {
         .toolbar { LibrarySelectToolbar(editing: editing, any: !m.library.sessions.isEmpty, count: selected.count,
                                         onEdit: { setEditing(!editing) }, onSelectAll: { selected = Set(sections.flatMap(\.items).compactMap { if case .session(let s) = $0 { return s.id } else { return nil } }) }, onDelete: { deletingMany = true },
                                         fileable: m.library.sessions.filter { selected.contains($0.id) && kind($0) != .podcast }.count,
-                                        onFile: { filing = m.library.sessions.filter { selected.contains($0.id) && kind($0) != .podcast }.map(\.id) }) }
+                                        onFile: { filing = m.library.sessions.filter { selected.contains($0.id) && kind($0) != .podcast }.map(\.id) },
+                                        onAsk: askReady && !m.library.sessions.isEmpty ? { asking = "" } : nil) }
         // Native search in the nav-bar drawer: the large title collapses as the list scrolls.
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Text(L(askReady ? "search_or_ask_hint" : EmbedHost.ready ? "studio_search_hint" : "search_sessions")))
         .searchSuggestions { if askReady { LibraryAskSuggestion(query: query.trimmingCharacters(in: .whitespaces)) { asking = query.trimmingCharacters(in: .whitespaces) } } }
@@ -359,7 +363,7 @@ struct LibraryView: View {
         .autocorrectionDisabled()
         // Return only closes the keyboard and keeps the results; Ask starts from the suggestion row alone.
         .onChange(of: query) { _, _ in runSearch() }
-        // Redesign: Ask lives in the search pill (its suggestion row, and the keyboard's Send), not in the nav bar.
+        // Ask: the nav bar's 提問 button, and the search pill's suggestion row.
         // A meeting that finished processing lands in the library: confirm it by touch (a removal stays silent).
         .onChange(of: m.library.sessions.count) { prev, now in
             defer { countArmed = true }
@@ -436,7 +440,9 @@ extension Model {
             return total > 0 ? L("dl_progress", Int(Double(got) * 100 / Double(total)), SizeFormat.bytes(got), SizeFormat.bytes(total))
                 : L("dl_progress_bytes", SizeFormat.bytes(got))
         }
+        if j.corrupt == true { return L("queue_corrupt") }
         if j.id == runner.activeJob { return screen.status }
+        if runner.failed[j.id] == nil, runner.parked.contains(j.id), let p = runner.reached[j.id.uuidString] { return L("queue_paused_at", p) }
         return runner.failed[j.id] ?? L(runner.parked.contains(j.id) ? "stop_resumable" : waitsForModels(j) ? "waiting_models" : "cd_status_queued")
     }
 }
@@ -534,7 +540,8 @@ struct LiveJobView: View {
                 } else if active { ProgressView().controlSize(.small).accessibilityHidden(true) } else { Image(systemName: "clock").voxFore(Vox.warning).accessibilityHidden(true) }
                 Text(job.map(m.jobStatus) ?? m.screen.status).font(.subheadline).lineLimit(3)
                 Spacer(minLength: 0)
-                if let j = job, j.download?.error != nil { Button(L("retry")) { m.imports.retry(j) }.font(.subheadline.weight(.semibold)) }
+                if let j = job, j.corrupt == true { CorruptJobActions(m: m, job: j) { path.removeAll { $0 == .job(id) } } }
+                else if let j = job, j.download?.error != nil { Button(L("retry")) { m.imports.retry(j) }.font(.subheadline.weight(.semibold)) }
                 else if let j = job, j.download != nil, m.imports.dlId == j.id, m.imports.dlPaused { Button(L("download_resume")) { m.imports.resumeDownload() }.font(.subheadline.weight(.semibold)) }
                 else if let j = job, !active, m.runner.parked.contains(j.id) {
                     Button { m.runner.resume(j) } label: { Label(L(m.runner.failed[j.id] != nil ? "retry" : "action_resume"), systemImage: m.runner.failed[j.id] != nil ? "arrow.clockwise" : "play.fill") }
@@ -647,6 +654,7 @@ struct LiveJobView: View {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         if j.download != nil { DownloadActions(m: m, j: j, askDelete: { dlDeleteAsk = true }) { path.removeAll { $0 == .job(id) } } }
+                        else if j.corrupt == true { Button(L("delete"), systemImage: "trash", role: .destructive) { m.runner.discard(j); path.removeAll { $0 == .job(id) } } }
                         else if active { Button(L("action_stop_processing"), systemImage: "stop.circle", role: .destructive) { m.runner.stopProcessing() } }
                         else if m.runner.parked.contains(j.id) {
                             Button(L(m.runner.failed[j.id] != nil ? "retry" : "action_resume"), systemImage: m.runner.failed[j.id] != nil ? "arrow.clockwise" : "play.circle") { m.runner.resume(j) }
@@ -1180,9 +1188,12 @@ struct LibraryFooter: View {
     @ObservedObject var m: Model
     @Binding var path: [Route]
     @State private var sheet = false
+    /// A start asked for in the queue sheet that needs the size prompt: run once the sheet is gone, so the prompt
+    /// is not presented under it (and dropped).
+    @State private var afterSheet: (() -> Void)?
     private var waiting: Int { m.runner.waiting.count }
     private var plan: (run: [UUID], unpark: Set<UUID>) {
-        QueueResume.plan(waiting: m.runner.waiting.map { ($0.id, $0.download != nil) }, parked: m.runner.parked, failed: Set(m.runner.failed.keys))
+        QueueResume.plan(waiting: m.runner.waiting.map { ($0.id, $0.download != nil || $0.corrupt == true) }, parked: m.runner.parked, failed: Set(m.runner.failed.keys))
     }
     private var title: String {
         let active = m.runner.activeJob != nil, paused = plan.unpark.count
@@ -1191,6 +1202,30 @@ struct LibraryFooter: View {
     private var subtitle: String {
         if m.runner.activeJob != nil { return m.screen.status }
         return !plan.unpark.isEmpty ? L("queue_bar_paused_hint") : L("cd_status_queued")
+    }
+    private var pausedPercent: Int? {
+        m.runner.waiting.lazy.filter { plan.unpark.contains($0.id) }.compactMap { m.runner.reached[$0.id.uuidString] }.first
+    }
+    /// The running job's four steps.
+    private func steps(_ stage: Int) -> some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 3) { ForEach(1...4, id: \.self) { n in Capsule().fill(n <= stage ? Vox.accent : Vox.ink3.opacity(0.3)).frame(width: 18, height: 4) } }
+                .accessibilityHidden(true)
+            Text("\(stage)/4 · " + L("queue_stage_\(stage)")).font(Vox.fontMeta).foregroundStyle(Vox.ink2).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .accessibilityElement(children: .combine).accessibilityIdentifier("queueStage")
+    }
+    /// A plain notice above the queue: nothing to decide, only to close.
+    private func notice(_ text: String, id: String, close: @escaping () -> Void) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Label(text, systemImage: "info.circle.fill").font(.footnote).foregroundStyle(Vox.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: close) { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                .buttonStyle(.plain).accessibilityLabel(L("dismiss"))
+        }
+        .padding(.leading, 12).background(Vox.warning.color.opacity(0.12), in: RoundedRectangle(cornerRadius: Vox.radiusMD))
+        .padding(.horizontal, Vox.gutter).padding(.vertical, 4)
+        .accessibilityIdentifier(id)
     }
     /// The queue, docked (the capture screen's AI-notes strip): its own layout space between the list and the record
     /// button, so no row hides behind it. One line: state · count (or the running item and its percent), the one
@@ -1204,7 +1239,11 @@ struct LibraryFooter: View {
             if active { ProgressView().controlSize(.small) }
             else { Image(systemName: paused ? "pause.circle.fill" : "list.bullet").foregroundStyle(paused ? Vox.warning.color : Vox.ink2).accessibilityHidden(true) }
         } content: {
-            Text(line).font(.subheadline.weight(.semibold)).foregroundStyle(Vox.ink).lineLimit(1).truncationMode(.middle)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(line).font(.subheadline.weight(.semibold)).foregroundStyle(Vox.ink).lineLimit(1).truncationMode(.middle)
+                if active { steps(m.runner.jobStage) }
+                else if paused, let pct = pausedPercent { Text(L("queue_paused_at", pct)).font(Vox.fontMeta).foregroundStyle(Vox.ink2).lineLimit(2) }
+            }
         } trailing: {
             if canRun {
                 Button { m.runner.processAll() } label: { Text(paused ? L("action_resume") : L("source_process_all", p.run.count)).font(.subheadline.weight(.semibold)) }
@@ -1218,7 +1257,11 @@ struct LibraryFooter: View {
         .accessibilityAction(named: Text(paused ? L("action_resume") : L("source_process_all", p.run.count))) { if canRun { m.runner.processAll() } }
         .accessibilityIdentifier("queue-strip")
         .onAppear { devOpenSheet() }
-        .sheet(isPresented: $sheet) { QueueSheet(m: m) { id in sheet = false; path.append(.job(id)) }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $sheet, onDismiss: { let a = afterSheet; afterSheet = nil; a?() }) {
+            QueueSheet(m: m, open: { id in sheet = false; path.append(.job(id)) }, start: { a in
+                if m.downloads.blocksProcessing { afterSheet = a; sheet = false } else { a() }
+            }).presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }
     }
     /// DEV: VOX_QUEUE_SHEET=1 opens the queue sheet once the strip shows (guide shot with VOX_FAKE_PARKED).
     private func devOpenSheet() {
@@ -1228,6 +1271,8 @@ struct LibraryFooter: View {
     }
     var body: some View {
         VStack(spacing: 0) {
+            if m.runner.recovered { notice(L("recovered_banner"), id: "recoveredBanner") { m.runner.recovered = false } }
+            if m.capture.diskStopped { notice(L("rec_disk_full"), id: "diskStopped") { m.capture.diskStopped = false } }
             if m.runner.activeJob != nil || waiting > 0 { queueStrip }
             VStack(spacing: 6) {
                 if let f = m.downloads.failure {
@@ -1269,6 +1314,8 @@ struct LibrarySelectToolbar: ToolbarContent {
     /// Selected meetings that can be filed (podcast episodes stay in their channel).
     var fileable = 0
     var onFile: () -> Void = {}
+    /// The visible Ask entry (nil: Ask is off or its models are not there).
+    var onAsk: (() -> Void)? = nil
     var body: some ToolbarContent {
         if editing {
             ToolbarItem(placement: .topBarLeading) { Button(L("done"), action: onEdit).fontWeight(.semibold) }
@@ -1281,6 +1328,11 @@ struct LibrarySelectToolbar: ToolbarContent {
                 Button(role: .destructive, action: onDelete) { Image(systemName: "trash") }.disabled(count == 0).accessibilityLabel(L("delete"))
             }
         } else if any {
+            if let onAsk {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: onAsk) { Label(L("ask_title"), systemImage: "bubble.left.and.text.bubble.right").labelStyle(.titleAndIcon) }.accessibilityIdentifier("askLibrary")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) { Button(L("select"), action: onEdit) }
         }
     }
@@ -1295,11 +1347,31 @@ struct LibraryAskSuggestion: View {
     }
 }
 
+/// What an undecodable file offers (no Retry): the original out to another app, or delete.
+struct CorruptJobActions: View {
+    let m: Model
+    let job: Job
+    var deleted: () -> Void = {}
+    var body: some View {
+        Menu {
+            if FileManager.default.fileExists(atPath: JobQueue.url(job).path) {
+                ShareLink(item: JobQueue.url(job)) { Label(L("queue_corrupt_export"), systemImage: "square.and.arrow.up") }
+            }
+            Button(role: .destructive) { m.runner.discard(job); deleted() } label: { Label(L("delete"), systemImage: "trash") }
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.title3).frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel(L("queue_corrupt_actions")).accessibilityIdentifier("corrupt-actions")
+    }
+}
+
 /// The processing queue (opened from the library's queue bar): every waiting job with its one primary action —
 /// Resume (stopped) / Retry (failed), Stop (running), Process now (queued) — swipe to remove; the title opens the job.
 struct QueueSheet: View {
     @ObservedObject var m: Model
     let open: (UUID) -> Void
+    /// Runs a Resume / Process now (closing this sheet first when the size prompt has to show).
+    let start: (@escaping () -> Void) -> Void
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
@@ -1314,12 +1386,13 @@ struct QueueSheet: View {
                             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                         if j.download != nil { EmptyView() }
+                        else if j.corrupt == true { CorruptJobActions(m: m, job: j) }
                         else if active {
                             Button(role: .destructive) { m.runner.stopProcessing() } label: { Label(L("action_stop_processing"), systemImage: "stop.fill") }.buttonStyle(.bordered).controlSize(.small)
                         } else if parked {
-                            Button { m.runner.resume(j) } label: { Label(L(failed ? "retry" : "action_resume"), systemImage: failed ? "arrow.clockwise" : "play.fill") }.buttonStyle(.voxProminent).controlSize(.small)
+                            Button { start { m.runner.resume(j) } } label: { Label(L(failed ? "retry" : "action_resume"), systemImage: failed ? "arrow.clockwise" : "play.fill") }.buttonStyle(.voxProminent).controlSize(.small)
                         } else if j.id != m.capture.recordingJob {
-                            Button { m.runner.processNext(j) } label: { Text(L("action_process_now")) }.buttonStyle(.bordered).controlSize(.small)
+                            Button { start { m.runner.processNext(j) } } label: { Text(L("action_process_now")) }.buttonStyle(.bordered).controlSize(.small)
                         }
                     }
                     .swipeActions { if !active { Button(L("action_remove_from_queue"), role: .destructive) { m.runner.unqueue(j) } } }

@@ -595,7 +595,8 @@ struct SessionView: View {
             Button(L("cancel"), role: .cancel) {}
         }
         // Naming a speaker: the people picker (docs/design/speaker-tags.md §2.1), not a free-text alert any more.
-        .sheet(isPresented: Binding(get: { renamingSpeaker != nil && !busy }, set: { if !$0 { renamingSpeaker = nil } })) {
+        .environment(\.renameSpeaker, busy ? nil : { renamingSpeaker = $0 })
+        .sheet(isPresented: Binding(get: { renamingSpeaker != nil && !busy }, set: { if !$0 { renamingSpeaker = nil } }), onDismiss: { player.endPreview() }) {
             if let k = renamingSpeaker {
                 SessionRenameSheet(session: s, speakerKey: k, sessions: Model.shared.library.sessions,
                     canPlaySample: player.available,
@@ -657,7 +658,7 @@ struct SessionView: View {
             Button(L("cancel"), role: .cancel) {}
         }
         // A re-run would replace what the user typed: ask first (Android RerunAsk).
-        .alert(L(confirmRerun == true ? "confirm_retranscribe_title" : "confirm_resummarize_title"), isPresented: Binding(get: { confirmRerun != nil }, set: { if !$0 { confirmRerun = nil } })) {
+        .confirmationDialog(L(confirmRerun == true ? "confirm_retranscribe_title" : "confirm_resummarize_title"), isPresented: Binding(get: { confirmRerun != nil }, set: { if !$0 { confirmRerun = nil } }), titleVisibility: .visible) {
             Button(L(confirmRerun == true ? "re_transcribe" : "re_summarize"), role: .destructive) { if let t = confirmRerun { confirmRerun = nil; rerun(s, t) } }
             Button(L("cancel"), role: .cancel) { confirmRerun = nil }
         } message: { Text(L(confirmRerun == true ? "confirm_retranscribe_body" : "confirm_resummarize_body")) }
@@ -766,11 +767,10 @@ struct SessionView: View {
         speakerEdited(L("people_linked"), before, nameOnly: true)
         if let was { VoiceLinks.impl?.unlinked(session: s.id, speaker: k, person: was) }
     }
-    /// A short clip of the speaker: its longest clean line (CleanSpeech), 5 s.
+    /// A short clip of the speaker: its longest clean line (CleanSpeech), 3 s.
     private func playSample(_ k: Int) {
         guard let t = CleanSpeech.sampleStart(s.lines, speaker: k) else { return }
-        player.seek(t); if !player.playing { player.toggle() }
-        Task { try? await Task.sleep(nanoseconds: 5_000_000_000); if player.playing, player.time >= t, player.time < t + 6 { player.toggle() } }
+        player.preview(from: t, to: t + 3)
     }
     private func undoSpeakerEdit(_ u: SpeakerUndo) {
         withAnimation { speakerUndo = nil }
@@ -933,7 +933,8 @@ struct SpeakerStats: View {
     var body: some View {
         let sh = shares
         if !sh.isEmpty {
-            Button { withAnimation { legend.toggle() } } label: { VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation { legend.toggle() } } label: {
                 HStack(spacing: 12) {
                     Text(L("speaker_count", sh.count)).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     SpeakerStatsBar(shares: sh, palette: palette)
@@ -941,13 +942,14 @@ struct SpeakerStats: View {
                     // decoration and only added "Chevron Up" noise after the speaker count.
                     Image(systemName: legend ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
                 }
-                if legend {
-                    SpeakerStatsLegend(shares: sh, names: names, palette: palette)
-                }
+                .frame(minHeight: 32).contentShape(Rectangle())
             }
-            .padding(.horizontal, 4).contentShape(Rectangle()) }.buttonStyle(.plain)
+            .buttonStyle(.plain)
             // A Button (button trait, press highlight); the value names what the tap does (the chevron's job for sighted users).
             .accessibilityValue(L(legend ? "show_less" : "show_more"))
+            if legend { SpeakerStatsLegend(shares: sh, names: names, palette: palette) }
+            }
+            .padding(.horizontal, 4)
         }
     }
 }

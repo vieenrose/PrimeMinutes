@@ -23,4 +23,12 @@ final class LocalizationBlacklistTests: XCTestCase {
             }
         }
     }
+
+    /// The three locales offer the same keys.
+    func testLocaleKeyParity() throws {
+        let en = Set(try strings("en").keys)
+        for lang in ["zh-Hant", "zh-Hans"] {
+            XCTAssertEqual(en.symmetricDifference(try strings(lang).keys).sorted(), [], lang)
+        }
+    }
 }

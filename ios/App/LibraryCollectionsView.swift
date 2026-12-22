@@ -328,7 +328,7 @@ struct UserCollectionPage: View {
         let meetings = all.filter { LibrarySources.kind(received: $0.isReceived, source: ix[$0.id.uuidString]) == .meeting }
         return [AskScope(id: "collection", label: L("ask_scope_collection"), ids: Set(scoped.map(\.id)), count: scoped.count),
                 AskScope(id: "meetings", label: L("source_meetings"), ids: Set(meetings.map(\.id)), count: meetings.count),
-                AskScope(id: "all", label: L("source_all"), ids: nil, count: all.count)].enumerated()
+                AskScope(id: "all", label: L("ask_scope_all"), ids: nil, count: all.count)].enumerated()
             .filter { i, l in i != 1 || ((l.count ?? 0) > (scoped.count) && (l.count ?? 0) < all.count) }.map(\.element)
     }
     var body: some View {
@@ -400,7 +400,7 @@ struct UserCollectionPage: View {
             AskSheet(m: m, initial: asking ?? "", open: { s, t in asking = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { m.openAt = (s.id, t); onOpen(s.id) } }, scopes: askScopes)
         }
         // Import into this collection (the same types as the library's importer).
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.audio, .mpeg4Audio, UTType(exportedAs: "tw.com.pesi.primeminutes.session")]) { if case .success(let u) = $0 { m.imports.open(u) { a in m.downloads.withModels(a) } } }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.audio, .mpeg4Audio, UTType(exportedAs: "tw.com.pesi.primeminutes.session")]) { if case .success(let u) = $0 { m.imports.open(u) { a in m.downloads.withModelsToImport(a) } } }
         .alert(L("coll_rename"), isPresented: $renaming) {
             TextField(L("coll_name"), text: $draft)
             Button(L("done")) { store.rename(id, draft) }
@@ -442,7 +442,7 @@ struct AskScope: Identifiable {
             let ids = Set(all.filter { kind($0) == k }.map(\.id))
             out.append(AskScope(id: "source", label: L(k == .meeting ? "source_meetings" : "source_received"), ids: ids, count: ids.count))
         }
-        out.append(AskScope(id: "all", label: L("source_all"), ids: nil, count: all.count))
+        out.append(AskScope(id: "all", label: L("ask_scope_all"), ids: nil, count: all.count))
         return dedup(out, all: all.count)
     }
 

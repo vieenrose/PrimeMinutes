@@ -66,6 +66,39 @@ import XCTest
         }
     }
 
+    /// Stop while an expired job is still unwinding: neither the restart asked for meanwhile nor the yield survives it.
+    func testStopClearsTheRestartRequest() async {
+        let f = Fake(["a"])
+        f.drain(); await until { f.isProcessing }
+        f.yielding = true    // the background window expired
+        f.drain()            // back in front: a restart is asked for
+        f.gate.forgetRequest(); f.yielding = false   // the user taps Stop
+        f.finishProcess(); await f.gate.task?.value
+        XCTAssertEqual(f.passes, 1); XCTAssertFalse(f.gate.running)
+    }
+
+    func testTheUsersStopBeatsTheSystemYieldInEitherOrder() {
+        var a = StopReason()
+        XCTAssertTrue(a.system(alreadyStopping: false)); a.user(); XCTAssertFalse(a.take())
+        var b = StopReason()
+        b.user(); XCTAssertFalse(b.system(alreadyStopping: true)); XCTAssertFalse(b.take())
+        var c = StopReason()
+        XCTAssertTrue(c.system(alreadyStopping: false)); XCTAssertTrue(c.take()); XCTAssertFalse(c.take())
+    }
+
+    /// Wi-Fi only on mobile data: a pending import is still taken into the queue, nothing downloads.
+    func testWifiOnlyKeepsAPendingImport() {
+        var imported = 0
+        QueueStart.answered(waitsForWifi: true, keepsAction: true, prefetch: { XCTFail("no download on mobile data") }, action: { imported += 1 }, ready: { XCTFail("no run") })
+        XCTAssertEqual(imported, 1)
+    }
+
+    /// FAILED_CORRUPT: media with no readable length is permanent, any positive length is not.
+    func testCorruptMediaIsRecognized() {
+        for bad in [nil, 0, -1, Double.nan, .infinity] as [Double?] { XCTAssertTrue(MediaCheck.isCorrupt(seconds: bad), "\(String(describing: bad))") }
+        XCTAssertFalse(MediaCheck.isCorrupt(seconds: 0.5))
+    }
+
     func testWifiOnlyOnMobileDataRunsNothing() {
         QueueStart.answered(waitsForWifi: true, prefetch: { XCTFail("no download on mobile data") }, action: { XCTFail("no run") }, ready: { XCTFail("no run") })
     }

@@ -26,7 +26,7 @@ struct CaptureView: View {
         return NavigationStack {
             VStack(spacing: 0) {
                 if m.capture.offline { offlineBanner }
-                if let w = health.warning { banner(w) }
+                if let w = warning { banner(w) }
                 else if showMeters { HwStatusLine(force: true).padding(.vertical, 6).frame(maxWidth: .infinity) }
                 WaveformStrip(meter: m.capture.meter).frame(height: 40).padding(.horizontal, Vox.gutterWide).padding(.vertical, 8)
                 if search.isOpen {
@@ -75,8 +75,11 @@ struct CaptureView: View {
         .onChange(of: m.screen.status) { _, s in
             if m.capture.elapsed == 0, !s.isEmpty { AccessibilityNotification.Announcement(s).post() }
         }
-        .onChange(of: health.warning) { _, w in if let w { AccessibilityNotification.Announcement(L(w.key)).post() } }
+        .onChange(of: warning) { _, w in if let w { AccessibilityNotification.Announcement(L(w.key)).post() } }
     }
+
+    /// A lost microphone outranks heat, memory and storage.
+    private var warning: CaptureHealth.Warning? { m.capture.micInterrupted ? .mic : health.warning }
 
     /// Recording dot + elapsed time; before the first audio (elapsed 0) the status (e.g. models loading) instead.
     private var pill: some View {
@@ -84,7 +87,7 @@ struct CaptureView: View {
         return HStack(spacing: 8) {
             RecDot()
             Text(starting ? m.screen.status : Export.mmss(Double(m.capture.elapsed)))
-                .font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+                .font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.6)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .padding(.horizontal, 14).padding(.vertical, 6)
@@ -299,8 +302,8 @@ struct WaveformStrip: View {
 /// storage (< 500 MB). A warning stays up 30 s after recovery so it does not flicker.
 @MainActor final class CaptureHealth: ObservableObject {
     enum Warning: Equatable {
-        case heat, memory, storage
-        var key: String { switch self { case .heat: return "capture_warn_heat"; case .memory: return "capture_warn_memory"; case .storage: return "capture_warn_storage" } }
+        case heat, memory, storage, mic
+        var key: String { switch self { case .mic: return "capture_warn_mic"; case .heat: return "capture_warn_heat"; case .memory: return "capture_warn_memory"; case .storage: return "capture_warn_storage" } }
     }
     @Published private(set) var warning: Warning?
     private var task: Task<Void, Never>?

@@ -306,7 +306,6 @@
 "summary_no_notes" = "這段錄音沒有需要記下的決議、待辦或數字。";
 "status_starting" = "啟動中…";
 "session_save_failed" = "無法儲存會議";
-"rec_interrupted" = "錄音被其他應用程式（來電或鬧鐘）中斷——已錄下的部分已儲存並排入佇列。";
 
 /* v2 NOTES sections (older summarizer sessions) */
 "notes_decisions" = "決議事項";
@@ -380,7 +379,6 @@
 /* People directory (docs/design/speaker-tags.md), same wording as Android people_* */
 "people_who_is" = "%@ 是誰？";
 "people_search_hint" = "輸入名字…";
-"people_play_sample" = "播放這位語者";
 "people_section_voice" = "依聲音建議";
 "people_section_here" = "這場會議中";
 "people_section_recent" = "最近";
@@ -772,7 +770,7 @@
 "search_in_collection" = "在此合集中搜尋…";
 "ask_this_channel" = "提問此頻道";
 "ask_this_collection" = "提問此合集";
-"ask_scope_meeting" = "此會議";
+"ask_scope_meeting" = "此場會議";
 "ask_scope_channel" = "此頻道";
 "ask_scope_collection" = "此合集";
 "ask_scope_note" = "只根據「%@」回答";
@@ -871,3 +869,35 @@
 "dl_consent_free" = "iPhone 可用空間：%@";
 "dl_consent_search_pack" = "一併下載離線搜尋與提問（+%@）";
 "dl_consent_wifi_auto" = "連上 Wi-Fi 時自動下載";
+"queue_corrupt" = "無法讀取此檔案（已損壞或格式不支援）";
+"queue_corrupt_export" = "匯出原檔";
+"queue_corrupt_actions" = "無法讀取檔案的選項";
+"ask_clear" = "清除對話";
+"ask_scope_all" = "全部會議";
+"ask_starter_meeting_1" = "有哪些重要決定？";
+"ask_starter_meeting_2" = "有哪些待辦事項？由誰負責？";
+"ask_starter_meeting_3" = "還有哪些問題沒有解決？";
+"ask_starter_library_1" = "最近做了哪些決定？";
+"ask_starter_library_2" = "還有哪些待辦事項沒完成？";
+"ask_starter_library_3" = "哪些話題一再出現？";
+"ask_sources_more" = "顯示其他檢索片段 (%d)";
+"ask_error_context" = "問題與摘錄超出模型能處理的長度。請清除對話或縮短問題。";
+"ask_error_generic" = "這次無法回答，請再試一次。";
+"ask_busy_progress" = "目前工作 %d%%";
+"ask_busy_eta_sec" = "約剩 %d 秒";
+"ask_busy_eta_min" = "約剩 %d 分鐘";
+"cite_jump_a11y" = "跳至出處 %1$d 分 %2$d 秒";
+"queue_stage_1" = "轉錄";
+"queue_stage_2" = "AI 閱讀";
+"queue_stage_3" = "撰寫摘要";
+"queue_stage_4" = "標題與索引";
+"queue_paused_at" = "已於 %d%% 暫停（音訊與逐字稿完整保留）";
+"recovered_banner" = "上次 App 在處理途中關閉了。音訊與逐字稿都已保留。";
+"capture_warn_mic" = "來電或其他 App 佔用了麥克風。麥克風可用後會繼續錄音。";
+"rec_disk_full" = "剩餘空間不到 80 MB，已安全停止錄音，音訊已儲存。";
+"settings_page_general" = "一般";
+"settings_page_models" = "AI 模型與儲存空間";
+"settings_page_recording" = "錄音與提醒";
+"settings_page_advanced" = "進階與關於";
+"settings_advanced_inference" = "進階推論設定";
+"people_play_sample_3s" = "試聽 3 秒";
