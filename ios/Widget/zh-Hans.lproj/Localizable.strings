@@ -5,3 +5,14 @@
 "control_record" = "录音";
 "rec_intent_title" = "录制会议";
 "rec_intent_desc" = "打开 Prime Minutes 并开始录音。";
+"la_recording" = "录音中";
+"la_paused" = "已暂停";
+"la_mic_away" = "麦克风被其他 App 使用中";
+"la_voice" = "检测到说话声";
+"la_quiet" = "安静";
+"la_summarizing" = "整理摘要中";
+"la_step %lld %lld" = "步骤 %1$lld／4 · %2$lld%%";
+"la_queued" = "排队等待中";
+"la_done" = "摘要完成";
+"la_done_detail" = "打开 Prime Minutes 查看";
+"la_stop" = "停止";

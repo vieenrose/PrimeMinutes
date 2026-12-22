@@ -1,0 +1,72 @@
+import Foundation
+import UniformTypeIdentifiers
+
+/// PM-18: the hand-over between the share extension and the app, through the App Group container. The extension
+/// copies the shared files into a batch folder and writes the manifest last; the app claims complete batches by
+/// moving them into its own folder, then imports them like opened files. Compiled into both.
+enum ShareInbox {
+    static let appGroup = "group.tw.com.pesi.primeminutes"
+    static let importURL = URL(string: "primeminutes://import")!
+    static let manifestName = "manifest.json"
+    static let sessionTypeId = "tw.com.pesi.primeminutes.session"
+    struct Manifest: Codable, Equatable { var created: Date; var files: [String] }
+
+    /// nil without the App Group entitlement (an ad-hoc build).
+    static var root: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?.appendingPathComponent("ShareInbox", isDirectory: true) }
+    static var claimed: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("SharedImports", isDirectory: true) }
+
+    static func isImportURL(_ u: URL) -> Bool { u.scheme?.lowercased() == "primeminutes" && u.host?.lowercased() == "import" }
+    static func isClaimed(_ u: URL, in dir: URL = claimed) -> Bool { u.standardizedFileURL.path.hasPrefix(dir.standardizedFileURL.path + "/") }
+
+    /// The first registered type the app imports: audio, video or a Prime Minutes meeting.
+    static func mediaType(_ identifiers: [String]) -> String? {
+        identifiers.first { id in
+            if id == sessionTypeId { return true }
+            guard let t = UTType(id) else { return false }
+            return t.conforms(to: .audio) || t.conforms(to: .movie)
+        }
+    }
+
+    /// A file name safe to write: no path, not hidden, short enough for the filesystem, with an extension.
+    static func safeName(_ name: String, fallbackExtension: String? = nil) -> String {
+        var n = (name as NSString).lastPathComponent.replacingOccurrences(of: "/", with: "").replacingOccurrences(of: ":", with: "-")
+        while n.hasPrefix(".") { n.removeFirst() }
+        var ext = (n as NSString).pathExtension, stem = (n as NSString).deletingPathExtension
+        if ext.isEmpty { ext = fallbackExtension ?? "" }
+        if stem.isEmpty { stem = "shared" }
+        stem = String(stem.prefix(60))
+        return ext.isEmpty ? stem : stem + "." + ext
+    }
+    /// `name`, numbered until it is none of `taken`.
+    static func unique(_ name: String, taken: [String]) -> String {
+        let ext = (name as NSString).pathExtension, stem = (name as NSString).deletingPathExtension
+        var out = name, i = 2
+        while taken.contains(out) { out = ext.isEmpty ? "\(stem) \(i)" : "\(stem) \(i).\(ext)"; i += 1 }
+        return out
+    }
+
+    /// Written last and atomically: a batch without it is still being copied.
+    static func writeManifest(_ files: [String], in batch: URL, now: Date = Date()) throws {
+        try JSONEncoder().encode(Manifest(created: now, files: files)).write(to: batch.appendingPathComponent(manifestName), options: .atomic)
+    }
+
+    /// Moves every complete batch into `into` and returns its files, oldest batch first. A batch left without a
+    /// manifest (the extension was killed mid-copy) is removed once stale.
+    static func claim(root: URL?, into: URL = claimed, now: Date = Date(), staleAfter: TimeInterval = 3600) -> [URL] {
+        let fm = FileManager.default
+        guard let root, let batches = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
+        var out: [(Date, [URL])] = []
+        for b in batches {
+            guard let data = try? Data(contentsOf: b.appendingPathComponent(manifestName)), let m = try? JSONDecoder().decode(Manifest.self, from: data) else {
+                let changed = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? now
+                if now.timeIntervalSince(changed) > staleAfter { try? fm.removeItem(at: b) }
+                continue
+            }
+            let to = into.appendingPathComponent(b.lastPathComponent, isDirectory: true)
+            try? fm.createDirectory(at: into, withIntermediateDirectories: true)
+            guard (try? fm.moveItem(at: b, to: to)) != nil else { continue }
+            out.append((m.created, m.files.map { to.appendingPathComponent(($0 as NSString).lastPathComponent) }.filter { fm.fileExists(atPath: $0.path) }))
+        }
+        return out.sorted { $0.0 < $1.0 }.flatMap(\.1)
+    }
+}

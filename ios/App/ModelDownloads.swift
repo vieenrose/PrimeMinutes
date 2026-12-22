@@ -156,6 +156,12 @@ import Network
         let p = pending
         if DownloadPlan.decide(consent, unmetered: unmetered, p) == .proceed { action(); return }
         gate.explicitPrompt()
+        // Several files shared at once: one prompt, and every file waits behind it.
+        var action = action
+        if keepsAction, let old = consentRequest, old.keepsAction, let first = old.action {
+            let next = action
+            action = { first(); next() }
+        }
         consentRequest = ConsentRequest(pending: p, unmetered: unmetered, action: action, keepsAction: keepsAction)
     }
 

@@ -49,9 +49,12 @@ final class Recorder: @unchecked Sendable {
             guard let self, self.configObs != nil, MicTap.retapsOnRouteChange(interrupted: self.interrupted) else { return }
             self.engine.inputNode.removeTap(onBus: 0)
             do { try self.tap(onChunk); StatusLog.add("trace mic route changed: restarted at \(self.engine.inputNode.outputFormat(forBus: 0).sampleRate) Hz") }
-            catch { StatusLog.add("trace mic restart failed: \(error)") }
+            catch { StatusLog.add("trace mic restart failed: \(error)"); self.onLost?() }
         }
     }
+    private var _onLost: (@Sendable () -> Void)?
+    /// A route change left no usable input: nothing is being recorded until `resume` succeeds.
+    var onLost: (@Sendable () -> Void)? { get { lock.withLock { _onLost } } set { lock.withLock { _onLost = newValue } } }
     private var _interrupted = false
     /// The mic is taken (a call, Siri): set by CaptureController, read by the route-change observer.
     var interrupted: Bool { get { lock.withLock { _interrupted } } set { lock.withLock { _interrupted = newValue } } }

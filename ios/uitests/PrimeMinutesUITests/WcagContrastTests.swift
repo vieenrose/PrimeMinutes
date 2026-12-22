@@ -35,6 +35,14 @@ final class WcagContrastTests: XCTestCase {
         check(P.onAccent, P.record, "onAccent on record")
     }
 
+    /// The Live Activity's lock-screen card.
+    func testLiveActivityCard() {
+        for (n, c) in [("text", LiveColors.text), ("secondary", LiveColors.secondary), ("dot", LiveColors.dot)] {
+            XCTAssertGreaterThanOrEqual(ratio(rgb(UInt32(c)), rgb(UInt32(LiveColors.card))), 4.5, n)
+        }
+        XCTAssertGreaterThanOrEqual(ratio(rgb(UInt32(LiveColors.stopText)), rgb(UInt32(LiveColors.dot))), 4.5, "Stop")
+    }
+
     /// The status pills (`VoxPill`): each colour it takes, on its wash over the opaque `raised` backing.
     func testPills() {
         for (n, c) in [("waiting / paused", P.warning), ("failed", P.record), ("processing", P.accent), ("queued", P.ink2)] {

@@ -28,6 +28,17 @@ import AVFoundation
     let meter = LevelMeter()
     /// Being recorded: not for the queue yet.
     private(set) var recordingJob: UUID?
+    /// 標記重點 of the running recording.
+    @Published private(set) var bookmarkCount = 0
+    private var marks = BookmarkSet()
+    private var writer: WavWriter?
+    /// Marks this moment of the recording; returns its time, nil when already marked (or nothing is recording).
+    @discardableResult func mark() -> Double? {
+        guard recording, let id = recordingJob, let t = writer?.seconds, marks.add(t) else { return nil }
+        let times = marks.times; bookmarkCount = times.count
+        Task { await runner.queue.mark(id, times) }
+        return t
+    }
     private var recorder: Recorder?
     private let buffer = ChunkBuffer()
     private var liveBuffer: ChunkBuffer?
@@ -51,10 +62,11 @@ import AVFoundation
             if offline { downloads.maybePrefetchSpeech() } else { guard await downloads.downloadSpeech() else { return } }
             screen.status = offline ? "" : L("loading_models"); screen.clear()
             elapsed = 0; meter.reset()
-            let r = Recorder(); recorder = r; recording = true; startingRecord = false; UIApplication.shared.isIdleTimerDisabled = true
+            let r = Recorder(); r.onLost = { [weak self] in Task { @MainActor in self?.micLost() } }; recorder = r; recording = true; startingRecord = false; UIApplication.shared.isIdleTimerDisabled = true
             var job = Job(audio: UUID().uuidString + ".wav")
             job.captureStart = job.date.timeIntervalSince1970   // the mail's meeting time: the recording's start
             guard let wav = try? WavWriter(JobQueue.url(job)) else { recording = false; return }
+            marks = BookmarkSet(); bookmarkCount = 0; writer = wav
             recordingJob = job.id
             watchDisk()
             await runner.queue.add(job)       // on the list before the first sample: a kill mid-recording keeps the audio
@@ -110,6 +122,20 @@ import AVFoundation
             Task { @MainActor in self?.resumeMic() }
         }
     }
+    /// The route change restart failed with no interruption to end: say the mic is gone (banner, notification) and try
+    /// a few times while the route settles; coming back to the app tries again.
+    private func micLost() {
+        guard recording, !micInterrupted else { return }
+        micInterrupted = true; if lostSince == nil { lostSince = Date() }
+        if UIApplication.shared.applicationState != .active { Notifier.micPaused() }
+        Task {
+            for _ in 0..<5 {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard recording, micInterrupted else { return }
+                resumeMic()
+            }
+        }
+    }
     private func resumeMic() {
         guard recording, micInterrupted, let recorder else { return }
         do {
@@ -149,7 +175,7 @@ import AVFoundation
         liveBuffer = buf; runner.beginLive(job.id)
         let t0 = Date()   // the timer runs on the clock, not on what the recognizer has caught up with (models still loading)
         Task { while self.recording, self.runner.liveJob == job.id { self.elapsed = self.clock(t0); try? await Task.sleep(nanoseconds: 500_000_000) } }
-        await runner.process(seconds: 0, job: job, live: true) { [weak self] sink in
+        await runner.process(seconds: 0, job: job, live: true, marks: marks) { [weak self] sink in
             while true {
                 // Half-second blocks, as the record-only loop: the live diarizer settles speakers on what it is pushed.
                 Thread.sleep(forTimeInterval: 0.5)

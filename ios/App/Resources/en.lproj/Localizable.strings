@@ -904,3 +904,11 @@
 "notif_mic_paused_title" = "Recording paused";
 "notif_mic_paused_body" = "A call or another app is using the microphone. Tap to reopen Prime Minutes and resume.";
 "queue_open_failed" = "Couldn’t open this recording. Try again.";
+"capture_bookmark" = "Highlight";
+"cd_capture_bookmark" = "Highlight this moment, %d marked";
+"toast_bookmark" = "Highlighted at %@";
+"cd_bookmarked" = "Highlighted";
+"bookmarks_n" = "Highlights (%d)";
+"bookmarks_only" = "Highlights only";
+"player_skip_silence" = "Skip silence";
+"queue_paused_battery" = "Battery below 5%. Processing is paused and resumes when charging.";

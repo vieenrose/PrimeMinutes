@@ -164,7 +164,7 @@ import AVFoundation
     /// AirDrop and Open in… hand over a copy in Documents/Inbox: ours is in the audio directory once copied.
     nonisolated static func isInbox(_ url: URL) -> Bool {
         let inbox = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox").standardizedFileURL.path
-        return url.standardizedFileURL.path.hasPrefix(inbox + "/")
+        return url.standardizedFileURL.path.hasPrefix(inbox + "/") || ShareInbox.isClaimed(url)
     }
     /// Inbox copies left behind (an import declined at the download prompt, a kill): removed after an hour.
     nonisolated static func sweepInbox(maxAge: TimeInterval = 3600) {
@@ -174,6 +174,18 @@ import AVFoundation
             let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
             if Date().timeIntervalSince(m) > maxAge { try? fm.removeItem(at: f) }
         }
+        // Shared batches (PM-18), by the folder's own date: the files keep the source's.
+        for f in (try? fm.contentsOfDirectory(at: ShareInbox.claimed, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
+            if Date().timeIntervalSince(m) > maxAge || (try? fm.contentsOfDirectory(atPath: f.path))?.allSatisfy({ $0 == ShareInbox.manifestName }) == true { try? fm.removeItem(at: f) }
+        }
+    }
+
+    /// The share extension's batches, each file opened like a received one.
+    func openShared(gate: @escaping (@escaping () -> Void) -> Void) {
+        let files = ShareInbox.claim(root: ShareInbox.root)
+        if !files.isEmpty { StatusLog.add("import: \(files.count) shared") }
+        for f in files { open(f, gate: gate) }
     }
 
     /// Duplicate answered: open the meeting already here (the received copy goes), or keep the received one too.

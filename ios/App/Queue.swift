@@ -19,6 +19,8 @@ struct Job: Codable, Identifiable, Equatable {
     var corrupt: Bool? = nil
     /// Opens that found nothing to decode (MediaCheck.isPermanent).
     var failedOpens: Int? = nil
+    /// Moments marked while recording, audio seconds.
+    var bookmarks: [Double]? = nil
 }
 
 struct JobDownload: Codable, Equatable {
@@ -44,6 +46,7 @@ actor JobQueue {
     }
     func add(_ j: Job) { jobs.append(j); persist() }
     func promote(_ id: UUID) { if let i = jobs.firstIndex(where: { $0.id == id }), i > 0 { jobs.insert(jobs.remove(at: i), at: 0); persist() } }
+    func mark(_ id: UUID, _ times: [Double]) { if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].bookmarks = times; persist() } }
     func contains(_ id: UUID) -> Bool { jobs.contains { $0.id == id } }
     func remove(_ id: UUID) { jobs.removeAll { $0.id == id }; persist() }
     /// The next job to process: one still downloading has no audio yet and waits for it.
@@ -57,6 +60,8 @@ actor JobQueue {
         if permanent { jobs[i].corrupt = true }
         persist(); return permanent
     }
+    /// The audio was read: an earlier failed open was transient and does not count towards "corrupt".
+    func opened(_ id: UUID) { if let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].failedOpens != nil { jobs[i].failedOpens = nil; persist() } }
     func markCorrupt(_ id: UUID) { if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].corrupt = true; persist() } }
     func update(_ j: Job) { if let i = jobs.firstIndex(where: { $0.id == j.id }) { jobs[i] = j; persist() } }
     func job(_ id: UUID) -> Job? { jobs.first { $0.id == id } }
@@ -81,6 +86,8 @@ final class WavWriter: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         try? h.write(contentsOf: d); bytes += UInt32(d.count)
     }
+    /// Audio written so far, seconds.
+    var seconds: Double { lock.lock(); defer { lock.unlock() }; return Double(bytes) / 32000 }
     func finish() {
         lock.lock(); defer { lock.unlock() }
         try? h.seek(toOffset: 0); try? h.write(contentsOf: Self.header(bytes)); try? h.close()

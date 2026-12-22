@@ -46,6 +46,12 @@ import os
         guard activeJob != nil, liveJob == nil, stopReason.system(alreadyStopping: StopFlag.on) else { return }
         StopFlag.on = true; readerCancel?()
     }
+    /// PM-25: the battery or charger changed. Under 5 % unplugged the queued job stops at its checkpoint.
+    private var batteryPaused = false
+    func powerChanged() {
+        if Power.mustPause { if activeJob != nil && liveJob == nil { batteryPaused = true; yieldToSystem(); screen.status = L("queue_paused_battery") } }
+        else if batteryPaused { batteryPaused = false; drain() }
+    }
     func resume(_ j: Job) { guard j.corrupt != true else { return }; parked.remove(j.id); failed[j.id] = nil; startQueue() }
     /// The queue bar's "Process all": stopped (parked) jobs are released, then the queue drains (no relaunch needed).
     func processAll() {
@@ -76,12 +82,12 @@ import os
         // Android: removing from the queue keeps the recording in the library (unprocessed), so it can be transcribed later
         if FileManager.default.fileExists(atPath: JobQueue.url(j).path), !(await library.all()).contains(where: { $0.id == j.id }) {
             var s = Session(title: j.title ?? L("meeting"), summary: "", seconds: AudioDecode.duration(JobQueue.url(j)) ?? 0, lines: [], notes: [])
-            s.id = j.id; s.date = j.date; s.audio = j.audio; s.captureStart = j.captureStart
+            s.id = j.id; s.date = j.date; s.audio = j.audio; s.captureStart = j.captureStart; s.bookmarks = j.bookmarks
             try? await library.store.save(s); await library.refresh()
         }
         await syncQueue()
     } }
-    private func archive(lines: [Utterance], notes: [Note], title: String, summary: String, seconds: Double, job: Job? = nil) async {
+    private func archive(lines: [Utterance], notes: [Note], title: String, summary: String, seconds: Double, job: Job? = nil, marks: [Double] = []) async {
         // No speech: still a library entry with its audio (Android keeps the entry, status_no_speech), never a silent drop.
         // Only fillers or noise tags count as no speech too (SpeechCheck): no "no notes" summary, its own status.
         let silent = !SpeechCheck.hasSpeech(lines.map(\.text))
@@ -90,6 +96,8 @@ import os
         let fallback = lines.first.map { String($0.text.prefix(20)) } ?? L("meeting")
         var s = Session(title: silent ? L("status_no_speech") : title.isEmpty ? fallback : title, summary: summary, seconds: seconds, lines: lines, notes: silent ? [] : notes)
         if let job { s.id = job.id; s.date = job.date; s.audio = job.audio; s.captureStart = job.captureStart; if let t = job.title, !t.isEmpty { s.title = t } }
+        let marked = marks.isEmpty ? job?.bookmarks ?? [] : marks
+        if !marked.isEmpty { s.bookmarks = marked }
         if !summary.isEmpty && !silent { s.reader = Prefs.readerId }
         let old = resummarized.removeValue(forKey: s.id)
         // Names confirmed on the live screen during this run (Android: what the screen's speakerNames holds is what
@@ -100,7 +108,7 @@ import os
         // edited while the reader ran were overwritten by the snapshot taken at the tap.
         if let old {
             let cur = await library.all().first { $0.id == s.id } ?? old
-            s.lines = cur.lines; s.speakerNames = cur.speakerNames; s.speakerPeople = cur.speakerPeople; s.linesUserEdited = cur.linesUserEdited
+            s.lines = cur.lines; s.speakerNames = cur.speakerNames; s.speakerPeople = cur.speakerPeople; s.linesUserEdited = cur.linesUserEdited; s.bookmarks = cur.bookmarks
             if cur.title != old.title { s.title = cur.title }
         } else if liveNamed.isEmpty, job != nil, let prev = await library.all().first(where: { $0.id == s.id }), prev.speakerNames?.isEmpty == false, !prev.lines.isEmpty, !lines.isEmpty {
             // A re-transcribe renumbers the speakers: the names (and person links) follow the new speakers that cover
@@ -134,6 +142,11 @@ import os
         Notifier.failed(job.title ?? L("meeting"))
     }
 
+    /// Not one packet could be read: once is a failed run (the drain parks it with a Retry), twice is corrupt.
+    private func firstReadFailed(_ job: Job) async {
+        if await queue.openFailed(job.id) { await corrupt(job) } else { screen.status = L("queue_open_failed") }
+    }
+
     // MARK: live recording (driven by CaptureController)
     /// The recording being fed straight into `process` (ASR + diarization + reader live); the queue waits for it.
     private(set) var liveJob: UUID?
@@ -149,10 +162,11 @@ import os
     }
 
     /// Transcribe + read a source of 16 kHz mono chunks (a file, the bundled sample). `feed` pushes chunks until done or false.
-    func process(seconds: Double, job: Job? = nil, skipper: SilenceSkipper? = nil, resume: Checkpoint.Partial? = nil, offset: Double = 0, enroll: SeamEnrollment? = nil, live: Bool = false, feed: @escaping @Sendable (([Float]) -> Bool) throws -> Void) async {
+    func process(seconds: Double, job: Job? = nil, skipper: SilenceSkipper? = nil, resume: Checkpoint.Partial? = nil, offset: Double = 0, enroll: SeamEnrollment? = nil, live: Bool = false, marks: BookmarkSet? = nil, feed: @escaping @Sendable (([Float]) -> Bool) throws -> Void) async {
         screen.status = L("loading_models"); screen.clear(); StopFlag.on = false; jobStage = 1
         // A job starting mid-answer cancels Ask: the pipeline wins (Android AskEngine). Its engine stays loaded but idle.
         if AskEngine.shared.phase.working { AskEngine.shared.cancel() }
+        let marks = marks ?? BookmarkSet(job?.bookmarks ?? [])
         await Task.detached {
             let cached = resume != nil ? nil : job.flatMap { Checkpoint.load($0.id) }   // transcript done by an earlier attempt: only the reader is left
             let speechReady = cached != nil ? true : await self.downloads.downloadSpeech()
@@ -173,7 +187,9 @@ import os
             let stored = complete ? await self.downloads.store.dir(rm).path : nil
             let readerDir = Dev.env["VOX_READER_DIR"].map { $0.hasPrefix("/") ? $0 : NSHomeDirectory() + "/" + $0 } ?? stored
             guard readerDir != nil || !summarize else { await MainActor.run { self.screen.status = L("load_failed") }; return }
-            let r: (llm: ReaderLlm, systemPrompt: String, real: Bool) = summarize ? ReaderFactory.make(dir: readerDir, model: rm) : (NoSummaryLlm(), "", false)
+            // A hot or nearly empty phone reads on two threads (fixed at load: the engine has no way to change them later).
+            let threads = await MainActor.run { () -> Int in if case .run(let n) = Power.action(threads: Prefs.effectiveThreads) { return n }; return 2 }
+            let r: (llm: ReaderLlm, systemPrompt: String, real: Bool) = summarize ? ReaderFactory.make(dir: readerDir, model: rm, threads: threads) : (NoSummaryLlm(), "", false)
             let agentUi = self.screen.agent
             guard let onePassLlm = r.llm as? OnePassLlm else {
                 await MainActor.run { self.screen.status = L("reader_error", "one-pass session required") }; return
@@ -255,6 +271,7 @@ import os
                     stopToken: rm.card.template.end
                 )
             }, postProcessPart: isSimplified ? { conv.text($0) } : { $0 })
+            onePass.bookmarks = { marks.times }
             let llm = r.llm; await MainActor.run { self.readerCancel = { llm.cancel() } }
             do { try onePass.start() } catch {
                 Prefs.reportReadFailure()
@@ -331,10 +348,11 @@ import os
                 } }
             } catch {
                 watch?.close()
-                if error is AudioDecode.Undecodable, let job { await self.corrupt(job) }
+                if error is AudioDecode.Undecodable, let job { await self.firstReadFailed(job) }
                 else if !StopFlag.on { await MainActor.run { self.screen.status = L("audio_error", error.localizedDescription) } }
                 return
             }
+            if cached == nil, !live, let job { await self.queue.opened(job.id) }
             watch?.close()   // the capture is over: everything after (the engine's final re-attribution) alerts nothing
             // Stopped before the end: keep the frozen prefix (the tail is re-attributed) so Resume continues from there (Android saveProgress).
             if StopFlag.on {
@@ -419,7 +437,7 @@ import os
                 self.screen.agent.apply(.state(.done, notes: 0))
                 return (resTitle, resSummary)
             }
-            await self.archive(lines: fl, notes: [], title: finalTitle, summary: finalSummary, seconds: live ? (eng?.fedSeconds ?? 0) : seconds, job: job)
+            await self.archive(lines: fl, notes: [], title: finalTitle, summary: finalSummary, seconds: live ? (eng?.fedSeconds ?? 0) : seconds, job: job, marks: marks.times)
             let partsCount = onePassOut?.parts ?? 1
             await MainActor.run {
                 self.jobProgress = 1.0
@@ -457,7 +475,7 @@ import os
     func rerun(_ s: Session, transcribe: Bool) {
         guard let a = s.audio else { StatusLog.add("trace rerun: no audio"); return }
         var j = Job(id: s.id, date: s.date, audio: a, title: s.titleUserSet == true ? s.title : RerunTitle.kept(s.title, placeholders: [L("meeting"), L("status_no_speech")], firstLine: s.lines.first?.text))
-        j.captureStart = s.captureStart
+        j.captureStart = s.captureStart; j.bookmarks = s.bookmarks
         guard FileManager.default.fileExists(atPath: JobQueue.url(j).path) else { StatusLog.add("trace rerun: audio file missing"); return }
         Task { guard !(await queue.contains(s.id)) else { return }   // already queued (double tap): one row, one run
         if transcribe { Checkpoint.remove(s.id); resummarized[s.id] = nil } else { Checkpoint.save(s.lines, s.id); resummarized[s.id] = s }
@@ -493,6 +511,7 @@ import os
         UIApplication.shared.isIdleTimerDisabled = true   // iOS suspends a locked app: stay awake while the queue works (Android: wake lock)
         Notifier.requestPermission()   // stands down in scripted runs (Dev.quiet): no permission prompt over the UI
         while let job = await queue.first(excluding: parked.union(recordingJob.map { [$0] } ?? [])) {
+            if Power.mustPause { batteryPaused = true; screen.status = L("queue_paused_battery"); break }   // PM-25: stays queued, charging drains again
             if downloads.blocksProcessing && job.download == nil { screen.status = L("waiting_models"); break }   // stays queued (onReady drains again)
             let url = JobQueue.url(job)
             WavWriter.repair(url)

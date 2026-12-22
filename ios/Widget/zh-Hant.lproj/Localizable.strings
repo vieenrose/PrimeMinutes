@@ -5,3 +5,14 @@
 "control_record" = "錄音";
 "rec_intent_title" = "錄製會議";
 "rec_intent_desc" = "開啟 Prime Minutes 並開始錄音。";
+"la_recording" = "錄音中";
+"la_paused" = "已暫停";
+"la_mic_away" = "麥克風被其他 App 使用中";
+"la_voice" = "偵測到說話聲";
+"la_quiet" = "安靜";
+"la_summarizing" = "整理摘要中";
+"la_step %lld %lld" = "步驟 %1$lld／4 · %2$lld%%";
+"la_queued" = "排隊等待中";
+"la_done" = "摘要完成";
+"la_done_detail" = "開啟 Prime Minutes 查看";
+"la_stop" = "停止";
