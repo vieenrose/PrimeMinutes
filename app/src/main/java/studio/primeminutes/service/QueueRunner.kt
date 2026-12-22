@@ -9,6 +9,7 @@ import studio.primeminutes.core.config.TranscriptionConfig
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
+import studio.primeminutes.core.models.isModelUnavailable
 import java.io.File
 
 /**
@@ -22,6 +23,10 @@ internal class QueueRunner(
     private val importPipeline: ImportPipeline,
 ) {
     private val ctx: Context get() = host.context
+
+    /** Nothing left to do for [entry]: already done, or neither its audio nor its import source is there. */
+    private fun isStale(entry: SessionLibrary.Entry) = entry.status == SessionLibrary.Status.DONE ||
+        !entry.wavFile.exists() && SessionLibrary.importSource(entry) == null
 
     /**
      * Drain the [ProcessingQueue]: run the full pipeline over each queued library entry, embed the
@@ -65,7 +70,7 @@ internal class QueueRunner(
             // --- Pass 1: ASR + diarization per item; transcript → sidecar; item stays queued. ---
             for (id in ids) {
                 val entry = SessionLibrary.byId(ctx, id)
-                if (entry == null || entry.status == SessionLibrary.Status.DONE || !entry.wavFile.exists()) {
+                if (entry == null || isStale(entry)) {
                     ProcessingQueue.remove(ctx, id)   // stale/already-done → drop and move on
                     continue
                 }
@@ -77,7 +82,9 @@ internal class QueueRunner(
                 val audioDir = File(ctx.filesDir, "audio")
                 val before = audioDir.listFiles()?.map { it.name }?.toSet() ?: emptySet()
                 try {
-                    val res = importPipeline.run(Uri.fromFile(entry.wavFile).toString(), summarizeAfter = false)
+                    // An import queued before its models arrived holds only its source: decode that.
+                    val audio = entry.wavFile.takeIf { it.exists() } ?: SessionLibrary.importSource(entry)!!
+                    val res = importPipeline.run(Uri.fromFile(audio).toString(), summarizeAfter = false)
                     if (res == null) {
                         ProcessingQueue.remove(ctx, id)   // terminal (no source / corrupt model) — parity with the old drain
                         continue
@@ -100,8 +107,7 @@ internal class QueueRunner(
                     // capture stays safe (RECORDED) in the library for a manual retry. Surface it
                     // via a NOTIFICATION (the user may be elsewhere), not an UNTAGGED Status.
                     // The speech models could not be had (offline, disk full): every item waits for them.
-                    if (t is studio.primeminutes.core.models.ModelManager.DownloadFailed ||
-                        t is studio.primeminutes.core.models.ModelManager.InsufficientStorage) break
+                    if (t.isModelUnavailable) break
                     Log.w("TranscriptionService", "queue item $id failed terminally", t)
                     host.notifyItemFailed(entry.title ?: SessionLibrary.defaultTitle(ctx, entry.createdAt))
                     ProcessingQueue.remove(ctx, id)
@@ -118,9 +124,10 @@ internal class QueueRunner(
             val toSummarize = ProcessingQueue.ids(ctx)
             if (toSummarize.isEmpty()) continue
             if (!host.readerReachable(models)) break
+            var modelUnavailable = false
             for (id in toSummarize) {
                 val entry = SessionLibrary.byId(ctx, id)
-                if (entry == null || entry.status == SessionLibrary.Status.DONE || !entry.wavFile.exists()) {
+                if (entry == null || isStale(entry)) {
                     ProcessingQueue.remove(ctx, id)
                     continue
                 }
@@ -132,11 +139,17 @@ internal class QueueRunner(
                     val task = host.reader.ReadTask(TranscriptionService.QUEUE_GEN, host.outputConverter(cfgAll), withTitle = true, entry = entry)
                     task.complete(utterances)
                     runCatching { host.reader.awaitRead(host.reader.submitRead(task)) }
-                        .onFailure { if (it is CancellationException) throw it }
+                        .onFailure {
+                            if (it is CancellationException) throw it
+                            modelUnavailable = it.isModelUnavailable
+                        }
                 } finally {
                     RunRegistry.queueItem(null)
                 }
+                // Like pass 1: the summary model could not be had, every item waits for it (queued, sidecar kept).
+                if (modelUnavailable) break
             }
+            if (modelUnavailable) break
         }
         } finally {
             // Drain over (queue empty, last item failed terminally, or superseded): nudge the UI's

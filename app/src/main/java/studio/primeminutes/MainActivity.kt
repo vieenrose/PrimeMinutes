@@ -437,7 +437,9 @@ class MainActivity : ComponentActivity() {
                             }
                             return@Surface
                         }
-                        TranscribeScreen(sessionVm, ::startTranscription, ::stopTranscription, ::startRecording, ::processQueue)
+                        TranscribeScreen(sessionVm, ::startTranscription, ::stopTranscription, ::startRecording, ::processQueue,
+                            // A meeting recording is a long job by nature: asked once it is stopped, not over its start.
+                            onRecordingStopped = ::maybeAskBatteryExemption, onDownloadPrompt = { downloadPromptUp = it })
                         // The app-level snackbar host; the Session scaffold shows the same queue itself.
                         val rootScreen by sessionVm.state.collectAsState()
                         if (rootScreen.screen != Screen.Session) Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding()
@@ -455,9 +457,11 @@ class MainActivity : ComponentActivity() {
 
     /** The long-job battery explanation is up (see [maybeAskBatteryExemption]). */
     private var batteryAsk by mutableStateOf(false)
+    /** The model download prompt is up: the battery question waits for it, never two dialogs at once. */
+    private var downloadPromptUp by mutableStateOf(false)
 
     /**
-     * A long job is starting (an import of 10 min or more, a recording, a queue drain): unless the app
+     * A long job (an import of 10 min or more, or a recording just stopped): unless the app
      * is already exempt, explain once why it should run unrestricted, then open the system dialog.
      * Samsung's FreecessController froze a screen-off import for 15 min despite the foreground
      * service, because the app was still battery-optimized. The answer is remembered (Allow or Not
@@ -477,7 +481,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun BatteryExemptionDialog() {
-        if (!batteryAsk) return
+        if (!batteryAsk || downloadPromptUp) return
         AlertDialog(
             onDismissRequest = { batteryAsk = false },
             icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.BatteryAlert, contentDescription = null) },
@@ -489,7 +493,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startRecording(gen: Int) {
-        maybeAskBatteryExemption()   // a meeting recording is a long job by nature
         maybeRequestNotifications()  // asked when first needed, never at launch
         ContextCompat.startForegroundService(
             this,
@@ -500,7 +503,6 @@ class MainActivity : ComponentActivity() {
 
     /** Drain the processing queue over the library's pending recordings. */
     private fun processQueue() {
-        maybeAskBatteryExemption()
         ContextCompat.startForegroundService(
             this,
             Intent(this, TranscriptionService::class.java).setAction(TranscriptionService.ACTION_PROCESS_QUEUE),
@@ -621,6 +623,13 @@ private fun unbreakable(name: String) =
     // NBSP for the space, WORD JOINER between characters: Han text breaks between any two characters.
     name.replace(' ', ' ').toList().joinToString("⁠")
 
+/** The model download prompt that is up: [action] is what the user asked for, [onWait] queues it for Wi-Fi. */
+private data class DownloadAsk(
+    val pending: DownloadPlan.Pending,
+    val action: (() -> Unit)? = null,
+    val onWait: (suspend () -> Unit)? = null,
+)
+
 /**
  * The app's one screen: Studio (library), Capture (live recording) and Session (a meeting). Its
  * session state lives in [SessionViewModel] ([SessionState], changed through [SessionReducer]);
@@ -635,6 +644,8 @@ private fun TranscribeScreen(
     onStop: () -> Unit,
     onRecord: (Int) -> Unit,
     onProcessQueue: () -> Unit,
+    onRecordingStopped: () -> Unit,
+    onDownloadPrompt: (Boolean) -> Unit,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val context = LocalContext.current
@@ -1122,14 +1133,14 @@ private fun TranscribeScreen(
 
     // --- First-use model downloads (DownloadPlan): the size, and a warning off Wi-Fi, before any byte. ---
     // Shown once at first launch, and again before a recording or an import that would download.
-    var dlAsk by remember { mutableStateOf<Pair<DownloadPlan.Pending, (() -> Unit)?>?>(null) }
+    var dlAsk by remember { mutableStateOf<DownloadAsk?>(null) }
     var dlUnmetered by remember { mutableStateOf(true) }
-    fun withModels(action: () -> Unit) {
+    fun withModels(onWait: (suspend () -> Unit)? = null, action: () -> Unit) {
         scope.launch {
             val p = withContext(Dispatchers.IO) { ModelPrefetch.pending(context) }
             val unmetered = ModelPrefetch.unmetered(context)
             if (DownloadPlan.decide(ModelPrefetch.consent(context), unmetered, p) == DownloadPlan.Action.PROCEED) action()
-            else { dlUnmetered = unmetered; dlAsk = p to action }
+            else { dlUnmetered = unmetered; dlAsk = DownloadAsk(p, action, onWait) }
         }
     }
     // PM-03: meetings recorded before the models arrived wait in the queue. It starts when they do,
@@ -1157,16 +1168,34 @@ private fun TranscribeScreen(
             val p = withContext(Dispatchers.IO) { ModelPrefetch.pending(context) }
             val unmetered = ModelPrefetch.unmetered(context)
             if (DownloadPlan.decide(ModelPrefetch.consent(context), unmetered, p) == DownloadPlan.Action.ASK) {
-                dlUnmetered = unmetered; dlAsk = p to null
+                dlUnmetered = unmetered; dlAsk = DownloadAsk(p)
             }
         } else if (idle) seenQueued = queued
+    }
+    /** "Only on Wi-Fi" was chosen: these wait in the queue, which starts when their models arrive (above) or
+     *  at the next launch. [ids] runs off the main thread. */
+    suspend fun queueForWifi(ids: () -> List<String>) {
+        // Counted before the list is re-read: the user just chose to wait, so is not asked again at once.
+        seenQueued = withContext(Dispatchers.IO) {
+            ProcessingQueue.enqueue(context, ids())
+            ProcessingQueue.size(context)
+        }
+        vm.bumpRecents()
+        // With the speech model already here, the transcript need not wait for the summary model.
+        if (speechReady) onProcessQueue()
+    }
+    LaunchedEffect(dlAsk != null) { onDownloadPrompt(dlAsk != null) }
+    var wasRecording by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(s.isRecording) {
+        if (wasRecording && !s.isRecording) onRecordingStopped()
+        wasRecording = s.isRecording
     }
     /** A downloaded podcast / YouTube item, tapped: processed now, or after the job that runs (one at a time). */
     fun processDownloaded(e: SessionLibrary.Entry) {
         if (RunRegistry.busy || vm.now.isRecording) {
             studio.primeminutes.online.ImportDownloads.markReady(e.id)
             vm.notify(resources.getString(R.string.dl_will_start))
-        } else withModels { vm.processDownloaded(e) }
+        } else withModels(onWait = { queueForWifi { listOf(e.id) } }) { vm.processDownloaded(e) }
     }
     LaunchedEffect(Unit) {
         // A replaced reader model whose successor already loads (a migration that finished): its files go.
@@ -1176,16 +1205,16 @@ private fun TranscribeScreen(
         if (devExtras?.getBoolean("vox_dlgate") == true) {
             val mm = ModelManager(context); val llm = LlmRegistry.byId(s.config.llmModelId)
             dlUnmetered = devExtras.getBoolean("vox_dlgate_wifi", false)
-            dlAsk = DownloadPlan.pending(false, mm.asrDownloadBytes(s.config.asrLatencyMs), false, llm.totalBytes) to null
+            dlAsk = DownloadAsk(DownloadPlan.pending(false, mm.asrDownloadBytes(s.config.asrLatencyMs), false, llm.totalBytes))
         } else if (p.any && ModelPrefetch.consent(context) == DownloadPlan.Consent.UNSET && !ModelPrefetch.laterThisRun) {
-            dlUnmetered = unmetered; dlAsk = p to null
+            dlUnmetered = unmetered; dlAsk = DownloadAsk(p)
         } else ModelPrefetch.maybeStart(context)
     }
     DisposableEffect(Unit) {
         val off = ModelPrefetch.watchNetwork(context)
         onDispose { off() }
     }
-    dlAsk?.let { (p, action) ->
+    dlAsk?.let { (p, action, onWait) ->
         DownloadConsentDialog(
             pending = p, unmetered = dlUnmetered,
             askBytes = studio.primeminutes.core.ask.AskEngine.askSpec(context)
@@ -1195,7 +1224,8 @@ private fun TranscribeScreen(
             summarize = studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)),
             onNow = {
                 dlAsk = null
-                ModelPrefetch.setConsent(context, DownloadPlan.Consent.ANY_NETWORK)
+                // "Download now" on Wi-Fi is no leave to use mobile data later: that is asked when it comes up.
+                ModelPrefetch.setConsent(context, if (dlUnmetered) DownloadPlan.Consent.WIFI_ONLY else DownloadPlan.Consent.ANY_NETWORK)
                 // With a run waiting, the run fetches what it needs (with its own progress); else prefetch now.
                 if (action != null) action() else ModelPrefetch.maybeStart(context, userAsked = true)
             },
@@ -1203,7 +1233,13 @@ private fun TranscribeScreen(
                 dlAsk = null
                 ModelPrefetch.setConsent(context, DownloadPlan.Consent.WIFI_ONLY)
                 if (dlUnmetered) { if (action != null) action() else ModelPrefetch.maybeStart(context, userAsked = true) }
-                else studio.primeminutes.ui.AppSnackbar.show(context, R.string.dl_consent_waiting_wifi)
+                else {
+                    // Off Wi-Fi nothing starts: what was asked for is queued, and an earlier Cancel is lifted so
+                    // the download starts by itself when Wi-Fi is back.
+                    ModelPrefetch.maybeStart(context, userAsked = true)
+                    onWait?.let { scope.launch { it() } }
+                    studio.primeminutes.ui.AppSnackbar.show(context, R.string.dl_consent_waiting_wifi)
+                }
             },
             onLater = { dlAsk = null; ModelPrefetch.laterThisRun = true },
         )
@@ -1306,7 +1342,15 @@ private fun TranscribeScreen(
                 // Importing supersedes the open session/recording: a share arriving mid-recording
                 // must not silently kill a live capture — confirm first.
                 if (vm.now.isRecording || (vm.now.running && !vm.now.watchingQueue)) importConfirm = luri
-                else withModels { vm.launchAudio(luri) }
+                else withModels(onWait = {
+                    // Kept in the library and queued; the marker stays if that fails, so the next launch offers it.
+                    val queued = withContext(Dispatchers.IO) {
+                        SessionLibrary.promoteImport(context, local, title = null,
+                            captureStart = studio.primeminutes.core.audio.MediaDate.captureStartMs(context, luri) ?: SessionLibrary.UNKNOWN_START)
+                    }
+                    vm.setStatus("")
+                    if (queued != null) { ImportRecovery.clear(context); queueForWifi { listOf(queued.id) } }
+                }) { vm.launchAudio(luri) }
             } else {
                 vm.setStatus(currentResources.getString(R.string.empty_status))
                 vm.notify(currentResources.getString(R.string.import_failed))
@@ -2085,7 +2129,10 @@ private fun TranscribeScreen(
                 onDownloadSearchModel = { downloadSearchModel() },
                 indexingIds = indexingIds,
                 onWatchLive = { e -> vm.watchQueueItem(e) },
-                onProcessNow = { e -> if (e.sourceOnly) processDownloaded(e) else withModels { vm.enqueueAndStart(listOf(e.id)) } },
+                onProcessNow = { e ->
+                    if (e.sourceOnly) processDownloaded(e)
+                    else withModels(onWait = { queueForWifi { listOf(e.id) } }) { vm.enqueueAndStart(listOf(e.id)) }
+                },
                 onResume = { e -> vm.resumeEntry(e) },
                 onRemoveFromQueue = { e ->
                     scope.launch { withContext(Dispatchers.IO) { ProcessingQueue.remove(context, e.id) }; vm.bumpRecents() }
@@ -2094,13 +2141,12 @@ private fun TranscribeScreen(
                 // RECORDED and queued items remain, so "Process pending" resumes them.
                 onStopProcessing = { onStop() },
                 onProcessAll = {
-                    withModels {
-                        vm.enqueueAndStart(
-                            SessionLibrary.list(context)
-                                .filter { it.status == SessionLibrary.Status.RECORDED && it.wavFile.exists() }
-                                .map { it.id },
-                        )
+                    val pendingIds = {
+                        SessionLibrary.list(context)
+                            .filter { it.status == SessionLibrary.Status.RECORDED && it.wavFile.exists() }
+                            .map { it.id }
                     }
+                    withModels(onWait = { queueForWifi(pendingIds) }) { vm.enqueueAndStart(pendingIds()) }
                 },
                 onRename = { e, n ->
                     scope.launch { withContext(Dispatchers.IO) { SessionLibrary.rename(context, e.dir, n) }; vm.bumpRecents() }
@@ -2579,7 +2625,7 @@ private fun TranscribeScreen(
         val e = withContext(Dispatchers.IO) { SessionLibrary.byId(context, id) }
         // Consumed only after the last suspension: it changes this effect's key, which cancels it.
         studio.primeminutes.online.ImportDownloads.consumeReady(id)
-        if (e != null && e.sourceOnly) withModels { vm.processDownloaded(e) }
+        if (e != null && e.sourceOnly) withModels(onWait = { queueForWifi { listOf(e.id) } }) { vm.processDownloaded(e) }
     }
     val dlFailure by studio.primeminutes.online.ImportDownloads.failure.collectAsState()
     LaunchedEffect(dlFailure) {

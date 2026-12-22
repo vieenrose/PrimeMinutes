@@ -17,12 +17,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import studio.primeminutes.R
 import studio.primeminutes.core.models.DownloadFailureReason
 import studio.primeminutes.core.models.ModelPrefetch
@@ -78,6 +81,8 @@ fun ModelDownloadError(modifier: Modifier = Modifier) {
     val pal = LocalPrimeMinutesPalette.current
     val err by ModelPrefetch.error.collectAsState()
     val ctx = LocalContext.current
+    // Not a stale line: the models may have arrived since it failed (a run fetched them, space was freed).
+    LaunchedEffect(err) { if (err != null) withContext(Dispatchers.IO) { ModelPrefetch.clearResolvedError(ctx.applicationContext) } }
     err?.let { failure ->
         Column(modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(pal.Fill).padding(start = 12.dp, end = 4.dp, top = 8.dp)) {
             Text(failure.text(LocalContext.current.resources), color = pal.WarningText, style = MaterialTheme.typography.bodySmall,

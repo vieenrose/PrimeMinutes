@@ -223,6 +223,8 @@ import studio.primeminutes.core.embed.LibraryIndexer
 import studio.primeminutes.core.embed.LibrarySearch
 import studio.primeminutes.core.embed.SessionIndex
 import studio.primeminutes.ui.highlightedTranscript
+import studio.primeminutes.ui.theme.playingLineWash
+import studio.primeminutes.ui.theme.speakerChipFill
 import studio.primeminutes.ui.theme.LanguageController
 import studio.primeminutes.ui.theme.LocalLanguageController
 import studio.primeminutes.ui.theme.LocalThemeController
@@ -829,7 +831,7 @@ internal fun UtteranceRow(
             .drawBehind {
                 // Playing line: a neutral wash (the text colour at low alpha) — never a hue, which
                 // a speaker could also own; the speaker rail above stays untouched.
-                if (active) drawRect(pal.Slate200.copy(alpha = if (pal.isEink) 0.12f else 0.07f))
+                if (active) drawRect(pal.playingLineWash())
             }
             .padding(vertical = 4.dp, horizontal = 10.dp),
     ) {
@@ -887,7 +889,7 @@ internal fun UtteranceRow(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (label != null && utt.speaker != null) {
                         TranscriptSpeakerChip(
-                            label, utt.speaker,
+                            label, utt.speaker, playing = active,
                             onClick = if (editable) ({ onBeginSpeakerEdit(utt.speaker) }) else null,
                         )
                         Spacer(Modifier.width(6.dp))
@@ -918,7 +920,7 @@ internal fun UtteranceRow(
  * saved-meeting transcript: the name in bold in the speaker's colour on a 15 % wash of it.
  */
 @Composable
-internal fun TranscriptSpeakerChip(label: String, speaker: Int, onClick: (() -> Unit)? = null) {
+internal fun TranscriptSpeakerChip(label: String, speaker: Int, playing: Boolean = false, onClick: (() -> Unit)? = null) {
     val pal = LocalPrimeMinutesPalette.current
     val color = Color(speakerColorOn(speaker, pal.isDark))
     Text(
@@ -928,7 +930,7 @@ internal fun TranscriptSpeakerChip(label: String, speaker: Int, onClick: (() -> 
         fontWeight = FontWeight.Bold,
         modifier = Modifier.clip(RoundedCornerShape(6.dp))
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .background(color.copy(alpha = 0.15f))
+            .background(pal.speakerChipFill(color, playing))
             .padding(horizontal = 6.dp, vertical = 1.dp),
     )
 }
@@ -1002,8 +1004,10 @@ internal fun SpeakerTag(
     onCommit: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
-    val color = Color(speakerColorOn(speakerId, LocalPrimeMinutesPalette.current.isDark))
-    val bg = color.copy(alpha = 0.18f)
+    val pal = LocalPrimeMinutesPalette.current
+    val color = Color(speakerColorOn(speakerId, pal.isDark))
+    // Opaque: the line being renamed may be the playing one, and its border already marks the tag.
+    val bg = pal.speakerChipFill(color, playing = true)
     if (!editing) {
         Surface(
             color = bg,

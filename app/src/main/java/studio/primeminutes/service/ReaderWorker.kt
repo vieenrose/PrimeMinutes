@@ -22,6 +22,8 @@ import studio.primeminutes.core.library.SessionLibrary
 import studio.primeminutes.core.models.LlmRegistry
 import studio.primeminutes.core.models.LlmSpec
 import studio.primeminutes.core.models.ModelManager
+import studio.primeminutes.core.models.failureText
+import studio.primeminutes.core.models.isModelUnavailable
 import studio.primeminutes.core.reader.AgentEvent
 import studio.primeminutes.core.reader.AgentState
 import studio.primeminutes.core.reader.ReaderProtocol
@@ -499,15 +501,18 @@ internal class ReaderWorker(private val host: Host) {
         if (task.gen == TranscriptionService.QUEUE_GEN) host.notifySessionReady(updated.title ?: SessionLibrary.defaultTitle(ctx, updated.createdAt))
     }
 
-    private fun readFailed(task: ReadTask, e: Throwable) {
+    internal fun readFailed(task: ReadTask, e: Throwable) {
         if (task.aborted) return
         Log.w("primeminutes-reader", "reading failed", e)
-        studio.primeminutes.core.hw.HwInfo.reportReadFailure(ctx)
+        // A model that could not be had says nothing about the engine: no thread cap, and the meeting stays queued.
+        val unavailable = e.isModelUnavailable
+        if (!unavailable) studio.primeminutes.core.hw.HwInfo.reportReadFailure(ctx)
         // The cause rides on the status line (screenshots are what users send with a bug report).
-        val why = (e.message ?: e.javaClass.simpleName).lineSequence().first().take(120)
+        val why = if (unavailable) failureText(e, ctx.resources)
+            else (e.message ?: e.javaClass.simpleName).lineSequence().first().take(120)
         TranscriptionService.events.tryEmit(task.gen to TranscriptEvent.Status("${ctx.getString(R.string.svc_summary_failed)} [$why]"))
         val entry = task.entry ?: return
-        if (task.gen == TranscriptionService.QUEUE_GEN) {
+        if (task.gen == TranscriptionService.QUEUE_GEN && !unavailable) {
             host.notifyItemFailed(entry.title ?: SessionLibrary.defaultTitle(ctx, entry.createdAt))
             ProcessingQueue.remove(ctx, entry.id)
         }
@@ -565,6 +570,7 @@ internal class ReaderWorker(private val host: Host) {
             host.dlBegin("llm", spec.totalBytes)
             try {
                 models.ensureLlmModel(spec) { frac -> host.reportDownload(gen, "llm", R.string.svc_summarization_model_pct, frac) }
+                studio.primeminutes.core.models.ModelPrefetch.dismissError()   // an earlier failure is behind us
             } finally { host.dlEnd("llm"); host.downloadsDone(gen) }
         }
         prepareWeights(spec, models)

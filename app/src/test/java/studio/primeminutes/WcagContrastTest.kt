@@ -11,6 +11,9 @@ import studio.primeminutes.ui.theme.DarkColors
 import studio.primeminutes.ui.theme.LightColors
 import studio.primeminutes.ui.theme.PrimeMinutesColors
 import studio.primeminutes.ui.theme.PrimeMinutesPalette
+import studio.primeminutes.ui.theme.playingLineWash
+import studio.primeminutes.ui.theme.speakerChipFill
+import studio.primeminutes.ui.theme.statusPillFill
 
 /** WCAG 2.2 AA (4.5:1 for text) over the text/surface pairs the app draws, light and dark. */
 class WcagContrastTest {
@@ -61,5 +64,40 @@ class WcagContrastTest {
             }
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
+    fun speakerTagsReadOnThePlayingLine() {
+        val failures = mutableListOf<String>()
+        for ((theme, p) in themes) for (speaker in SPEAKER_PAIRS.indices) {
+            val c = Color(speakerColorOn(speaker, p.isDark))
+            for ((bgName, bg) in p.ground()) {
+                val row = p.playingLineWash().compositeOver(bg)
+                val chip = p.speakerChipFill(c, playing = true).compositeOver(row)
+                check(failures, "$theme speaker ${speaker + 1} tag on the playing line over $bgName", c, chip)
+            }
+        }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
+    fun statusPillsReadOnPlainAndSelectedRows() {
+        val failures = mutableListOf<String>()
+        for ((theme, p) in themes) {
+            val rows = listOf("bg" to p.Slate900, "selected row" to p.ActiveTint.compositeOver(p.Slate900))
+            val inks = listOf("ink2" to p.Slate400, "accent" to p.Sky, "success" to p.SuccessText,
+                "warning" to p.WarningText, "error" to p.ErrorText)
+            for ((rowName, row) in rows) for ((n, fg) in inks) {
+                val (backing, tint) = p.statusPillFill(fg)
+                check(failures, "$theme $n pill on $rowName", fg, tint.compositeOver(backing.compositeOver(row)))
+            }
+        }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    /** Glyphs, not text: WCAG 1.4.11 asks 3:1. */
+    @Test
+    fun iconsReadOnRecordRed() {
+        for ((theme, p) in themes) assertTrue("$theme icon on record = ${ratio(p.OnRecord, p.Record)}", ratio(p.OnRecord, p.Record) >= 3f)
     }
 }

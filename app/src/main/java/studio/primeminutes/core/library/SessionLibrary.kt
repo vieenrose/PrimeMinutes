@@ -184,6 +184,26 @@ object SessionLibrary {
     }.onFailure { Log.w(TAG, "could not promote recording into library", it) }.getOrNull()
 
     /**
+     * An import that must wait for its models: a library entry holding only its source [src] (moved in),
+     * which the queue decodes and transcribes when it can. Null on failure, [src] left where it was.
+     */
+    fun promoteImport(context: Context, src: File, title: String?, captureStart: Long = UNKNOWN_START): Entry? = runCatching {
+        val createdAt = System.currentTimeMillis()
+        val base = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(createdAt))
+        var dir = File(root(context), base)
+        var n = 2
+        while (dir.exists()) dir = File(root(context), "$base-${n++}")
+        dir.mkdirs()
+        val source = Provenance(Provenance.FILE)
+        val entry = Entry(dir.name, dir, title?.trim()?.ifBlank { null }, createdAt, durationSec = 0, status = Status.RECORDED, captureStart = captureStart, source = source)
+        if (!keepImportSource(entry, src)) { dir.deleteRecursively(); return null }
+        runCatching { Provenance.write(dir, source) }
+        writeMeta(entry)
+        LibraryCollections.claim(context, entry.id)
+        entry
+    }.onFailure { Log.w(TAG, "could not keep the import in the library", it) }.getOrNull()
+
+    /**
      * Embed the finished pipeline results into [entry] as a self-describing `session.m4a` (audio +
      * transcript + summary + title) and mark it DONE. The raw WAV is kept for now — it is still the
      * open session's player source — and reclaimed by [pruneWavs] on the next recording.

@@ -49,3 +49,11 @@ data class DownloadFailure(
         }
     }
 }
+
+/** A model could not be had (download failed, disk full): the work that needs it waits, it did not fail. */
+val Throwable.isModelUnavailable: Boolean
+    get() = this is ModelManager.DownloadFailed || this is ModelManager.InsufficientStorage
+
+/** The text of a failed run: a missing model is told as the user can act on it, never as the raw exception. */
+fun failureText(e: Throwable, res: Resources): String =
+    if (e.isModelUnavailable) DownloadFailure.of(e).text(res) else e.message ?: "pipeline error"

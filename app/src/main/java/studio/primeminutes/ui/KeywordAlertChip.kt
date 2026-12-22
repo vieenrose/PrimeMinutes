@@ -105,7 +105,7 @@ private fun KeywordAlertChip(a: KeywordAlerts.Alert, onOpen: () -> Unit, onDismi
     Surface(
         shape = CircleShape,
         color = pal.Sky,
-        contentColor = Color.White,
+        contentColor = pal.OnSky,
         shadowElevation = if (EinkPolicy.motionAllowed(pal)) 3.dp else 0.dp,
         modifier = modifier,
     ) {

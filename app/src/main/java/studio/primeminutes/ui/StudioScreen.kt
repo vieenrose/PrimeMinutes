@@ -137,6 +137,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.delay
+import studio.primeminutes.ui.theme.statusPillFill
 import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
 import studio.primeminutes.ui.theme.PrimeMinutesPalette
 import studio.primeminutes.ui.theme.Radius
@@ -954,7 +955,7 @@ fun StudioScreen(
                     Box(contentAlignment = Alignment.Center) {
                         // A microphone (record) or a square (a capture is running: back to it). Dark ink on the
                         // dark theme's light red, where white is under 3:1.
-                        val ink = if (pal.isDark) pal.Slate900 else Color.White
+                        val ink = pal.OnRecord
                         if (isRecording) Box(Modifier.size(22.dp).clip(RoundedCornerShape(Radius.Chip)).background(ink))
                         else Icon(Icons.Filled.Mic, contentDescription = null, tint = ink, modifier = Modifier.size(28.dp))
                     }
@@ -1273,7 +1274,7 @@ private fun SwipeToDelete(enabled: Boolean, onDelete: () -> Unit, content: @Comp
             Box(
                 Modifier.fillMaxSize().background(LocalPrimeMinutesPalette.current.Record).padding(horizontal = Gutter),
                 contentAlignment = Alignment.CenterEnd,
-            ) { Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete), tint = Color.White) }
+            ) { Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete), tint = LocalPrimeMinutesPalette.current.OnRecord) }
         },
     ) { content() }
 }
@@ -1470,9 +1471,10 @@ private fun SpeakerDots(ids: List<Int>) {
 /** A 22 dp status pill: tinted fill, text in the hue (≥ 4.5:1). */
 @Composable
 internal fun StatusPill(text: String, color: Color) {
+    val (backing, tint) = LocalPrimeMinutesPalette.current.statusPillFill(color)
     Text(
         text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1,
-        modifier = Modifier.heightIn(min = 22.dp).clip(CircleShape).background(color.copy(alpha = 0.12f))
+        modifier = Modifier.heightIn(min = 22.dp).clip(CircleShape).background(backing).background(tint)
             .padding(horizontal = 9.dp, vertical = 3.dp),
     )
 }

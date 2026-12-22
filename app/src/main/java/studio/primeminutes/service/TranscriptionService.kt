@@ -664,7 +664,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             }
                 .onFailure { e ->
                     if (e !is CancellationException) {
-                        emitEvent(TranscriptEvent.Failed(e.message ?: "pipeline error"))
+                        emitEvent(TranscriptEvent.Failed(studio.primeminutes.core.models.failureText(e, resources)))
                     }
                 }
             // A run that ended early (stop, failure, cancellation during ASR) must not leave the
@@ -1063,6 +1063,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         dlBegin("asr", models.asrDownloadBytes(ms))
         try {
             models.ensureAsrModels(ms) { frac -> reportDownload(gen, "asr", R.string.svc_downloading_models_pct, frac) }
+            studio.primeminutes.core.models.ModelPrefetch.dismissError()   // an earlier failure is behind us
         } finally { dlEnd("asr"); downloadsDone(gen) }
     }
 

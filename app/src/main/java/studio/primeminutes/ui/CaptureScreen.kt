@@ -481,7 +481,7 @@ private fun TranscriptList(
         if (!follow.value && !searching) {
             Surface(
                 onClick = { follow.value = true },
-                shape = CircleShape, color = pal.Sky, contentColor = Color.White,
+                shape = CircleShape, color = pal.Sky, contentColor = pal.OnSky,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Spacing.sm),
             ) {
                 Text(stringResource(R.string.capture_jump_latest), style = MaterialTheme.typography.labelLarge,

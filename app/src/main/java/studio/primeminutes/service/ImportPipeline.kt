@@ -323,6 +323,11 @@ internal class ImportPipeline(private val host: PipelineHost) {
             // which three failed fixes could not tell apart.
             Log.i(STOP_TAG, "runPipeline finally ENTERED")
             promoteImport()
+            // The queue's pass 1 over an item that held only its source: the decoded audio goes into it.
+            if (!foreground && intoEntry != null && decodedAll.get() && wav.exists()) {
+                val sec = ((wav.length() - WavIo.HEADER).coerceAtLeast(0) / (WavIo.SAMPLE_RATE * 2L)).toInt()
+                entry = SessionLibrary.promoteInto(intoEntry, wav, sec, decodedAll = true)
+            }
             // An entry re-run from its kept source: the decoded WAV replaces the partial one once the
             // decoder reached the end; a run stopped before that leaves the entry (and source) as is.
             if (keptSource != null && existing != null) {

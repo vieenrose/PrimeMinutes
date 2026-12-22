@@ -81,9 +81,22 @@ data class PrimeMinutesColors(
     val Fill: Color = InsetSurface,
     /** Solid record / live red (ONLY for record, stop and live). */
     val Record: Color = Color(0xFFE5484D),
+    /** Glyph ink on [Record] (delete, the record button): the dark theme's red is light, and white on it is under 3:1. */
+    val OnRecord: Color = Color.White,
     /** Tint behind a warning tag ("核對") — text is [WarningText]. */
     val WarningTint: Color = Color(0xFFFBF1DF),
 )
+
+/** Wash of the playing transcript line: the text colour at low alpha, never a hue a speaker could own. */
+fun PrimeMinutesColors.playingLineWash(): Color = Slate200.copy(alpha = if (isEink) 0.12f else 0.07f)
+
+/** Backing of a speaker chip: a wash of its colour, but an opaque one on the playing line, where wash on wash
+ *  drops under 4.5:1. */
+fun PrimeMinutesColors.speakerChipFill(speaker: Color, playing: Boolean): Color =
+    if (playing) Slate800 else speaker.copy(alpha = PrimeMinutesPalette.SpeakerFillAlpha)
+
+/** The two layers of a status pill, bottom first: opaque, so a selected row's tint does not eat into the contrast. */
+fun PrimeMinutesColors.statusPillFill(color: Color): Pair<Color, Color> = Slate800 to color.copy(alpha = 0.12f)
 
 /**
  * Theme-independent tokens. Status colors read the same on light, dark and e-ink backgrounds, and
@@ -135,6 +148,7 @@ val DarkColors = PrimeMinutesColors(
     Ink3 = Color(0xFF8692A2),
     Fill = Color(0xFF212B38),
     Record = Color(0xFFFF6B6F),
+    OnRecord = Color(0xFF10151C),
     WarningTint = Color(0xFF3A2E17),
     SuccessText = Color(0xFF63C78A),
 )
