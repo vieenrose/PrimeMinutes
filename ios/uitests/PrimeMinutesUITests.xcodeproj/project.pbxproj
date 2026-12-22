@@ -7,20 +7,42 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1000000000000000003201 /* QueueResume.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000003202 /* QueueResume.swift */; };
+		A1000000000000000003101 /* QueueStartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000003102 /* QueueStartTests.swift */; };
 		A10000000000000000000001 /* ContactsMailUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* ContactsMailUITests.swift */; };
 		A10000000000000000000101 /* DynamicTypeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000102 /* DynamicTypeUITests.swift */; };
 		A10000000000000000000201 /* AirDropUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000202 /* AirDropUITests.swift */; };
 		A10000000000000000000301 /* ShareUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000302 /* ShareUITests.swift */; };
 		A10000000000000000000401 /* SimQAUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000402 /* SimQAUITests.swift */; };
+		A10000000000000000000501 /* WcagContrastTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000502 /* WcagContrastTests.swift */; };
+		A10000000000000000000601 /* LocalizationBlacklistTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000602 /* LocalizationBlacklistTests.swift */; };
+		A10000000000000000000701 /* UiTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000702 /* UiTextTests.swift */; };
+		A10000000000000000000801 /* VoxPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000802 /* VoxPalette.swift */; };
+		A10000000000000000000901 /* UiText.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000902 /* UiText.swift */; };
+		A10000000000000000001101 /* en.lproj in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000001102 /* en.lproj */; };
+		A10000000000000000001201 /* zh-Hant.lproj in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000001202 /* zh-Hant.lproj */; };
+		A10000000000000000001301 /* zh-Hans.lproj in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000001302 /* zh-Hans.lproj */; };
+		A10000000000000000001401 /* App.swift in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000001402 /* App.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		A1000000000000000003202 /* QueueResume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = QueueResume.swift; path = ../../App/QueueResume.swift; sourceTree = "<group>"; };
+		A1000000000000000003102 /* QueueStartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueStartTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* ContactsMailUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsMailUITests.swift; sourceTree = "<group>"; };
 		A10000000000000000000102 /* DynamicTypeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicTypeUITests.swift; sourceTree = "<group>"; };
 		A10000000000000000000202 /* AirDropUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirDropUITests.swift; sourceTree = "<group>"; };
 		A10000000000000000000302 /* ShareUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareUITests.swift; sourceTree = "<group>"; };
 		A10000000000000000000402 /* SimQAUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimQAUITests.swift; sourceTree = "<group>"; };
 		A10000000000000000000003 /* PrimeMinutesUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PrimeMinutesUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000502 /* WcagContrastTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WcagContrastTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000602 /* LocalizationBlacklistTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalizationBlacklistTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000702 /* UiTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UiTextTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000802 /* VoxPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoxPalette.swift; path = ../../App/VoxPalette.swift; sourceTree = "<group>"; };
+		A10000000000000000000902 /* UiText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = UiText.swift; path = ../../App/UiText.swift; sourceTree = "<group>"; };
+		A10000000000000000001102 /* en.lproj */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "en.lproj"; path = "../../App/Resources/en.lproj"; sourceTree = "<group>"; };
+		A10000000000000000001202 /* zh-Hant.lproj */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "zh-Hant.lproj"; path = "../../App/Resources/zh-Hant.lproj"; sourceTree = "<group>"; };
+		A10000000000000000001302 /* zh-Hans.lproj */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "zh-Hans.lproj"; path = "../../App/Resources/zh-Hans.lproj"; sourceTree = "<group>"; };
+		A10000000000000000001402 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = text; name = "App.swift"; path = "../../App/App.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -50,6 +72,17 @@
 				A10000000000000000000202 /* AirDropUITests.swift */,
 				A10000000000000000000302 /* ShareUITests.swift */,
 				A10000000000000000000402 /* SimQAUITests.swift */,
+				A10000000000000000001102 /* en.lproj */,
+				A10000000000000000001202 /* zh-Hant.lproj */,
+				A10000000000000000001302 /* zh-Hans.lproj */,
+				A10000000000000000001402 /* App.swift */,
+				A10000000000000000000502 /* WcagContrastTests.swift */,
+				A10000000000000000000602 /* LocalizationBlacklistTests.swift */,
+				A10000000000000000000702 /* UiTextTests.swift */,
+				A10000000000000000000802 /* VoxPalette.swift */,
+				A10000000000000000000902 /* UiText.swift */,
+				A1000000000000000003202 /* QueueResume.swift */,
+				A1000000000000000003102 /* QueueStartTests.swift */,
 			);
 			path = PrimeMinutesUITests;
 			sourceTree = "<group>";
@@ -71,6 +104,7 @@
 			buildPhases = (
 				A1000000000000000000000A /* Sources */,
 				A10000000000000000000004 /* Frameworks */,
+				A10000000000000000000011 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -109,6 +143,20 @@
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		A10000000000000000000011 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000001101 /* en.lproj in Resources */,
+				A10000000000000000001201 /* zh-Hant.lproj in Resources */,
+				A10000000000000000001301 /* zh-Hans.lproj in Resources */,
+				A10000000000000000001401 /* App.swift in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		A1000000000000000000000A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -119,6 +167,13 @@
 				A10000000000000000000201 /* AirDropUITests.swift in Sources */,
 				A10000000000000000000301 /* ShareUITests.swift in Sources */,
 				A10000000000000000000401 /* SimQAUITests.swift in Sources */,
+				A10000000000000000000501 /* WcagContrastTests.swift in Sources */,
+				A10000000000000000000601 /* LocalizationBlacklistTests.swift in Sources */,
+				A10000000000000000000701 /* UiTextTests.swift in Sources */,
+				A10000000000000000000801 /* VoxPalette.swift in Sources */,
+				A10000000000000000000901 /* UiText.swift in Sources */,
+				A1000000000000000003201 /* QueueResume.swift in Sources */,
+				A1000000000000000003101 /* QueueStartTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

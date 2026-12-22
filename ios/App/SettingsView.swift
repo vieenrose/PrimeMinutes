@@ -39,7 +39,7 @@ struct SettingsView: View {
                     Picker(L("language"), selection: $language) { ForEach(AppLanguage.allCases) { Text($0.autonym).tag($0.rawValue) } }
                 } header: { Text(L("settings_language")) } footer: { Text(L("settings_language_hint")) }
                 Section { Picker(L("theme"), selection: $theme) { ForEach(Theme.allCases) { Text($0.label).tag($0.rawValue) } }.pickerStyle(.segmented) }
-                    header: { Text(L("settings_appearance")) } footer: { Text(L("theme_eink_hint")) }
+                    header: { Text(L("settings_appearance")) }
                 Section {
                     Picker(L("text_size"), selection: $textSize) { ForEach(0..<Prefs.textSizeLabels.count, id: \.self) { Text(L(Prefs.textSizeLabels[$0])).tag($0) } }
                 } header: { Text(L("text_size")) } footer: { Text(L("settings_font_size_hint")) }

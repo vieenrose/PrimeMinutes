@@ -88,7 +88,7 @@ struct CollectionRowView: View {
         if let p = processing.progress { return L(row.kind == .channel ? "coll_processing_ep" : "coll_processing_mt", processing.count, Int(p * 100)) }
         if processing.count > 0 { return L("coll_queued", processing.count) }
         if row.latestTitle.isEmpty { return L("coll_empty") }
-        return L("coll_latest", ScreenScript.title(row.latestTitle)) + " · " + row.latest.formatted(.dateTime.month(.defaultDigits).day())
+        return L("coll_latest", ScreenScript.title(row.latestTitle)) + " · " + row.latest.formatted(.dateTime.month(.defaultDigits).day().locale(AppLanguage.current.locale))
     }
     var body: some View {
         Button(action: open) {
@@ -99,7 +99,7 @@ struct CollectionRowView: View {
                         Text(ScreenScript.gen(row.name)).font(Vox.fontRowTitle).foregroundStyle(Vox.ink).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                         Text(collectionCount(row)).font(Vox.fontMeta).foregroundStyle(Vox.ink2).fixedSize()
                         if row.newCount > 0 {
-                            Text(L("coll_new_n", row.newCount)).font(.caption2.weight(.bold)).foregroundStyle(.white)
+                            Text(L("coll_new_n", row.newCount)).font(.caption2.weight(.bold)).foregroundStyle(Vox.onAccent)
                                 .padding(.horizontal, 6).padding(.vertical, 2).background(Vox.accent, in: Capsule()).fixedSize()
                                 .accessibilityIdentifier("collection-new")
                         }
@@ -247,7 +247,7 @@ struct CollectionSuggestionCard: View {
             HStack {
                 Spacer()
                 Button(L("coll_skip"), action: skip).buttonStyle(.bordered).tint(Vox.ink2).accessibilityIdentifier("suggest-skip")
-                Button(L("coll_create"), action: create).buttonStyle(.borderedProminent).accessibilityIdentifier("suggest-create")
+                Button(L("coll_create"), action: create).buttonStyle(.voxProminent).accessibilityIdentifier("suggest-create")
             }.controlSize(.small)
         }
         .padding(Vox.inset)
@@ -342,9 +342,9 @@ struct UserCollectionPage: View {
                     }
                 }.accessibilityElement(children: .combine)
                 Button { asking = "" } label: { Label(L("ask_this_collection"), systemImage: "sparkles").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).disabled(scoped.isEmpty || !AskEngine.available).accessibilityIdentifier("ask-collection")
+                    .buttonStyle(.voxProminent).disabled(scoped.isEmpty || !AskEngine.available).accessibilityIdentifier("ask-collection")
                 HStack {
-                    Button { store.arm(id); Haptics.toggle(true); m.downloads.withModels { m.capture.toggleRecord() } } label: { Label(L("coll_record_here"), systemImage: "mic.fill").frame(maxWidth: .infinity) }
+                    Button { store.arm(id); Haptics.toggle(true); m.capture.toggleRecord() } label: { Label(L("coll_record_here"), systemImage: "mic.fill").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered).accessibilityIdentifier("coll-record")
                     Button { store.arm(id); picking = true } label: { Label(L("coll_import_here"), systemImage: "square.and.arrow.down").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered).accessibilityIdentifier("coll-import")
@@ -361,14 +361,14 @@ struct UserCollectionPage: View {
                 if shown.isEmpty {
                     VStack(spacing: 10) {
                         Vox.hint(query.isEmpty ? L("coll_empty") : L("search_none_in_scope"))
-                        if elsewhere > 0 { Button(L("search_in_all")) { searchAll() }.buttonStyle(.borderedProminent).accessibilityIdentifier("search-in-all") }
+                        if elsewhere > 0 { Button(L("search_in_all")) { searchAll() }.buttonStyle(.voxProminent).accessibilityIdentifier("search-in-all") }
                     }.frame(maxWidth: .infinity).padding(.vertical, 12)
                 }
                 ForEach(shown) { s in
                     Button { onOpen(s.id) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Vox.head(s.title.isEmpty ? L("recent_untitled") : ScreenScript.title(s.title)).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
-                            Vox.meta("\(s.date.formatted(date: .abbreviated, time: .shortened)) · \(Export.mmss(s.seconds))")
+                            Vox.meta("\(UiText.dateTime(s.date, locale: AppLanguage.current.locale)) · \(Export.mmss(s.seconds))")
                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     .contextMenu {

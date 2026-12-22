@@ -100,10 +100,10 @@ struct LibraryView: View {
         var s = Set((UserDefaults.standard.string(forKey: "seenSessions") ?? "").split(separator: ",").map(String.init))
         s.insert(id.uuidString); UserDefaults.standard.set(s.joined(separator: ","), forKey: "seenSessions")
     }
-    /// Android: NEW = recorded but not yet processed. Archived sessions are all processed (waiting jobs show in the queue line), so they are Done.
-    private func isNew(_ s: Session) -> Bool { false }
+    /// Unread (Android): done and never opened.
+    private func isNew(_ s: Session) -> Bool { isDone(s) && !seen.contains(s.id.uuidString) }
     /// Done = processed with something to read: a recording without speech is not (Android RowStatus.NoSpeech).
-    private func isDone(_ s: Session) -> Bool { !isNew(s) && !s.noSpeech }
+    private func isDone(_ s: Session) -> Bool { !s.noSpeech }
     private func kind(_ s: Session) -> SourceKind { LibrarySources.kind(received: s.isReceived, source: sources[s.id.uuidString]) }
     private func kind(_ j: Job) -> SourceKind { LibrarySources.kind(received: false, source: sources[j.id.uuidString]) }
     /// The source chips on offer with their counts: All, then each source the library holds (none when only one does).
@@ -199,11 +199,11 @@ struct LibraryView: View {
     private func label(_ d: Date) -> String {
         if Calendar.current.isDateInToday(d) { return L("today") }
         if Calendar.current.isDateInYesterday(d) { return L("yesterday") }
-        return d.formatted(date: .abbreviated, time: .omitted)
+        return UiText.date(d, locale: AppLanguage.current.locale)
     }
     /// The filters on offer with their counts (New only while a meeting is unread, none on an empty library).
     private var filterOptions: [(Filter, String)] {
-        Filter.allCases.filter { $0 == .all || !m.library.sessions.isEmpty && ($0 == .done || m.library.sessions.contains { isNew($0) }) }.map { f in
+        Filter.allCases.filter { $0 == .all || !m.library.sessions.isEmpty }.map { f in
             (f, L("filter_" + f.rawValue, f == .all ? m.library.sessions.count : m.library.sessions.filter { f == .new ? isNew($0) : isDone($0) }.count))
         }
     }
@@ -247,6 +247,7 @@ struct LibraryView: View {
         }
         if active { return VoxPill(text: L("cd_status_processing"), color: Vox.accent, spinning: true) }
         if m.runner.parked.contains(j.id) { return VoxPill(text: L("download_paused_short"), color: Vox.warning.color) }
+        if m.waitsForModels(j) { return VoxPill(text: L("pill_waiting_models"), color: Vox.warning.color) }
         return VoxPill(text: L("cd_status_queued"), color: Vox.ink2)
     }
     /// A queue row's actions (the old ⋮): one list for the long-press menu, the swipes and VoiceOver.
@@ -263,6 +264,23 @@ struct LibraryView: View {
             Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j) }
         }
     }
+    /// A waiting row's second line: date · length (its state is the pill); progress and errors keep their own text.
+    /// A queued file does not change: its length is read once, not at every body pass (the one being recorded grows).
+    private static var seconds: [URL: Double] = [:]
+    private func queuedSeconds(_ j: Job) -> Double? {
+        let url = JobQueue.url(j), recording = j.id == m.capture.recordingJob
+        if !recording, let s = Self.seconds[url] { return s }
+        let s = AudioDecode.duration(url)
+        if !recording, let s, s > 0 { Self.seconds[url] = s }
+        return s
+    }
+    private func jobLine(_ j: Job) -> String {
+        let status = m.jobStatus(j)
+        guard j.download == nil, status == L("cd_status_queued") || status == L("waiting_models") else { return status }
+        let when = UiText.dateTime(j.date, locale: AppLanguage.current.locale)
+        guard let secs = queuedSeconds(j), secs > 0 else { return when }
+        return when + " · " + Export.mmss(secs)
+    }
     private func jobCardBody(_ j: Job) -> some View {
         let failedDl = j.download?.error != nil
         // Android: a queued or processing row opens the meeting screen, live while it runs (transcript, notes, player).
@@ -278,7 +296,7 @@ struct LibraryView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(j.title ?? L("meeting")).font(Vox.fontRowTitle).foregroundStyle(Vox.ink).lineLimit(2)
                     if let src = sources[j.id.uuidString], let c = src.channelTitle, !c.isEmpty { Text(c).font(Vox.fontMeta).foregroundStyle(Vox.ink2) }
-                    Text(m.jobStatus(j)).font(Vox.fontMeta).foregroundStyle(failedDl ? Vox.danger.color : Vox.ink2).lineLimit(2)
+                    Text(jobLine(j)).font(Vox.fontMeta).foregroundStyle(failedDl ? Vox.danger.color : Vox.ink2).lineLimit(2)
                     jobPill(j).padding(.top, 2)
                     if let f = m.dlFraction(j) { ProgressView(value: f).tint(Vox.accent).padding(.top, 4) }
                 }
@@ -419,11 +437,15 @@ extension Model {
                 : L("dl_progress_bytes", SizeFormat.bytes(got))
         }
         if j.id == runner.activeJob { return screen.status }
-        return runner.failed[j.id] ?? L(runner.parked.contains(j.id) ? "stop_resumable" : "cd_status_queued")
+        return runner.failed[j.id] ?? L(runner.parked.contains(j.id) ? "stop_resumable" : waitsForModels(j) ? "waiting_models" : "cd_status_queued")
     }
 }
 
 extension Model {
+    /// Recorded or imported before the models were on the phone: queued until they are.
+    func waitsForModels(_ j: Job) -> Bool {
+        j.download == nil && j.id != capture.recordingJob && (downloads.blocksProcessing || (Dev.env["VOX_BASE"] == nil && !ModelDownloads.speechRunnable))
+    }
     /// The fraction downloaded of a podcast item downloading now (nil when not, or the size is unknown).
     func dlFraction(_ j: Job) -> Double? {
         guard j.download != nil, imports.dlId == j.id, let (got, total) = imports.dlBytes, total > 0 else { return nil }
@@ -473,7 +495,7 @@ struct LiveJobView: View {
     let id: UUID
     @Binding var path: [Route]
     @StateObject private var player = Player(file: nil)
-    @State private var tab = Dev.env["VOX_TAB"].flatMap(Int.init) ?? 0
+    @State private var tab = Dev.env["VOX_TAB"].flatMap(Int.init) ?? (Prefs.summarizerSupported ? 0 : 1)   // no summarizer: Transcript
     @State private var agentOpen = Dev.env["VOX_PROCESS"] != nil
     @State private var userScrolledAt = Date.distantPast
     @State private var dlDeleteAsk = false   // download item awaiting its delete confirmation
@@ -516,7 +538,7 @@ struct LiveJobView: View {
                 else if let j = job, j.download != nil, m.imports.dlId == j.id, m.imports.dlPaused { Button(L("download_resume")) { m.imports.resumeDownload() }.font(.subheadline.weight(.semibold)) }
                 else if let j = job, !active, m.runner.parked.contains(j.id) {
                     Button { m.runner.resume(j) } label: { Label(L(m.runner.failed[j.id] != nil ? "retry" : "action_resume"), systemImage: m.runner.failed[j.id] != nil ? "arrow.clockwise" : "play.fill") }
-                        .buttonStyle(.borderedProminent).controlSize(.small).font(.subheadline.weight(.semibold))
+                        .buttonStyle(.voxProminent).controlSize(.small).font(.subheadline.weight(.semibold))
                 }
                 // The engines' load while this job runs (Android: the same place, the status row of the meeting screen).
                 if active { HwStatusLine() }
@@ -548,7 +570,7 @@ struct LiveJobView: View {
             SpeakerRefs.resolveNeutral(t, named: { id in m.screen.names[id].flatMap { let n = $0.name.trimmingCharacters(in: .whitespacesAndNewlines); return n.isEmpty ? nil : n } }, known: known.isEmpty ? nil : known, wrap: SpeakerRefs.unbreakable)
         }
         let seekPlay: (Double) -> Void = { if player.available { player.seekPlay($0) } }
-        let summary = SessionSummaryTab(session: v, busy: true, showActions: false, showProcess: false, palette: Self.palette, names: names, refs: refs,
+        let summary = SessionSummaryTab(session: v, busy: true, showProcess: false, palette: Self.palette, names: names, refs: refs,
             playerAvailable: player.available, onSeekPlay: seekPlay, onCopySummary: {}, onEditSummary: {}, onCopyActions: {}, onEditActions: {},
             onToggleProcess: { agentOpen = true }, notesSection: { _, _ in AnyView(EmptyView()) }, running: true, agent: m.screen.agent)
         let transcript = LazyVStack(alignment: .leading, spacing: 8) {
@@ -560,7 +582,7 @@ struct LiveJobView: View {
                     lineMenu: { _ in AnyView(EmptyView()) }, canRename: true)
             }
         }.padding(.horizontal, Vox.gutter)
-        let meta = (v.meetingStart ?? v.date).formatted(date: .abbreviated, time: .shortened) + " · " + Export.mmss(v.seconds)
+        let meta = UiText.dateTime(v.meetingStart ?? v.date, locale: AppLanguage.current.locale) + " · " + Export.mmss(v.seconds)
         return SessionScrollPage(proxy: proxy, tab: $tab, summary: AnyView(summary), transcript: AnyView(transcript),
             appear: {}, scrolled: { userScrolledAt = Date() },
             follow: SessionFollowScroll(proxy: proxy, playing: player.playing, queryEmpty: true, tab: tab, userScrolledAt: userScrolledAt,
@@ -568,8 +590,7 @@ struct LiveJobView: View {
                 onFollow: { proxy.scrollTo($0, anchor: .center) }),
             sessionId: id, busy: true, playerAvailable: player.available,
             playerBar: AnyView(PlayerBar(player: player, lanes: v.lines.map { ($0.start, $0.end, tint($0.speaker)) })),
-            header: AnyView(SessionStickyHeader(tab: $tab, speakers: speakers, tint: { tint($0) }, name: { m.screen.name($0) }, notes: v.notes.count, meta: meta, running: true)),
-            notes: AnyView(SessionNotesTab(notes: v.notes, playerAvailable: player.available, onSeekPlay: seekPlay, running: true)))
+            header: AnyView(SessionStickyHeader(tab: $tab, speakers: speakers, tint: { tint($0) }, name: { m.screen.name($0) }, meta: meta)))
     }
     var body: some View {
         Group {
@@ -631,7 +652,7 @@ struct LiveJobView: View {
                             Button(L(m.runner.failed[j.id] != nil ? "retry" : "action_resume"), systemImage: m.runner.failed[j.id] != nil ? "arrow.clockwise" : "play.circle") { m.runner.resume(j) }
                             Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j); path.removeAll { $0 == .job(id) } }
                         } else if j.id != m.capture.recordingJob {
-                            Button(L("action_process_now"), systemImage: "text.line.first.and.arrowtriangle.forward") { m.runner.processNext(j); if m.runner.activeJob == nil { m.runner.drain() } }
+                            Button(L("action_process_now"), systemImage: "text.line.first.and.arrowtriangle.forward") { m.runner.processNext(j) }
                             Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j); path.removeAll { $0 == .job(id) } }
                         }
                     } label: { Image(systemName: "ellipsis.circle").accessibilityLabel(L("cd_more_options")) }
@@ -640,8 +661,8 @@ struct LiveJobView: View {
         }
         .onAppear {
             player.load(job?.audio)
-            // DEV VOX_TAB_CYCLE=<s>: 摘要 → 筆記 → 逐字稿 every s seconds, for mid-run screenshots of each tab.
-            if let c = Dev.env["VOX_TAB_CYCLE"].flatMap(Double.init) { for (i, t) in [2, 1].enumerated() { DispatchQueue.main.asyncAfter(deadline: .now() + c * Double(i + 1)) { tab = t } } }
+            // DEV VOX_TAB_CYCLE=<s>: 摘要 → 逐字稿 after s seconds, for mid-run screenshots of each tab.
+            if let c = Dev.env["VOX_TAB_CYCLE"].flatMap(Double.init) { for (i, t) in [1].enumerated() { DispatchQueue.main.asyncAfter(deadline: .now() + c * Double(i + 1)) { tab = t } } }
             StatusLog.add("live view \(id): active=\(active) player=\(player.available) lines=\(m.screen.lines.count)")
             if Dev.env["VOX_PLAY"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if player.available && !player.playing { player.toggle() }; DispatchQueue.main.asyncAfter(deadline: .now() + 8) { StatusLog.add("live view player t=\(Int(player.time)) playing=\(player.playing) lines=\(m.screen.lines.count) status=\(m.screen.status)") } } }
         }
@@ -651,7 +672,7 @@ struct LiveJobView: View {
         // Saved: the live view becomes the meeting (Android: the watched item's screen shows the result).
         .onReceive(NotificationCenter.default.publisher(for: .voxSessionSaved)) { n in
             guard let s = n.object as? Session, s.id == id, let i = path.lastIndex(of: .job(id)) else { return }
-            player.stop(); SessionView.handoffTab = (id, tab); path[i] = .session(s)
+            player.stop(); SessionView.handoffTab = (id, tab); LibraryView.markSeen(s.id); path[i] = .session(s)
         }
     }
 
@@ -749,7 +770,7 @@ struct ModelDownloadCard: View {
                 HStack {
                     Text(downloads.prefetchPaused ? L("download_paused") : L("dl_prefetching") + " \(Int(p * 100)) %").font(Vox.fontMeta).foregroundStyle(Vox.ink2)
                     Spacer()
-                    if downloads.prefetchPaused { Button(L("download_resume")) { DownloadResumer.shared.kick() }.buttonStyle(.borderedProminent).controlSize(.small) }
+                    if downloads.prefetchPaused { Button(L("download_resume")) { DownloadResumer.shared.kick() }.buttonStyle(.voxProminent).controlSize(.small) }
                     Button(L("cancel")) { downloads.cancelPrefetch() }.buttonStyle(.bordered).tint(Vox.ink2).controlSize(.small)
                 }
             }
@@ -836,9 +857,11 @@ struct LibraryToolbar: ToolbarContent {
     let onAdd: () -> Void
     let onSettings: () -> Void
     var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            Button(action: onAdd) { Image(systemName: "plus") }.accessibilityLabel(L("import_audio"))
+        ToolbarItem(placement: .topBarLeading) {
             Button(action: onSettings) { Image(systemName: "gearshape") }.accessibilityLabel(L("settings"))
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(action: onAdd) { Image(systemName: "plus") }.accessibilityLabel(L("import_audio"))
         }
     }
 }
@@ -895,7 +918,7 @@ struct LibraryRow: View {
         }.accessibilityHidden(true)
     }
     private var metaText: String {
-        var t = source.map { episodeMeta($0, s) } ?? "\(s.date.formatted(date: .omitted, time: .shortened)) · \(Export.mmss(s.seconds))"
+        var t = source.map { episodeMeta($0, s) } ?? "\(UiText.time(s.date, locale: AppLanguage.current.locale)) · \(Export.mmss(s.seconds))"
         if let c = collection, source == nil { t = ScreenScript.gen(c) + " · " + t }
         if source == nil, !speakers.isEmpty { t += " · " }
         return t
@@ -903,14 +926,17 @@ struct LibraryRow: View {
     private var content: some View {
         // Redesign: no status glyph on a finished row (title + meta line); a podcast row keeps its cover.
         (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))) {
-            let symbol = isNew ? "waveform" : s.noSpeech ? "mic.slash" : "checkmark"
+            let symbol = s.noSpeech ? "mic.slash" : "checkmark"
             let status = L(isNew ? "cd_status_new" : s.noSpeech ? "status_no_speech" : "cd_status_done")
             if let source {
                 EpisodeTile(source: source, symbol: symbol, tint: done ? Vox.success.color : Color.gray, status: status)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(s.title.isEmpty ? L("recent_untitled") : ScreenScript.title(s.title)).font(Vox.fontRowTitle).foregroundStyle(Vox.ink)
-                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if isNew { Circle().fill(Vox.accent).frame(width: 8, height: 8).accessibilityLabel(L("cd_status_new")).accessibilityIdentifier("unreadDot") }
+                    Text(s.title.isEmpty ? L("recent_untitled") : ScreenScript.title(s.title)).font(Vox.fontRowTitle).foregroundStyle(Vox.ink)
+                        .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                }
                 HStack(spacing: 0) {
                     Group {
                         if s.isReceived && source == nil { receivedText(metaText).accessibilityIdentifier("received-label") } else { Text(metaText) }
@@ -1064,7 +1090,7 @@ struct LibraryNoMatch: View {
             } description: {
                 if elsewhere > 0 { Text(L("search_in_all_n", elsewhere)) }
             } actions: {
-                if elsewhere > 0 { Button(L("search_in_all")) { searchAll() }.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("search-in-all") }
+                if elsewhere > 0 { Button(L("search_in_all")) { searchAll() }.buttonStyle(.voxProminent).controlSize(.large).accessibilityIdentifier("search-in-all") }
                 else if filtered { Button(L("studio_clear_filters")) { clearFilters() }.buttonStyle(.bordered).controlSize(.large) }
             }.frame(maxWidth: .infinity)
         }
@@ -1182,7 +1208,7 @@ struct LibraryFooter: View {
         } trailing: {
             if canRun {
                 Button { m.runner.processAll() } label: { Text(paused ? L("action_resume") : L("source_process_all", p.run.count)).font(.subheadline.weight(.semibold)) }
-                    .buttonStyle(.borderedProminent).controlSize(.small).accessibilityIdentifier("queue-run")
+                    .buttonStyle(.voxProminent).controlSize(.small).accessibilityIdentifier("queue-run")
             }
         }
         .background(Vox.bg)
@@ -1204,11 +1230,17 @@ struct LibraryFooter: View {
         VStack(spacing: 0) {
             if m.runner.activeJob != nil || waiting > 0 { queueStrip }
             VStack(spacing: 6) {
-                if m.runner.activeJob == nil && waiting == 0 && !m.screen.status.isEmpty { Text(m.screen.status).font(Vox.fontMeta).foregroundStyle(Vox.ink3).lineLimit(1).padding(.horizontal, Vox.gutter) }
-                Button { Haptics.toggle(!m.capture.recording); if m.capture.recording { m.capture.toggleRecord() } else { m.downloads.withModels { m.capture.toggleRecord() } } } label: {
+                if let f = m.downloads.failure {
+                    HStack(spacing: 12) {
+                        Text(f.text).font(Vox.fontMeta).foregroundStyle(Vox.danger.color).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+                        Button(L("retry"), action: f.retry).buttonStyle(.bordered).frame(minHeight: 44).accessibilityIdentifier("downloadRetry")
+                    }.padding(.horizontal, Vox.gutter)
+                }
+                if m.runner.activeJob == nil && waiting == 0 && !m.screen.status.isEmpty && m.screen.status != m.downloads.failure?.text { Text(m.screen.status).font(Vox.fontMeta).foregroundStyle(Vox.ink3).lineLimit(1).padding(.horizontal, Vox.gutter) }
+                Button { Haptics.toggle(!m.capture.recording); m.capture.toggleRecord() } label: {
                     ZStack {
                         Circle().fill(Vox.record).frame(width: Vox.fab, height: Vox.fab).shadow(color: .black.opacity(0.18), radius: 6, y: 2)
-                        Image(systemName: m.capture.recording ? "stop.fill" : "mic.fill").font(.title.weight(.semibold)).foregroundStyle(.white)
+                        Image(systemName: m.capture.recording ? "stop.fill" : "mic.fill").font(.title.weight(.semibold)).foregroundStyle(Vox.onAccent)
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
@@ -1221,7 +1253,8 @@ struct LibraryFooter: View {
         .frame(maxWidth: .infinity)
         // Solid, docked: the list ends above the strip and the button (it scrolls fully into view).
         .background(Vox.bg.ignoresSafeArea())
-        .overlay(alignment: .top) { if m.runner.activeJob == nil && waiting == 0 { Divider() } }
+        // A 20 pt fade above the footer: rows slide under it instead of being cut.
+        .overlay(alignment: .top) { LinearGradient(colors: [Vox.bg.opacity(0), Vox.bg], startPoint: .top, endPoint: .bottom).frame(height: 20).offset(y: -20).allowsHitTesting(false) }
     }
 }
 
@@ -1284,9 +1317,9 @@ struct QueueSheet: View {
                         else if active {
                             Button(role: .destructive) { m.runner.stopProcessing() } label: { Label(L("action_stop_processing"), systemImage: "stop.fill") }.buttonStyle(.bordered).controlSize(.small)
                         } else if parked {
-                            Button { m.runner.resume(j) } label: { Label(L(failed ? "retry" : "action_resume"), systemImage: failed ? "arrow.clockwise" : "play.fill") }.buttonStyle(.borderedProminent).controlSize(.small)
+                            Button { m.runner.resume(j) } label: { Label(L(failed ? "retry" : "action_resume"), systemImage: failed ? "arrow.clockwise" : "play.fill") }.buttonStyle(.voxProminent).controlSize(.small)
                         } else if j.id != m.capture.recordingJob {
-                            Button { m.runner.processNext(j); if m.runner.activeJob == nil { m.runner.drain() } } label: { Text(L("action_process_now")) }.buttonStyle(.bordered).controlSize(.small)
+                            Button { m.runner.processNext(j) } label: { Text(L("action_process_now")) }.buttonStyle(.bordered).controlSize(.small)
                         }
                     }
                     .swipeActions { if !active { Button(L("action_remove_from_queue"), role: .destructive) { m.runner.unqueue(j) } } }

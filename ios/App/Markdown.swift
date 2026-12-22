@@ -30,7 +30,7 @@ enum Markdown {
 
     static func render(_ md: String, anchors: Color? = nil, speakers: [(String, Color)] = []) -> AttributedString {
         var out = AttributedString()
-        let lines = md.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
+        let lines = UiText.stripHanSpaces(md).trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
         for (i, raw) in lines.enumerated() {
             if let h = raw.firstMatch(of: #/^\s{0,3}#{1,6}\s+(.*)$/#) {
                 var a = withAnchors(String(h.1), anchors); for r in a.runs { a[r.range][Attr.Intent.self] = (r[Attr.Intent.self] ?? []).union(.stronglyEmphasized) }; out += a
@@ -39,6 +39,7 @@ enum Markdown {
             } else { out += withAnchors(raw, anchors) }
             if i < lines.count - 1 { out += AttributedString("\n") }
         }
+        if UiText.hasHan(md) { out.languageIdentifier = AppLanguage.current.cjkLanguage }
         for (name, color) in speakers where !name.isEmpty {
             var from = out.startIndex
             while let r = out[from...].range(of: name) { out[r][Attr.Foreground.self] = color; out[r][Attr.Intent.self] = .stronglyEmphasized; from = r.upperBound }
@@ -48,7 +49,7 @@ enum Markdown {
 
     private static func withAnchors(_ raw: String, _ color: Color?) -> AttributedString {
         guard let color else { return inline(raw) }
-        let text = splitAnchors(raw)
+        let text = UiText.dedupCites(splitAnchors(raw))
         var out = AttributedString(), last = text.startIndex, prevAnchor = false
         for m in anchor.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
             guard let r = Range(m.range, in: text), let a = Range(m.range(at: 1), in: text), let b = Range(m.range(at: 2), in: text),
@@ -57,7 +58,8 @@ enum Markdown {
             let secs = c.map { g1 * 3600 + g2 * 60 + $0 } ?? g1 * 60 + g2
             // Raised like a footnote mark, so the space the model puts before it would only open a gap.
             var before = String(text[last..<r.lowerBound]); while before.hasSuffix(" ") { before.removeLast() }
-            if !before.isEmpty { before += " " }
+            // Glued to the word before it (word joiner after Han, no-break space after Latin): a cite never wraps alone.
+            if !before.isEmpty { before += UiText.endsWithHan(before) ? "\u{2060}" : "\u{00A0}" }
             if prevAnchor && before.isEmpty {
                 // "[0:44] [4:09]": with the space trimmed the two labels read as one ("0:444:09").
                 var sep = AttributedString(" "); sep[Attr.Font.self] = .caption2
@@ -69,8 +71,10 @@ enum Markdown {
             mark = AttributedString("\u{202F}") + mark + AttributedString("\u{202F}")
             mark[Attr.Link.self] = URL(string: "vox://\(secs)"); mark[Attr.Foreground.self] = color
             mark[Attr.Background.self] = color.opacity(0.12)
-            mark[Attr.Font.self] = .caption2.weight(.semibold); mark[Attr.Baseline.self] = 1
+            mark[Attr.Font.self] = .caption.weight(.semibold).monospacedDigit()
             out += mark; last = r.upperBound
+            // …and the punctuation after it stays with it.
+            if let next = text[last...].first, "。，；、！？.,;".contains(next) { out += AttributedString("\u{2060}") }
         }
         return out + inline(String(text[last...]))
     }
@@ -96,6 +100,53 @@ enum Markdown {
     }
 }
 
+
+/// Text with its citation pills as true capsules (6 pt corners, 20 pt high). iOS 17 keeps the flat tint behind the run.
+struct CiteText: View {
+    let text: AttributedString
+    init(_ text: AttributedString) { self.text = text }
+    var body: some View {
+        if #available(iOS 18.0, *) { marked().textRenderer(CiteCapsules()) } else { Text(text) }
+    }
+    @available(iOS 18.0, *)
+    private func marked() -> Text {
+        var out = Text(verbatim: "")
+        for run in text.runs {
+            var piece = AttributedString(text[run.range])
+            if let scheme = run[Attr.Link.self]?.scheme, scheme == "vox" || scheme == "voxask" {
+                piece[Attr.Background.self] = nil
+                out = out + Text(piece).customAttribute(CiteMark(id: run[Attr.Link.self]!.absoluteString))
+            } else { out = out + Text(piece) }
+        }
+        return out
+    }
+}
+
+@available(iOS 18.0, *)
+private struct CiteMark: TextAttribute { let id: String }
+
+@available(iOS 18.0, *)
+private struct CiteCapsules: TextRenderer {
+    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        for line in layout {
+            var box: CGRect?, id: String?
+            func flush() {
+                guard let b = box else { return }
+                let h = max(20, b.height), r = CGRect(x: b.minX, y: b.midY - h / 2, width: b.width, height: h)
+                ctx.fill(Path(roundedRect: r, cornerRadius: Vox.radiusSM, style: .continuous), with: .color(Vox.accent.opacity(0.12)))
+                box = nil
+            }
+            // One capsule per citation: its runs (digits, padding) are joined, two neighbouring citations are not.
+            for run in line {
+                guard let mark = run[CiteMark.self] else { flush(); id = nil; continue }
+                if mark.id != id { flush(); id = mark.id }
+                box = box?.union(run.typographicBounds.rect) ?? run.typographicBounds.rect
+            }
+            flush()
+            for run in line { ctx.draw(run) }
+        }
+    }
+}
 
 /// Android LocalSpeakerRefs: how model text (notes, title) names speakers in the views below.
 private struct SpeakerRefsKey: EnvironmentKey { static let defaultValue: @Sendable (String) -> String = { $0 } }

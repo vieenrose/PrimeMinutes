@@ -66,7 +66,6 @@ struct SessionView: View {
     /// Like Android: a run (re-summarize, re-transcribe) works on this meeting: no transcript edits, undo or "re-summarize?" until it ends.
     let busy: Bool
     @StateObject private var player: Player
-    @AppStorage("showActions") private var showActions = false
     @State private var query = ""
     /// When the user last scrolled the page by hand: following the playing line holds off for a few seconds after it
     /// (Android: only while playing, 4 s after a manual scroll), so scrolling back to re-read is not snapped away.
@@ -132,7 +131,10 @@ struct SessionView: View {
         return s.lines.last(where: { (l: Utterance) -> Bool in l.start <= player.time })?.id
     }
 
-    @State private var tab = 0
+    /// Below the RAM gate there is no summary to open on: the transcript.
+    @State private var tab = Prefs.summarizerSupported ? 0 : 1
+    @State private var titleVisible = true
+    @State private var adjustingSeams = false
     /// The live view's tab at the save handoff, for the meeting replacing it (consumed by init).
     nonisolated(unsafe) static var handoffTab: (id: UUID, tab: Int)?   // main thread only
     @State private var deletingMeeting = false
@@ -280,7 +282,6 @@ struct SessionView: View {
         SessionSummaryTab(
             session: v,
             busy: busy,
-            showActions: showActions,
             showProcess: showProcess,
             palette: Self.palette,
             names: names,
@@ -295,7 +296,7 @@ struct SessionView: View {
             notesSection: { AnyView(notesSection($0, $1)) },
             running: busy,
             agent: busy ? Model.shared.screen.agent : savedAgent,
-            onRetrySummary: { askRerun(false) }
+            onRetrySummary: Prefs.summarizerSupported ? { askRerun(false) } : nil
         )
     }
     @ViewBuilder private func notesSection(_ header: String, _ items: [String]) -> some View {
@@ -346,7 +347,7 @@ struct SessionView: View {
                 onMoveLine: { moveLine = $0 },
                 onSeam: { seamAt = $0 },
                 lineMenu: { AnyView(lineMenu($0)) }
-            )
+            , showSeams: adjustingSeams)
         }.padding(.horizontal, Vox.gutter)
     }
 
@@ -356,7 +357,7 @@ struct SessionView: View {
             Button { userScrolledAt = .distantPast; withAnimation { proxy.scrollTo(c, anchor: .center) } } label: {
                 Label(L("now_playing_jump"), systemImage: "waveform").font(.footnote.weight(.semibold))
             }
-            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.small)
+            .buttonStyle(.voxProminent).buttonBorderShape(.capsule).controlSize(.small)
             .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
             .padding(.bottom, 76)
         }
@@ -513,21 +514,23 @@ struct SessionView: View {
             hasSummary: !v.summary.isEmpty,
             onCopySummary: { UIPasteboard.general.string = refs(v.summary, screen: false); Haptics.success(); announce(L("summary_copied")) },
             onEditSummary: { draft = v.summary; editingSummary = true },
-            onDelete: { deletingMeeting = true })
+            onDelete: { deletingMeeting = true },
+            adjustingSeams: adjustingSeams, onAdjustSeams: { toggleSeams() }, showTitle: !titleVisible)
     }
+    private func toggleSeams() { withAnimation { adjustingSeams.toggle(); if adjustingSeams { tab = 1 } } }
     /// The scroll page, out of the body chain so the solver sees one call.
     private func scrollPage(_ proxy: ScrollViewProxy) -> some View {
         SessionScrollPage(proxy: proxy, tab: $tab, summary: AnyView(summaryTab.contentShape(Rectangle()).simultaneousGesture(TapGesture().onEnded { summaryTapped() })), transcript: AnyView(transcriptTab),
             appear: { appear(proxy) }, scrolled: { userScrolledAt = Date() },
             follow: followScroll(proxy), sessionId: s.id, busy: busy,
             playerAvailable: player.available, playerBar: AnyView(playerBar), header: AnyView(stickyHeader),
-            notes: AnyView(SessionNotesTab(notes: v.notes, playerAvailable: player.available, onSeekPlay: { player.seekPlay($0) }, citable: citable, onVerify: { openCite($0) })),
-            preview: cite == nil ? nil : AnyView(citePreview))
+            preview: cite == nil ? nil : AnyView(citePreview),
+            title: AnyView(SessionTitleHeader(title: refs(v.title, screen: false), busy: busy, visible: $titleVisible) { draft = v.title; renamingTitle = true }))
     }
     /// The pinned tabs + speaker strip (SessionInsets' top inset).
     private var stickyHeader: some View {
         SessionStickyHeader(tab: $tab, speakers: Array(Set(s.lines.map(\.speaker))).sorted(), tint: { tint($0) }, name: { [v] in v.name($0) },
-            notes: v.notes.count, meta: ((v.meetingStart ?? v.date).formatted(date: .abbreviated, time: .shortened)) + " · " + Export.mmss(v.seconds))
+            meta: UiText.dateTime(v.meetingStart ?? v.date, locale: AppLanguage.current.locale) + " · " + Export.mmss(v.seconds))
     }
     /// Whether the line-edit Done button is enabled (non-blank draft).
     private var lineEditDoneEnabled: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -583,7 +586,7 @@ struct SessionView: View {
         .sheet(item: $sharing) { t in MeetingShareSheet(target: t) { sharing = nil } }
         // In-meeting Ask: this meeting's excerpts only; a citation moves the transcript and the player there.
         .sheet(isPresented: Binding(get: { askMeeting != nil }, set: { if !$0 { askMeeting = nil } })) {
-            AskSheet(m: Model.shared, initial: askMeeting ?? "", open: { _, t in askCitation(t) }, meeting: s)
+            AskSheet(m: Model.shared, initial: askMeeting ?? "", open: { _, t in askCitation(t) }, meeting: s, searchTranscript: { askMeeting = nil; openSearch() })
         }
         .alert(L("rename"), isPresented: $renamingTitle) {
             TextField(L("title"), text: $draft)
@@ -713,6 +716,7 @@ struct SessionView: View {
         if !others.isEmpty {
             Section(L("speaker_move_line")) { ForEach(others, id: \.self) { k in Button(v.name(k)) { reassign(l.id, k) } } }
             Section(L("speaker_merge_into")) { ForEach(others, id: \.self) { k in Button(v.name(k)) { merging = (l.speaker, k) } } }
+            Button { toggleSeams() } label: { Label(L(adjustingSeams ? "seam_adjust_done" : "seam_adjust"), systemImage: "arrow.up.and.down") }
         }
     }
     /// Android SpeakerEdits: plain relabels, ids kept (labels and colours stay put); a speaker left without lines loses its name.
@@ -916,47 +920,6 @@ struct UserScrollWatch: ViewModifier {
     }
 }
 
-/// Android AgentPanel NoteCard: timestamp pill (seeks), coloured tag chip, text, and a "verify" link on the error-prone tags.
-struct NoteRow: View {
-    let n: Note
-    @Environment(\.speakerRefs) private var refs
-    let seek: (Int) -> Void
-    private var full: String {
-        let t = (n.tag ?? "").uppercased()
-        return ["DECISION", "ACTION", "OPEN-ISSUE", "NUMBER", "PROPOSAL"].first { $0.hasPrefix(t) && !t.isEmpty } ?? t
-    }
-    private var color: Color {
-        switch full { case "DECISION": return Vox.success.color; case "ACTION": return Vox.info.color; case "OPEN-ISSUE": return Vox.warning.color
-        // System hues: they adapt to dark mode (raw RGB literals did not).
-        case "NUMBER": return .purple; case "PROPOSAL": return .teal; default: return .gray }
-    }
-    private var label: String {
-        switch full { case "DECISION": return L("agent_tag_decision"); case "ACTION": return L("agent_tag_action"); case "OPEN-ISSUE": return L("agent_tag_open")
-        case "NUMBER": return L("agent_tag_number"); case "PROPOSAL": return L("agent_tag_proposal"); default: return n.tag ?? "" }
-    }
-    var body: some View {
-        let sec = ReaderProtocol.parseTs(n.ts)
-        HStack(alignment: .top, spacing: 6) {
-            Button { if let sec { seek(sec) } } label: {
-                Text(n.ts).font(.caption2.monospaced().weight(.semibold)).voxFore(Vox.info)
-                    .padding(.horizontal, 5).padding(.vertical, 1).background(Vox.info.color.opacity(0.12), in: RoundedRectangle(cornerRadius: Vox.radiusSM)).tapHeight()
-            }.buttonStyle(.plain)
-            if let tag = n.tag, tag != "-" {
-                Text(label).font(.caption2.weight(.semibold)).foregroundStyle(color)
-                    .padding(.horizontal, 8).padding(.vertical, 2).background(color.opacity(0.14), in: Capsule())
-            }
-            Text(refs(n.text)).font(.caption).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-            if ["DECISION", "ACTION", "NUMBER"].contains(full), let sec {
-                Button { seek(sec) } label: {
-                    Text(L("agent_verify")).font(.caption2.weight(.semibold)).voxFore(Vox.warning)
-                        .padding(.horizontal, 6).padding(.vertical, 1).overlay(Capsule().stroke(Vox.warning.color.opacity(0.5))).tapHeight()
-                }.buttonStyle(.plain)
-            }
-        }.padding(.vertical, 3)
-    }
-}
-
-
 /// Android SpeakerStatsPanel: speaker count beside one stacked talk-time bar in the speakers' colours; tap for the per-speaker legend.
 /// Takes the lines and names, not the Session: Session's == compares ids only, so SwiftUI kept the old bar after a merge.
 struct SpeakerStats: View {
@@ -985,27 +948,6 @@ struct SpeakerStats: View {
             .padding(.horizontal, 4).contentShape(Rectangle()) }.buttonStyle(.plain)
             // A Button (button trait, press highlight); the value names what the tap does (the chevron's job for sighted users).
             .accessibilityValue(L(legend ? "show_less" : "show_more"))
-        }
-    }
-}
-
-/// Android CollapsibleMarkdown: folded past `lines` behind Show more / Show less; a new text starts collapsed.
-struct Collapsible<C: View>: View {
-    let lines: Int
-    @ViewBuilder let content: () -> C
-    @State private var expanded = Dev.env["VOX_PLAYER_EXPAND"] != nil   // DEV: shot of the expanded bar
-    @State private var full: CGFloat = 0
-    @State private var folded: CGFloat = 0
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            content().lineLimit(expanded ? nil : lines)
-                .background(GeometryReader { g in Color.clear.onAppear { folded = g.size.height }.onChange(of: g.size.height) { _, h in if !expanded { folded = h } } })
-                .background(content().fixedSize(horizontal: false, vertical: true).hidden()
-                    .background(GeometryReader { g in Color.clear.onAppear { full = g.size.height }.onChange(of: g.size.height) { _, h in full = h } }))
-            if expanded || full > folded + 1 {
-                // A caption-size text button was a ~16 pt tall target; give it the 44 pt height without widening it.
-                ChevronToggle(title: L(expanded ? "show_less" : "show_more"), expanded: expanded) { withAnimation { expanded.toggle() } }
-            }
         }
     }
 }
@@ -1043,7 +985,7 @@ struct PlayerBar: View {
         VStack(spacing: 4) {
             HStack(spacing: 10) {
                 Button { player.toggle() } label: {
-                    Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.body.weight(.semibold)).foregroundStyle(.white)
+                    Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.body.weight(.semibold)).foregroundStyle(Vox.onAccent)
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 40, height: 40).background(Vox.accent, in: Circle()).frame(width: 44, height: 44).contentShape(Circle())
                 }.buttonStyle(.plain).accessibilityLabel(L(player.playing ? "pause" : "play"))

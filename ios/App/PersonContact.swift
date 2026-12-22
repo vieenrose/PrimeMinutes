@@ -95,7 +95,7 @@ struct PersonContactSections: View {
             }
             if let o = PeopleOps.sameContact(store.doc, p).first {
                 HStack {
-                    Text(L("contact_also_linked", o.name)).font(.footnote).foregroundStyle(.orange)
+                    Text(L("contact_also_linked", o.name)).font(.footnote).voxFore(Vox.warning)
                     Spacer()
                     Button(L("contact_merge")) { onMergeInto(o) }.buttonStyle(.borderless)
                 }

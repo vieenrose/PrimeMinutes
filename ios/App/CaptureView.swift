@@ -25,6 +25,7 @@ struct CaptureView: View {
         let found = findResult
         return NavigationStack {
             VStack(spacing: 0) {
+                if m.capture.offline { offlineBanner }
                 if let w = health.warning { banner(w) }
                 else if showMeters { HwStatusLine(force: true).padding(.vertical, 6).frame(maxWidth: .infinity) }
                 WaveformStrip(meter: m.capture.meter).frame(height: 40).padding(.horizontal, Vox.gutterWide).padding(.vertical, 8)
@@ -32,11 +33,13 @@ struct CaptureView: View {
                     CaptureFindBar(search: search, result: found, fromLine: { visible.lastIndex(in: m.screen.lines) }, onClose: closeFind)
                 }
                 transcript(found)
-                AgentStrip(agent: m.screen.agent)
-                    .environment(\.speakerRefs, { [known = Set(m.screen.lines.map(\.speaker))] t in
-                        SpeakerRefs.resolveNeutral(t, named: { _ in nil }, known: known.isEmpty ? nil : known) })
-                    .onTapGesture { agentOpen = true }
-                    .accessibilityAddTraits(.isButton)
+                if Prefs.summarizerSupported && !m.capture.offline {
+                    AgentStrip(agent: m.screen.agent)
+                        .environment(\.speakerRefs, { [known = Set(m.screen.lines.map(\.speaker))] t in
+                            SpeakerRefs.resolveNeutral(t, named: { _ in nil }, known: known.isEmpty ? nil : known) })
+                        .onTapGesture { agentOpen = true }
+                        .accessibilityAddTraits(.isButton)
+                }
                 controls
             }
             .background(Vox.bg)
@@ -91,6 +94,15 @@ struct CaptureView: View {
         .accessibilityAddTraits(.updatesFrequently)
     }
 
+    private var offlineBanner: some View {
+        Label(L("capture_offline_banner"), systemImage: "waveform.badge.exclamationmark").font(.footnote.weight(.semibold))
+            .foregroundStyle(Vox.warning.color)
+            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Vox.warning.color.opacity(0.12), in: RoundedRectangle(cornerRadius: Vox.radiusMD))
+            .padding(.horizontal, Vox.gutterWide).padding(.top, 4)
+            .accessibilityElement(children: .combine).accessibilityIdentifier("offlineBanner")
+    }
+
     private func banner(_ w: CaptureHealth.Warning) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Label(L(w.key), systemImage: "exclamationmark.triangle.fill").font(.footnote.weight(.semibold))
@@ -133,7 +145,7 @@ struct CaptureView: View {
             ScrollView {
                 // Top-aligned: lines start under the waveform and push down until they fill, then the view follows.
                 LazyVStack(alignment: .leading, spacing: TranscriptStyle.stackSpacing) {
-                    if m.screen.lines.isEmpty {
+                    if m.screen.lines.isEmpty && !m.capture.offline {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
                             Text(L("capture_listening_hint")).foregroundStyle(.secondary)
@@ -175,7 +187,7 @@ struct CaptureView: View {
                     Button { if !search.isOpen { following = true }; withAnimation { proxy.scrollTo("end", anchor: .bottom) } } label: {
                         Label(L("capture_jump_latest"), systemImage: "arrow.down").font(.footnote.weight(.semibold))
                     }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.small).padding(.bottom, 8)
+                    .buttonStyle(.voxProminent).buttonBorderShape(.capsule).controlSize(.small).padding(.bottom, 8)
                 }
             }
             .onChange(of: m.screen.lines.last?.text) { _, _ in
@@ -212,12 +224,21 @@ struct CaptureView: View {
         else { Text(AttributedString.marked(l.text, hits: hits, current: result.currentHit)).transcriptText() }
     }
 
+    @AppStorage("splitHintSeen") private var splitHintSeen = false
     private var controls: some View {
+        VStack(spacing: 8) {
+        if !splitHintSeen {
+            Text(L("capture_split_hint")).font(.footnote).foregroundStyle(Vox.ink2).multilineTextAlignment(.center)
+                .accessibilityIdentifier("splitHint")
+        }
         HStack {
-            Button { Haptics.toggle(true); m.capture.nextTalk() } label: {
-                Text(L("capture_next_talk")).font(.body).frame(minWidth: 44, minHeight: 44)
+            Button { Haptics.toggle(true); splitHintSeen = true; m.capture.nextTalk() } label: {
+                Text(L("capture_next_talk")).font(.body).multilineTextAlignment(.center)
+                    .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+                    .overlay(RoundedRectangle(cornerRadius: Vox.radiusButton).stroke(Vox.hairline, lineWidth: 1))
+                    .contentShape(Rectangle())
             }
-            .accessibilityLabel(L("cd_next_talk"))
+            .accessibilityLabel(L("cd_next_talk")).accessibilityIdentifier("splitAndNext")
             .frame(maxWidth: .infinity)
             Button { Haptics.toggle(false); m.capture.toggleRecord() } label: {
                 VStack(spacing: 6) {
@@ -231,7 +252,8 @@ struct CaptureView: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L("cd_capture_stop")).accessibilityAddTraits(.isButton)
-            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)   // balances 下一場
+            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)   // balances 分段另存
+        }
         }
         .padding(.horizontal, Vox.gutterWide).padding(.top, 10).padding(.bottom, Vox.inset)
     }
@@ -242,7 +264,7 @@ private struct RecDot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dim = false
     var body: some View {
-        Circle().fill(.red).frame(width: 10, height: 10).opacity(dim ? 0.25 : 1)
+        Circle().fill(Vox.record).frame(width: 10, height: 10).opacity(dim ? 0.25 : 1)
             .onAppear { if !reduceMotion { withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) { dim = true } } }
     }
 }
@@ -264,7 +286,7 @@ struct WaveformStrip: View {
                     let h = max(3, CGFloat(v) * size.height)
                     let r = CGRect(x: CGFloat(i) * step + (step - w) / 2, y: (size.height - h) / 2, width: w, height: h)
                     let old = i < n * 35 / 100
-                    ctx.fill(Path(roundedRect: r, cornerRadius: w / 2), with: .color(.red.opacity(old ? 0.35 : 1)))
+                    ctx.fill(Path(roundedRect: r, cornerRadius: w / 2), with: .color(Vox.record.opacity(old ? 0.35 : 1)))
                 }
             }
         }

@@ -92,8 +92,9 @@ struct SessionTranscriptLines: View {
     let lineMenu: (Utterance) -> AnyView
     /// Speaker naming stays open during a live run (LiveJobView's naming flow); nil: only when not busy.
     var canRename: Bool? = nil
+    /// The speaker-boundary handles: hidden while reading, shown by ⋯ / long press → 調整語者分段.
+    var showSeams = false
     var body: some View {
-        if !lines.isEmpty { Vox.micro(L("pipeline_transcript_via", "X-ASR", L("pipeline_diar_nemotron"))) }
         // A session with no lines had no guidance at all (the summary tab has one): say why the tab is blank.
         if lines.isEmpty {
             ContentUnavailableView(L(noSpeech ? "status_no_speech" : "transcript_empty_title"), systemImage: noSpeech ? "waveform.slash" : "text.alignleft",
@@ -101,7 +102,7 @@ struct SessionTranscriptLines: View {
         }
         ForEach(Array(lines.enumerated()), id: \.element.id) { idx, l in
             // A seam handle between two speakers: adjust where one stops and the next starts.
-            if idx > 0, lines[idx - 1].speaker != l.speaker, !busy {
+            if showSeams, idx > 0, lines[idx - 1].speaker != l.speaker, !busy {
                 SpeakerSeam(colorA: tint(lines[idx - 1].speaker), colorB: tint(l.speaker), labelA: name(lines[idx - 1].speaker), labelB: name(l.speaker)) { onSeam(idx) }
                     .padding(.vertical, -4)
             }
@@ -113,7 +114,7 @@ struct SessionTranscriptLines: View {
                     Button { onRenameSpeaker(l.speaker) } label: { Text(name(l.speaker)).transcriptSpeaker(tint(l.speaker)) }.buttonStyle(.borderless).disabled(!(canRename ?? !busy))
                     Text(Export.mmss(l.start)).transcriptTime()
                 }
-                Text(marked(l.text, query)).transcriptText()
+                Text(marked(l.text, query)).transcriptText().cjkTypesetting(l.text)
             }
             .id(l.id).padding(.vertical, TranscriptStyle.rowPadding(stack: 8))   // SessionView's LazyVStack spacing
            .padding(.horizontal, Vox.insetTight).frame(maxWidth: .infinity, alignment: .leading)
@@ -155,9 +156,9 @@ struct PlayerPlayPause: View {
         Button { player.toggle() } label: {
             Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.title2)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 40, height: 40)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.borderedProminent).buttonBorderShape(.circle).controlSize(.large)
+        .buttonStyle(.voxProminent).buttonBorderShape(.circle).controlSize(.large)
         .accessibilityLabel(L(player.playing ? "pause" : "play"))
     }
 }
@@ -316,6 +317,8 @@ struct SessionMoreMenu: View {
     var onCopySummary: () -> Void = {}
     var onEditSummary: () -> Void = {}
     var onDelete: (() -> Void)? = nil
+    var adjustingSeams = false
+    var onAdjustSeams: (() -> Void)? = nil
     var body: some View {
         Menu {
             // Redesign: the summary's Copy / Edit moved here from its card.
@@ -325,11 +328,12 @@ struct SessionMoreMenu: View {
             }
             Button(L("rename"), systemImage: "pencil") { onRename() }.disabled(busy).accessibilityIdentifier("renameTitle")
             if askMeetingReady { Button { onAsk() } label: { Label(L("ask_meeting_title"), systemImage: "sparkles") } }
-            // Share v2: the one entry (the whole session, the PDF, the audio; AirDrop, mail, other apps).
-            if hasAudio || hasLines { Button(L("share_title"), systemImage: "square.and.arrow.up") { onShare() }.disabled(busy).accessibilityIdentifier("shareMeeting") }
+            if let onAdjustSeams, hasLines {
+                Button(L(adjustingSeams ? "seam_adjust_done" : "seam_adjust"), systemImage: "arrow.up.and.down") { onAdjustSeams() }.disabled(busy)
+            }
             if hasAudio {
                 Button(L("re_transcribe")) { onRetranscribe() }.disabled(busy)
-                if !noSpeech { Button(L("re_summarize")) { onResummarize() }.disabled(busy) }   // nothing to summarize (Android canReSummarize)
+                if !noSpeech && Prefs.summarizerSupported { Button(L("re_summarize")) { onResummarize() }.disabled(busy) }   // nothing to summarize (Android canReSummarize)
             }
             if let onDelete { Divider(); Button(L("delete"), systemImage: "trash", role: .destructive) { onDelete() }.disabled(busy) }
         } label: { Image(systemName: "ellipsis.circle").accessibilityLabel(L("cd_more_options")) }
@@ -392,14 +396,18 @@ struct SessionToolbar: ToolbarContent {
     var onCopySummary: () -> Void = {}
     var onEditSummary: () -> Void = {}
     var onDelete: (() -> Void)? = nil
+    var adjustingSeams = false
+    var onAdjustSeams: (() -> Void)? = nil
+    /// The header title has scrolled away: only then does the bar repeat it.
+    var showTitle = true
     var body: some ToolbarContent {
         // Tap the title to rename the meeting (the ⋯ menu's Rename does the same).
         ToolbarItem(placement: .principal) {
             Button { onRename() } label: {
-                Text(displayTitle).font(.headline).lineLimit(1).foregroundStyle(Color.primary)
+                Text(displayTitle).font(.headline).lineLimit(1).foregroundStyle(Color.primary).opacity(showTitle ? 1 : 0)
             }.buttonStyle(.plain).disabled(busy)
                 .accessibilityLabel(displayTitle).accessibilityHint(L("rename"))
-                .accessibilityIdentifier("sessionTitle")
+                .accessibilityIdentifier("sessionTitle").accessibilityHidden(!showTitle)
         }
         if showUndo {
             ToolbarItem(placement: .primaryAction) {
@@ -412,13 +420,21 @@ struct SessionToolbar: ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             Button { onSearch() } label: { Image(systemName: "magnifyingglass") }.accessibilityLabel(L("search_transcript"))
         }
+        if hasAudio || hasLines {
+            // Share v2: the one entry (the whole session, the PDF, the audio; AirDrop, mail, other apps).
+            ToolbarItem(placement: .primaryAction) {
+                Button { onShare() } label: { Image(systemName: "square.and.arrow.up") }.disabled(busy)
+                    .accessibilityLabel(L("share_title")).accessibilityIdentifier("shareMeeting")
+            }
+        }
         ToolbarItem(placement: .primaryAction) {
             SessionMoreMenu(
                 hasLines: hasLines, hasAudio: hasAudio, noSpeech: noSpeech,
                 askMeetingReady: askMeetingReady, busy: busy, title: title,
                 onRename: onRename, onAsk: onAsk, onShare: onShare,
                 onRetranscribe: onRetranscribe, onResummarize: onResummarize,
-                hasSummary: hasSummary, onCopySummary: onCopySummary, onEditSummary: onEditSummary, onDelete: onDelete)
+                hasSummary: hasSummary, onCopySummary: onCopySummary, onEditSummary: onEditSummary, onDelete: onDelete,
+                adjustingSeams: adjustingSeams, onAdjustSeams: onAdjustSeams)
         }
     }
 }
@@ -429,10 +445,9 @@ struct SessionTabPage: View {
     @Binding var tab: Int
     let summary: AnyView
     let transcript: AnyView
-    var notes: AnyView = AnyView(EmptyView())
     var body: some View {
         VStack(spacing: 12) {
-            switch tab { case 0: summary; case 2: notes; default: transcript }
+            switch tab { case 0: summary; default: transcript }
         }.padding(.top, 4)
     }
 }
@@ -443,16 +458,12 @@ struct SessionStickyHeader: View {
     let speakers: [Int]
     let tint: (Int) -> Color
     let name: (Int) -> String
-    /// Notes in the 筆記 segment (0: the segment is not offered).
-    var notes = 0
     /// The meta line: date · length, then the speakers as tinted chips.
     var meta = ""
-    /// A run is reading the meeting: 筆記 n is offered from the start, as on Android.
-    var running = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SessionMetaLine(meta: meta, speakers: speakers, tint: tint, name: name)
-            SessionTabPicker(tab: $tab, notes: notes, running: running)
+            SessionTabPicker(tab: $tab)
         }
     }
 }
@@ -473,12 +484,9 @@ struct SessionMetaLine: View {
     }
 }
 
-/// The 摘要 / 筆記 n / 逐字稿 segmented picker (tags: 0 summary, 2 notes, 1 transcript — 1 stays the transcript for
-/// the deep links that open it).
+/// The 摘要 / 逐字稿 segmented picker (tags: 0 summary, 1 transcript, as the deep links expect).
 struct SessionTabPicker: View {
     @Binding var tab: Int
-    var notes = 0
-    var running = false
     var body: some View {
         Picker(L("cd_meeting_view"), selection: $tab) {
             Text(L("tab_summary")).tag(0)
@@ -676,16 +684,46 @@ struct SessionScrollPage: View {
     let playerAvailable: Bool
     let playerBar: AnyView
     let header: AnyView
-    var notes: AnyView = AnyView(EmptyView())
     var preview: AnyView? = nil
+    /// The meeting's full title, scrolling with the page.
+    var title: AnyView = AnyView(EmptyView())
     var body: some View {
         ScrollView {
-            SessionTabPage(tab: $tab, summary: summary, transcript: transcript, notes: notes)
+            VStack(spacing: 0) {
+                title
+                SessionTabPage(tab: $tab, summary: summary, transcript: transcript)
+            }
         }
         .scrollDismissesKeyboard(.interactively)   // the transcript search keyboard: dragging the transcript drops it
         .modifier(UserScrollWatch { scrolled() })   // on the scroll view only: a drag on the player bar's slider is not a scroll
         .background(Vox.page)
         .onAppear { appear() }
         .modifier(SessionInsets(follow: follow, sessionId: sessionId, busy: busy, playerAvailable: playerAvailable, playerBar: playerBar, header: header, preview: preview))
+    }
+}
+
+/// The meeting's title over its page: every line of it, tap to rename; `visible` says whether it is still on screen.
+struct SessionTitleHeader: View {
+    let title: String
+    let busy: Bool
+    @Binding var visible: Bool
+    let onRename: () -> Void
+    var body: some View {
+        let button = Button(action: onRename) {
+            Text(title).font(Vox.fontMeetingTitle).foregroundStyle(Vox.ink).multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .cjkTypesetting(title).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(busy).accessibilityHint(L("rename")).accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("sessionTitleHeader")
+        .padding(.horizontal, Vox.gutter).padding(.top, 8)
+        if #available(iOS 18.0, *) { button.onScrollVisibilityChange(threshold: 0.1) { visible = $0 } } else { button.onAppear { visible = false } }
+    }
+}
+
+extension View {
+    /// Chinese glyph forms and line breaking on generated text, whatever the device language (Latin text unchanged).
+    func cjkTypesetting(_ text: String) -> some View {
+        typesettingLanguage(.init(identifier: AppLanguage.current.cjkLanguage), isEnabled: UiText.hasHan(text))
     }
 }

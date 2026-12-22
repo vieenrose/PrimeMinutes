@@ -7,7 +7,6 @@ import UIKit
 struct SessionSummaryTab: View {
     let session: Session
     let busy: Bool
-    let showActions: Bool
     let showProcess: Bool
     let palette: [Color]
     let names: [(String, Color)]
@@ -117,6 +116,7 @@ private struct StaticSessionSummaryBody: View {
 
     var body: some View {
         VStack(spacing: 12) {
+            if Prefs.summarizerSupported { EnglishMeetingBanner(session: session) }
             // Redesign: one AI status line (Details opens the Summary Run Info sheet) instead of the agent card.
             if running || agent?.phase == .failed || agent?.runSummaryMeta != nil || (!session.summary.isEmpty && (agent?.state == .done || agent?.phase == .done)) {
                 Button { onToggleProcess() } label: {
@@ -137,7 +137,7 @@ private struct StaticSessionSummaryBody: View {
             if !session.summary.isEmpty && !running { VStack(alignment: .leading, spacing: 10) {
                 // No card, no heading: the prose sits on the page; citations are pills (seek + play). Copy / Edit are in ⋯
                 // and on long press.
-                Collapsible(lines: 14) { Text(Markdown.render(refs(session.summary), anchors: playerAvailable ? Vox.accent : nil, speakers: names)).font(Vox.fontBody).lineSpacing(6).foregroundStyle(Vox.ink) }.environment(\.openURL, OpenURLAction { u in
+                CiteText(Markdown.render(refs(session.summary), anchors: playerAvailable ? Vox.accent : nil, speakers: names)).font(Vox.fontBody).lineSpacing(6).foregroundStyle(Vox.ink).environment(\.openURL, OpenURLAction { u in
                     if u.scheme == "vox", let t = Double(u.host ?? "") { onSeekPlay(t); return .handled }
                     return .systemAction })
                     .contextMenu { CardActionItems(onCopy: onCopySummary, onEdit: onEditSummary) }
@@ -146,12 +146,12 @@ private struct StaticSessionSummaryBody: View {
             } }
             if !running, let ag = agent, ag.phase == .failed {
                 HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    Image(systemName: "exclamationmark.triangle.fill").voxFore(Vox.danger)
                     Text(L("summary_failed_banner", ag.failureReason ?? "")).font(Vox.fontMeta).foregroundStyle(Vox.ink2)
                     Spacer(minLength: 4)
                     if let onRetrySummary {
                         Button(L("summary_failed_retry")) { onRetrySummary() }
-                            .font(Vox.fontGroup).buttonStyle(.borderedProminent).controlSize(.small)
+                            .font(Vox.fontGroup).buttonStyle(.voxProminent).controlSize(.small)
                     }
                 }
                 .padding(12)
@@ -172,7 +172,7 @@ private struct StaticSessionSummaryBody: View {
                         LazyVStack(alignment: .leading, spacing: 10) {
                             ForEach(Array(ag.completedParts.enumerated()), id: \.offset) { _, partText in
                                 if !partText.isEmpty {
-                                    Text(Markdown.render(refs(partText), anchors: playerAvailable ? Vox.accent : nil, speakers: names))
+                                    CiteText(Markdown.render(refs(partText), anchors: playerAvailable ? Vox.accent : nil, speakers: names))
                                         .font(Vox.fontBody).lineSpacing(6).foregroundStyle(Vox.ink)
                                 }
                             }
@@ -216,8 +216,8 @@ private struct StaticSessionSummaryBody: View {
         guard let p = agent?.phase else { return running ? Vox.info.color : Vox.success.color }
         switch p {
         case .done: return Vox.success.color
-        case .failed: return .red
-        case .deferredLowRam: return .orange
+        case .failed: return Vox.danger.color
+        case .deferredLowRam: return Vox.warning.color
         default: return running ? Vox.info.color : Vox.success.color
         }
     }
@@ -261,66 +261,12 @@ struct SessionNotesSection: View {
             SessionCard {
                 Vox.subhead(header)
                 ForEach(Array(items.enumerated()), id: \.offset) { _, it in
-                    Text(Markdown.render("- " + refs(it), anchors: playerAvailable ? Vox.info.color : nil, speakers: names)).font(.subheadline)
+                    CiteText(Markdown.render("- " + refs(it), anchors: playerAvailable ? Vox.info.color : nil, speakers: names)).font(.subheadline)
                 }
             }.environment(\.openURL, OpenURLAction { u in
                 if u.scheme == "vox", let t = Double(u.host ?? "") { onSeekPlay(t); return .handled }
                 return .systemAction })
         }
-    }
-}
-
-/// The 筆記 segment (redesign): the reader's notes grouped by type, one line each; the time on the left plays from
-/// there; 核對 only on the error-prone types (decision, action, number).
-struct SessionNotesTab: View {
-    let notes: [Note]
-    let playerAvailable: Bool
-    let onSeekPlay: (Double) -> Void
-    /// 核對: the citation preview (CitePreviewPanel), also without audio when there is a transcript.
-    var citable = false
-    var onVerify: ((Double) -> Void)? = nil
-    /// A run is still reading the meeting (LiveJobView): an empty list means "not yet", not "none".
-    var running = false
-    @Environment(\.speakerRefs) private var refs
-    static func kind(_ n: Note) -> String {
-        let t = (n.tag ?? "").uppercased()
-        return ["DECISION", "ACTION", "PROPOSAL", "OPEN-ISSUE", "NUMBER"].first { !t.isEmpty && $0.hasPrefix(t) } ?? "OTHER"
-    }
-    static func color(_ k: String) -> Color {
-        switch k { case "DECISION": return Vox.noteDecision; case "ACTION": return Vox.noteAction; case "PROPOSAL": return Vox.noteProposal
-        case "OPEN-ISSUE": return Vox.noteOpen; case "NUMBER": return Vox.noteNumber; default: return Vox.ink2 }
-    }
-    static func label(_ k: String) -> String {
-        switch k { case "DECISION": return L("agent_tag_decision"); case "ACTION": return L("agent_tag_action"); case "OPEN-ISSUE": return L("agent_tag_open")
-        case "NUMBER": return L("agent_tag_number"); case "PROPOSAL": return L("agent_tag_proposal"); default: return L("notes_other") }
-    }
-    var body: some View {
-        let order = ["DECISION", "ACTION", "PROPOSAL", "OPEN-ISSUE", "NUMBER", "OTHER"]
-        let groups = Dictionary(grouping: notes, by: Self.kind)
-        LazyVStack(alignment: .leading, spacing: 0) {
-            if notes.isEmpty { Vox.hint(L(running ? "watch_live_hint" : "notes_none")).padding(.top, 12) }
-            ForEach(order.filter { groups[$0] != nil }, id: \.self) { k in
-                HStack(spacing: 6) {
-                    Text(Self.label(k)).font(Vox.fontPill).foregroundStyle(Self.color(k))
-                        .padding(.horizontal, 7).padding(.vertical, 3).background(Self.color(k).opacity(0.12), in: RoundedRectangle(cornerRadius: Vox.radiusTag))
-                    Text("\(groups[k]!.count)").font(Vox.fontMeta).foregroundStyle(Vox.ink3)
-                }.padding(.top, 16).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
-                ForEach(groups[k]!) { n in row(n, k); Vox.hairline.frame(height: 1) }
-            }
-        }.padding(.horizontal, Vox.gutter)
-    }
-    private func row(_ n: Note, _ k: String) -> some View {
-        let sec = ReaderProtocol.parseTs(n.ts)
-        return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Button { if let sec { onSeekPlay(Double(sec)) } } label: {
-                Text(n.ts).font(.footnote.monospacedDigit()).foregroundStyle(playerAvailable ? Vox.accent : Vox.ink3).frame(minWidth: 44, minHeight: 36, alignment: .leading)
-            }.buttonStyle(.plain).disabled(sec == nil || !playerAvailable).accessibilityLabel(L("cd_play_from", n.ts))
-            Text(refs(n.text)).font(.subheadline).foregroundStyle(Vox.ink).frame(maxWidth: .infinity, alignment: .leading)
-            if ["DECISION", "ACTION", "NUMBER"].contains(k), let sec, playerAvailable || citable {
-                Button { (onVerify ?? onSeekPlay)(Double(sec)) } label: { Text(L("agent_verify")).font(Vox.fontPill).voxFore(Vox.warning).padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Vox.warning.color.opacity(0.12), in: Capsule()).tapHeight() }.buttonStyle(.plain)
-            }
-        }.padding(.vertical, 6)
     }
 }
 
@@ -425,6 +371,33 @@ struct SpeakerStatsLegendRow: View {
         HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: Vox.radiusXS).fill(palette[spk % palette.count]).frame(width: 8, height: 8)
             Vox.meta("\(SessionView.nameOf(spk, names)) · \(Int(pct.rounded()))%")
+        }
+    }
+}
+
+/// An English meeting still gets a Traditional Chinese summary: say so, calmly, once per meeting until dismissed.
+struct EnglishMeetingBanner: View {
+    let session: Session
+    @AppStorage("englishBannerDismissed") private var dismissed = ""
+    /// The whole-transcript scan, once per version of the lines (not at every body pass).
+    private static var memo: [String: Bool] = [:]
+    private static func mostlyEnglish(_ s: Session) -> Bool {
+        let key = "\(s.id) \(s.lines.count) \(s.lines.first?.text ?? "") \(s.lines.last?.text ?? "")"
+        if let v = memo[key] { return v }
+        let v = UiText.mostlyEnglish(s.lines.lazy.map(\.text)); memo[key] = v
+        return v
+    }
+    var body: some View {
+        if !dismissed.contains(session.id.uuidString), Self.mostlyEnglish(session) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "info.circle").foregroundStyle(Vox.accent).accessibilityHidden(true)
+                Text(L("summary_english_banner")).font(Vox.fontMeta).foregroundStyle(Vox.ink).frame(maxWidth: .infinity, alignment: .leading)
+                Button { withAnimation { dismissed += session.id.uuidString + " " } } label: { Image(systemName: "xmark").foregroundStyle(Vox.ink2).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).accessibilityLabel(L("dismiss")).accessibilityIdentifier("englishBannerDismiss")
+            }
+            .padding(.leading, 12).padding(.vertical, 4)
+            .background(Vox.accentTint, in: RoundedRectangle(cornerRadius: Vox.radiusMD, style: .continuous))
+            .accessibilityIdentifier("englishBanner")
         }
     }
 }

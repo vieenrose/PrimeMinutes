@@ -37,7 +37,7 @@ enum Vox {
     }
 
     /// A failed / destructive / recording state. Red is reserved for record / live and destruction (P2 palette).
-    static let danger = Tint(Vox.dyn(0xE5484D, 0xFF6B6F),
+    static let danger = Tint(Vox.record,
         hcLight: Color(red: 0xA8 / 255, green: 0x00 / 255, blue: 0x00 / 255),
         hcDark: Color(red: 0xFF / 255, green: 0x70 / 255, blue: 0x70 / 255))
     /// An in-flight state: downloading, indexing, listening (the accent: one action colour).
@@ -45,11 +45,11 @@ enum Vox {
         hcLight: Color(red: 0x1E / 255, green: 0x3F / 255, blue: 0xA8 / 255),
         hcDark: Color(red: 0x9D / 255, green: 0xBA / 255, blue: 0xFF / 255))
     /// A waiting state: queued, paused, "verify this".
-    static let warning = Tint(Vox.dyn(0xB7791F, 0xE0A94F),
+    static let warning = Tint(Vox.dyn(VoxPalette.warning),
         hcLight: Color(red: 0x7A / 255, green: 0x3A / 255, blue: 0x00 / 255),
         hcDark: Color(red: 0xFF / 255, green: 0xB3 / 255, blue: 0x40 / 255))
     /// A finished / healthy state.
-    static let success = Tint(Vox.dyn(0x2E9156, 0x5CC28E),
+    static let success = Tint(Vox.dyn(VoxPalette.success),
         hcLight: Color(red: 0x0A / 255, green: 0x6B / 255, blue: 0x00 / 255),
         hcDark: Color(red: 0x4A / 255, green: 0xDE / 255, blue: 0x80 / 255))
     /// A search hit in the transcript (the yellow wash behind the matched line).
@@ -62,24 +62,27 @@ enum Vox {
     static func dyn(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(UIColor { t in t.userInterfaceStyle == .dark ? UIColor(rgb: dark) : UIColor(rgb: light) })
     }
+    static func dyn(_ p: VoxPalette.Pair) -> Color { dyn(p.light, p.dark) }
     /// Screen background (lists, meeting, capture).
-    static let bg = dyn(0xF8FAFC, 0x10151C)
-    /// Raised surface: sheets, grouped blocks, the queue bar.
-    static let raised = dyn(0xFFFFFF, 0x19202A)
+    static let bg = dyn(VoxPalette.bg)
+    /// Raised surface: sheets, grouped blocks, the queue bar, the player bar.
+    static let raised = dyn(VoxPalette.raised)
     /// Fill: fields, segmented control, chips off.
-    static let fill = dyn(0xEEF1F5, 0x1F2733)
-    /// Text: ink (body), ink2 (meta), ink3 (hints, group headers).
-    static let ink = dyn(0x16202E, 0xE8EDF3)
-    static let ink2 = dyn(0x5A6573, 0xA3ADBA)
-    static let ink3 = dyn(0x8A94A1, 0x75808F)
+    static let fill = dyn(VoxPalette.fill)
+    /// Text: ink (body), ink2 (meta, timestamps), ink3 (hints, group headers).
+    static let ink = dyn(VoxPalette.ink)
+    static let ink2 = dyn(VoxPalette.ink2)
+    static let ink3 = dyn(VoxPalette.ink3)
     /// 1 px separators between rows (lists are not wrapped in cards).
-    static let hairline = dyn(0xE3E7EC, 0x263040)
-    /// The only action colour (the brand blue, desaturated) and its 12 % wash.
-    static let accent = dyn(0x2F5BD3, 0x7DA2FF)
-    static let accentTint = dyn(0xE8EEFB, 0x1C2A47)
-    /// Record / live only.
-    static let record = dyn(0xE5484D, 0xFF6B6F)
-    static let recordTint = dyn(0xFDECEC, 0x3A1F22)
+    static let hairline = dyn(VoxPalette.hairline)
+    /// The only action colour (the brand blue, desaturated) and its wash.
+    static let accent = dyn(VoxPalette.accent)
+    static let accentTint = dyn(VoxPalette.accentWash)
+    /// Text / glyphs on a solid accent or record fill.
+    static let onAccent = dyn(VoxPalette.onAccent)
+    /// Record / live / destruction only.
+    static let record = dyn(VoxPalette.record)
+    static let recordTint = dyn(VoxPalette.recordWash)
 
     // MARK: - Surfaces
 
@@ -97,8 +100,7 @@ enum Vox {
     /// the library rows, the session transcript and the talk-time bar share them, so a
     /// speaker keeps its color from recording to playback. Same lightness and chroma; a
     /// lighter step in dark mode. A chip is a 12 % wash with the solid colour as text.
-    static let speaker: [Color] = [dyn(0x2F6FDE, 0x6E9CF0), dyn(0xD9622B, 0xF08A5A), dyn(0x2E9156, 0x5CC28E), dyn(0x8A5CD0, 0xB08CF0),
-                                   dyn(0xB7791F, 0xE0A94F), dyn(0xB03A8A, 0xE070BC), dyn(0x1F8A8A, 0x55C2C2), dyn(0x4F5BD5, 0x8C95F0)]
+    static let speaker: [Color] = VoxPalette.speakers.map(dyn)
     /// Note-type tints: decision green, action blue, proposal violet, open amber, number magenta.
     static let noteDecision = dyn(0x2E9156, 0x5CC28E)
     static let noteAction = dyn(0x2F6FDE, 0x6E9CF0)
@@ -108,24 +110,22 @@ enum Vox {
 
     // MARK: - Corner radius scale
 
+    /// Five tiers (4 / 6 / 12 / 16 / 24) plus the capsule; the role names alias a tier.
     /// A hairline rounding: the speaker bar beside a live line.
-    static let radiusXS: CGFloat = 2
-    /// A chip rounding: timestamp pills, selection glyphs, icon tiles.
-    static let radiusSM: CGFloat = 8
+    static let radiusXS: CGFloat = 4
+    /// A chip rounding: speaker / timestamp tags, selection glyphs, icon tiles.
+    static let radiusSM: CGFloat = 6
     /// A row rounding: status glyphs, search bars, banner rows, transcript lines.
     static let radiusMD: CGFloat = 12
-    /// A card rounding: meeting cards, summary cards.
-    static let radiusLG: CGFloat = 14
-    /// A button rounding: record/stop/next-talk buttons, export overlays.
+    /// A card rounding: meeting cards, summary cards, buttons.
+    static let radiusLG: CGFloat = 16
     static let radiusXL: CGFloat = 16
-    /// Speaker / note-type tag rounding.
-    static let radiusTag: CGFloat = 6
-    /// Primary button rounding (iOS: 14 pt, not a pill).
-    static let radiusButton: CGFloat = 14
-    /// Search field / text field rounding.
-    static let radiusField: CGFloat = 12
-    /// Grouped block: queue bar, settings group.
-    static let radiusGroup: CGFloat = 14
+    /// A sheet-like rounding.
+    static let radiusSheet: CGFloat = 24
+    static let radiusTag = radiusSM
+    static let radiusButton = radiusLG
+    static let radiusField = radiusMD
+    static let radiusGroup = radiusLG
     /// The record FAB's side.
     static let fab: CGFloat = 72
 
@@ -192,9 +192,26 @@ struct VoxPill: View {
             if spinning { ProgressView().controlSize(.mini).tint(color) }
             Text(text).font(Vox.fontPill).foregroundStyle(color).lineLimit(1)
         }
-        .padding(.horizontal, 8).frame(minHeight: 22).background(color.opacity(0.12), in: Capsule())
+        .padding(.horizontal, 8).frame(minHeight: 22)
+        .background(color.opacity(VoxPalette.pillWash), in: Capsule()).background(Vox.raised, in: Capsule())
     }
 }
+
+/// `.borderedProminent` with the label in `onAccent`: the system's white fails on the light-blue accent in dark mode
+/// (2.48:1). Disabled keeps the system look.
+struct VoxProminentStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Prominent(configuration: configuration) }
+    private struct Prominent: View {
+        let configuration: PrimitiveButtonStyleConfiguration
+        @Environment(\.isEnabled) private var isEnabled
+        var body: some View {
+            Button(role: configuration.role, action: configuration.trigger) {
+                if isEnabled { configuration.label.foregroundStyle(Vox.onAccent) } else { configuration.label }
+            }.buttonStyle(.borderedProminent)
+        }
+    }
+}
+extension PrimitiveButtonStyle where Self == VoxProminentStyle { static var voxProminent: VoxProminentStyle { VoxProminentStyle() } }
 
 /// A speaker chip: 12 % tint fill, solid text, 6 pt rounding; the name always shows (never colour-only).
 struct VoxSpeakerChip: View {
@@ -330,9 +347,14 @@ enum TranscriptStyle {
 
 extension View {
     /// A transcript speaker name in its tint.
-    func transcriptSpeaker(_ tint: Color) -> some View { font(.subheadline.bold()).foregroundStyle(tint) }
+    func transcriptSpeaker(_ tint: Color) -> some View {
+        font(.subheadline.bold()).foregroundStyle(tint).padding(.horizontal, 7).padding(.vertical, 2)
+            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: Vox.radiusSM, style: .continuous))
+            // Opaque under the wash: on a highlighted (playing / found) row the tint would drop under AA.
+            .background(Vox.bg, in: RoundedRectangle(cornerRadius: Vox.radiusSM, style: .continuous))
+    }
     /// A transcript line's start time.
-    func transcriptTime() -> some View { font(.caption.monospacedDigit()).foregroundStyle(Vox.ink3) }
+    func transcriptTime() -> some View { font(.caption.monospacedDigit()).foregroundStyle(Vox.ink2) }
     /// A transcript line's text.
     func transcriptText() -> some View { font(.body).foregroundStyle(Vox.ink).lineSpacing(TranscriptStyle.lineSpacing) }
 }

@@ -25,6 +25,8 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     var locale: Locale { switch resolved { case .en: return Locale(identifier: "en_US"); case .zhHans: return Locale(identifier: "zh_Hans_CN"); default: return Locale(identifier: "zh_Hant_TW") } }
     /// Script of generated Chinese text: Simplified for a Simplified UI, Traditional otherwise.
     var script: ChineseScript { resolved == .zhHans ? .simplified : .traditional }
+    /// The typesetting language of generated Chinese text: the right glyph forms (locl) even on an English device.
+    var cjkLanguage: String { resolved == .zhHans ? "zh-Hans-CN" : "zh-Hant-TW" }
     var bundle: Bundle {
         let dir = resolved == .en ? "en" : resolved.rawValue
         return Bundle.main.path(forResource: dir, ofType: "lproj").flatMap(Bundle.init(path:)) ?? .main
@@ -39,8 +41,6 @@ func L(_ key: String, _ args: CVarArg...) -> String {
 
 /// Persisted tuning (Android ConfigStore subset). Threads: 0 = Auto, else the slider value (2…cores).
 enum Prefs {
-    /// Experimental, off by default (Android showActionItems).
-    static var showActions: Bool { UserDefaults.standard.bool(forKey: "showActions") }
     /// Ask: on by default (a new key — the old "askEnabled" was the off-by-default experiment). The Ask
     /// button shows once its models are downloaded (AskEngine.available).
     static var askEnabled: Bool { UserDefaults.standard.object(forKey: "askOn") as? Bool ?? true }
@@ -142,22 +142,19 @@ enum Prefs {
     }
 }
 
-/// Appearance (Android theme: Auto / Light / Dark; no e-ink on iOS).
+/// Appearance: Auto / Light / Dark.
 enum Theme: String, CaseIterable, Identifiable {
-    case auto, light, dark, eink
+    case auto, light, dark
     var id: String { rawValue }
     var label: String { L("theme_" + rawValue) }
-    var scheme: ColorScheme? { switch self { case .auto: return nil; case .light, .eink: return .light; case .dark: return .dark } }
+    var scheme: ColorScheme? { switch self { case .auto: return nil; case .light: return .light; case .dark: return .dark } }
+    /// The removed e-ink choice was a light theme: a phone that had it stays light.
+    static func migrate() { if UserDefaults.standard.string(forKey: "theme") == "eink" { UserDefaults.standard.set(Theme.light.rawValue, forKey: "theme") } }
 }
 
-/// Android EinkColors: a manual, flat, high-contrast light theme — black accent, bold legibility, no animation.
 struct ThemeStyle: ViewModifier {
     let theme: Theme
-    func body(content: Content) -> some View {
-        if theme == .eink {
-            content.tint(.black).environment(\.legibilityWeight, .bold).transaction { $0.disablesAnimations = true; $0.animation = nil }
-        } else { content.tint(Vox.accent) }   // P2: the one action colour app-wide (toggles, links, buttons)
-    }
+    func body(content: Content) -> some View { content.tint(Vox.accent) }   // P2: the one action colour app-wide (toggles, links, buttons)
 }
 
 /// What the app keeps on disk (Android Storage section): each model folder with its size, deletable.

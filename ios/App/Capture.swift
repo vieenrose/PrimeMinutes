@@ -12,6 +12,10 @@ import AVFoundation
 
     @Published var recording = false
     @Published var elapsed = 0
+    /// Recording with no speech model on the phone yet: audio only, transcribed once the models are in.
+    @Published private(set) var offline = false
+    /// Next talk is restarting: no size prompt over the recording that follows.
+    private var chaining = false
     /// The waveform's input (mic thread → view).
     let meter = LevelMeter()
     /// Being recorded: not for the queue yet.
@@ -36,8 +40,10 @@ import AVFoundation
         Task {
             defer { startingRecord = false }   // early returns; cleared as soon as the recorder exists
             guard await Recorder.requestPermission() else { screen.status = L("mic_permission_required"); return }
-            guard await downloads.downloadSpeech() else { return }
-            screen.status = L("loading_models"); screen.clear()
+            // Recording never waits for a download: with no recognizer yet the audio is kept and queued.
+            offline = Dev.env["VOX_BASE"] == nil && !ModelDownloads.speechRunnable
+            if offline { downloads.maybePrefetchSpeech() } else { guard await downloads.downloadSpeech() else { return } }
+            screen.status = offline ? "" : L("loading_models"); screen.clear()
             elapsed = 0; meter.reset()
             let r = Recorder(); recorder = r; recording = true; startingRecord = false; UIApplication.shared.isIdleTimerDisabled = true
             var job = Job(audio: UUID().uuidString + ".wav")
@@ -48,20 +54,24 @@ import AVFoundation
             // Android: the reader takes notes while the meeting is recorded, so the summary is ready moments after Stop. One
             // engine pair at a time: with the queue at work (or the previous talk still being read), record only; it is processed after.
             let readerReady = Dev.env["VOX_READER_DIR"] != nil ? true : await downloads.store.isComplete(Prefs.reader)
-            if runner.liveJob == nil && runner.activeJob == nil && readerReady && Dev.env["VOX_LEGACYREC"] == nil { await recordLive(job, wav, r); return }
+            if !offline && runner.liveJob == nil && runner.activeJob == nil && readerReady && Dev.env["VOX_LEGACYREC"] == nil { await recordLive(job, wav, r); return }
             let runId = job.id.uuidString
+            let audioOnly = offline
             Task.detached { [weak self] in
                 guard let self else { return }
-                guard let eng = ModelDownloads.nemoEngine() else {
-                    await MainActor.run { self.screen.status = L("models_missing"); self.recording = false; UIApplication.shared.isIdleTimerDisabled = false }; return }
                 let agc = LiveAgc()
+                // The microphone first, the engine after: the first words are not lost to a model load.
                 do { try r.start { [buffer = self.buffer, meter = self.meter] c in var c = c; agc.process(&c); wav.append(c); buffer.add(c); meter.add(c) } }
-                catch { await MainActor.run { self.screen.status = L("mic_error", "\(error)"); self.recording = false }; return }
+                catch { await MainActor.run { self.screen.status = L("mic_error", "\(error)"); self.recording = false; self.recordingJob = nil; UIApplication.shared.isIdleTimerDisabled = false }; return }
+                let t0 = Date()
+                let eng = audioOnly ? nil : ModelDownloads.nemoEngine()
+                if !audioOnly && eng == nil { await MainActor.run { self.screen.status = L("models_missing") } }   // the audio is still kept
                 var frozen: [Utterance] = []; let conv = TextConv()
                 let watch = KeywordAlerts.watch(run: runId)   // name and keyword alerts (#53) on this record-only path too
                 while await MainActor.run(body: { self.recording }) {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     let chunk = self.buffer.take()
+                    guard let eng else { await MainActor.run { self.elapsed = Int(Date().timeIntervalSince(t0)) }; continue }
                     if !chunk.isEmpty { _ = eng.push(chunk) }
                     let (fresh, tail) = eng.live(); frozen += fresh   // the engine returns only the newly frozen lines
                     watch.onSnapshot(frozen + tail, stable: frozen.count, captureOver: false)
@@ -69,9 +79,18 @@ import AVFoundation
                 }
                 watch.close()
                 wav.finish()
-                await MainActor.run { self.recordingJob = nil }
-                await MainActor.run { self.runner.drain() }   // full pipeline (diarization settled + notes) from the saved audio
+                await MainActor.run { self.recordingJob = nil; self.processQueued() }   // full pipeline (diarization settled + notes) from the saved audio
             }
+        }
+    }
+    /// After a Stop: the queue runs at once when its models are in (or agreed to), else the size prompt asks.
+    private func processQueued() {
+        if chaining || !downloads.blocksProcessing { runner.drain(); return }
+        screen.status = L("waiting_models")
+        Task {
+            await runner.syncQueue()   // no drain on this path: without this the saved recording is not listed
+            try? await Task.sleep(nanoseconds: 700_000_000)   // after the recording screen closed
+            downloads.withModels { self.runner.drain() }
         }
     }
     /// The recording fed straight into `process` (ASR + diarization + reader live), archived at the end like a queued job.
@@ -107,7 +126,8 @@ import AVFoundation
     /// Android "Next talk": save this recording (it is queued like any stop) and start the next one straight away.
     func nextTalk() {
         guard recording else { return }
+        chaining = true
         toggleRecord()
-        Task { while recordingJob != nil || recording { try? await Task.sleep(nanoseconds: 100_000_000) }; toggleRecord() }
+        Task { while recordingJob != nil || recording { try? await Task.sleep(nanoseconds: 100_000_000) }; chaining = false; toggleRecord() }
     }
 }
