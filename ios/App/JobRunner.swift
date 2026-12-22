@@ -132,7 +132,7 @@ import os
             if summarize, Dev.env["VOX_READER_DIR"] == nil, !(await self.downloads.store.isComplete(rm)) { await self.downloads.awaitPrefetch(speechOnly: false) }
             if summarize, Dev.env["VOX_READER_DIR"] == nil, !(await self.downloads.store.isComplete(rm)) {   // like Android: the notes model downloads on first use
                 do { try await self.downloads.fetch(rm, "reader", onPause: { self.downloads.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } } }
-                catch { await MainActor.run { self.screen.status = L("download_failed", "\(error)") }; return }
+                catch { await MainActor.run { self.screen.status = L("download_failed", (error as? ModelStoreError)?.description ?? error.localizedDescription) }; return }
             }
             let complete = summarize ? await self.downloads.store.isComplete(rm) : false
             let stored = complete ? await self.downloads.store.dir(rm).path : nil
@@ -431,6 +431,7 @@ import os
         Notifier.requestPermission()   // stands down in scripted runs (Dev.quiet): no permission prompt over the UI
         drainTask = Task {
             while let job = await queue.first(excluding: parked.union(recordingJob.map { [$0] } ?? [])) {
+                if downloads.blocksProcessing && job.download == nil { screen.status = L("waiting_models"); break }   // stays queued (onReady drains again)
                 let url = JobQueue.url(job)
                 WavWriter.repair(url)
                 guard let secs = AudioDecode.duration(url), secs > 0 else { parked.insert(job.id); failed[job.id] = L("import_failed"); screen.status = L("import_failed"); await syncQueue(); continue }   // undecodable: shown with its error and Remove, not dropped silently
@@ -459,7 +460,7 @@ import os
                 activeJob = nil; await syncQueue()
             }
             draining = false; continuedSubmitted = false
-            UIApplication.shared.isIdleTimerDisabled = false
+            UIApplication.shared.isIdleTimerDisabled = capture?.recording == true
         }
     }
 }

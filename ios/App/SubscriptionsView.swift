@@ -200,7 +200,7 @@ final class OnceFlag: @unchecked Sendable {
 func lastCheckedText(_ s: Subscription, time: Bool = false) -> String {
     if s.lastChecked == 0 { return L("sub_never_checked") }
     let d = Date(timeIntervalSince1970: TimeInterval(s.lastChecked))
-    return L("sub_last_checked", time ? d.formatted(date: .abbreviated, time: .shortened) : d.formatted(.dateTime.month().day()))
+    return L("sub_last_checked", time ? UiText.dateTime(d, locale: AppLanguage.current.locale) : d.formatted(.dateTime.month().day().locale(AppLanguage.current.locale)))
 }
 
 private func shareText(_ s: Subscription) -> String { "\(s.title) — \(s.feedUrl)" }
@@ -272,13 +272,13 @@ private struct ShowRow: View {
                 Group {
                     if checking { Text(L("sub_checking")) }
                     else if s.paused { Text(L("sub_paused")) }
-                    else if let e = s.error { Text(L(e.key)).foregroundStyle(.red) }
+                    else if let e = s.error { Text(L(e.key)).voxFore(Vox.danger) }
                     else { Text(L("sub_episodes_n", s.episodes.count) + " · " + lastCheckedText(s)) }
                 }.font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             let n = s.newEpisodes.count
-            if n > 0 { Text(L("sub_new_count", n)).font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 2).background(Color.accentColor, in: Capsule()).foregroundStyle(.white) }
+            if n > 0 { Text(L("sub_new_count", n)).font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 2).background(Color.accentColor, in: Capsule()).foregroundStyle(Vox.onAccent) }
         }
     }
 }
@@ -298,7 +298,7 @@ struct PasteFeedView: View {
                 TextField(L("sub_paste_hint"), text: $link).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .onChange(of: link) { preview = nil; error = nil }.accessibilityIdentifier("sub-paste-field")
                 if busy { HStack(spacing: 8) { ProgressView(); Text(L("sub_checking")).font(.footnote).foregroundStyle(.secondary) } }
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { Text(error).voxFore(Vox.danger) }
                 if let p = preview {
                     VStack(alignment: .leading) {
                         Text(ScreenScript.gen(p.feed.title)).font(.headline)

@@ -18,7 +18,7 @@ struct PodcastView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { Text(error).voxFore(Vox.danger) }
                 if current == nil {
                     ForEach(series) { s in
                         Button { open(s) } label: {

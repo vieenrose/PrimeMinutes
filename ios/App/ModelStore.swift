@@ -285,10 +285,9 @@ enum ModelStoreError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case .insufficientStorage(let n, let f): return L("storage_insufficient", SizeFormat.bytes(n), SizeFormat.bytes(f))
-        case .badStatus(let c): return "badStatus(\(c))"
-        case .size(let s): return "size(\(s))"
-        case .hash(let s): return "hash(\(s))"
-        case .unpinned(let s): return "unpinned(\(s))"
+        case .badStatus(let c): return L("dl_error_server", c)
+        case .size, .hash: return L("dl_error_corrupt")
+        case .unpinned: return L("dl_error_unavailable")
         }
     }
 }

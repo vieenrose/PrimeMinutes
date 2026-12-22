@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
     init() { BackgroundWork.register() }
     var body: some Scene {
         WindowGroup { ContentView().hapticFeedback().modifier(TextSize(steps: Prefs.typeSizeSteps(textSize))) }
-            .onChange(of: phase) { if phase == .background { BackgroundWork.schedule(); BackgroundWork.scheduleRefresh() } else if phase == .active { PeopleStore.shared.syncContacts() } }
+            .onChange(of: phase) { if phase == .background { BackgroundWork.schedule(); BackgroundWork.scheduleRefresh() } else if phase == .active { PeopleStore.shared.syncContacts(); Model.shared.runner.drain() } }   // drain: jobs the system stopped in the background go on
     }
 }
 
@@ -57,7 +57,7 @@ final class Model: ObservableObject {
     /// One model for the UI and the background task (a background launch builds no view).
     static let shared = Model()
     init() {
-        Self.excludeFromBackup()
+        Self.excludeFromBackup(); Theme.migrate()
         Imports.sweepInbox(); SessionFile.clearShareDir(); PeopleStore.dropMailHistory()   // received / exported copies left by a kill; the removed mail history
         library = SessionLibrary(queue: queue)
         downloads = ModelDownloads(screen: screen, library: library)
@@ -71,6 +71,7 @@ final class Model: ObservableObject {
         LibraryIndexer.shared.busy = { [weak self] in self.map { $0.runner.activeJob != nil || $0.capture.recording } ?? true }
         LibraryIndexer.shared.recording = { [weak self] in self?.capture.recording ?? true }
         AskEngine.shared.busy = LibraryIndexer.shared.busy; AskEngine.shared.recording = LibraryIndexer.shared.recording
+        downloads.onReady = { [weak runner] in runner?.drain() }
     }
     func reload() { Task {
         await library.refresh(); await runner.syncQueue()
@@ -132,7 +133,7 @@ struct ContentView: View {
             .onAppear { let first = !Dev.ranOnce; Dev.ranOnce = true; if first, Dev.env["VOX_WIPE"] != nil { for d in ["sessions", "audio", "checkpoints", "jobs.json"] { try? FileManager.default.removeItem(at: JobQueue.support.appendingPathComponent(d)) }; for d in ["sessions", "audio", "checkpoints"] { try? FileManager.default.createDirectory(at: JobQueue.support.appendingPathComponent(d), withIntermediateDirectories: true) } }; BackgroundWork.model = m; m.reload(); if first { m.downloads.start(); m.imports.restorePending() }; if let rc2mode = Dev.env["VOX_RC2PARITY"] { #if VOX_REAL_READER && VOX_DEV
  Task.detached { await Rc2Parity.run(rc2mode) }
  #endif
- }; if Dev.env["VOX_MFABENCH"] != nil { Task { let rm: ReaderModel = Dev.env["VOX_MFABENCH"] == "E4B" ? .e4b : Dev.env["VOX_MFABENCH"] == "E4B-v2" ? .e4bV2 : Dev.env["VOX_MFABENCH"] == "E2B" ? .e2b : Prefs.readerForLoad(); let d = await m.downloads.store.isComplete(rm) ? await m.downloads.store.dir(rm).path : nil; let r = await Task.detached { MfaBench.run(dir: d, main: rm.mainFile, tokenizer: rm.tokenizerFile) }.value; try? r.write(to: URL(fileURLWithPath: NSHomeDirectory() + "/Documents/mfabench-\(Dev.env["VOX_MFABENCH"] ?? "")-\(Dev.env["VOX_MFA_BACKEND"] ?? "0")-\(Dev.env["VOX_TAG"] ?? "").txt"), atomically: true, encoding: .utf8) } }; if let b = Dev.env["VOX_SET_BACKEND"] { BackendBench.chosen = b; try? "chosen=\(BackendBench.chosen) gpuGraph=\(BackendBench.gpuGraph(Prefs.reader) ?? "nil")".write(to: URL(fileURLWithPath: NSHomeDirectory() + "/Documents/setbackend-\(Dev.env["VOX_TAG"] ?? "").txt"), atomically: true, encoding: .utf8) }; if Dev.env["VOX_BACKENDTEST"] != nil { Task.detached { let rm = ReaderModel.e2b, st = ModelStore(); let dir = await st.dir(rm).path; let g = dir + "/prefill_decode_fused.gpu.tflite"; if !FileManager.default.fileExists(atPath: g) { try? FileManager.default.copyItem(atPath: NSHomeDirectory() + "/Documents/mfa-gpu.tflite", toPath: g) }; let gp = await st.gpuGraph(rm); let t0 = Date(); let r = BackendBench.run(rm, dir: dir, gpu: gp, threads: Prefs.effectiveThreads) { _ in }; BackendBench.chosen = "GPU"; let used = BackendBench.gpuGraph(rm); let t1 = Date(); let f = ReaderFactory.make(dir: dir); let out = "gpu=\(gp ?? "nil") test \(Int(t1.timeIntervalSince(t0)))s " + r.map { "\($0.key) ok=\($0.value.passed) p=\(Int($0.value.prefill)) d=\(String(format: "%.1f", $0.value.decode)) note=\($0.value.note)" }.joined(separator: "; ") + " chosen=\(BackendBench.chosen) used=\(used != nil) real=\(f.real) load \(Int(Date().timeIntervalSince(t1)))s\n" + ((try? String(contentsOf: StatusLog.url, encoding: .utf8)) ?? "").split(separator: "\n").suffix(4).joined(separator: "\n"); try? out.write(to: URL(fileURLWithPath: NSHomeDirectory() + "/Documents/backendtest-\(Dev.env["VOX_TAG"] ?? "").txt"), atomically: true, encoding: .utf8) } }; if Dev.env["VOX_BENCH"] != nil { Task { let t0 = Date(); let n = await Prefs.runBench(); try? "bench pick=\(n ?? -1) eff=\(Prefs.effectiveThreads) cores=\(Prefs.cores) \(Int(Date().timeIntervalSince(t0) * 1000))ms".write(to: URL(fileURLWithPath: NSHomeDirectory() + "/Documents/bench.txt"), atomically: true, encoding: .utf8) } }; if let th = Dev.env["VOX_THEME"] { theme = th }; if Dev.env["VOX_PDFCHECK"] != nil { PdfCheck.run() }; if Dev.env["VOX_CANCEL"] != nil { Task { try? await Task.sleep(nanoseconds: 4_000_000_000); let was = m.imports.dlId != nil; if let id = m.imports.dlId, let j = m.runner.waiting.first(where: { $0.id == id }) { m.imports.remove(j) }; try? await Task.sleep(nanoseconds: 2_000_000_000); try? "cancel was=\(was) now=\(m.imports.dlId != nil) queued=\(m.runner.waiting.count) status=\(m.screen.status)".write(to: URL(fileURLWithPath: NSHomeDirectory() + "/Documents/cancel.txt"), atomically: true, encoding: .utf8) } }; if Dev.env["VOX_ACTIONS"] != nil { UserDefaults.standard.set(true, forKey: "showActions") }; if Dev.env["VOX_OPEN"] != nil { Task { let all = await m.library.all(); let p = Dev.env["VOX_OPEN"] == "short" ? all.filter { $0.audio != nil && $0.seconds > 30 }.min { $0.seconds < $1.seconds }.map { [$0] } ?? [] : Dev.env["VOX_OPEN"]!.hasPrefix("id:") ? all.filter { $0.id.uuidString.hasPrefix(Dev.env["VOX_OPEN"]!.dropFirst(3).uppercased()) }.prefix(1).map { $0 } : Array(all.prefix(1)); if let t = Double(Dev.env["VOX_OPEN_AT"] ?? ""), let s = p.first { m.openAt = (s.id, t) }; path = p.map { .session($0) } } }; if let d = Dev.env["VOX_DOWNLOAD"] { if d == "speech" { Task { _ = await m.downloads.downloadSpeech() } } else { m.downloads.downloadReader() } }; if Dev.env["VOX_AUTORUN"] != nil { m.runner.runSample() }; if first, let r = Dev.env["VOX_RECORD"] { Task { try? await Task.sleep(nanoseconds: UInt64((Double(r) ?? 0) * 1e9)); m.capture.toggleRecord() } }; if first, let fr = Dev.env["VOX_FRAMES"] { Frames.start(Double(fr) ?? 0.5) }; if first, Dev.env["VOX_TOUR"] != nil { Task {
+ }; if Dev.env["VOX_MFABENCH"] != nil { Task { let rm: ReaderModel = Dev.env["VOX_MFABENCH"] == "E4B" ? .e4b : Dev.env["VOX_MFABENCH"] == "E4B-v2" ? .e4bV2 : Dev.env["VOX_MFABENCH"] == "E2B" ? .e2b : Prefs.readerForLoad(); let d = await m.downloads.store.isComplete(rm) ? await m.downloads.store.dir(rm).path : nil; let r = await Task.detached { MfaBench.run(dir: d, main: rm.mainFile, tokenizer: rm.tokenizerFile) }.value; try? r.write(to: URL(fileURLWithPath: NSHomeDirectory() + "/Documents/mfabench-\(Dev.env["VOX_MFABENCH"] ?? "")-\(Dev.env["VOX_MFA_BACKEND"] ?? "0")-\(Dev.env["VOX_TAG"] ?? "").txt"), atomically: true, encoding: .utf8) } }; if let b = Dev.env["VOX_SET_BACKEND"] { BackendBench.chosen = b; try? "chosen=\(BackendBench.chosen) gpuGraph=\(BackendBench.gpuGraph(Prefs.reader) ?? "nil")".write(to: URL(fileURLWithPath: NSHomeDirectory() + "/Documents/setbackend-\(Dev.env["VOX_TAG"] ?? "").txt"), atomically: true, encoding: .utf8) }; if Dev.env["VOX_BACKENDTEST"] != nil { Task.detached { let rm = ReaderModel.e2b, st = ModelStore(); let dir = await st.dir(rm).path; let g = dir + "/prefill_decode_fused.gpu.tflite"; if !FileManager.default.fileExists(atPath: g) { try? FileManager.default.copyItem(atPath: NSHomeDirectory() + "/Documents/mfa-gpu.tflite", toPath: g) }; let gp = await st.gpuGraph(rm); let t0 = Date(); let r = BackendBench.run(rm, dir: dir, gpu: gp, threads: Prefs.effectiveThreads) { _ in }; BackendBench.chosen = "GPU"; let used = BackendBench.gpuGraph(rm); let t1 = Date(); let f = ReaderFactory.make(dir: dir); let out = "gpu=\(gp ?? "nil") test \(Int(t1.timeIntervalSince(t0)))s " + r.map { "\($0.key) ok=\($0.value.passed) p=\(Int($0.value.prefill)) d=\(String(format: "%.1f", $0.value.decode)) note=\($0.value.note)" }.joined(separator: "; ") + " chosen=\(BackendBench.chosen) used=\(used != nil) real=\(f.real) load \(Int(Date().timeIntervalSince(t1)))s\n" + ((try? String(contentsOf: StatusLog.url, encoding: .utf8)) ?? "").split(separator: "\n").suffix(4).joined(separator: "\n"); try? out.write(to: URL(fileURLWithPath: NSHomeDirectory() + "/Documents/backendtest-\(Dev.env["VOX_TAG"] ?? "").txt"), atomically: true, encoding: .utf8) } }; if Dev.env["VOX_BENCH"] != nil { Task { let t0 = Date(); let n = await Prefs.runBench(); try? "bench pick=\(n ?? -1) eff=\(Prefs.effectiveThreads) cores=\(Prefs.cores) \(Int(Date().timeIntervalSince(t0) * 1000))ms".write(to: URL(fileURLWithPath: NSHomeDirectory() + "/Documents/bench.txt"), atomically: true, encoding: .utf8) } }; if let th = Dev.env["VOX_THEME"] { theme = th }; if Dev.env["VOX_PDFCHECK"] != nil { PdfCheck.run() }; if Dev.env["VOX_CANCEL"] != nil { Task { try? await Task.sleep(nanoseconds: 4_000_000_000); let was = m.imports.dlId != nil; if let id = m.imports.dlId, let j = m.runner.waiting.first(where: { $0.id == id }) { m.imports.remove(j) }; try? await Task.sleep(nanoseconds: 2_000_000_000); try? "cancel was=\(was) now=\(m.imports.dlId != nil) queued=\(m.runner.waiting.count) status=\(m.screen.status)".write(to: URL(fileURLWithPath: NSHomeDirectory() + "/Documents/cancel.txt"), atomically: true, encoding: .utf8) } }; if Dev.env["VOX_OPEN"] != nil { Task { let all = await m.library.all(); let p = Dev.env["VOX_OPEN"] == "short" ? all.filter { $0.audio != nil && $0.seconds > 30 }.min { $0.seconds < $1.seconds }.map { [$0] } ?? [] : Dev.env["VOX_OPEN"]!.hasPrefix("id:") ? all.filter { $0.id.uuidString.hasPrefix(Dev.env["VOX_OPEN"]!.dropFirst(3).uppercased()) }.prefix(1).map { $0 } : Array(all.prefix(1)); if let t = Double(Dev.env["VOX_OPEN_AT"] ?? ""), let s = p.first { m.openAt = (s.id, t) }; path = p.map { .session($0) } } }; if let d = Dev.env["VOX_DOWNLOAD"] { if d == "speech" { Task { _ = await m.downloads.downloadSpeech() } } else { m.downloads.downloadReader() } }; if Dev.env["VOX_AUTORUN"] != nil { m.runner.runSample() }; if first, let r = Dev.env["VOX_RECORD"] { Task { try? await Task.sleep(nanoseconds: UInt64((Double(r) ?? 0) * 1e9)); m.capture.toggleRecord() } }; if first, let fr = Dev.env["VOX_FRAMES"] { Frames.start(Double(fr) ?? 0.5) }; if first, Dev.env["VOX_TOUR"] != nil { Task {
                 // Once both meetings are fully processed (idle for 10 s), open each session in turn, then stop the frames.
                 var idle = 0
                 while idle < 10 { try? await Task.sleep(nanoseconds: 1_000_000_000); let busy = m.capture.recording || m.runner.activeJob != nil || !m.runner.waiting.isEmpty || m.runner.pending > 0 || m.library.sessions.count < 2 || m.library.sessions.contains { $0.summary.isEmpty || $0.seconds < 60 }; idle = busy ? 0 : idle + 1 }
@@ -197,51 +198,60 @@ struct ContentView: View {
     }
 }
 
-/// First-use download prompt (Android DownloadConsentDialog): the total and each model's size, a mobile-data
-/// warning off Wi-Fi, and Download now / Wi-Fi only / Later.
+/// First-use download prompt (Android DownloadConsentDialog), a half-height sheet at every text size: the total and
+/// each model's size, the free space, a mobile-data warning off Wi-Fi, and Download now / Wi-Fi only / Later.
 struct DownloadConsent: ViewModifier {
     @ObservedObject var downloads: ModelDownloads
     @Environment(\.dynamicTypeSize) private var size
     func body(content: Content) -> some View {
-        let r = downloads.consentRequest
         // Dismissing counts as Later: a no-op setter let a re-render (the network monitor publishing) see the
-        // request still set mid-dismissal and bring the alert back.
+        // request still set mid-dismissal and bring the prompt back.
         let shown = Binding(get: { downloads.consentRequest != nil }, set: { if !$0 { downloads.dismissPrompt() } })
-        if size.isAccessibilitySize {
-            // A system alert at AX sizes pushes its last buttons off-screen: a scrolling sheet keeps all three reachable.
-            content.sheet(isPresented: shown) { if let r { ConsentSheet(r: r, downloads: downloads) } }
-        } else {
-            content.alert(L("dl_consent_title"), isPresented: shown, presenting: r) { r in
-                Button(L("dl_consent_now")) { downloads.answer(r, .anyNetwork) }
-                Button(L("dl_consent_wifi_only")) { downloads.answer(r, .wifiOnly) }
-                Button(L("dl_consent_later"), role: .cancel) { downloads.answer(r, nil) }
-            } message: { r in Text(Self.message(r)) }
+        content.sheet(isPresented: shown) {
+            if let r = downloads.consentRequest {
+                ConsentSheet(r: r, downloads: downloads).presentationDetents(size.isAccessibilitySize ? [.large] : [.medium, .large])
+            }
         }
-    }
-    static func message(_ r: ModelDownloads.ConsentRequest) -> String {
-        var lines = [L("dl_consent_total", SizeFormat.bytes(r.pending.total))]
-        if r.pending.speechBytes > 0 { lines.append(L("dl_consent_speech", SizeFormat.bytes(r.pending.speechBytes))) }
-        if r.pending.readerBytes > 0 { lines.append(L("dl_consent_reader", SizeFormat.bytes(r.pending.readerBytes))) }
-        lines.append(""); lines.append(L(Prefs.summarizerSupported ? "dl_consent_body" : "dl_consent_body_speech"))
-        if !r.unmetered { lines.append(""); lines.append(L("dl_consent_metered")) }
-        return lines.joined(separator: "\n")
     }
 }
 
-/// The size prompt at accessibility text sizes: the text scrolls, the three choices follow it, Later included.
+/// The size prompt: the text scrolls, the three choices follow it, Later included.
 struct ConsentSheet: View {
     let r: ModelDownloads.ConsentRequest
     @ObservedObject var downloads: ModelDownloads
+    @AppStorage("wantSearchPack") private var searchPack = false
+    private var free: Int64? { (try? JobQueue.support.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text(L("dl_consent_title")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text(DownloadConsent.message(r))
-                Button { downloads.answer(r, .anyNetwork) } label: { Text(L("dl_consent_now")).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-                Button { downloads.answer(r, .wifiOnly) } label: { Text(L("dl_consent_wifi_only")).frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                Button { downloads.answer(r, nil) } label: { Text(L("dl_consent_later")).frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-            }.padding()
+                Text(L("dl_consent_total", SizeFormat.bytes(r.pending.total))).font(.headline)
+                VStack(alignment: .leading, spacing: 4) {
+                    if r.pending.speechBytes > 0 { Text(L("dl_consent_speech", SizeFormat.bytes(r.pending.speechBytes))) }
+                    if r.pending.readerBytes > 0 { Text(L("dl_consent_reader", SizeFormat.bytes(r.pending.readerBytes))) }
+                    if let free { Text(L("dl_consent_free", SizeFormat.bytes(free))).foregroundStyle(Vox.ink2) }
+                }
+                if !EmbedHost.ready {
+                    Toggle(L("dl_consent_search_pack", SizeFormat.bytes(ReaderModel.embed.totalBytes)), isOn: $searchPack).accessibilityIdentifier("searchPackToggle")
+                }
+                Text(L(Prefs.summarizerSupported ? "dl_consent_body" : "dl_consent_body_speech")).font(.footnote).foregroundStyle(Vox.ink2)
+                if !r.unmetered {
+                    // On mobile data the safe choice comes first.
+                    Label(L("dl_consent_metered"), systemImage: "antenna.radiowaves.left.and.right").font(.footnote.weight(.semibold)).foregroundStyle(Vox.warning.color)
+                    choice("dl_consent_wifi_auto", .wifiOnly, primary: true)
+                    choice("dl_consent_now", .anyNetwork, primary: false)
+                } else {
+                    choice("dl_consent_now", .anyNetwork, primary: true)
+                    choice("dl_consent_wifi_only", .wifiOnly, primary: false)
+                }
+                Button { searchPack = false; downloads.answer(r, nil) } label: { Text(L("dl_consent_later")).frame(maxWidth: .infinity, minHeight: 32) }
+                    .accessibilityIdentifier("consentLater")
+            }.padding(Vox.gutterWide)
         }
+    }
+    @ViewBuilder private func choice(_ key: String, _ c: DownloadPlan.Consent, primary: Bool) -> some View {
+        let b = Button { downloads.answer(r, c) } label: { Text(L(key)).frame(maxWidth: .infinity, minHeight: 32) }
+        if primary { b.buttonStyle(.borderedProminent) } else { b.buttonStyle(.bordered) }
     }
 }
 

@@ -26,7 +26,7 @@
 "archive_of" = "Archive of %@";
 "download_speech" = "Speech models %1$@ / %2$@";
 "download_reader_p" = "Summary model %1$@ / %2$@";
-"download_ask_p" = "Ask model %1$@ / %2$@";
+"download_ask_p" = "Ask & search model %1$@ / %2$@";
 "storage_insufficient" = "Not enough storage: the download needs %1$@ free and the iPhone has %2$@. Free up space and try again.";
 "reader_ready" = "Summary model ready";
 "download_failed" = "Download: %@";
@@ -81,22 +81,21 @@
 "today" = "Today";
 "yesterday" = "Yesterday";
 "filter_all" = "All (%d)";
-"filter_new" = "New (%d)";
+"filter_new" = "Unread (%d)";
 "filter_done" = "Done (%d)";
 "cd_filter" = "Filter";
-"search_sessions" = "Search sessions…";
-"empty_title" = "No sessions yet";
+"search_sessions" = "Search meetings, topics or keywords…";
+"empty_title" = "No meetings yet";
 "empty_hint" = "Record a meeting or add audio with +.";
 "delete_confirm" = "Delete “%@” permanently? The audio and its transcript are removed.";
 "tab_summary" = "Summary";
 "tab_transcript" = "Transcript";
 "ai_notes" = "Summary";
-"notes_n" = "%d notes";
 "done_pill" = "Done";
 "show_process" = "Show process";
 "hide_process" = "Hide process";
 "copy" = "Copy";
-"ai_disclaimer" = "AI summary, may contain errors — check against the transcript.";
+"ai_disclaimer" = "On-device AI — tap citations to verify.";
 "search_transcript_hint" = "Search transcript…";
 "search_no_matches" = "No matches";
 "search_prev" = "Previous";
@@ -124,7 +123,6 @@
 "source_podcast_desc" = "Search & download an episode";
 
 "export_action_share" = "Share";
-"agent_notes_caution" = "Working notes, not minutes — about 1 in 5 may be wrong.";
 "agent_verify" = "Verify";
 "agent_tag_decision" = "Decision";
 "agent_tag_action" = "Action";
@@ -146,12 +144,12 @@
 "pillar_cost_desc" = "No servers — the AI runs on your phone";
 "re_transcribe" = "Re-transcribe";
 "re_summarize" = "Re-summarize";
-"studio_no_match" = "No session matches your search.";
+"studio_no_match" = "No meeting matches your search.";
 "studio_clear_filters" = "Clear search and filters";
 "studio_searching" = "Searching…";
 "status_processing" = "Processing…";
 "action_select" = "Select";
-"delete_confirm_many" = "Delete %d sessions permanently? Their audio and transcripts are removed.";
+"delete_confirm_many" = "Delete %d meetings permanently? Their audio and transcripts are removed.";
 "download_delete_confirm" = "Stop the download and remove its partial file?";
 "selection_count" = "%d selected";
 "select_all" = "Select all";
@@ -160,7 +158,7 @@
 "cd_exit_selection" = "Exit selection";
 "cd_status_queued" = "Queued";
 "action_remove_from_queue" = "Remove from queue";
-"capture_next_talk" = "Next talk";
+"capture_next_talk" = "Split & next";
 "speaker_count" = "%d speakers";
 "settings_font_size_hint" = "Scales all text in the app, on top of the system font size.";
 "reader_model_e2b" = "Mobile E2B";
@@ -186,7 +184,7 @@
 "agent_first_soon" = "First reading in under a minute";
 "agent_first_pending" = "Starts in a few minutes";
 "agent_first_short" = "Stopping sooner? The summary is written after you stop.";
-"cd_status_new" = "New";
+"cd_status_new" = "Unread";
 "cd_status_processing" = "Processing";
 "cd_status_done" = "Done";
 "studio_empty_import" = "Add audio file";
@@ -230,8 +228,6 @@
 "agent_view_simple" = "Simple view";
 "agent_simple_listening" = "Reading the transcript — the summary is written when the bar fills";
 "agent_simple_reading_all" = "Reading the transcript, part by part";
-"agent_notes_count_one" = "%1$@ note";
-"agent_notes_count" = "%1$@ notes";
 "agent_outcome_one" = "%1$@ window read · %2$@";
 "agent_outcome" = "%1$@ windows read · %2$@";
 "network_error" = "Network error — check your connection and try again.";
@@ -241,11 +237,9 @@
 "stop_resumable" = "Stop (can be resumed)";
 "cd_manage" = "Manage";
 "cd_more_options" = "More options";
-"cd_next_talk" = "Next talk (save and record the next one)";
+"cd_next_talk" = "Split & next (save this recording and start the next)";
 "search_transcript" = "Search transcript";
 "settings_experimental" = "Experimental";
-"settings_show_actions" = "Show action items";
-"settings_show_actions_hint" = "Lists the action items the model extracts under the summary. About one in five may not match the transcript — tap a time to check.";
 "card_action_items" = "Action items";
 "cd_copy_actions" = "Copy action items";
 "actions_verify_hint" = "About 1 item in 5 may not be supported by the transcript — tap a time to hear what was said.";
@@ -258,12 +252,10 @@
 "settings_seconds" = "%1$d s";
 "settings_language_hint" = "Sets the interface and the script of the transcript and summary.";
 "storage_model_pending" = "Summary model not downloaded yet (%1$@) — it downloads on first use.";
-"theme_eink" = "E-ink";
-"theme_eink_hint" = "E-ink is a flat high-contrast theme for e-paper devices; select it manually.";
 "app_name" = "Prime Minutes";
 "action_open" = "Open";
 "library_empty" = "No saved recordings yet — every recording is saved here automatically.";
-"recent_untitled" = "Untitled session";
+"recent_untitled" = "Untitled meeting";
 "import_download_title" = "Importing audio";
 "search_match_count" = "%1$d / %2$d";
 "status_error" = "Error: %@";
@@ -277,7 +269,7 @@
 "speaker_merge" = "Merge";
 "transcript_changed_resummarize" = "Transcript edited — tap Re-summarize to update the summary.";
 "summary_pending_hint" = "No summary yet — it appears here once processing finishes.";
-"summary_missing_hint" = "No summary for this session — choose Re-summarize in the ⋮ menu to try again.";
+"summary_missing_hint" = "No summary for this meeting — choose Re-summarize in the ⋮ menu to try again.";
 "status_no_speech" = "No speech detected";
 "cd_back5" = "back 5 seconds";
 "cd_forward5" = "forward 5 seconds";
@@ -301,19 +293,19 @@
 "export_heading_transcript" = "Transcript";
 "resummary_done" = "New summary ready.";
 "undo" = "Undo";
-"exporting" = "Exporting session…";
+"exporting" = "Exporting meeting…";
 "exporting_hint" = "Continues in the background — you can keep using the app";
 "retry" = "Retry";
 "status_importing" = "Importing shared audio…";
 "export_share_failed" = "Could not prepare the file to share";
-"notif_session_ready" = "Session ready";
+"notif_session_ready" = "Meeting ready";
 "svc_queue_item_failed" = "Could not process %@ — kept in the library";
 "svc_queue_item_failed_hint" = "Tap to open Prime Minutes and try again.";
 "bg_task_title" = "Processing meeting";
 "summary_failed" = "Summary unavailable — the transcript is saved";
 "summary_no_notes" = "Nothing to note in this recording: no decisions, actions or figures.";
 "status_starting" = "Starting…";
-"session_save_failed" = "Couldn't save session";
+"session_save_failed" = "Couldn't save the meeting";
 "rec_interrupted" = "Recording stopped by another app (call or alarm) — what was recorded is saved and queued.";
 
 /* v2 NOTES sections (older summarizer sessions) */
@@ -351,7 +343,7 @@
 "ask_cancel" = "Stop";
 "ask_followup_hint" = "Follow-up question…";
 "ask_sources" = "Sources";
-"ask_disclaimer" = "Answers come from a small on-device model and can be wrong — tap a citation to check.";
+"ask_disclaimer" = "Answers come from the on-device model and may be wrong — tap a citation to check.";
 "select" = "Select";
 "dl_consent_title" = "Download the AI models?";
 "dl_consent_total" = "%1$@ to download";
@@ -359,14 +351,14 @@
 "dl_consent_reader" = "• Summary model: %1$@";
 "dl_consent_body" = "Downloaded once; after that every meeting is transcribed and summarized on this phone, offline.";
 "dl_consent_body_speech" = "Downloaded once; after that every meeting is transcribed on this phone, offline. This iPhone has too little memory for summaries, so meetings are saved as transcripts only.";
-"dl_consent_metered" = "You are not on Wi‑Fi: this download may use your mobile data.";
+"dl_consent_metered" = "You are not on Wi-Fi: this download may use your mobile data.";
 "dl_consent_now" = "Download now";
-"dl_consent_wifi_only" = "Wi‑Fi only";
+"dl_consent_wifi_only" = "Wi-Fi only";
 "dl_consent_later" = "Later";
-"dl_consent_waiting_wifi" = "The models will download as soon as you are on Wi‑Fi.";
+"dl_consent_waiting_wifi" = "The models will download as soon as you are on Wi-Fi.";
 "dl_prefetching" = "Downloading the models…";
-"first_run_download_notice" = "The first recording downloads the speech and summary models (%1$@) — Wi‑Fi recommended.";
-"first_run_download_notice_speech" = "The first recording downloads the speech model (%1$@) — Wi‑Fi recommended. Summaries need a phone with 6 GB of memory or more.";
+"first_run_download_notice" = "The first recording downloads the speech and summary models (%1$@) — Wi-Fi recommended.";
+"first_run_download_notice_speech" = "The first recording downloads the speech model (%1$@) — Wi-Fi recommended. Summaries need a phone with 6 GB of memory or more.";
 "ask_stage_searching" = "Searching the meetings… %1$d s";
 "ask_stage_reading" = "Reading %1$d excerpts… %2$d s";
 "ask_stage_answering" = "Answering… %1$d s";
@@ -612,7 +604,7 @@
 "sub_new" = "New";
 "sub_download" = "Download and transcribe";
 "sub_imported" = "Imported";
-"sub_open" = "Open session";
+"sub_open" = "Open meeting";
 "sub_error" = "Feed problem: %@";
 "sub_err_gone" = "Subscription gone · source removed";
 "sub_err_paywalled" = "This show needs a subscription service and can’t be fetched in the app";
@@ -621,7 +613,7 @@
 "sub_err_retry" = "Last check failed · will retry later";
 "sub_no_space" = "Not enough space · waiting for space";
 "sub_delete" = "Delete subscription";
-"sub_delete_note" = "Only the subscription is removed; downloaded sessions stay.";
+"sub_delete_note" = "Only the subscription is removed; downloaded meetings stay.";
 "sub_already" = "Already in the library · opening it";
 "sub_pause" = "Pause subscription";
 "sub_resume" = "Resume subscription";
@@ -725,12 +717,9 @@
 "ask_this" = "Ask: %@";
 "summary_edit" = "Edit summary";
 "cd_meeting_view" = "Meeting view";
-"tab_notes_n" = "Notes %d";
 "ai_status_read" = "AI read the whole meeting";
 "ai_status_reading" = "AI is reading the meeting";
-"see_process" = "See process";
-"notes_other" = "Other";
-"notes_none" = "No notes for this meeting.";
+"see_process" = "Processing log";
 "cd_play_from" = "Play from %@";
 "now_playing_jump" = "Now playing";
 "share_go" = "Share…";
@@ -826,7 +815,7 @@
 "summary_line_structuring" = "AI is organizing topics and speakers…";
 "summary_line_streaming" = "AI is writing the summary live…";
 "summary_line_streaming_part" = "AI is writing part %d of %d…";
-"summary_line_naming" = "Summary ready — generating session title…";
+"summary_line_naming" = "Summary ready — generating the meeting title…";
 "summary_line_done_single" = "Summarized on-device · %ds";
 "summary_line_done_parts" = "Summarized on-device · %d parts · %ds";
 "summary_action_info" = "Details";
@@ -846,7 +835,7 @@
 "timeline_prefill_meta" = "%d part(s) · %d tokens";
 "timeline_total_duration" = "Total: %ds";
 "summary_line_done_legacy" = "Summarized on-device";
-"summary_line_naming_prime8" = "Generating session title…";
+"summary_line_naming_prime8" = "Generating meeting title…";
 
 /* Name and keyword alerts while recording (#53) and find in the live transcript (#54) */
 "alerts_title" = "Name and keyword alerts";
@@ -865,3 +854,20 @@
 "alerts_dismiss" = "Dismiss";
 "capture_find_cd" = "Find in the live transcript";
 "capture_find_close_cd" = "Close find";
+
+/* UI/UX wave 1 */
+"seam_adjust" = "Adjust speaker boundaries";
+"seam_adjust_done" = "Done adjusting";
+"ask_unsupported_ram" = "Ask needs an iPhone with 6 GB of RAM. You can still search the transcript.";
+"summary_english_banner" = "Summaries are currently written in Traditional Chinese — open Ask to query this meeting in English.";
+"dismiss" = "Dismiss";
+"capture_split_hint" = "Saves this recording and starts a new one right away";
+"capture_offline_banner" = "Recording offline — it will be transcribed once the models are downloaded.";
+"waiting_models" = "Waiting for the models to download";
+"pill_waiting_models" = "Waiting for models";
+"dl_error_server" = "The server answered with error %d.";
+"dl_error_corrupt" = "The downloaded file was damaged.";
+"dl_error_unavailable" = "This model cannot be downloaded by this version of the app.";
+"dl_consent_free" = "Free space on this iPhone: %@";
+"dl_consent_search_pack" = "Also get offline Search & Ask (+%@)";
+"dl_consent_wifi_auto" = "Wi-Fi only — download when connected";

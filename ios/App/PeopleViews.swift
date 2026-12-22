@@ -451,7 +451,7 @@ struct PeopleFilterChips: View {
         Button(action: tap) {
             Text(t).font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 7)
                 .background(on ? Color.accentColor : Color(.secondarySystemGroupedBackground), in: Capsule())
-                .foregroundStyle(on ? Color.white : Color.primary)
+                .foregroundStyle(on ? Vox.onAccent : Color.primary)
         }.buttonStyle(.plain)
     }
 }

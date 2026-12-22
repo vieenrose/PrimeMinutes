@@ -1,0 +1,26 @@
+import XCTest
+
+/// The glossary, enforced on the shipped strings (the three .lproj folders are copied into the test bundle).
+final class LocalizationBlacklistTests: XCTestCase {
+    private func strings(_ lang: String) throws -> [String: String] {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Localizable", withExtension: "strings", subdirectory: "\(lang).lproj"), lang)
+        return try XCTUnwrap(NSDictionary(contentsOf: url) as? [String: String], "unreadable: \(url.path)")
+    }
+
+    /// Taiwan wording, raw jargon and 「」 quotes have no place in Simplified Chinese.
+    func testSimplifiedChinese() throws {
+        let banned = ["逐字稿", "場次", "场次", "資料庫", "资料库", "執行緒", "記憶體", "滑桿", "Podcast", "「", "」"]
+        for (key, value) in try strings("zh-Hans") {
+            for word in banned { XCTAssertFalse(value.contains(word), "zh-Hans \(key) contains \(word): \(value)") }
+        }
+    }
+
+    /// The Notes feature is gone: no string still offers it.
+    func testNoNotesWording() throws {
+        for lang in ["en", "zh-Hant", "zh-Hans"] {
+            for (key, value) in try strings(lang) {
+                XCTAssertFalse(value.contains("筆記") || value.contains("笔记"), "\(lang) \(key): \(value)")
+            }
+        }
+    }
+}

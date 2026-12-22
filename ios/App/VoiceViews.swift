@@ -93,7 +93,7 @@ struct VoiceSettingsCard: View {
                     ProgressView(value: d)
                 }
             }
-            if failed { Text(L("voice_download_failed")).font(.footnote).foregroundStyle(.red) }
+            if failed { Text(L("voice_download_failed")).font(.footnote).voxFore(Vox.danger) }
             if on {
                 Text(L(known.count == 1 ? "voice_known_one" : "voice_known_other", known.count)).font(.footnote).foregroundStyle(.secondary)
                 if !voice.working.isEmpty { Text(L("voice_note_working")).font(.footnote).foregroundStyle(.secondary) }
@@ -121,7 +121,7 @@ private struct MeEnrolSheet: View {
                 Text(L("voice_me_title")).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 Text(L("voice_me_text")).foregroundStyle(.secondary)
                 Text(L(Self.messageKey(phase))).fontWeight(phase == 0 ? .regular : .semibold)
-                    .foregroundStyle(phase == -1 || phase == -2 ? Color.red : Color.primary)
+                    .foregroundStyle(phase == -1 || phase == -2 ? Vox.record : Color.primary)
                     .accessibilityIdentifier("voice-me-status")
                 if phase == -3, let d = voice.download { ProgressView(value: d) }
                 if phase == 1 { ProgressView(value: progress) }

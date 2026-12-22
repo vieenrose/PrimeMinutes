@@ -107,7 +107,7 @@ struct EpisodeTile: View {
     var body: some View {
         ChannelArtwork(seriesId: source?.seriesId, url: source?.artworkUrl, size: 40)
             .overlay(alignment: .bottomTrailing) {
-                Image(systemName: symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                Image(systemName: symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(Vox.onAccent)
                     .frame(width: 18, height: 18).background(tint, in: Circle())
                     .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 1.5))
                     .offset(x: 4, y: 4)
@@ -133,10 +133,10 @@ struct SourceChips: View {
                 ForEach(options, id: \.0) { o in
                     let on = selection == o.0
                     Button { withAnimation(.snappy) { selection = o.0 } } label: {
-                        HStack(spacing: 4) { Text(L("source_" + o.0.rawValue)); Text("\(o.1)").foregroundStyle(on ? Color.white.opacity(0.85) : .secondary) }
+                        HStack(spacing: 4) { Text(L("source_" + o.0.rawValue)); Text("\(o.1)").foregroundStyle(on ? Vox.onAccent : .secondary) }
                             .font(.subheadline.weight(on ? .semibold : .regular))
                             .padding(.horizontal, 12).padding(.vertical, 7)
-                            .foregroundStyle(on ? Color.white : Color.primary)
+                            .foregroundStyle(on ? Vox.onAccent : Color.primary)
                             .background(on ? Color.accentColor : Color(.secondarySystemGroupedBackground), in: Capsule())
                             .overlay(Capsule().strokeBorder(Color.primary.opacity(on ? 0 : 0.12), lineWidth: 1))
                             .contentShape(Capsule())
@@ -245,7 +245,7 @@ struct ChannelPage: View {
         var line = parts.joined(separator: " · ")
         // M4: when the background check is on, its last run (the per-show time above covers manual checks too).
         if sub.map({ !$0.paused }) == true, BackgroundCheck.enabled {
-            line += "\n" + (BackgroundCheck.lastRun.map { L("sub_bg_last_run", $0.formatted(date: .abbreviated, time: .shortened)) } ?? L("sub_bg_never_run"))
+            line += "\n" + (BackgroundCheck.lastRun.map { L("sub_bg_last_run", UiText.dateTime($0, locale: AppLanguage.current.locale)) } ?? L("sub_bg_never_run"))
         }
         return line
     }

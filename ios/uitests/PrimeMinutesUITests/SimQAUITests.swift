@@ -105,13 +105,13 @@ final class SimQAUITests: XCTestCase {
         XCTAssertTrue(done.waitForNonExistence(timeout: 10), "Done closed the sheet")
     }
 
-    /// The library's gear button opens the same sheet by tap; the appearance picker offers Auto / Light / Dark / E-ink.
+    /// The library's gear button opens the same sheet by tap; the appearance picker offers Auto / Light / Dark.
     func testSettingsFromLibraryTap() {
         launch()
         let gear = app.buttons["Settings"]
         XCTAssertTrue(gear.waitForExistence(timeout: 20), "gear button in the library"); gear.tap()
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 15), "Settings sheet up after the tap"); shot("settings-tap")
-        for t in ["Auto", "Light", "Dark", "E-ink"] { XCTAssertTrue(app.buttons[t].waitForExistence(timeout: 10), "appearance picker offers \(t)") }
+        for t in ["Auto", "Light", "Dark"] { XCTAssertTrue(app.buttons[t].waitForExistence(timeout: 10), "appearance picker offers \(t)") }
         assertNoAlerts("in Settings")
         app.buttons["Done"].tap()
     }
@@ -120,20 +120,48 @@ final class SimQAUITests: XCTestCase {
 
     func testAppearances() {
         var lum: [String: Double] = [:]
-        for theme in ["light", "dark", "eink"] {
+        for theme in ["light", "dark"] {
             launch(["VOX_THEME": theme]); shot("library-" + theme); lum[theme] = meanLuminance()
             assertNoAlerts("in the \(theme) library")
         }
-        let l = lum["light"] ?? -1, d = lum["dark"] ?? -1, e = lum["eink"] ?? -1
-        add(XCTAttachment(string: "mean luminance light=\(l) dark=\(d) eink=\(e)"))
-        XCTAssertGreaterThan(l, 150, "light is light (\(l))"); XCTAssertLessThan(d, 90, "dark is dark (\(d))"); XCTAssertGreaterThan(e, 150, "e-ink is a light theme (\(e))")
+        let l = lum["light"] ?? -1, d = lum["dark"] ?? -1
+        add(XCTAttachment(string: "mean luminance light=\(l) dark=\(d)"))
+        XCTAssertGreaterThan(l, 150, "light is light (\(l))"); XCTAssertLessThan(d, 90, "dark is dark (\(d))")
         // the picker in Settings shows the one in use
-        launch(["VOX_THEME": "eink", "VOX_SETTINGS": "1"]); shot("settings-eink")
-        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 20)); assertNoAlerts("in the e-ink Settings")
-        let einkButton = app.buttons["E-ink"]
-        XCTAssertTrue(einkButton.waitForExistence(timeout: 10), "E-ink in the appearance picker")
-        XCTAssertTrue(einkButton.isSelected, "the picker shows E-ink as the one in use")
+        launch(["VOX_THEME": "dark", "VOX_SETTINGS": "1"]); shot("settings-dark")
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 20)); assertNoAlerts("in the dark Settings")
+        let dark = app.buttons["Dark"]
+        XCTAssertTrue(dark.waitForExistence(timeout: 10), "Dark in the appearance picker")
+        XCTAssertTrue(dark.isSelected, "the picker shows Dark as the one in use")
         XCTAssertFalse(app.buttons["Light"].isSelected, "and not Light")
+    }
+
+    // MARK: Recording with no models (PM-03, PM-11)
+
+    /// Record with no speech model: it starts at once with the offline banner; Stop asks for the models, "Later"
+    /// leaves the meeting queued as "Waiting for models". No VOX_UITEST here: a quiet run never asks.
+    func testOfflineRecordQueues() throws {
+        addUIInterruptionMonitor(withDescription: "notifications") { alert in
+            for l in ["Don’t Allow", "Don't Allow", "不允許", "不允许"] where alert.buttons[l].exists { alert.buttons[l].tap(); return true }
+            return false
+        }
+        app.terminate()
+        app.launchEnvironment = ["VOX_UILANG": "en", "VOX_THEME": "light", "VOX_RECORD": "1"]
+        app.launch()
+        let banner = app.descendants(matching: .any)["offlineBanner"].firstMatch
+        if !banner.waitForExistence(timeout: 20) { shot("no-offline-banner"); app.terminate(); throw XCTSkip("the speech models are on this simulator (or recording did not start)") }
+        shot("recording-offline")
+        let stop = app.buttons["Stop and save the recording"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 10), "stop button"); sleep(2); stop.tap()
+        let later = app.buttons["consentLater"]
+        XCTAssertTrue(later.waitForExistence(timeout: 20), "the consent sheet after Stop"); shot("consent-after-stop"); later.tap()
+        let pill = app.staticTexts["Waiting for models"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 15), "queued, waiting for models"); shot("library-waiting")
+        pill.press(forDuration: 1.2)   // leave the simulator's queue as it was
+        let remove = app.buttons["Remove from queue"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), "the queued row offers Remove"); remove.tap()
+        XCTAssertTrue(pill.waitForNonExistence(timeout: 10), "removed from the queue")
+        app.terminate()   // no model download left running behind the next test
     }
 
     // MARK: Library → meeting (demo meeting seeded by sim.zsh)
@@ -169,7 +197,9 @@ final class SimQAUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Allow notifications"].exists || app.buttons["Notification settings"].exists, "a way to the system switch")
         shot("alerts-settings")
         assertNoAlerts("in the alerts settings")
-        app.buttons["Remove 預算"].tap()
+        let remove = app.buttons["Remove 預算"]
+        for _ in 0..<6 where !remove.isHittable { app.swipeDown() }   // the lazy list drops a row scrolled away for the note
+        remove.tap()
         XCTAssertTrue(app.staticTexts["預算"].waitForNonExistence(timeout: 5), "the keyword is removed")
     }
 

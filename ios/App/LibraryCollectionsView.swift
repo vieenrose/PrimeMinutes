@@ -99,7 +99,7 @@ struct CollectionRowView: View {
                         Text(ScreenScript.gen(row.name)).font(Vox.fontRowTitle).foregroundStyle(Vox.ink).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                         Text(collectionCount(row)).font(Vox.fontMeta).foregroundStyle(Vox.ink2).fixedSize()
                         if row.newCount > 0 {
-                            Text(L("coll_new_n", row.newCount)).font(.caption2.weight(.bold)).foregroundStyle(.white)
+                            Text(L("coll_new_n", row.newCount)).font(.caption2.weight(.bold)).foregroundStyle(Vox.onAccent)
                                 .padding(.horizontal, 6).padding(.vertical, 2).background(Vox.accent, in: Capsule()).fixedSize()
                                 .accessibilityIdentifier("collection-new")
                         }
@@ -344,7 +344,7 @@ struct UserCollectionPage: View {
                 Button { asking = "" } label: { Label(L("ask_this_collection"), systemImage: "sparkles").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).disabled(scoped.isEmpty || !AskEngine.available).accessibilityIdentifier("ask-collection")
                 HStack {
-                    Button { store.arm(id); Haptics.toggle(true); m.downloads.withModels { m.capture.toggleRecord() } } label: { Label(L("coll_record_here"), systemImage: "mic.fill").frame(maxWidth: .infinity) }
+                    Button { store.arm(id); Haptics.toggle(true); m.capture.toggleRecord() } label: { Label(L("coll_record_here"), systemImage: "mic.fill").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered).accessibilityIdentifier("coll-record")
                     Button { store.arm(id); picking = true } label: { Label(L("coll_import_here"), systemImage: "square.and.arrow.down").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered).accessibilityIdentifier("coll-import")
@@ -368,7 +368,7 @@ struct UserCollectionPage: View {
                     Button { onOpen(s.id) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Vox.head(s.title.isEmpty ? L("recent_untitled") : ScreenScript.title(s.title)).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
-                            Vox.meta("\(s.date.formatted(date: .abbreviated, time: .shortened)) · \(Export.mmss(s.seconds))")
+                            Vox.meta("\(UiText.dateTime(s.date, locale: AppLanguage.current.locale)) · \(Export.mmss(s.seconds))")
                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     .contextMenu {

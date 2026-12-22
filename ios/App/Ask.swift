@@ -244,7 +244,7 @@ final class AskHolder: @unchecked Sendable {
         let m = Prefs.askModel
         if let session, let modelId, modelId == m.id || m.fallback == modelId { return session }
         closeLocked()
-        guard Storage.ready(m) else { throw ReaderError(description: L("ask_no_model")) }
+        guard Storage.ready(m) else { throw ReaderError(description: L(Prefs.summarizerSupported ? "ask_no_model" : "ask_unsupported_ram")) }
         let dir = Storage.modelsRoot.appendingPathComponent(m.id).path
         let t0 = Date()
         let e = try MfaEngine(dir: dir, ctx: m.card.askContext,   // Ask never opens a summarizer's 32k context
@@ -371,6 +371,8 @@ struct AskSheet: View {
     /// The scope switch (spec scope-redesign): ≤ 3 levels, the first the default (where Ask was opened). Empty from a
     /// meeting: this meeting, its collection / channel / source type, All (computed at appear).
     var scopes: [AskScope] = []
+    /// Below the RAM gate there is no model to ask: the one tap that finds words in the transcript instead.
+    var searchTranscript: (() -> Void)? = nil
     @State private var levels: [AskScope] = []
     @State private var scopeIx = 0
     /// The meeting the questions are about: the in-meeting Ask while its scope is "this meeting".
@@ -390,6 +392,11 @@ struct AskSheet: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
+                        if !Prefs.summarizerSupported {
+                            Text(L("ask_unsupported_ram")).font(.body).foregroundStyle(Vox.ink)
+                            Button(L("search_transcript"), systemImage: "magnifyingglass") { if let searchTranscript { searchTranscript() } else { dismiss() } }
+                                .buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("askSearchTranscript")
+                        }
                         if levels.count > 1 { AskScopeBar(scopes: levels, index: $scopeIx) }
                         if here != nil, !history.isEmpty { Text(L("ask_meeting_earlier")).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
                         ForEach((here != nil ? history : []) + ask.turns) { t in
@@ -398,7 +405,7 @@ struct AskSheet: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 if t.answer.isEmpty && !t.done { phaseRow } else {
                                     if !t.done { phaseRow }
-                                    Text(Self.linked(t.answer, t.pool, withTitle: here == nil)).font(.body).textSelection(.enabled)
+                                    CiteText(Self.linked(t.answer, t.pool, withTitle: here == nil)).font(.body).textSelection(.enabled)
                                         .environment(\.openURL, OpenURLAction { u in
                                             if u.scheme == "voxask", let s = t.pool.first(where: { $0.session.id.uuidString == u.host?.uppercased() }), let sec = Int(u.path.dropFirst()) { open(s.session, t.pool.first(where: { $0.session.id == s.session.id && $0.sec == sec })?.at ?? Double(sec)); return .handled }
                                             return .systemAction })
@@ -418,7 +425,7 @@ struct AskSheet: View {
                                 }
                             }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Vox.raised, in: RoundedRectangle(cornerRadius: Vox.radiusGroup)).overlay(RoundedRectangle(cornerRadius: Vox.radiusGroup).stroke(Vox.hairline)).id(t.id)
                         }
-                        if case .failed(let e) = ask.phase { Text(L("ask_failed", e)).font(.footnote).foregroundStyle(.red) }
+                        if case .failed(let e) = ask.phase { Text(L("ask_failed", e)).font(.footnote).voxFore(Vox.danger) }
                         if ask.phase == .busy { Text(L("ask_busy")).font(.footnote).foregroundStyle(.secondary) }
                         if levels.count > 1, scopeIx < levels.count, case let l = levels[scopeIx], !l.isMeeting { Text(L("ask_scope_note", l.label)).font(.caption).foregroundStyle(.secondary) }
                         Text(L("ask_disclaimer")).font(.caption2).foregroundStyle(.secondary)
@@ -435,7 +442,7 @@ struct AskSheet: View {
             .scrollDismissesKeyboard(.interactively)   // dragging the answers down drops the keyboard; tap the field to ask again
             .background(Vox.bg)
             .safeAreaInset(edge: .bottom) {
-                HStack {
+                if Prefs.summarizerSupported { HStack {
                     TextField(L(!ask.turns.isEmpty ? "ask_followup_hint" : here != nil ? "ask_meeting_hint" : "ask_open_hint"), text: $followup).focused($composer).submitLabel(.send).onSubmit(send)
                     // Hides the keyboard (a .keyboard toolbar never showed for this field on iOS 26: it sits in a safeAreaInset).
                     if composer { Button { composer = false } label: { Image(systemName: "keyboard.chevron.compact.down").tapTarget() }.accessibilityLabel(L("done")) }
@@ -449,6 +456,7 @@ struct AskSheet: View {
                 .padding(.leading, 16).padding(.trailing, 6).frame(minHeight: 48)
                 .background(Vox.fill, in: Capsule())
                 .padding(.horizontal, 12).padding(.vertical, 8).background(Vox.bg)
+                }
             }
             // The principal VStack below is the bar's title (title + subtitle); a navigationTitle under it is dead.
             .navigationBarTitleDisplayMode(.inline)
@@ -477,6 +485,7 @@ struct AskSheet: View {
                 }
             }
             levels = !scopes.isEmpty ? scopes : meeting.map { AskScope.levels(for: $0, library: m.library.sessions) } ?? []
+            if !Prefs.summarizerSupported { return }
             if ask.turns.isEmpty, !initial.isEmpty { ask.ask(inScope, question: initial, meeting: here) }
             else if meeting != nil, initial.isEmpty { SessionView.preloadEmbedder() }
             // The keyboard with the sheet: typing is the reason this sheet opens, and the composer lives in a
@@ -533,7 +542,7 @@ struct AskSheet: View {
     static func linked(_ text: String, _ xs: [AskEngine.Excerpt], withTitle: Bool = true) -> AttributedString {
         // A tag still being written (streaming) or cut by the token cap is hidden, not shown raw.
         // A saved answer may be in the other script (asked before a language switch): shown in the app's script.
-        let cleaned = ScreenScript.gen(text).replacingOccurrences(of: #"\[\[[^\]\n]*$"#, with: "", options: .regularExpression)
+        let cleaned = UiText.stripHanSpaces(ScreenScript.gen(text)).replacingOccurrences(of: #"\[\[[^\]\n]*$"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"\[\[[^@\]\n]*\]\]"#, with: "", options: .regularExpression)   // `[[no excerpt]]`
             .replacingOccurrences(of: #"(?m)^[ \t]*[*-][ \t]+"#, with: "• ", options: .regularExpression)   // Markdown bullets, shown as text
         let rx = try! NSRegularExpression(pattern: #"\[\[([0-9A-Fa-f-]{36})@(\d+)\]\]"#)
@@ -563,6 +572,7 @@ struct AskSheet: View {
             last = mt.range.location + mt.range.length
         }
         out += AttributedString(ns.substring(from: last))
+        if UiText.hasHan(text) { out.languageIdentifier = AppLanguage.current.cjkLanguage }
         return out
     }
 }

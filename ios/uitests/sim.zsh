@@ -20,8 +20,10 @@ xcrun simctl boot $SIM 2>/dev/null; xcrun simctl bootstatus $SIM -b >/dev/null
 APP=$ROOT/build-ios/iphonesimulator-arm64/PrimeMinutes.app
 if [[ -n $BUILD || ! -d $APP ]]; then (cd $ROOT && DEV=1 bash ios/native/build_app.sh iphonesimulator arm64 > $OUT/build.log 2>&1) || { echo "build failed: $OUT/build.log"; tail -5 $OUT/build.log; exit 1; }; fi
 xcrun simctl terminate $SIM $B 2>/dev/null
+xcrun simctl uninstall $SIM $B 2>/dev/null   # clean data: a queued job left by a failed run changes what the next one sees
 xcrun simctl install $SIM $APP || exit 1
 xcrun simctl privacy $SIM grant all $B >/dev/null 2>&1   # microphone, contacts, photos…; notifications: Dev.quiet
+xcrun simctl privacy $SIM grant microphone $B >/dev/null 2>&1   # 'all' does not cover it on a fresh install (Xcode 27)
 # One launch makes the data container, then the demo meeting goes into its library.
 SIMCTL_CHILD_VOX_UITEST=1 xcrun simctl launch $SIM $B >/dev/null 2>&1; sleep 4; xcrun simctl terminate $SIM $B 2>/dev/null
 D=$(xcrun simctl get_app_container $SIM $B data); mkdir -p "$D/Library/Application Support/sessions"

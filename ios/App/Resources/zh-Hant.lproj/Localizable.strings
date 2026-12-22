@@ -1,10 +1,10 @@
 "lang_system" = "跟隨系統";
 "app_ready" = "就緒";
-"library" = "資料庫";
+"library" = "會議列表";
 "summary" = "摘要";
 "agent" = "代理";
 "transcript" = "逐字稿";
-"speaker_at" = "講者 %d · %d 秒";
+"speaker_at" = "語者 %d · %d 秒";
 "session_meta" = "%@ · %d 秒";
 "delete" = "刪除";
 "record" = "錄音";
@@ -26,7 +26,7 @@
 "archive_of" = "封存於 %@";
 "download_speech" = "語音模型 %1$@ / %2$@";
 "download_reader_p" = "摘要模型 %1$@ / %2$@";
-"download_ask_p" = "問答模型 %1$@ / %2$@";
+"download_ask_p" = "提問與搜尋模型 %1$@ / %2$@";
 "storage_insufficient" = "儲存空間不足：下載需要 %1$@ 可用空間，目前只有 %2$@。請先釋出空間再試一次。";
 "reader_ready" = "摘要模型已就緒";
 "download_failed" = "下載失敗：%@";
@@ -57,7 +57,7 @@
 "play" = "播放";
 "pause" = "暫停";
 "follow" = "跟隨播放";
-"speaker_rename" = "重新命名說話者";
+"speaker_rename" = "重新命名語者";
 "speaker_name" = "名稱";
 "title" = "標題";
 "cancel" = "取消";
@@ -75,28 +75,27 @@
 "text_size_large" = "大";
 "text_size_xlarge" = "特大";
 "recording" = "錄音";
-"seconds_n" = "即時講者延遲：%d 秒";
-"speaker_delay_hint" = "錄音時文字會立即出現；講者名稱至少延後這麼久才標示。越長越準確。儲存的逐字稿不受影響。";
+"seconds_n" = "即時語者延遲：%d 秒";
+"speaker_delay_hint" = "錄音時文字會立即出現；語者名稱至少延後這麼久才標示。越長越準確。儲存的逐字稿不受影響。";
 "more" = "更多";
 "today" = "今天";
 "yesterday" = "昨天";
 "filter_all" = "全部（%d）";
-"filter_new" = "新（%d）";
+"filter_new" = "未讀（%d）";
 "filter_done" = "已完成（%d）";
 "cd_filter" = "篩選";
-"search_sessions" = "搜尋場次…";
-"empty_title" = "尚無場次";
+"search_sessions" = "搜尋會議、主題或關鍵字…";
+"empty_title" = "尚無會議";
 "empty_hint" = "錄音或用 + 加入音訊。";
 "delete_confirm" = "確定要永久刪除「%@」嗎？音訊與逐字稿都會被移除。";
 "tab_summary" = "摘要";
 "tab_transcript" = "逐字稿";
 "ai_notes" = "摘要";
-"notes_n" = "%d 則筆記";
 "done_pill" = "完成";
 "show_process" = "顯示過程";
 "hide_process" = "隱藏過程";
 "copy" = "複製";
-"ai_disclaimer" = "AI 摘要，可能有誤，請對照逐字稿確認。";
+"ai_disclaimer" = "由本機模型離線產生，點按出處核對原話。";
 "search_transcript_hint" = "搜尋逐字稿…";
 "search_no_matches" = "沒有符合項目";
 "search_prev" = "上一個";
@@ -124,7 +123,6 @@
 "source_podcast_desc" = "搜尋並下載單集";
 
 "export_action_share" = "分享";
-"agent_notes_caution" = "這是工作筆記，不是正式紀錄——約五則中有一則可能有誤。";
 "agent_verify" = "核對";
 "agent_tag_decision" = "決議";
 "agent_tag_action" = "待辦";
@@ -146,12 +144,12 @@
 "pillar_cost_desc" = "不需要伺服器，AI 直接在手機上跑";
 "re_transcribe" = "重新轉錄";
 "re_summarize" = "重新摘要";
-"studio_no_match" = "沒有符合搜尋的場次。";
+"studio_no_match" = "沒有符合搜尋的會議。";
 "studio_clear_filters" = "清除搜尋與篩選";
 "studio_searching" = "搜尋中…";
 "status_processing" = "處理中…";
 "action_select" = "選取";
-"delete_confirm_many" = "確定要永久刪除 %d 個場次嗎？音訊與逐字稿都會被移除。";
+"delete_confirm_many" = "確定要永久刪除 %d 場會議嗎？音訊與逐字稿都會被移除。";
 "download_delete_confirm" = "要停止下載，並移除已下載的檔案嗎？";
 "selection_count" = "已選取 %d 個";
 "select_all" = "全選";
@@ -160,7 +158,7 @@
 "cd_exit_selection" = "結束選取";
 "cd_status_queued" = "排入佇列";
 "action_remove_from_queue" = "從佇列移除";
-"capture_next_talk" = "下一場";
+"capture_next_talk" = "分段另存";
 "speaker_count" = "%d 位語者";
 "settings_font_size_hint" = "調整整個 App 的文字大小，疊加於系統字型大小之上。";
 "reader_model_e2b" = "行動版 E2B";
@@ -186,7 +184,7 @@
 "agent_first_soon" = "第一次閱讀不到 1 分鐘後開始";
 "agent_first_pending" = "幾分鐘後開始整理";
 "agent_first_short" = "提早停止？會在停止後產生摘要。";
-"cd_status_new" = "新的";
+"cd_status_new" = "未讀";
 "cd_status_processing" = "處理中";
 "cd_status_done" = "已完成";
 "studio_empty_import" = "加入音訊檔";
@@ -230,8 +228,6 @@
 "agent_view_simple" = "簡化顯示";
 "agent_simple_listening" = "正在閱讀逐字稿 — 進度條滿時開始產生摘要";
 "agent_simple_reading_all" = "逐段閱讀逐字稿中";
-"agent_notes_count_one" = "%1$@ 則筆記";
-"agent_notes_count" = "%1$@ 則筆記";
 "agent_outcome_one" = "已讀 %1$@ 個片段 · %2$@";
 "agent_outcome" = "已讀 %1$@ 個片段 · %2$@";
 "network_error" = "網路錯誤——請檢查連線後再試一次。";
@@ -241,11 +237,9 @@
 "stop_resumable" = "停止（可繼續處理）";
 "cd_manage" = "管理";
 "cd_more_options" = "更多選項";
-"cd_next_talk" = "下一場（儲存並開始下一段錄音）";
+"cd_next_talk" = "分段另存（儲存目前錄音並立即開始下一段）";
 "search_transcript" = "搜尋逐字稿";
 "settings_experimental" = "實驗功能";
-"settings_show_actions" = "顯示行動項目";
-"settings_show_actions_hint" = "在摘要下方列出模型擷取的行動項目。約五分之一可能與逐字稿不符，點時間即可核對。";
 "card_action_items" = "行動項目";
 "cd_copy_actions" = "複製行動項目";
 "actions_verify_hint" = "約五分之一的項目可能與逐字稿不符——點時間即可聽原話核對。";
@@ -258,12 +252,10 @@
 "settings_seconds" = "%1$d 秒";
 "settings_language_hint" = "設定介面語言，以及逐字稿與摘要的字體。";
 "storage_model_pending" = "尚未下載摘要模型（%1$@）— 首次使用時會自動下載。";
-"theme_eink" = "電子紙";
-"theme_eink_hint" = "電子紙為專為電子閱讀器設計的高對比扁平主題，請手動選用。";
 "app_name" = "Prime Minutes";
 "action_open" = "開啟";
 "library_empty" = "尚無錄音——每段錄音都會自動儲存在這裡。";
-"recent_untitled" = "未命名場次";
+"recent_untitled" = "未命名會議";
 "import_download_title" = "匯入音訊";
 "search_match_count" = "%1$d / %2$d";
 "status_error" = "錯誤：%@";
@@ -277,7 +269,7 @@
 "speaker_merge" = "合併";
 "transcript_changed_resummarize" = "逐字稿已編輯，請點「重新摘要」以更新摘要。";
 "summary_pending_hint" = "尚無摘要——處理完成後會顯示在這裡。";
-"summary_missing_hint" = "此場次沒有摘要——可從選單選「重新摘要」再試一次。";
+"summary_missing_hint" = "此會議沒有摘要——可從選單選「重新摘要」再試一次。";
 "status_no_speech" = "未偵測到語音";
 "cd_back5" = "倒退 5 秒";
 "cd_forward5" = "快進 5 秒";
@@ -301,19 +293,19 @@
 "export_heading_transcript" = "逐字稿";
 "resummary_done" = "新摘要已完成。";
 "undo" = "復原";
-"exporting" = "正在匯出場次…";
+"exporting" = "正在匯出會議…";
 "exporting_hint" = "將在背景繼續完成，您可以繼續使用應用程式";
 "retry" = "重試";
 "status_importing" = "正在匯入分享的音訊…";
 "export_share_failed" = "無法準備要分享的檔案";
-"notif_session_ready" = "場次已完成";
-"svc_queue_item_failed" = "無法處理 %@——已保留在資料庫中";
+"notif_session_ready" = "會議已完成";
+"svc_queue_item_failed" = "無法處理 %@——已保留在會議列表中";
 "svc_queue_item_failed_hint" = "點一下開啟 Prime Minutes 再試一次。";
 "bg_task_title" = "正在處理會議";
 "summary_failed" = "無法產生摘要——逐字稿已儲存";
 "summary_no_notes" = "這段錄音沒有需要記下的決議、待辦或數字。";
 "status_starting" = "啟動中…";
-"session_save_failed" = "無法儲存場次";
+"session_save_failed" = "無法儲存會議";
 "rec_interrupted" = "錄音被其他應用程式（來電或鬧鐘）中斷——已錄下的部分已儲存並排入佇列。";
 
 /* v2 NOTES sections (older summarizer sessions) */
@@ -345,28 +337,28 @@
 "ask_retrieving" = "正在尋找段落…";
 "ask_loading" = "正在載入模型…";
 "ask_thinking" = "思考中…";
-"ask_busy" = "請等目前的錄音、轉寫或摘要完成後再提問。";
+"ask_busy" = "請等目前的錄音、轉錄或摘要完成後再提問。";
 "ask_no_model" = "尚未下載摘要模型（設定 › 儲存空間）。";
 "ask_failed" = "提問失敗：%@";
 "ask_cancel" = "停止";
 "ask_followup_hint" = "繼續提問…";
 "ask_sources" = "出處";
-"ask_disclaimer" = "回答由裝置上的小模型產生，可能有誤——點出處即可核對。";
+"ask_disclaimer" = "回答由本機模型產生，可能有誤——點出處即可核對。";
 "select" = "選取";
 "dl_consent_title" = "下載 AI 模型？";
 "dl_consent_total" = "需下載 %1$@";
 "dl_consent_speech" = "• 語音辨識模型：%1$@";
 "dl_consent_reader" = "• 摘要模型：%1$@";
-"dl_consent_body" = "只需下載一次，之後所有會議都在這支手機上離線轉寫與摘要。";
-"dl_consent_body_speech" = "只需下載一次，之後所有會議都在這支手機上離線轉寫。這支 iPhone 的記憶體不足以產生摘要，會議只會儲存逐字稿。";
-"dl_consent_metered" = "目前未連上 Wi‑Fi，下載可能會使用行動數據。";
+"dl_consent_body" = "只需下載一次，之後所有會議都在這支手機上離線轉錄與摘要。";
+"dl_consent_body_speech" = "只需下載一次，之後所有會議都在這支手機上離線轉錄。這支 iPhone 的記憶體不足以產生摘要，會議只會儲存逐字稿。";
+"dl_consent_metered" = "目前未連上 Wi-Fi，下載可能會使用行動數據。";
 "dl_consent_now" = "立即下載";
-"dl_consent_wifi_only" = "僅限 Wi‑Fi";
+"dl_consent_wifi_only" = "僅限 Wi-Fi";
 "dl_consent_later" = "稍後";
-"dl_consent_waiting_wifi" = "連上 Wi‑Fi 後會自動下載模型。";
+"dl_consent_waiting_wifi" = "連上 Wi-Fi 後會自動下載模型。";
 "dl_prefetching" = "正在下載模型…";
-"first_run_download_notice" = "第一次錄音會下載語音與摘要模型（%1$@）— 建議使用 Wi‑Fi。";
-"first_run_download_notice_speech" = "第一次錄音會下載語音模型（%1$@）— 建議使用 Wi‑Fi。摘要需要 6 GB 以上記憶體的手機。";
+"first_run_download_notice" = "第一次錄音會下載語音與摘要模型（%1$@）— 建議使用 Wi-Fi。";
+"first_run_download_notice_speech" = "第一次錄音會下載語音模型（%1$@）— 建議使用 Wi-Fi。摘要需要 6 GB 以上記憶體的手機。";
 "ask_stage_searching" = "正在搜尋會議… %1$d 秒";
 "ask_stage_reading" = "正在閱讀 %1$d 段摘錄… %2$d 秒";
 "ask_stage_answering" = "正在回答… %1$d 秒";
@@ -409,7 +401,7 @@
 "people_same_no" = "另一位 %@";
 "people_linked" = "已命名語者";
 "people_names_kept" = "已沿用上次的名字（%d 位）";
-"people_title" = "說話者名錄";
+"people_title" = "語者名錄";
 "people_settings_desc" = "你為語者取的名字，所有會議共用";
 "people_none" = "還沒有任何人。在逐字稿中點語者名稱即可命名。";
 "people_none_title" = "還沒有人";
@@ -431,7 +423,7 @@
 "people_save" = "儲存";
 "cd_people_back" = "返回";
 "people_note_short" = "備註";
-"people_settings_open" = "說話者名錄（%d 人）";
+"people_settings_open" = "語者名錄（%d 人）";
 "people_meetings_one" = "%d 場會議";
 "people_meetings_other" = "%d 場會議";
 /* Speaker-boundary editor */
@@ -555,7 +547,7 @@
 "search_results_more" = "前 %d 筆結果";
 
 /* Settings: speech recognizer latency (AsrRegistry) */
-"settings_asr_latency" = "語音轉寫延遲";
+"settings_asr_latency" = "語音轉錄延遲";
 "settings_asr_latency_value" = "%1$@ 秒 · %2$@";
 "settings_asr_latency_fastest" = "最快、最不準";
 "settings_asr_latency_fast" = "快";
@@ -575,7 +567,7 @@
 "podcast_too_large" = "檔案太大，無法下載（超過 500 MB）。";
 
 /* People == Contacts */
-"contacts_denied" = "Prime Minutes 無法存取你的聯絡人，因此不能新增人物：說話者只能取一般名稱（沒有電子郵件，也不會辨識聲音）。請到「設定」允許存取聯絡人，才能為人物命名。";
+"contacts_denied" = "Prime Minutes 無法存取你的聯絡人，因此不能新增人物：語者只能取一般名稱（沒有電子郵件，也不會辨識聲音）。請到「設定」允許存取聯絡人，才能為人物命名。";
 "contacts_open_settings" = "打開設定";
 "contacts_migrate" = "要把 %d 位人物加入聯絡人嗎？";
 "contacts_migrate_one" = "要把 1 位人物加入聯絡人嗎？";
@@ -612,7 +604,7 @@
 "sub_new" = "新集";
 "sub_download" = "下載並轉錄";
 "sub_imported" = "已匯入";
-"sub_open" = "開場次";
+"sub_open" = "開啟會議";
 "sub_error" = "訂閱來源失效：%@";
 "sub_err_gone" = "訂閱已失效 · 來源已移除";
 "sub_err_paywalled" = "此節目需要訂閱服務，無法在 App 內取得";
@@ -621,8 +613,8 @@
 "sub_err_retry" = "上次檢查失敗 · 稍後自動重試";
 "sub_no_space" = "空間不足 · 等待空間";
 "sub_delete" = "刪除訂閱";
-"sub_delete_note" = "只移除訂閱，已下載的場次保留。";
-"sub_already" = "已在場次庫 · 開啟該場次";
+"sub_delete_note" = "只移除訂閱，已下載的會議保留。";
+"sub_already" = "已在會議列表 · 開啟該會議";
 "sub_pause" = "暫停訂閱";
 "sub_resume" = "繼續訂閱";
 "sub_paused" = "已暫停 · 不會檢查新集數";
@@ -640,8 +632,8 @@
 
 /* Sharing a meeting (AirDrop) */
 "share_preparing" = "正在準備會議…";
-"share_dup_title" = "資料庫中已有這場會議";
-"share_dup_message" = "「%@」已在你的資料庫中。";
+"share_dup_title" = "會議列表中已有這場會議";
+"share_dup_message" = "「%@」已在你的會議列表中。";
 "share_dup_open" = "開啟現有的";
 "share_dup_copy" = "保留副本";
 "share_too_new" = "這場會議來自較新版本的 Prime Minutes。請更新 App 以還原；目前先以一般音訊匯入。";
@@ -665,8 +657,8 @@
 "cd_source_filter" = "依來源顯示";
 "cd_channel_header" = "%@，%d 集";
 "cd_channel_open" = "開啟頻道頁面";
-"channel_in_library" = "資料庫中 %d 集";
-"channel_in_library_header" = "已在資料庫";
+"channel_in_library" = "會議列表中 %d 集";
+"channel_in_library_header" = "已在會議列表";
 "channel_new_in_feed" = "節目新集數";
 "channel_feed_show_all" = "顯示全部 %d 集";
 "channel_feed_show_less" = "收合";
@@ -691,13 +683,13 @@
 "share_other" = "其他 App…";
 "share_other_desc" = "LINE、訊息、備忘錄…";
 "share_mail_body" = "附件為「%@」，由 Prime Minutes 產生。";
-"share_pdf_speakers" = "說話者：%@";
+"share_pdf_speakers" = "語者：%@";
 "share_pdf_back" = "回摘要";
 "source_import" = "從檔案或雲端匯入";
 "source_import_desc" = "音訊、影片或 .pmin 會議檔；可從 iCloud / Google Drive / Dropbox / OneDrive 選檔";
 "share_doc_format" = "格式";
 "settings_sub_bg_check" = "背景檢查新集數";
-"settings_sub_bg_check_hint" = "在 Wi‑Fi 下讀取已訂閱節目的 RSS，有新集數時通知你，不會下載音訊。iOS 會在適當時機檢查，不保證準時；從多工畫面滑掉 App 後就不會檢查。";
+"settings_sub_bg_check_hint" = "在 Wi-Fi 下讀取已訂閱節目的 RSS，有新集數時通知你，不會下載音訊。iOS 會在適當時機檢查，不保證準時；從多工畫面滑掉 App 後就不會檢查。";
 "sub_bg_notif_body" = "%d 集新集數";
 "sub_bg_last_run" = "背景檢查：%@";
 "sub_bg_never_run" = "背景檢查：尚未執行";
@@ -713,7 +705,7 @@
 
 /* Unified redesign (2026-10-30) */
 "meetings_title" = "會議";
-"speakers_n" = "%d 位講者";
+"speakers_n" = "%d 位語者";
 "status_failed" = "失敗";
 "download_paused_short" = "已暫停";
 "pill_download_pct" = "下載 %d%%";
@@ -725,12 +717,9 @@
 "ask_this" = "提問：%@";
 "summary_edit" = "編輯摘要";
 "cd_meeting_view" = "會議檢視";
-"tab_notes_n" = "筆記 %d";
 "ai_status_read" = "AI 已閱讀整場會議";
 "ai_status_reading" = "AI 正在閱讀會議";
-"see_process" = "看過程";
-"notes_other" = "其他";
-"notes_none" = "這場會議沒有筆記。";
+"see_process" = "處理紀錄";
 "cd_play_from" = "從 %@ 播放";
 "now_playing_jump" = "目前播放";
 "share_go" = "分享…";
@@ -762,7 +751,7 @@
 "coll_remove_from" = "從合集移除";
 "coll_rename" = "重新命名合集";
 "coll_delete" = "刪除合集";
-"coll_delete_note" = "其中的會議會留在資料庫。";
+"coll_delete_note" = "其中的會議會留在會議列表。";
 "coll_suggest" = "有 %d 場會議標題為「%@」，要建立合集嗎？";
 "scope_label" = "範圍：%@";
 "scope_items_n" = "%d 項";
@@ -855,7 +844,7 @@
 "alerts_add_hint" = "新增關鍵字";
 "alerts_add" = "新增";
 "alerts_remove" = "移除「%@」";
-"alerts_hint" = "錄音時，有人說到你的名字或這些關鍵字，手機就會震動。在錄音畫面上，會出現一個標籤，顯示說到的字與時間（點一下可看到那一行）；螢幕關閉或在其他 App 中時，則會收到通知。每一行定稿後才在手機上比對，所以提醒會在即時講者標註延遲之後才出現。繁體與簡體寫法都算；英文字母組成的字只比對完整的單字。同一個字至少隔 30 秒才會再次提醒。名字與清單都留空即可關閉提醒。";
+"alerts_hint" = "錄音時，有人說到你的名字或這些關鍵字，手機就會震動。在錄音畫面上，會出現一個標籤，顯示說到的字與時間（點一下可看到那一行）；螢幕關閉或在其他 App 中時，則會收到通知。每一行定稿後才在手機上比對，所以提醒會在即時語者標註延遲之後才出現。繁體與簡體寫法都算；英文字母組成的字只比對完整的單字。同一個字至少隔 30 秒才會再次提醒。名字與清單都留空即可關閉提醒。";
 "alerts_no_notif" = "Prime Minutes 的通知已關閉：螢幕關閉或在其他 App 中時不會提醒你。在錄音畫面上，標籤與震動仍然有效。";
 "alerts_notif_settings" = "通知設定";
 "alerts_notif_allow" = "允許通知";
@@ -865,3 +854,20 @@
 "alerts_dismiss" = "關閉";
 "capture_find_cd" = "搜尋即時逐字稿";
 "capture_find_close_cd" = "關閉搜尋";
+
+/* UI/UX wave 1 */
+"seam_adjust" = "調整語者分段";
+"seam_adjust_done" = "完成調整";
+"ask_unsupported_ram" = "提問需要 6 GB 以上記憶體的 iPhone。仍可搜尋逐字稿。";
+"summary_english_banner" = "英文會議目前以繁體中文產生摘要；如需英文問答，可使用「提問」。";
+"dismiss" = "關閉";
+"capture_split_hint" = "存檔目前錄音，並立即開始新的一場";
+"capture_offline_banner" = "正在離線錄音——模型下載完成後會自動轉錄。";
+"waiting_models" = "等待模型下載";
+"pill_waiting_models" = "等待模型";
+"dl_error_server" = "伺服器回應錯誤 %d。";
+"dl_error_corrupt" = "下載的檔案不完整或已損壞。";
+"dl_error_unavailable" = "此版本的 App 無法下載這個模型。";
+"dl_consent_free" = "iPhone 可用空間：%@";
+"dl_consent_search_pack" = "一併下載離線搜尋與提問（+%@）";
+"dl_consent_wifi_auto" = "連上 Wi-Fi 時自動下載";

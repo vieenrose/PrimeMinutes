@@ -147,6 +147,7 @@ struct AgentPanel: View {
                 VStack(alignment: .leading, spacing: 14) {
                     headerCard
                     timelineCard
+                    Vox.micro(L("pipeline_transcript_via", "X-ASR", L("pipeline_diar_nemotron")))
                 }
                 .padding(Vox.gutter)
             }
@@ -257,10 +258,10 @@ struct AgentPanel: View {
         HStack(alignment: .top, spacing: 10) {
             Group {
                 switch state {
-                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                case .done: Image(systemName: "checkmark.circle.fill").voxFore(Vox.success)
                 case .active: ProgressView().controlSize(.small)
                 case .pending: Image(systemName: "circle").foregroundStyle(.tertiary)
-                case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                case .failed: Image(systemName: "exclamationmark.circle.fill").voxFore(Vox.danger)
                 }
             }
             .frame(width: 18, height: 18)
@@ -274,9 +275,9 @@ struct AgentPanel: View {
 
     static func phaseColor(_ p: SummaryPhase) -> Color {
         switch p {
-        case .done: .green
-        case .failed: .red
-        case .deferredLowRam: .orange
+        case .done: Vox.success.color
+        case .failed: Vox.danger.color
+        case .deferredLowRam: Vox.warning.color
         case .idle, .cancelled: .secondary
         default: .accentColor
         }
