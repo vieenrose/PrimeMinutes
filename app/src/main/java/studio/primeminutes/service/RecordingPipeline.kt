@@ -101,6 +101,7 @@ internal class RecordingPipeline(
         // Resume checkpoint inputs (see ImportPipeline): frozen prefix length, and whether live ASR ended cleanly.
         var frozenCount = 0
         var asrEnded = false
+        var engineReady = true
 
         // Track this capture so a process kill mid-meeting is recoverable on next launch. The finally
         // below clears it on a clean stop AND on user cancellation (both run finally) — only a hard
@@ -160,13 +161,31 @@ internal class RecordingPipeline(
             }
         }
         // Live mode: the reader writes notes while the meeting is still being recorded.
-        val live = host.reader.startLiveReader()
+        // No speech model to be had (offline, none installed): there will be no transcript to read, and
+        // starting the reader would only report a failed download over the "recording offline" notice.
+        val reachable = host.speechModelReachable(models, cfg.asrLatencyMs)
+        val live = if (reachable && host.readerReachable(models)) host.reader.startLiveReader() else null
         // Name and keyword alerts (#53), read off each snapshot's settled lines; the recording's start names it.
         val alerts = KeywordWatch(host.keywordAlerts, run = startedAt)
         try {
         // Models after the mic: a first-run download no longer delays the capture. Audio recorded
         // meanwhile is safe in the WAV (the live preview catches up within the channel's slack).
-        host.ensureEngineModels(models)
+        // With no speech model on the phone and none to be had (offline, disk full), the meeting is
+        // still recorded: it waits in the queue for the models.
+        if (!reachable) engineReady = false
+        else try {
+            host.ensureEngineModels(models)
+        } catch (e: ModelManager.DownloadFailed) { engineReady = false
+        } catch (e: ModelManager.InsufficientStorage) { engineReady = false }
+        if (!engineReady) {
+            studio.primeminutes.core.models.ModelPrefetch.maybeStart(ctx)
+            host.emitEvent(TranscriptEvent.Status(ctx.getString(R.string.capture_offline_banner)))
+            host.updateNotification(ctx.getString(R.string.capture_offline_banner))
+            for (chunk in mic) { /* the WAV has it; drained until the capture ends */ }
+            deferred = deferRequested
+            queueIt = true
+            withContext(Dispatchers.IO) { WavNormalizer.normalizeInPlace(wav) }
+        } else {
         host.emitEvent(TranscriptEvent.Status(ctx.getString(R.string.status_recording)))
         host.createEngine(models).use { engine ->
             engine.transcribeLive(mic.consumeAsFlow())
@@ -187,7 +206,8 @@ internal class RecordingPipeline(
                     }
                 }
             deferred = deferRequested   // capture just ended — freeze this run's defer decision
-            queueIt = queueOnSave
+            // No summary model to be had yet: the queue writes the summary once it is there.
+            queueIt = queueOnSave || live == null
             // Playback-volume normalization for the capture: a too-quiet recording is fixed in
             // the WAV itself (players can only attenuate, never amplify). Imported files don't
             // need this — their work WAV was already normalized at decode.
@@ -195,7 +215,7 @@ internal class RecordingPipeline(
             // Speakers were tagged live, in the same pass — nothing left to run over the WAV.
             if (!deferred) engine.speakerCount?.let { diarized = utterances.toList() to it }
             asrEnded = true
-        } // ASR + mic released here, before the LLM loads.
+        } } // ASR + mic released here, before the LLM loads.
         } finally {
             // Capture finished (clean stop or user cancel) — the WAV header was finalized in
             // WavWriter.close(); drop the recovery marker so next launch doesn't re-offer it. A hard
@@ -266,7 +286,8 @@ internal class RecordingPipeline(
             // heard: a full re-transcription first made a 7-minute meeting wait ~20 min for its
             // summary. The WAV is complete, so "Re-transcribe" can redo it on request.
             if (live != null) {
-                if (captureFailed.get()) host.reader.closeLive(live)
+                // Nothing was recognized without the models: the queue reads it later.
+                if (captureFailed.get() || !engineReady) host.reader.closeLive(live)
                 else {
                     libEntry?.let(live::attachEntry) ?: run { live.entry = libEntry }
                     live.complete(tagged.toList())

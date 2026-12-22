@@ -1,5 +1,6 @@
 package studio.primeminutes
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import org.junit.Assert.assertEquals
@@ -37,5 +38,17 @@ class MarkdownTest {
 
     @Test fun unterminatedMarkersAreLeftLiteral() {
         assertEquals("***oops", renderMarkdown("***oops").text)
+    }
+
+    @Test fun straySpacesInsideHanAreDropped() {
+        assertEquals("會議紀錄", renderMarkdown("會 議  紀錄").text)
+        assertEquals("用 Wi-Fi 連線", renderMarkdown("用 Wi-Fi 連線").text)
+    }
+
+    @Test fun adjacentCitationsOfTheSameMomentCollapse() {
+        val a = renderMarkdown("決定延期 [1:27] [1:27] 。", Color.Blue) {}
+        assertEquals(1, a.getLinkAnnotations(0, a.length).size)
+        // No space before the full stop, and a word joiner keeps it on the mark's line.
+        assertEquals("\u2060。", a.text.takeLast(2))
     }
 }

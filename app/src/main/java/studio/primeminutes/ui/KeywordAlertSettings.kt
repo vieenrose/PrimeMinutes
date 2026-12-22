@@ -80,12 +80,16 @@ internal fun KeywordAlertsPanel() {
         }
     }
     var draft by rememberSaveable { mutableStateOf("") }
+    // The first keyword is when a notification first matters: ask then, not at launch.
+    val askNotify = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     val add = {
         val more = KeywordAlertMatcher.parse(draft)
         if (more.isNotEmpty()) {
             val now = KeywordAlerts.config(ctx).value
             KeywordAlerts.save(ctx, now.copy(keywords = (now.keywords + more).distinctBy { it.lowercase(Locale.ROOT) }))
             draft = ""
+            if (android.os.Build.VERSION.SDK_INT >= 33) askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {

@@ -79,6 +79,8 @@ object SessionLibrary {
         val sessionId: String? = null,
         /** Where it came from (source.json); null for an item saved before provenance (a meeting). */
         val source: Provenance? = null,
+        /** Processed and not opened since (the library's "Unread"). False for entries saved before the flag. */
+        val unread: Boolean = false,
     ) {
         /** The library's source filter this item sits under. */
         val category: Provenance.Category get() = source?.category ?: Provenance.Category.MEETING
@@ -180,6 +182,26 @@ object SessionLibrary {
         LibraryCollections.claim(context, entry.id)
         entry
     }.onFailure { Log.w(TAG, "could not promote recording into library", it) }.getOrNull()
+
+    /**
+     * An import that must wait for its models: a library entry holding only its source [src] (moved in),
+     * which the queue decodes and transcribes when it can. Null on failure, [src] left where it was.
+     */
+    fun promoteImport(context: Context, src: File, title: String?, captureStart: Long = UNKNOWN_START): Entry? = runCatching {
+        val createdAt = System.currentTimeMillis()
+        val base = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(createdAt))
+        var dir = File(root(context), base)
+        var n = 2
+        while (dir.exists()) dir = File(root(context), "$base-${n++}")
+        dir.mkdirs()
+        val source = Provenance(Provenance.FILE)
+        val entry = Entry(dir.name, dir, title?.trim()?.ifBlank { null }, createdAt, durationSec = 0, status = Status.RECORDED, captureStart = captureStart, source = source)
+        if (!keepImportSource(entry, src)) { dir.deleteRecursively(); return null }
+        runCatching { Provenance.write(dir, source) }
+        writeMeta(entry)
+        LibraryCollections.claim(context, entry.id)
+        entry
+    }.onFailure { Log.w(TAG, "could not keep the import in the library", it) }.getOrNull()
 
     /**
      * Embed the finished pipeline results into [entry] as a self-describing `session.m4a` (audio +
@@ -386,7 +408,7 @@ object SessionLibrary {
         val sec = loaded.utterances.maxOfOrNull { it.endSec }?.toInt() ?: 0
         val entry = Entry(
             dir.name, dir, title = loaded.title?.trim()?.ifBlank { null }, createdAt = createdAt, durationSec = sec,
-            status = Status.DONE, noSpeech = !SpeechCheck.hasSpeech(loaded.utterances.map { it.text }),
+            status = Status.DONE, noSpeech = !SpeechCheck.hasSpeech(loaded.utterances.map { it.text }), unread = true,
             captureStart = share.createdAtMs(manifest) ?: UNKNOWN_START,
             sessionId = (if (keepId) share.sessionId(manifest) else null) ?: java.util.UUID.randomUUID().toString(),
             source = Provenance(Provenance.RECEIVED, receivedAt = createdAt),
@@ -439,6 +461,7 @@ object SessionLibrary {
                     ?: context.getString(studio.primeminutes.R.string.status_no_speech).takeIf { utterances.isEmpty() },
                 status = Status.DONE,
                 noSpeech = !SpeechCheck.hasSpeech(utterances.map { it.text }),
+                unread = byId(context, entry.id)?.let { it.unread || it.status != Status.DONE } ?: true,
             )
             runCatching { writeMeta(u) }.onFailure { Log.w(TAG, "could not update library meta", it) }
             u
@@ -734,6 +757,12 @@ object SessionLibrary {
         }.let { readMeta(entry.dir) ?: it }
     }.onFailure { Log.w(TAG, "could not move the decoded audio into ${entry.id}", it) }.getOrNull()
 
+    /** The meeting is on screen: it is no longer unread. True when that changed something. */
+    fun markOpened(dir: File): Boolean = synchronized(metaLock) {
+        val e = readMeta(dir)?.takeIf { it.unread } ?: return false
+        runCatching { writeMeta(e.copy(unread = false)) }.isSuccess
+    }
+
     private fun writeMeta(entry: Entry) = synchronized(metaLock) {
         val o = JSONObject()
             .put("id", entry.id)
@@ -744,6 +773,7 @@ object SessionLibrary {
         entry.title?.let { o.put("title", it) }
         entry.captureStart?.let { o.put("captureStart", it) }
         entry.sessionId?.let { o.put("sessionId", it) }
+        if (entry.unread) o.put("unread", true)
         File(entry.dir, META).writeTextAtomic(o.toString())
     }
 
@@ -771,6 +801,7 @@ object SessionLibrary {
                 captureStart = if (o.has("captureStart")) o.getLong("captureStart") else null,
                 sessionId = o.optString("sessionId", "").ifEmpty { null },
                 source = Provenance.read(dir),
+                unread = o.optBoolean("unread"),
             )
         }.onFailure { Log.w(TAG, "corrupt library meta in ${dir.name}", it) }.getOrNull()
     }

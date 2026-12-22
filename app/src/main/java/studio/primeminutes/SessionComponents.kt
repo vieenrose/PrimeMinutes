@@ -203,12 +203,10 @@ import studio.primeminutes.data.SpeakerEdits
 import studio.primeminutes.data.SpeakerName
 import studio.primeminutes.data.computeDiarizationStats
 import androidx.compose.ui.graphics.SolidColor
-import studio.primeminutes.data.speakerColor
 import studio.primeminutes.data.speakerColorOn
 import studio.primeminutes.service.TranscriptionService
 import studio.primeminutes.ui.AddSourceSheet
 import studio.primeminutes.ui.CaptureScreen
-import studio.primeminutes.ui.SessionTabs
 import studio.primeminutes.ui.SessionTopBar
 import studio.primeminutes.ui.StudioScreen
 import studio.primeminutes.ui.ConfigSheet
@@ -225,6 +223,8 @@ import studio.primeminutes.core.embed.LibraryIndexer
 import studio.primeminutes.core.embed.LibrarySearch
 import studio.primeminutes.core.embed.SessionIndex
 import studio.primeminutes.ui.highlightedTranscript
+import studio.primeminutes.ui.theme.playingLineWash
+import studio.primeminutes.ui.theme.speakerChipFill
 import studio.primeminutes.ui.theme.LanguageController
 import studio.primeminutes.ui.theme.LocalLanguageController
 import studio.primeminutes.ui.theme.LocalThemeController
@@ -293,41 +293,8 @@ internal fun OpeningOverlay() {
     }
 }
 
-/** One section of the v2 structured notes — a localized header over its bullets. The section
- *  KEYS are wire format and never shown; this renders the app's own heading. */
-@Composable
-internal fun NotesSection(
-    header: String,
-    items: List<String>,
-    /** Seek the player to a millisecond offset — makes each bullet's [m:ss] anchor a tap target. */
-    onSeek: ((Int) -> Unit)? = null,
-) {
-    if (items.isEmpty()) return
-    val pal = LocalPrimeMinutesPalette.current
-    Card(colors = CardDefaults.cardColors(containerColor = pal.Slate800)) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text(header, style = MaterialTheme.typography.titleSmall,
-                 fontWeight = FontWeight.Bold, color = pal.Slate200,
-                 modifier = Modifier.semantics { heading() })
-            Spacer(Modifier.height(6.dp))
-            items.forEach {
-                // Through renderMarkdown so the bullet's trailing [m:ss] becomes a tap target that
-                // seeks the recording — the anchor exists so a claim can be CHECKED, and reading a
-                // timestamp then hunting for it with the scrubber defeats that.
-                Text(
-                    renderMarkdown("- $it", anchorColor = if (onSeek != null) pal.Sky else null,
-                                   onSeek = onSeek),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = pal.Slate200, modifier = Modifier.padding(bottom = 2.dp),
-                )
-            }
-        }
-    }
-}
-
 /** Which ASR pipeline produced the transcript, diarization and timestamps — the counterpart to the
- *  "via <model>" line on the title and summary cards. Sits above the first utterance in BOTH
- *  layouts because it is emitted from the shared [LazyListScope] builder. */
+ *  "via <model>" line on the title and summary cards. Shown in the processing record sheet. */
 @Composable
 internal fun TranscriptPipelineNote(asr: String, diarization: String) {
     val pal = LocalPrimeMinutesPalette.current
@@ -380,12 +347,13 @@ internal fun CollapsibleMarkdown(
     val pal = LocalPrimeMinutesPalette.current
     var expanded by androidx.compose.runtime.saveable.rememberSaveable(sessionId.ifEmpty { text }, isStreaming) { mutableStateOf(isStreaming) }
     var overflowed by remember(text) { mutableStateOf(false) }
-    Text(
+    studio.primeminutes.ui.CiteText(
         // Speaker names (already resolved from the model's S1, S2) in their transcript colour.
         studio.primeminutes.ui.colorSpeakerNames(
             renderMarkdown(text, anchorColor = if (onSeek != null) pal.Slate400 else null, onSeek = onSeek),
             studio.primeminutes.ui.LocalSpeakerNames.current,
         ) { id -> Color(speakerColorOn(id, pal.isDark)) },
+        anchorColor = if (onSeek != null) pal.Slate400 else null,
         style = MaterialTheme.typography.bodyMedium,
         color = pal.Slate200,
         maxLines = if (expanded) Int.MAX_VALUE else collapsedMaxLines,
@@ -468,6 +436,8 @@ internal fun LineMenu(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onSplit: (() -> Unit)? = null,
+    /** Shows the boundary handles between speakers (hidden while reading). */
+    onAdjustSpeakers: (() -> Unit)? = null,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val open = expanded
@@ -484,6 +454,11 @@ internal fun LineMenu(
                 text = { Text(stringResource(R.string.line_split)) },
                 leadingIcon = { Icon(Icons.Filled.UnfoldMore, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 onClick = { onExpandedChange(false); onSplit() },
+            )
+            if (onAdjustSpeakers != null) DropdownMenuItem(
+                text = { Text(stringResource(R.string.menu_adjust_speakers)) },
+                leadingIcon = { Icon(Icons.Filled.UnfoldMore, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = { onExpandedChange(false); onAdjustSpeakers() },
             )
             if (others.isEmpty()) return@DropdownMenu
             HorizontalDivider()
@@ -834,6 +809,7 @@ internal fun UtteranceRow(
     onReassignLine: (Int) -> Unit,
     onMergeSpeaker: (Int) -> Unit,
     onSplitLine: (() -> Unit)? = null,
+    onAdjustSpeakers: (() -> Unit)? = null,
     topPadding: Dp? = null,
     /** False while a run rewrites the transcript: the line menu and the speaker name are off (an edit would be lost). */
     editable: Boolean = true,
@@ -855,7 +831,7 @@ internal fun UtteranceRow(
             .drawBehind {
                 // Playing line: a neutral wash (the text colour at low alpha) — never a hue, which
                 // a speaker could also own; the speaker rail above stays untouched.
-                if (active) drawRect(pal.Slate200.copy(alpha = if (pal.isEink) 0.12f else 0.07f))
+                if (active) drawRect(pal.playingLineWash())
             }
             .padding(vertical = 4.dp, horizontal = 10.dp),
     ) {
@@ -913,7 +889,7 @@ internal fun UtteranceRow(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (label != null && utt.speaker != null) {
                         TranscriptSpeakerChip(
-                            label, utt.speaker,
+                            label, utt.speaker, playing = active,
                             onClick = if (editable) ({ onBeginSpeakerEdit(utt.speaker) }) else null,
                         )
                         Spacer(Modifier.width(6.dp))
@@ -932,7 +908,8 @@ internal fun UtteranceRow(
                     color = pal.Slate200,
                 )
                 LineMenu(utt.speaker, speakerIds, speakerNames, onBeginEdit, onReassignLine, onMergeSpeaker,
-                    expanded = menuOpen && editable, onExpandedChange = { menuOpen = it }, onSplit = onSplitLine)
+                    expanded = menuOpen && editable, onExpandedChange = { menuOpen = it }, onSplit = onSplitLine,
+                    onAdjustSpeakers = onAdjustSpeakers)
             }
         }
     }
@@ -943,7 +920,7 @@ internal fun UtteranceRow(
  * saved-meeting transcript: the name in bold in the speaker's colour on a 15 % wash of it.
  */
 @Composable
-internal fun TranscriptSpeakerChip(label: String, speaker: Int, onClick: (() -> Unit)? = null) {
+internal fun TranscriptSpeakerChip(label: String, speaker: Int, playing: Boolean = false, onClick: (() -> Unit)? = null) {
     val pal = LocalPrimeMinutesPalette.current
     val color = Color(speakerColorOn(speaker, pal.isDark))
     Text(
@@ -953,7 +930,7 @@ internal fun TranscriptSpeakerChip(label: String, speaker: Int, onClick: (() -> 
         fontWeight = FontWeight.Bold,
         modifier = Modifier.clip(RoundedCornerShape(6.dp))
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .background(color.copy(alpha = 0.15f))
+            .background(pal.speakerChipFill(color, playing))
             .padding(horizontal = 6.dp, vertical = 1.dp),
     )
 }
@@ -1027,8 +1004,10 @@ internal fun SpeakerTag(
     onCommit: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
-    val color = Color(speakerColorOn(speakerId, LocalPrimeMinutesPalette.current.isDark))
-    val bg = color.copy(alpha = 0.18f)
+    val pal = LocalPrimeMinutesPalette.current
+    val color = Color(speakerColorOn(speakerId, pal.isDark))
+    // Opaque: the line being renamed may be the playing one, and its border already marks the tag.
+    val bg = pal.speakerChipFill(color, playing = true)
     if (!editing) {
         Surface(
             color = bg,

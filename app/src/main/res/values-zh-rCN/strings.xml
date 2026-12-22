@@ -9,8 +9,8 @@
     <!-- Empty / home state -->
     <string name="empty_status">请选择音频文件以开始。</string>
     <string name="status_stopped">已停止</string>
-    <string name="empty_headline">完全离线转录与摘要</string>
-    <string name="empty_subtitle">添加音频文件、录制会议，或找一集 Podcast 开始。</string>
+    <string name="empty_headline">完全离线转写与摘要</string>
+    <string name="empty_subtitle">添加音频文件、录制会议，或找一集播客开始。</string>
     <!-- Value pillars on the home screen -->
     <string name="pillar_private_title">隐私至上</string>
     <string name="pillar_private_desc">音频永不离开您的设备</string>
@@ -21,15 +21,15 @@
 
     <!-- Source bar / add-source sheet -->
     <string name="add_audio">添加音频</string>
-    <string name="re_transcribe">重新转录</string>
+    <string name="re_transcribe">重新转写</string>
     <string name="re_summarize">重新摘要</string>
     <string name="stop">停止</string>
     <string name="stop_resumable">停止（可继续处理）</string>
     <string name="source_audio_file">导入</string>
     <string name="source_audio_file_desc">音频、视频或 .pmin 会议；可从 Google Drive / Dropbox / OneDrive 选文件</string>
     <string name="source_record">录音</string>
-    <string name="source_record_desc">实时提取并转录</string>
-    <string name="source_podcast">Podcast</string>
+    <string name="source_record_desc">实时提取并转写</string>
+    <string name="source_podcast">播客</string>
     <string name="source_podcast_desc">搜索并下载单集</string>
 
     <!-- Settings -->
@@ -58,7 +58,7 @@
     <string name="settings_asr_latency_accurate">最准确</string>
     <string name="settings_asr_latency_hint">说话后文字出现所需的时间。延迟越长，文字越准确（实时显示与保存的转写文本均是）。选择新的延迟会在后台下载对应的语音模型（约 155 MB），下载完成前仍使用当前的模型。</string>
     <string name="lang_auto">跟随系统</string>
-    <string name="settings_language_hint">同时决定界面语言，以及转写文本、摘要与笔记使用的字体（繁体或简体）。</string>
+    <string name="settings_language_hint">同时设置界面语言，以及新生成转写文本、摘要与标题的繁简字体。</string>
     <string name="settings_language">语言</string>
     <string name="settings_storage">存储空间</string>
     <string name="storage_total">设备上的模型：%1$s</string>
@@ -67,7 +67,7 @@
     <string name="storage_delete">删除模型</string>
     <string name="storage_delete_title">删除这个模型？</string>
     <string name="storage_delete_body">%1$s（%2$s）下次使用时会重新下载。</string>
-    <string name="model_kind_asr">转录模型</string>
+    <string name="model_kind_asr">语音识别模型（含说话人区分）</string>
     <string name="model_kind_llm">摘要模型</string>
     <string name="model_kind_embed">搜索模型</string>
     <string name="model_kind_other">其他</string>
@@ -77,13 +77,13 @@
     <!-- Model option card -->
 
     <!-- Podcast -->
-    <string name="podcast_transcribe">转录</string>
-    <string name="podcast_search_hint">搜索 Podcast</string>
+    <string name="podcast_transcribe">转写</string>
+    <string name="podcast_search_hint">搜索播客</string>
     <string name="podcast_search">搜索</string>
 
     <string name="dl_fetch_failed">无法下载这个项目</string>
-    <string name="podcast_failed">Podcast 请求失败</string>
-    <string name="podcast_no_series">找不到 Podcast 节目。换个说法或用更短的词试试。</string>
+    <string name="podcast_failed">播客请求失败</string>
+    <string name="podcast_no_series">找不到播客节目。换个说法或用更短的词试试。</string>
     <string name="podcast_no_episodes">此节目没有可下载的单集。</string>
     <string name="settings_inference_failed">基准测试失败，保留先前结果</string>
 
@@ -119,7 +119,7 @@
     <string name="status_done">完成</string>
     <string name="status_no_speech">未检测到语音</string>
     <string name="transcript_empty_title">还没有转写文本</string>
-    <string name="transcript_empty">尚无转录文字——处理完成后会显示在这里。</string>
+    <string name="transcript_empty">尚无转写文字——处理完成后会显示在这里。</string>
     <string name="status_transcript_lines">转写文本：%d 行</string>
     <string name="status_transcript_lines_speakers">转写文本：%1$d 行，%2$d 位说话人</string>
     <string name="status_error">错误：%1$s</string>
@@ -129,8 +129,8 @@
     <string name="resummary_done">新摘要已完成。</string>
     <string name="undo">撤销</string>
     <string name="deleted_one">已删除“%s”</string>
-    <string name="deleted_many">已删除 %d 个场次</string>
-    <string name="svc_asr_model_corrupt">语音模型无法加载，文件可能不完整，已自动清除；请点“重试”重新下载。</string>
+    <string name="deleted_many">已删除 %d 场会议</string>
+    <string name="svc_asr_model_corrupt">语音识别模型文件不完整，已自动清除；请点“重试”重新下载。</string>
     <string name="mic_permission_required">录音需要麦克风权限</string>
 
     <!-- Foreground-service notifications -->
@@ -157,24 +157,24 @@
     <string name="update_check_failed">无法检查更新</string>
 
     <!-- Session as a self-describing .ogg + share -->
-    <string name="session_save_m4a">保存场次（.m4a）</string>
-    <string name="session_share_m4a">分享场次（.m4a）</string>
-    <string name="session_saved">场次已保存</string>
+    <string name="session_save_m4a">保存会议（.m4a）</string>
+    <string name="session_share_m4a">分享会议（.m4a）</string>
+    <string name="session_saved">会议已保存</string>
     <string name="session_saved_as">已保存 %1$s</string>
     <string name="session_saved_partial">已保存 %1$s — 转写文本太大无法内嵌；仅含音频与摘要</string>
-    <string name="session_save_failed">无法保存场次</string>
-    <string name="session_open_failed">无法打开场次</string>
-    <string name="session_share_failed">无法分享场次</string>
+    <string name="session_save_failed">无法保存会议</string>
+    <string name="session_open_failed">无法打开会议</string>
+    <string name="session_share_failed">无法分享会议</string>
     <string name="summary_copied">已复制摘要</string>
     <string name="cd_copy_summary">复制摘要</string>
-    <string name="exporting">正在导出场次…</string>
+    <string name="exporting">正在导出会议…</string>
     <string name="exporting_hint">将在后台继续完成，您可以继续使用应用程序</string>
     <string name="export_heading_summary">摘要</string>
     <string name="export_heading_transcript">转写文本</string>
     <string name="status_importing">正在导入分享的音频…</string>
     <string name="import_failed">无法导入该文件</string>
     <string name="recent_sessions">最近</string>
-    <string name="recent_untitled">未命名场次</string>
+    <string name="recent_untitled">未命名会议</string>
     <string name="search_transcript">搜索转写文本</string>
     <string name="search_transcript_hint">搜索转写文本…</string>
     <string name="search_match_count">%1$d / %2$d</string>
@@ -183,7 +183,7 @@
     <string name="search_next">下一个</string>
     <string name="search_close">关闭搜索</string>
     <string name="search_more_cd">更多搜索选项</string>
-    <string name="svc_transcribing">转录中…</string>
+    <string name="svc_transcribing">转写中…</string>
     <string name="action_items_copied">已复制待办事项</string>
     <string name="cd_line_actions">此句操作</string>
     <string name="speaker_move_line">将此句移至</string>
@@ -191,12 +191,12 @@
     <string name="speaker_merged">已合并说话人</string>
     <string name="speaker_line_moved">已移动此行</string>
     <plurals name="status_session_loaded">
-        <item quantity="other">已加载场次 — %d 行</item>
+        <item quantity="other">已加载会议 — %d 行</item>
     </plurals>
 
     <!-- 背景可靠性（設定區） -->
     <string name="settings_background">后台可靠性</string>
-    <string name="bg_explainer">转录与摘要在屏幕关闭时仍会继续。若设备将其暂停或冻结，请于下方授予例外。</string>
+    <string name="bg_explainer">转写与摘要在屏幕关闭时仍会继续。若设备将其暂停或冻结，请于下方授予例外。</string>
     <string name="bg_battery_exempt">已略过电池优化 ✓</string>
     <string name="bg_battery_optimized">电池优化仍启用中 — 屏幕关闭时的处理可能被暂停。</string>
     <string name="bg_allow">允许后台运行</string>
@@ -205,17 +205,18 @@
 
     <!-- 中斷錄音的復原 -->
     <string name="recover_title">要复原中断的录音吗？</string>
-    <string name="recover_message">一段 %s 的录音在完成前被中断。要立即完成转录吗？</string>
-    <string name="recover_finish">完成转录</string>
+    <string name="recover_message">一段 %s 的录音在完成前被中断。要立即完成转写吗？</string>
+    <string name="recover_finish">完成转写</string>
     <string name="recover_discard">丢弃</string>
-    <string name="resume_prompt_title">继续中断的场次？</string>
+    <string name="resume_prompt_title">继续中断的会议？</string>
     <string name="resume_prompt_message">“%s”在完成前被中断。要从中断处继续吗？</string>
     <string name="resume_prompt_later">稍后</string>
     <string name="recover_import_title">要完成中断的导入吗？</string>
-    <string name="recover_import_message">“%s”在导入完成前被中断。要立即转录吗？</string>
+    <string name="recover_import_message">“%s”在导入完成前被中断。要立即转写吗？</string>
 
     <!-- Batch recording: "Next talk" + deferred processing queue -->
-    <string name="cd_next_talk">下一场（保存并开始下一段录音）</string>
+    <string name="cd_next_talk">分段另存（保存并开始下一段录音）</string>
+    <string name="split_next_hint">保存当前录音，并立即开始新的一场</string>
     <string name="status_saved_for_later">录音已保存——稍后可从“添加音频”进行处理</string>
     <string name="source_process_all">处理待办（%d）</string>
     <string name="svc_processing_queue">正在处理 %1$s（剩余 %2$d）</string>
@@ -224,21 +225,27 @@
     <string name="svc_paused_time_limit">处理已因系统时间限制而暂停——重新打开 Prime Minutes 即可继续。</string>
 
     <string name="library_empty">尚无录音——每段录音都会自动保存在这里。</string>
-    <string name="first_run_download_notice">第一次录音会下载语音与摘要模型（%1$s），建议使用 Wi‑Fi。</string>
+    <string name="first_run_download_notice">只需下载一次（%1$s），之后所有会议皆在本机离线转写与摘要（建议使用 Wi-Fi）。</string>
+    <string name="first_run_download_notice_speech">只需下载一次（%1$s），之后所有会议皆在本机离线转写（建议使用 Wi-Fi）。</string>
 
     <!-- Studio refonte -->
     <string name="back">返回</string>
     <string name="capture_title">录音</string>
-    <string name="capture_next_talk">下一场</string>
+    <string name="capture_next_talk">分段另存</string>
     <string name="capture_stop">停止并保存</string>
-    <string name="capture_listening_hint">正在聆听，说话后逐字稿会出现在这里</string>
+    <string name="capture_listening_hint">正在聆听，说话后转写文本会实时显示于此。</string>
+    <string name="menu_adjust_speakers_done">完成调整</string>
+    <string name="menu_adjust_speakers">调整说话人分段</string>
+    <string name="pill_waiting_models">等待模型</string>
+    <string name="waiting_models_hint">录音已保存，语音模型下载完成后即会转写。</string>
+    <string name="capture_offline_banner">正在离线录音，模型下载完成后自动转写。</string>
     <string name="capture_jump_latest">最新</string>
     <string name="menu_show_meters">显示性能信息</string>
     <string name="a11y_rec_pill">录音中，已录 %1$d 分 %2$d 秒</string>
-    <string name="capture_warn_heat">手机温度偏高：录音不受影响，逐字稿可能变慢</string>
-    <string name="capture_warn_memory">内存不足：逐字稿跟不上时，请关闭其他 App</string>
+    <string name="capture_warn_heat">手机温度偏高：录音不受影响，实时转写可能变慢。</string>
+    <string name="capture_warn_memory">内存不足：实时转写跟不上时，请关闭其他应用。</string>
     <string name="capture_warn_battery">电量偏低：请接上充电器，以免录音中断</string>
-    <string name="capture_warn_load">处理器满载：逐字稿可能延迟</string>
+    <string name="capture_warn_load">处理器满载：实时转写可能延迟。</string>
     <string name="capture_warn_mic">麦克风被中断了：可能有其他 App 正在使用</string>
     <string name="capture_warn_storage">存储空间快满了（不到 500 MB）</string>
     <string name="studio_return_capture">录音中…（返回）</string>
@@ -251,7 +258,7 @@
 
     <string name="studio_processing_banner">%s（点击实时查看）</string>
 
-    <string name="studio_search_hint">搜索会议、主题、“谁说过…”</string>
+    <string name="studio_search_hint">搜索会议、主题或关键词…</string>
     <string name="search_semantic_download">按语义搜索 — 下载模型（%1$s）</string>
     <string name="search_semantic_downloading">正在下载搜索模型… %1$d%%</string>
     <string name="search_semantic_marker">≈</string>
@@ -275,15 +282,17 @@
     <string name="tab_summary">摘要</string>
     <string name="tab_transcript">转写文本</string>
     <string name="summary_pending_hint">尚无摘要——处理完成后会显示在这里。</string>
-    <string name="summary_missing_hint">此场次没有摘要——可从菜单选“重新摘要”再试一次。</string>
+    <string name="summary_missing_hint">此会议尚无摘要，可从右上角菜单点选“重新摘要”。</string>
+    <string name="cd_dismiss">关闭</string>
+    <string name="summary_english_notice">英文会议目前以中文生成摘要；如需英文问答，可使用“提问”。</string>
     <string name="summary_unsupported_hint">这台手机不提供摘要：摘要需要 %1$d GB 以上内存。转写文本已保存。</string>
 
     <string name="mic_capture_failed">麦克风失效——未录到任何声音。请关闭其他使用麦克风的 App 后重试。</string>
     <string name="rec_storage_failed">录音已停止——存储空间已满。请释出空间后再试。</string>
 
-    <string name="notif_session_ready">场次已完成</string>
+    <string name="notif_session_ready">会议已完成</string>
 
-    <string name="delete_confirm_many">确定要永久删除 %d 个场次吗？音频与转写文本都会被移除。</string>
+    <string name="delete_confirm_many">确定要永久删除 %d 场会议吗？音频与转写文本都会被移除。</string>
     <string name="selection_count">已选择 %d 个</string>
     <string name="select_all">全选</string>
     <string name="cd_exit_selection">结束选择</string>
@@ -293,11 +302,12 @@
     <string name="cd_manage">管理</string>
     <string name="action_watch_live">实时查看</string>
     <string name="filter_all">全部（%d）</string>
-    <string name="filter_new">新（%d）</string>
+    <string name="filter_new">未读（%d）</string>
+    <string name="filter_unread_name">未读</string>
     <string name="filter_done">已完成（%d）</string>
     <string name="import_confirm_title">导入这个文件？</string>
-    <string name="import_confirm_recording">录音进行中。导入会先停止并保存录音，再转录分享的文件。</string>
-    <string name="import_confirm_running">处理进行中。导入会暂停当前的处理，先转录分享的文件，完成后自动继续处理暂停的会议。</string>
+    <string name="import_confirm_recording">录音进行中。导入会先停止并保存录音，再转写分享的文件。</string>
+    <string name="import_confirm_running">处理进行中。导入会暂停当前的处理，先转写分享的文件，完成后自动继续处理暂停的会议。</string>
     <string name="import_confirm_ok">导入</string>
     <string name="svc_preparing">准备中…</string>
     <string name="svc_processing">处理中…</string>
@@ -325,7 +335,7 @@
     <string name="studio_empty_import">添加音频文件</string>
     <string name="export_interrupted">导出中断，请再试一次。</string>
     <string name="export_heading_actions">待办事项</string>
-    <string name="asr_language_changed">语言已变更 —— 请用“重新转录”（⋮ 菜单）应用。</string>
+    <string name="asr_language_changed">语言已变更 —— 请用“重新转写”（⋮ 菜单）应用。</string>
     <string name="err_no_audio_source">没有音频来源</string>
     <string name="err_open_file">无法打开文件</string>
     <string name="err_no_decoder">此设备无法解码 %1$s 音频（没有对应的解码器）</string>
@@ -344,11 +354,14 @@
     <string name="ask_thinking">思考中…</string>
     <string name="ask_busy">请等当前的录音、转写或摘要完成后再提问。</string>
     <string name="ask_no_model">尚未下载摘要模型（设置 › 存储空间）。</string>
-    <string name="ask_failed">提问失败：%1$s</string>
+    <string name="ask_search_instead">搜索转写文本</string>
+    <string name="ask_unsupported_ram">提问功能需要 %1$d GB 以上内存；你仍可搜索所有转写文本内容。</string>
+    <string name="ask_failed">这次无法回答，请再试一次。</string>
+    <string name="ask_error_context">提问范围超出本机内存上限，请缩小筛选范围或改针对单场会议提问。</string>
     <string name="ask_cancel">停止</string>
     <string name="ask_followup_hint">继续提问…</string>
     <string name="ask_sources">出处</string>
-    <string name="ask_disclaimer">回答由设备上的小模型生成，可能有误——点出处即可核对。</string>
+    <string name="ask_disclaimer">回答由本机模型离线生成，请点按出处核对转写原文。</string>
     <string name="agent_simple_listening">边录音边阅读转写文本</string>
     <string name="settings_reader_model">摘要模型</string>
     <string name="reader_model_e2b">移动版 E2B</string>
@@ -358,10 +371,10 @@
     <string name="reader_model_e4b_ram">Prime4 需要 8 GB 内存的手机。</string>
     <string name="reader_model_prime6">Prime6（v6）</string>
     <string name="reader_model_prime6_2gb">Prime6-2GB（v6）</string>
-    <string name="reader_model_prime6_hint">Prime6（v6）：录音时就开始读逐字稿，一次写出整场会议的摘要。Prime6-2GB 可在所有支持的手机上运行；Prime6-3.5GB 提供给 %1$d GB 以上内存的手机。</string>
+    <string name="reader_model_prime6_hint">Prime6（v6）：录音时就开始读转写文本，一次写出整场会议的摘要。Prime6-2GB 可在所有支持的手机上运行；Prime6-3.5GB 提供给 %1$d GB 以上内存的手机。</string>
     <string name="reader_model_prime6_pending">尚未开放。</string>
     <string name="reader_model_rc2">Prime6 v2</string>
-    <string name="reader_model_rc2_hint">Prime6 v2：录音时就开始读逐字稿，一次写出整场会议的摘要。需要 %1$d GB 以上内存的手机。</string>
+    <string name="reader_model_rc2_hint">Prime6 v2：录音时就开始读转写文本，一次写出整场会议的摘要。需要 %1$d GB 以上内存的手机。</string>
     <string name="reader_model_unsupported">这台手机的内存不到 %1$d GB：会议只会转写成文本，不会生成摘要。</string>
     <string name="svc_summary_unsupported">此手机不支持摘要（需 %1$d GB 内存）——转写文本已保存</string>
     <string name="summary_no_notes">这段录音没有需要记下的决议、待办或数字。</string>
@@ -384,18 +397,31 @@
     <string name="dl_consent_total">需下载 %1$s</string>
     <string name="dl_consent_speech">• 语音识别模型：%1$s</string>
     <string name="dl_consent_reader">• 摘要模型：%1$s</string>
-    <string name="dl_consent_body">只需下载一次，之后所有会议都在这台手机上离线转写与摘要。</string>
+    <string name="dl_consent_ask">• 提问（向会议发问）：之后另外下载 %1$s</string>
+    <string name="dl_consent_search">会议搜索另需约 %1$s，可另行下载。</string>
+    <string name="dl_consent_body">只需下载一次，之后所有会议皆在本机离线转写与摘要（建议使用 Wi-Fi）。</string>
     <string name="dl_consent_body_speech">只需下载一次，之后所有会议都在这台手机上离线转写。这台手机的内存不足以生成摘要，会议只会保存转写文本。</string>
-    <string name="dl_consent_metered">当前未连接 Wi‑Fi，下载可能会使用移动数据。</string>
+    <string name="dl_consent_metered">当前未连接 Wi-Fi，下载可能会使用移动数据。</string>
     <string name="dl_consent_now">立即下载</string>
-    <string name="dl_consent_wifi_only">仅限 Wi‑Fi</string>
+    <string name="dl_consent_wifi_only">连上 Wi-Fi 时自动下载</string>
     <string name="dl_consent_later">稍后</string>
-    <string name="dl_consent_waiting_wifi">连接 Wi‑Fi 后会自动下载模型。</string>
+    <string name="dl_consent_waiting_wifi">连接 Wi-Fi 后会自动下载模型。</string>
     <string name="dl_prefetching">正在下载模型…</string>
     <string name="dl_paused">下载已暂停 · 会自动继续</string>
     <string name="dl_resume">继续</string>
     <string name="dl_waiting">等待下载</string>
     <string name="dl_failed_reason">下载失败：%1$s</string>
+    <string name="notif_channel_alerts">处理完成与关键词提醒</string>
+    <string name="notif_channel_recording">录音与后台处理</string>
+    <string name="dl_open_storage">管理存储空间</string>
+    <string name="dl_retry">重试</string>
+    <string name="dl_error_generic">下载未能完成，请重试。</string>
+    <string name="dl_error_corrupt">下载的文件已损坏并移除，请重试。</string>
+    <string name="dl_error_not_found">此模型文件已无法获取，请更新应用。</string>
+    <string name="dl_error_server">下载服务器响应异常，请稍后再试。</string>
+    <string name="dl_error_storage">存储空间不足，无法下载。请清理出空间后重试。</string>
+    <string name="dl_error_network">网络出现问题，请检查连接后重试。</string>
+    <string name="storage_insufficient">存储空间不足，无法下载%1$s：需要 %2$s 可用空间（当前剩余 %3$s）。请释放空间后重试。</string>
     <string name="dl_downloaded_ready">已下载 · 点按开始处理</string>
     <string name="dl_will_start">已下载，当前的工作完成后开始处理</string>
     <string name="cd_status_downloading">下载中</string>
@@ -409,7 +435,7 @@
     <string name="speaker_merge_confirm">将“%1$s”合并至“%2$s”？其所有语句都会改为 %2$s。</string>
     <string name="speaker_merge">合并</string>
     <string name="bg_long_job_title">让长时间工作持续运行？</string>
-    <string name="bg_long_job_message">屏幕关闭时，长篇转录需要一段时间。部分手机（Samsung、小米…）会冻结未排除电池优化的 App，工作会停到你再次打开 App 为止。要允许 Prime Minutes 在后台不受限制地运行吗？</string>
+    <string name="bg_long_job_message">屏幕关闭时，长篇转写需要一段时间。部分手机（Samsung、小米…）会冻结未排除电池优化的 App，工作会停到你再次打开 App 为止。要允许 Prime Minutes 在后台不受限制地运行吗？</string>
     <string name="bg_long_job_allow">允许</string>
     <string name="bg_long_job_not_now">暂时不要</string>
     <!-- 说话人名录（docs/design/speaker-tags.md） -->
@@ -531,7 +557,7 @@
     <string name="boundary_apply">应用</string>
     <string name="cd_boundary_marker">分界线</string>
     <string name="redo">重做</string>
-    <string name="boundary_state">%1$s 从「%2$s」开始</string>
+    <string name="boundary_state">%1$s 从“%2$s”开始</string>
     <string name="boundary_new_speaker">新说话人</string>
     <!-- People as contacts, Email participants (docs/design/speaker-contacts.md) -->
     <string name="contact_card_title">联系人</string>
@@ -566,12 +592,12 @@
     <string name="ask_meeting_query">问这场会议：“%1$s”</string>
     <string name="ask_meeting_stage_searching">正在搜索这场会议… %1$d 秒</string>
     <string name="ask_meeting_earlier">先前的问题</string>
-    <string name="ask_meeting_clear">清除这场会议的问答</string>
+    <string name="ask_meeting_clear">清除这场会议的提问记录</string>
     <string name="ask_meeting_clear_body">这场会议之前的问题和回答都会被删除，删除后无法恢复。</string>
     <string name="ask_meeting_clear_action">清除</string>
     <string name="ask_reset">新对话</string>
     <string name="search_results_notes">AI 摘要</string>
-    <string name="search_results_transcript">逐字稿</string>
+    <string name="search_results_transcript">转写文本</string>
     <string name="search_results_show">显示结果列表</string>
     <string name="search_results_hide">隐藏结果列表</string>
     <string name="search_results_more">前 %1$d 条结果</string>
@@ -613,10 +639,10 @@
     <string name="sub_last_checked">上次检查：%1$s</string>
     <string name="sub_never_checked">尚未检查</string>
     <string name="sub_new">新集</string>
-    <string name="sub_download">下载并转录</string>
+    <string name="sub_download">下载并转写</string>
     <string name="sub_imported">已导入</string>
     <string name="sub_queued">已加入队列 · 处理中</string>
-    <string name="sub_open">打开场次</string>
+    <string name="sub_open">打开会议</string>
     <string name="sub_error">订阅来源失效：%1$s</string>
     <string name="sub_err_gone">订阅已失效 · 来源已移除</string>
     <string name="sub_err_paywalled">此节目需要订阅服务，无法在 App 内获取</string>
@@ -625,9 +651,9 @@
     <string name="sub_err_retry">上次检查失败 · 稍后自动重试</string>
     <string name="sub_no_space">空间不足 · 等待空间</string>
     <string name="sub_delete">删除订阅</string>
-    <string name="sub_delete_note">只移除订阅，已下载的场次保留。</string>
+    <string name="sub_delete_note">只移除订阅，已下载的会议保留。</string>
     <string name="sub_deleted">已删除订阅</string>
-    <string name="sub_already">已在场次库 · 打开该场次</string>
+    <string name="sub_already">已在会议列表 · 打开该会议</string>
     <string name="sub_pause">暂停订阅</string>
     <string name="sub_resume">继续订阅</string>
     <string name="sub_paused">已暂停 · 不会检查新集数</string>
@@ -636,24 +662,24 @@
     <string name="sub_paste">粘贴 RSS 链接</string>
     <string name="sub_paste_hint">RSS 链接网址</string>
     <string name="sub_preview">预览</string>
-    <string name="sub_empty">尚未订阅节目，到 ＋ → Podcast 搜索订阅。</string>
+    <string name="sub_empty">尚未订阅节目，到 ＋ →播客搜索订阅。</string>
     <string name="sub_more">更多操作</string>
     <plurals name="sub_new_count">
         <item quantity="other">%d 集新</item>
     </plurals>
     <string name="share_preparing">正在准备会议…</string>
-    <string name="share_dup_title">资料库中已有这场会议</string>
-    <string name="share_dup_message">“%1$s”已在你的资料库中。</string>
+    <string name="share_dup_title">会议列表中已有此会议</string>
+    <string name="share_dup_message">“%1$s”已在你的会议列表中。</string>
     <string name="share_dup_open">打开现有的</string>
     <string name="share_dup_copy">保留副本</string>
     <string name="share_too_new">这场会议来自较新版本的 Prime Minutes。请更新 App 以还原；目前先以一般音频导入。</string>
     <string name="share_not_meeting">这个文件不是 Prime Minutes 会议。</string>
-    <string name="share_received">已收到会议并加入资料库</string>
+    <string name="share_received">已收到会议并加入会议列表</string>
     <string name="share_hint_original">会议已存入 Prime Minutes，可以删除“下载”中的原始文件。</string>
     <string name="confirm_resummarize_title">要替换你编辑过的摘要吗？</string>
     <string name="confirm_resummarize_body">你改过摘要或待办事项。重新摘要会写出新的内容替换它们（完成后仍可立即撤销）。</string>
     <string name="confirm_retranscribe_title">要舍弃你修改的转写文本吗？</string>
-    <string name="confirm_retranscribe_body">你修正过部分段落的文字。重新转录会依录音重写整份转写文本，这些修正将会丢失。</string>
+    <string name="confirm_retranscribe_body">你修正过部分段落的文字。重新转写会依录音重写整份转写文本，这些修正将会丢失。</string>
     <!-- Online-import notice, unsupported video links, sharing an online-sourced meeting, licenses -->
     <string name="import_video_unsupported">已不再支持导入 YouTube 和 PeerTube</string>
     <string name="link_unsupported_title">不支持视频链接</string>
@@ -665,30 +691,30 @@
     <string name="about_licenses_desc">应用内含的组件及其许可</string>
     <!-- Library by source (filters, podcast rows, channel page) -->
     <string name="filter_meetings">会议（%d）</string>
-    <string name="filter_podcasts">Podcast（%d）</string>
+    <string name="filter_podcasts">播客（%d）</string>
     <string name="filter_received">收到的（%d）</string>
     <string name="label_received">收到的</string>
-    <string name="podcasts_other">其他 Podcast</string>
-    <string name="channel_in_library">场次库有 %d 集</string>
+    <string name="podcasts_other">其他播客</string>
+    <string name="channel_in_library">会议列表有 %d 集</string>
     <string name="channel_section_new">节目新集数</string>
-    <string name="channel_section_library">在场次库</string>
+    <string name="channel_section_library">在会议列表</string>
     <string name="channel_feed_collapse">收起</string>
     <plurals name="channel_feed_show_all">
         <item quantity="other">显示全部 %d 集</item>
     </plurals>
     <string name="cd_open_channel">打开节目页</string>
-    <string name="cd_channel_group">%1$s，场次库有 %2$d 集</string>
+    <string name="cd_channel_group">%1$s，会议列表有 %2$d 集</string>
     <string name="cd_filter_sources">按来源筛选</string>
     <!-- Share sheet (spec v2) -->
     <string name="share_title">分享</string>
     <string name="share_what">内容</string>
     <string name="share_where">发送到</string>
     <string name="share_what_session">整场会议（.pmin）</string>
-    <string name="share_what_session_desc">录音、逐字稿、说话人、摘要、待办和笔记，可在 Prime Minutes 打开。</string>
-    <string name="share_what_pdf">摘要＋逐字稿</string>
-    <string name="share_what_pdf_desc">摘要和待办事项都链接到它引用的逐字稿段落。</string>
+    <string name="share_what_session_desc">包含录音、说话人转写文本与摘要，可在 Prime Minutes 直接打开。</string>
+    <string name="share_what_pdf">摘要＋转写文本</string>
+    <string name="share_what_pdf_desc">摘要附带时间标记，并链接至引用的转写文本段落。</string>
     <string name="share_what_audio">只有录音（.m4a）</string>
-    <string name="share_what_audio_desc">只有录音，没有逐字稿。</string>
+    <string name="share_what_audio_desc">仅含录音，不含转写文本。</string>
     <string name="share_attach_audio">附上录音（%1$s）</string>
     <string name="share_hint_voices">含所有与会者的声音。</string>
     <string name="share_hint_copyright">这段音频的版权属于发布者，请确认你有权分享。</string>
@@ -697,7 +723,7 @@
     <string name="share_where_mail">电子邮件</string>
     <string name="share_where_mail_desc">打开邮件 App，文件已附上</string>
     <string name="share_mail_too_big">超过 25 MB，很多邮件服务器会拒收。可改用附近分享。</string>
-    <string name="share_mail_body">附件是 Prime Minutes 的会议「%1$s」。</string>
+    <string name="share_mail_body">附件是 Prime Minutes 的会议“%1$s”。</string>
     <string name="share_mail_none">没有可以打开的邮件 App。</string>
     <string name="share_other_apps">其他 App…</string>
     <string name="share_nearby_missing">这台手机没有 Quick Share，请改选其他 App。</string>
@@ -707,7 +733,7 @@
     <string name="share_format_pdf">PDF</string>
     <string name="share_format_word">Word</string>
     <string name="bg_check_title">在后台检查新集数</string>
-    <string name="bg_check_hint">每天在 Wi‑Fi 下读取已订阅节目的 RSS（暂停的节目跳过），有新集时通知你。不会下载任何内容。</string>
+    <string name="bg_check_hint">每天在 Wi-Fi 下读取已订阅节目的 RSS（暂停的节目跳过），有新集时通知你。不会下载任何内容。</string>
     <string name="bg_check_no_notif">Prime Minutes 的通知已关闭：新集只会在节目列表显示徽章。</string>
     <string name="bg_check_channel">新集数</string>
     <plurals name="bg_check_found">
@@ -730,17 +756,17 @@
     <string name="alerts_show_line">显示那一行</string>
     <string name="alerts_dismiss">关闭</string>
     <!-- Redesign 2026-10 -->
-    <string name="dl_part_speech">语音识别＋讲者</string>
+    <string name="dl_part_speech">语音识别模型（含说话人区分）</string>
     <string name="dl_part_reader">摘要模型</string>
     <string name="dl_part_done">完成</string>
-    <string name="dl_part_ask">问答模型</string>
+    <string name="dl_part_ask">提问与搜索模型</string>
     <string name="dl_error_dismiss">好</string>
     <string name="settings_general">一般</string>
     <string name="settings_ai_group">AI 模型</string>
     <string name="agent_status_summary_done">AI 摘要已完成</string>
     <string name="cd_edit_summary">编辑摘要</string>
     <string name="library_title">会议</string>
-    <string name="agent_see_process">看过程</string>
+    <string name="agent_see_process">处理记录</string>
     <string name="agent_status_reading">AI 阅读中…</string>
     <string name="jump_now_playing">当前播放</string>
     <string name="share_go">分享…</string>
@@ -777,12 +803,12 @@
     <string name="coll_processing_episodes">处理中 %1$d 集 · %2$d%%</string>
     <string name="coll_processing_meetings">处理中 %1$d 场 · %2$d%%</string>
     <string name="coll_total">共 %s</string>
-    <string name="coll_empty">还没有会议。可以在这里录音或导入，或从资料库加入会议。</string>
+    <string name="coll_empty">还没有会议。可以在这里录音或导入，或从会议列表加入会议。</string>
     <string name="scope_label">范围：%s</string>
     <string name="cd_scope_clear">清除范围</string>
     <string name="scope_elsewhere">%d 笔在全部 ›</string>
     <string name="scope_search_all">在全部中搜索</string>
-    <string name="scope_none_here">此范围中找不到「%s」</string>
+    <string name="scope_none_here">此范围中找不到“%s”</string>
     <string name="search_all_hint">搜索全部 · %d 项</string>
     <string name="search_in_channel">在此频道中搜索…</string>
     <string name="search_in_collection">在此合集中搜索…</string>
@@ -798,9 +824,9 @@
     <string name="coll_move_note">已在其他合集的会议会被移过来（一场会议只属于一个合集）。</string>
     <string name="coll_rename">重命名合集</string>
     <string name="coll_delete">删除合集</string>
-    <string name="coll_delete_body">合集内的会议会留在资料库中。</string>
-    <string name="coll_added">已加入「%s」</string>
-    <string name="coll_suggest">「%2$s」%1$d 场相似，创建合集？</string>
+    <string name="coll_delete_body">合集内的会议会留在会议列表中。</string>
+    <string name="coll_added">已加入“%s”</string>
+    <string name="coll_suggest">“%2$s”%1$d 场相似，创建合集？</string>
     <string name="coll_create">创建</string>
     <string name="coll_skip">略过</string>
     <string name="coll_channel_info">频道信息</string>
@@ -808,14 +834,14 @@
     <string name="ask_scope_meeting">此会议</string>
     <string name="ask_scope_channel">此频道</string>
     <string name="ask_scope_collection">此合集</string>
-    <string name="ask_scope_podcasts">Podcast</string>
+    <string name="ask_scope_podcasts">播客</string>
     <string name="ask_scope_meetings">会议</string>
     <string name="ask_scope_received">收到的</string>
     <string name="ask_scope_all">全部</string>
     <string name="ask_scope_count">%1$s · %2$d</string>
     <string name="ask_scope_only">只根据这 %d 项回答</string>
     <string name="queue_running">处理中 · %1$s %2$d%%</string>
-    <string name="queue_paused">已暂停 · %d</string>
+    <string name="queue_paused">已暂停（%1$d 项）</string>
     <!-- Recording from outside the app: launcher shortcut, home-screen widget, Quick Settings tile. -->
     <string name="rec_entry_start">开始录音</string>
     <string name="rec_entry_stop">停止并保存</string>
@@ -823,32 +849,32 @@
     <string name="rec_entry_widget_description">录音按钮：点一下开始录音，再点一下停止并保存</string>
     <!-- Real-time summarization status & progressive reveal -->
     <string name="phase_chip_loading">载入模型</string>
-    <string name="phase_chip_transcribing">转录语音</string>
+    <string name="phase_chip_transcribing">转写语音</string>
     <string name="phase_chip_listening">实时阅读</string>
     <string name="phase_chip_deferred">省内存模式</string>
-    <string name="phase_chip_prefilling">阅读逐字稿</string>
+    <string name="phase_chip_prefilling">阅读转写文本</string>
     <string name="phase_chip_structuring">构思大纲</string>
     <string name="phase_chip_writing">撰写摘要</string>
     <string name="phase_chip_naming">生成标题</string>
     <string name="phase_chip_done">已完成</string>
     <string name="phase_chip_failed">处理失败</string>
     <string name="capture_strip_loading">正在载入本机 AI 模型…</string>
-    <string name="capture_strip_ready">准备就绪 — 将随录音实时阅读逐字稿</string>
-    <string name="capture_strip_listening">正在随录音实时阅读逐字稿</string>
-    <string name="capture_strip_listening_part">实时阅读逐字稿中 · 第 %1$d 段</string>
+    <string name="capture_strip_ready">准备就绪，将随录音实时阅读转写文本</string>
+    <string name="capture_strip_listening">正在随录音实时阅读转写文本</string>
+    <string name="capture_strip_listening_part">实时阅读转写文本中 · 第 %1$d 段</string>
     <string name="capture_strip_writing_part">正在完成第 %1$d 段摘要…</string>
     <string name="capture_strip_low_ram">为节省内存暂停实时阅读，停止录音后自动摘要</string>
-    <string name="top_status_transcribing">正在转录语音… %1$d%%</string>
-    <string name="top_status_prefilling">正在阅读逐字稿… %1$d%%</string>
-    <string name="top_status_prefilling_part">正在阅读逐字稿（第 %1$d/%2$d 段）… %3$d%%</string>
+    <string name="top_status_transcribing">正在转写语音… %1$d%%</string>
+    <string name="top_status_prefilling">正在阅读转写文本… %1$d%%</string>
+    <string name="top_status_prefilling_part">正在阅读转写文本（第 %1$d/%2$d 段）… %3$d%%</string>
     <string name="top_status_structuring">正在梳理重点架构… %1$d%%</string>
     <string name="top_status_writing_single">正在撰写会议摘要… %1$d%%</string>
     <string name="top_status_writing_brief">正在撰写重点简报摘要… %1$d%%</string>
     <string name="top_status_writing_part">正在撰写摘要（第 %1$d/%2$d 段）… %3$d%%</string>
     <string name="top_status_generating_title">正在生成会议标题… %1$d%%</string>
     <string name="top_status_finalizing">正在保存摘要…</string>
-    <string name="summary_line_transcribing">语音转录完成后将立即开始摘要…</string>
-    <string name="summary_line_prefilling">AI 正在阅读完整逐字稿…</string>
+    <string name="summary_line_transcribing">语音转写完成后将立即开始摘要…</string>
+    <string name="summary_line_prefilling">AI 正在阅读完整转写文本…</string>
     <string name="summary_line_structuring">AI 正在梳理议题与发言脉络…</string>
     <string name="summary_line_streaming">AI 正在实时撰写摘要…</string>
     <string name="summary_line_streaming_part">AI 正在撰写第 %1$d / %2$d 段摘要…</string>
@@ -856,16 +882,16 @@
     <string name="summary_line_done_single">本机完成摘要 · 耗时 %1$d 秒</string>
     <string name="summary_line_done_parts">本机完成摘要 · 共 %1$d 段 · 耗时 %2$d 秒</string>
     <string name="summary_action_info">处理信息</string>
-    <string name="summary_skeleton_asr_hint">语音转录完成后，摘要将在此实时逐段呈现。</string>
+    <string name="summary_skeleton_asr_hint">语音转写完成后，摘要将在此实时逐段呈现。</string>
     <string name="summary_skeleton_llm_hint">正在准备本机摘要内容…</string>
     <string name="summary_multipart_footer">正在接着撰写第 %1$d / %2$d 段…</string>
-    <string name="summary_failed_banner">摘要未完成（%1$s），逐字稿已完整保留。</string>
+    <string name="summary_failed_banner">摘要未完成（%1$s），转写文本已完整保留。</string>
     <string name="summary_failed_retry">重新生成摘要</string>
     <string name="run_info_title">本机 AI 摘要</string>
     <string name="run_info_offline_badge">100% 离线</string>
-    <string name="run_info_step_asr">语音转录完成</string>
-    <string name="run_info_step_asr_cached">使用已保存逐字稿</string>
-    <string name="run_info_step_prefill">已将逐字稿读入上下文</string>
+    <string name="run_info_step_asr">语音转写完成</string>
+    <string name="run_info_step_asr_cached">使用已保存转写文本</string>
+    <string name="run_info_step_prefill">已将转写文本读入上下文</string>
     <string name="run_info_prefill_meta">共 %1$d 段 · %2$d tokens</string>
     <string name="run_info_step_prefill_deferred">为节省内存，已延后至停止录音后处理</string>
     <string name="run_info_step_write">撰写摘要</string>

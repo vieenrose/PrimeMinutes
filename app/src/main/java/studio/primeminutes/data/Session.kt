@@ -38,55 +38,24 @@ fun speakerLabel(speakerId: Int?, names: SpeakerNames): String? =
     speakerId?.let { names[it]?.name ?: "Speaker ${it + 1}" }
 
 /**
- * Per-speaker color palette. The first 10 entries are the EXACT port of
- * src/diarization.py::SPEAKER_COLORS (get_speaker_color wraps speaker_id % 10); entries
- * 10–29 extend it so >10 speakers never collide (the web app reuses colors past 10 — this
- * is an intentional improvement). The first eight are ordered for maximum hue separation (coral,
- * teal, amber, violet, sky, pink, green, yellow): meetings rarely exceed eight speakers, and the old
- * order put three blue-greens at speakers 2–4. ARGB Long, opaque.
+ * Speaker colours as (light, dark) pairs: one table, so a speaker keeps its hue when the theme flips.
+ * No red (red means record). Each reads at >= 4.5:1 on its own 15 % wash over the ground and raised
+ * surfaces (WcagContrastTest). Speakers past eight wrap around.
  */
-private val SPEAKER_PALETTE = longArrayOf(
-    // First eight: one per hue family (red, blue, orange, violet, green, magenta, cyan, yellow) —
-    // teal/sky and coral/pink used to sit next to each other and read as the same speaker.
-    0xFFFF6B6B, 0xFF64B5F6, 0xFFFFB347, 0xFFB39DDB, 0xFF81C784,
-    0xFFF06292, 0xFF4DD0E1, 0xFFFFF176, 0xFF96CEB4, 0xFFDDA0DD,
-    0xFF87CEEB, 0xFFF0E68C, 0xFF80CBC4, 0xFFFFAB91, 0xFF9FA8DA,
-    0xFFFFCC80, 0xFF90CAF9, 0xFFCE93D8, 0xFFEF9A9A, 0xFFC5E1A5,
-    0xFFFFE082, 0xFF80DEEA, 0xFFBCAAA4, 0xFFE6EE9C, 0xFFF48FB1,
-    0xFF81D4FA, 0xFFDCE775, 0xFFFFD54F, 0xFF4DD0E1, 0xFFAED581,
+internal val SPEAKER_PAIRS: List<Pair<Long, Long>> = listOf(
+    0xFF1D56B8 to 0xFF6E9CF0, // blue
+    0xFFA84616 to 0xFFF2996B, // burnt orange
+    0xFF1D7342 to 0xFF63C78A, // forest green
+    0xFF6E42B5 to 0xFFB896F2, // violet
+    0xFF8A5708 to 0xFFE6B055, // ochre
+    0xFF992B75 to 0xFFE884C4, // plum
+    0xFF0E6E73 to 0xFF5AC8C8, // teal
+    0xFF3F4BC2 to 0xFF95A0F5, // indigo
 )
 
-/** Per-speaker color — mirrors src/diarization.py::get_speaker_color. Canonical palette; used as-is
- *  for the cover-art fingerprint so it stays stable across themes. UI should prefer [speakerColorOn]. */
-fun speakerColor(speaker: Int?): Long {
-    if (speaker == null) return 0xFF607D8B
-    val n = SPEAKER_PALETTE.size
-    return SPEAKER_PALETTE[((speaker % n) + n) % n]
-}
-
-/**
- * Speaker color adjusted for the current theme. The base palette is bright pastels tuned for the
- * DARK theme; on light or e-ink (white) grounds those wash out — pale-on-white is illegible. Darken
- * them to ~55% for the light themes; since e-ink renders color as grey levels, a darker color is a
- * darker, higher-contrast grey, so the same transform serves both non-dark cases.
- */
-/** Light/e-ink colours for the first eight speakers: deep, saturated and hue-distinct on white
- *  (darkening the dark-theme pastels uniformly made orange/yellow and teal/sky collapse into twins). */
-// Redesign speaker tints (same lightness and chroma; text ≥ 4.5:1 on their 12 % tint): blue, orange,
-// green, violet, amber, magenta, then teal and red.
-private val SPEAKER_LIGHT8 = longArrayOf(
-    0xFF2F6FDE, 0xFFD9622B, 0xFF2E9156, 0xFF8A5CD0, 0xFFB7791F, 0xFFB03A8A, 0xFF00838F, 0xFFC0392B,
-)
-
+/** The colour of [speaker] for the theme in use; e-ink takes the light (darker) one. */
 fun speakerColorOn(speaker: Int?, darkTheme: Boolean): Long {
-    val c = speakerColor(speaker)
-    if (darkTheme) return c
-    if (speaker != null) {
-        val i = ((speaker % SPEAKER_PALETTE.size) + SPEAKER_PALETTE.size) % SPEAKER_PALETTE.size
-        if (i < SPEAKER_LIGHT8.size) return SPEAKER_LIGHT8[i]
-    }
-    val r = (((c ushr 16) and 0xFF) * 55 / 100)
-    val g = (((c ushr 8) and 0xFF) * 55 / 100)
-    val b = ((c and 0xFF) * 55 / 100)
-    return 0xFF000000L or (r shl 16) or (g shl 8) or b
+    if (speaker == null) return 0xFF607D8B
+    val (light, dark) = SPEAKER_PAIRS[Math.floorMod(speaker, SPEAKER_PAIRS.size)]
+    return if (darkTheme) dark else light
 }

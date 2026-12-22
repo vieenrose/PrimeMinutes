@@ -67,6 +67,7 @@ import studio.primeminutes.data.speakerColorOn
 import studio.primeminutes.ui.renderMarkdown
 import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
 import studio.primeminutes.ui.theme.PrimeMinutesPalette
+import studio.primeminutes.ui.theme.Radius
 import studio.primeminutes.ui.theme.Spacing
 import studio.primeminutes.ui.theme.TypeRole
 
@@ -106,7 +107,7 @@ internal fun TintTag(text: String, color: Color, modifier: Modifier = Modifier) 
     Text(
         text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = modifier.clip(RoundedCornerShape(6.dp)).background(color.copy(alpha = 0.12f))
+        modifier = modifier.clip(RoundedCornerShape(Radius.Tag)).background(color.copy(alpha = PrimeMinutesPalette.SpeakerFillAlpha))
             .padding(horizontal = 7.dp, vertical = 2.dp),
     )
 }
@@ -155,7 +156,7 @@ internal fun AgentStatusLine(
         }
         else -> stringResource(R.string.agent_status_summary_done)
     }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
         Spacer(Modifier.width(Spacing.sm))
         Text(
@@ -168,7 +169,7 @@ internal fun AgentStatusLine(
             style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
             color = pal.Sky,
             modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onOpen)
-                .heightIn(min = 40.dp).padding(horizontal = Spacing.sm, vertical = Spacing.sm).testTag("agent-see-process"),
+                .heightIn(min = 48.dp).padding(horizontal = Spacing.sm, vertical = Spacing.sm).testTag("agent-see-process"),
         )
     }
 }
@@ -180,11 +181,12 @@ internal fun SummaryProse(summary: String, onSeek: ((Int) -> Unit)?) {
     Column(Modifier.fillMaxWidth()) {
         summary.split(Regex("\n\\s*\n")).filter { it.isNotBlank() }.forEachIndexed { idx, para ->
             androidx.compose.runtime.key("summary_blk_$idx") {
-                Text(
+                studio.primeminutes.ui.CiteText(
                     studio.primeminutes.ui.colorSpeakerNames(
                         renderMarkdown(para.trim(), anchorColor = if (onSeek != null) pal.Sky else null, onSeek = onSeek),
                         studio.primeminutes.ui.LocalSpeakerNames.current,
                     ) { id -> Color(speakerColorOn(id, pal.isDark)) },
+                    anchorColor = if (onSeek != null) pal.Sky else null,
                     style = TypeRole.readingBody(), color = pal.Slate200,
                     modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.md),
                 )
@@ -211,11 +213,12 @@ internal fun SummaryProse(
         completedParts.forEachIndexed { partIdx, partText ->
             partText.split(Regex("\n\\s*\n")).filter { it.isNotBlank() }.forEachIndexed { blkIdx, para ->
                 androidx.compose.runtime.key("part_${partIdx}_blk_${blkIdx}") {
-                    Text(
+                    studio.primeminutes.ui.CiteText(
                         studio.primeminutes.ui.colorSpeakerNames(
                             renderMarkdown(para.trim(), anchorColor = if (onSeek != null) pal.Sky else null, onSeek = onSeek),
                             studio.primeminutes.ui.LocalSpeakerNames.current,
                         ) { id -> Color(speakerColorOn(id, pal.isDark)) },
+                        anchorColor = if (onSeek != null) pal.Sky else null,
                         style = TypeRole.readingBody(), color = pal.Slate200,
                         modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.md),
                     )
@@ -232,11 +235,12 @@ internal fun SummaryProse(
         }
         settledBlocks.filter { it.isNotBlank() }.forEachIndexed { blkIdx, para ->
             androidx.compose.runtime.key("part_${currentPartIndex}_settled_${blkIdx}") {
-                Text(
+                studio.primeminutes.ui.CiteText(
                     studio.primeminutes.ui.colorSpeakerNames(
                         renderMarkdown(para.trim(), anchorColor = pal.Slate400, onSeek = null),
                         studio.primeminutes.ui.LocalSpeakerNames.current,
                     ) { id -> Color(speakerColorOn(id, pal.isDark)) },
+                    anchorColor = pal.Slate400,
                     style = TypeRole.readingBody(), color = pal.Slate200,
                     modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.md),
                 )
@@ -244,11 +248,12 @@ internal fun SummaryProse(
         }
         if (activeTail.isNotBlank()) {
             val tailDisplay = if (showCursor) "$activeTail ▍" else activeTail
-            Text(
+            studio.primeminutes.ui.CiteText(
                 studio.primeminutes.ui.colorSpeakerNames(
                     renderMarkdown(tailDisplay.trim(), anchorColor = pal.Slate400, onSeek = null),
                     studio.primeminutes.ui.LocalSpeakerNames.current,
                 ) { id -> Color(speakerColorOn(id, pal.isDark)) },
+                anchorColor = pal.Slate400,
                 style = TypeRole.readingBody(), color = pal.Slate200,
                 modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.md),
             )
@@ -276,18 +281,19 @@ internal fun CompactPlayer(
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(contentAlignment = Alignment.Center) {
             Surface(
-                onClick = onPlayPause, shape = CircleShape, color = pal.Slate200,
-                modifier = Modifier.size(44.dp).testTag("player-play"),
+                onClick = onPlayPause, shape = CircleShape, color = pal.Sky,
+                // OnSky, not white: white on the dark theme's light blue is only 2.5:1.
+                modifier = Modifier.size(48.dp).testTag("player-play"),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = stringResource(if (isPlaying) R.string.cd_pause else R.string.cd_play),
-                        tint = pal.Slate900, modifier = Modifier.size(24.dp),
+                        tint = pal.OnSky, modifier = Modifier.size(24.dp),
                     )
                 }
             }
-            if (buffering) CircularProgressIndicator(Modifier.size(44.dp), color = pal.Sky, strokeWidth = 2.dp)
+            if (buffering) CircularProgressIndicator(Modifier.size(48.dp), color = pal.Sky, strokeWidth = 2.dp)
         }
         Spacer(Modifier.width(Spacing.md))
         Column(Modifier.weight(1f)) {
@@ -328,7 +334,7 @@ internal fun NowPlayingJump(onClick: () -> Unit, modifier: Modifier = Modifier) 
         onClick = onClick, shape = CircleShape, color = pal.Slate800,
         shadowElevation = if (pal.isEink) 0.dp else 3.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, pal.Hairline),
-        modifier = modifier.heightIn(min = 40.dp).testTag("jump-now-playing"),
+        modifier = modifier.heightIn(min = 48.dp).testTag("jump-now-playing"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
             Icon(Icons.Filled.MyLocation, contentDescription = null, tint = pal.Sky, modifier = Modifier.size(16.dp))
@@ -375,7 +381,7 @@ internal fun CitePreviewPanel(
                     stringResource(R.string.cite_preview_full), style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold, color = pal.Sky,
                     modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = onOpenTranscript)
-                        .heightIn(min = 40.dp).padding(horizontal = 4.dp, vertical = 10.dp).testTag("cite-preview-full"),
+                        .heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 10.dp).testTag("cite-preview-full"),
                 )
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onClose, modifier = Modifier.testTag("cite-preview-close")) {

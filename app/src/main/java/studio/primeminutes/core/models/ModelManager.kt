@@ -16,9 +16,7 @@ import studio.primeminutes.core.asr.NemoModelFiles
 import studio.primeminutes.core.asr.NemoStreamEngine
 import java.io.File
 import java.net.HttpURLConnection
-import java.net.SocketTimeoutException
 import java.net.URL
-import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
@@ -32,6 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
  * diarization models (Phase 3) extend this with the same pattern.
  */
 class ModelManager(context: Context) {
+
+    private val appContext: Context = context.applicationContext ?: context
 
     val modelsDir: File = File(context.filesDir, "models").apply { mkdirs() }
     private val assets = context.assets
@@ -454,7 +454,9 @@ class ModelManager(context: Context) {
                         // A network that stays down past the retries keeps the partial: the next try
                         // (the queue, a new recording, the next launch) resumes from it.
                         if (e is ModelNotFound || isOutOfSpace(e)) clearPartial()
-                        throw java.io.IOException(downloadErrorMessage(e, dest.name, attempt), e)
+                        val failure = DownloadFailure.of(e)
+                        val res = studio.primeminutes.core.config.AppLanguage.resourcesFor(appContext, studio.primeminutes.core.config.AppLanguage.load(appContext))
+                        throw DownloadFailed(failure, failure.text(res), e)
                     }
                     delay(RETRY_BACKOFF_MS * attempt)
                 }
@@ -492,8 +494,8 @@ class ModelManager(context: Context) {
             when {
                 code == 206 || code in 200..299 -> {}
                 code == 404 -> throw ModelNotFound("HTTP 404")
-                code == 416 -> { tmp.delete(); vld.delete(); throw java.io.IOException("server returned HTTP 416 (stale partial cleared)") }
-                else -> throw java.io.IOException("server returned HTTP $code")
+                code == 416 -> { tmp.delete(); vld.delete(); throw ServerError("server returned HTTP 416 (stale partial cleared)") }
+                else -> throw ServerError("server returned HTTP $code")
             }
             conn.inputStream.use { input ->
                 val body = conn.contentLengthLong.takeIf { it > 0 }
@@ -516,8 +518,11 @@ class ModelManager(context: Context) {
         }
     }
 
-    private class ModelNotFound(msg: String) : java.io.IOException(msg)
-    private class ChecksumMismatch(msg: String) : java.io.IOException(msg)
+    internal class ModelNotFound(msg: String) : java.io.IOException(msg)
+    internal class ChecksumMismatch(msg: String) : java.io.IOException(msg)
+    internal class ServerError(msg: String) : java.io.IOException(msg)
+    /** A download that gave up: [failure] says why, the message is already in the user's language. */
+    class DownloadFailed(val failure: DownloadFailure, message: String, cause: Throwable) : java.io.IOException(message, cause)
 
     /** A failure waiting cannot fix (file gone from the server, disk full); anything else (network,
      *  a suspended app, a 5xx) is worth resuming from the partial file. */
@@ -527,15 +532,15 @@ class ModelManager(context: Context) {
         return isOutOfSpace(e)
     }
 
-    /** Not enough free space for a download: permanent (retrying cannot help), with the message the user reads. */
-    class InsufficientStorage(message: String) : java.io.IOException(message)
+    /** Not enough free space for a download: permanent (retrying cannot help). */
+    class InsufficientStorage(val neededBytes: Long, val freeBytes: Long, val name: String) :
+        java.io.IOException("insufficient storage for $name: $neededBytes needed, $freeBytes free")
 
     /** Throws [InsufficientStorage] when [dir]'s volume has less than [needed] bytes plus a safety margin free. */
     fun requireSpace(dir: File, needed: Long, name: String) {
         if (needed <= 0) return
         val free = runCatching { android.os.StatFs(dir.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
-        if (free < needed + SPACE_MARGIN) throw InsufficientStorage(
-            "Not enough storage to download $name: it needs ${SizeFormat.bytes(needed + SPACE_MARGIN)} free and the phone has ${SizeFormat.bytes(free)}. Free up space and try again.")
+        if (free < needed + SPACE_MARGIN) throw InsufficientStorage(needed + SPACE_MARGIN, free, name)
     }
 
     /** True if [e] (or a cause) is an out-of-disk-space failure — retrying the download can't help. */
@@ -547,19 +552,6 @@ class ModelManager(context: Context) {
             t = t.cause
         }
         return false
-    }
-
-    /** A clear, actionable message for the failure surfaced to the user (TranscriptEvent.Failed). */
-    private fun downloadErrorMessage(e: Throwable, name: String, attempts: Int): String {
-        val tries = if (attempts > 1) " after $attempts attempts" else ""
-        return when {
-            e is ChecksumMismatch -> "$name download was corrupted (checksum mismatch)$tries. Please try again."
-            e is ModelNotFound -> "$name isn't available on the server (404) — try updating the app."
-            isOutOfSpace(e) -> "Not enough storage to download $name. Free up space and try again."
-            e is UnknownHostException -> "No internet connection while downloading $name. Reconnect and try again."
-            e is SocketTimeoutException -> "Download of $name timed out$tries. Check your connection and try again."
-            else -> "Couldn't download $name$tries: ${e.message ?: e.javaClass.simpleName}."
-        }
     }
 
     /** [src] linked (no second copy of a GB file) or else copied to [dest] through a temporary name, kept

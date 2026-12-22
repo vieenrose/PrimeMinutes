@@ -63,4 +63,19 @@ class ResourceLanguageTest {
         assertTrue("Simplified characters in zh-TW: $twBad", twBad.isEmpty())
         assertTrue("Traditional characters in zh-CN: $cnBad", cnBad.isEmpty())
     }
+
+    private fun banned(strings: Map<String, String>, terms: List<String>) =
+        strings.flatMap { (k, v) -> terms.filter { it in v }.map { "$k: $it" } }
+
+    /** Taiwanese or retired wording that must not come back into the Mainland file. */
+    @Test fun simplifiedChineseKeepsToItsVocabulary() {
+        val bad = banned(cn, listOf("逐字稿", "場次", "场次", "資料庫", "资料库", "執行緒", "記憶體", "滑桿", "Podcast", "「", "」"))
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    /** The notes feature is gone, and a meeting is never a "場次" or the library a "資料庫". */
+    @Test fun retiredWordsStayOut() {
+        val bad = banned(tw, listOf("筆記", "場次", "資料庫", "看過程", "小模型")) + banned(cn, listOf("笔记", "看过程", "小模型"))
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
 }

@@ -26,6 +26,9 @@ import org.robolectric.RobolectricTestRunner
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
+import studio.primeminutes.core.models.DownloadFailure
+import studio.primeminutes.core.models.DownloadFailureReason
+import studio.primeminutes.core.models.ModelManager
 import java.io.File
 import java.util.Collections
 
@@ -163,5 +166,46 @@ class QueueRunnerTest {
         assertTrue(ProcessingQueue.ids(ctx).isEmpty())
         assertNotNull(SessionLibrary.byId(ctx, a.id))
         assertDrainNudged()
+    }
+
+    /** A pass 2 whose first read fails with [error], handled the way [ReaderWorker]'s loop does it. */
+    private fun drainWithFailingRead(error: Throwable): Pair<List<SessionLibrary.Entry>, List<String>> = runBlocking {
+        val items = (0 until 2).map { capture(2.0) }
+        ProcessingQueue.enqueue(ctx, items.map { it.id })
+        val host = host()
+        val read = Collections.synchronizedList(ArrayList<String>())
+        val job = scope.launch {
+            while (isActive) {
+                val t = synchronized(host.reader.readLock) { host.reader.readTasks.firstOrNull() }
+                if (t == null) { delay(10); continue }
+                read += t.entry!!.id
+                host.reader.readFailed(t, error)
+                synchronized(host.reader.readLock) { host.reader.readTasks.remove(t) }
+                t.result.completeExceptionally(error)
+            }
+        }
+        withTimeout(30_000) { drain(host).await() }
+        job.cancel()
+        items to read.toList()
+    }
+
+    private fun assertMeetingsWaitForTheModel(error: Throwable) {
+        val (items, read) = drainWithFailingRead(error)
+        assertEquals("pass 2 stops at the first read", listOf(items[0].id), read)
+        assertEquals(items.map { it.id }, ProcessingQueue.ids(ctx))
+        for (e in items) assertNotNull("the transcript is kept for the retry", SessionLibrary.peekPendingTranscript(e))
+        assertDrainNudged()
+    }
+
+    @Test fun aFullDiskInPass2KeepsTheMeetingsQueued() =
+        assertMeetingsWaitForTheModel(ModelManager.InsufficientStorage(2_000_000_000L, 1_000L, "summary model"))
+
+    @Test fun aFailedModelDownloadInPass2KeepsTheMeetingsQueued() = assertMeetingsWaitForTheModel(
+        ModelManager.DownloadFailed(DownloadFailure(DownloadFailureReason.NETWORK), "no network", java.io.IOException("reset")))
+
+    @Test fun aReadThatFailsOnItsOwnIsStillDropped() {
+        val (items, read) = drainWithFailingRead(IllegalStateException("engine"))
+        assertEquals(items.map { it.id }, read)
+        assertTrue(ProcessingQueue.ids(ctx).isEmpty())
     }
 }

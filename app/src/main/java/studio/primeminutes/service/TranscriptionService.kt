@@ -76,7 +76,10 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
 
     companion object {
 
+        /** Recording and processing (silent, ongoing). */
         private const val CHANNEL_ID = "primeminutes_pipeline"
+        /** Something finished, failed or stopped: the user is told once. */
+        private const val RESULTS_CHANNEL_ID = "primeminutes_results"
         private const val NOTIF_ID = 1
         const val EXTRA_AUDIO_URI = "audio_uri"
         const val EXTRA_TRANSCRIPT = "transcript"
@@ -231,6 +234,13 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         override fun outputConverter(cfg: TranscriptionConfig) = this@TranscriptionService.outputConverter(cfg)
         override fun transcriptConverter() = this@TranscriptionService.transcriptConverter()
         override suspend fun ensureEngineModels(models: ModelManager) = this@TranscriptionService.ensureEngineModels(models)
+        override fun speechModelReachable(models: ModelManager, latencyMs: Int) =
+            models.asrReady(latencyMs) || studio.primeminutes.core.models.ModelPrefetch.mayDownload(this@TranscriptionService)
+        override fun readerReachable(models: ModelManager) =
+            !studio.primeminutes.core.models.LlmRegistry.summarizerSupported(
+                studio.primeminutes.core.config.ConfigStore.totalMem(this@TranscriptionService)) ||
+                models.llmReady(models.readerSpec(TranscriptionConfig.Holder.config.llmModelId)) ||
+                studio.primeminutes.core.models.ModelPrefetch.mayDownload(this@TranscriptionService)
         override fun createEngine(models: ModelManager) = this@TranscriptionService.createEngine(models)
         override fun probeDurationSec(uri: Uri) = this@TranscriptionService.probeDurationSec(uri)
         override fun notifyItemFailed(title: String) = this@TranscriptionService.notifyItemFailed(title)
@@ -279,7 +289,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
                 val pct = (e.fraction * 100).toInt().coerceIn(0, 100)
                 val base = phaseStatus
                 if (pct != lastNotifPct && base != null && pct > 0) {
-                    lastNotifPct = pct; updateNotification("$base $pct%")
+                    lastNotifPct = pct; showNotification("$base $pct%", pct)
                 }
             }
             else -> {}
@@ -428,19 +438,17 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
     /** Dismissible heads-up that a long run was paused by the system's FGS time limit. */
     private fun notifyPaused() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Prime Minutes pipeline", NotificationManager.IMPORTANCE_LOW))
-        }
+        createChannel(nm, RESULTS_CHANNEL_ID)
         val open = PendingIntent.getActivity(
             this, 3, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         nm.notify(
             NOTIF_ID + 3,
-            Notification.Builder(this, CHANNEL_ID)
+            Notification.Builder(this, RESULTS_CHANNEL_ID)
                 .setContentTitle(getString(R.string.app_name))
                 .setContentText(getString(R.string.svc_paused_time_limit))
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setSmallIcon(R.drawable.ic_stat_primeminutes)
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build(),
@@ -656,7 +664,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             }
                 .onFailure { e ->
                     if (e !is CancellationException) {
-                        emitEvent(TranscriptEvent.Failed(e.message ?: "pipeline error"))
+                        emitEvent(TranscriptEvent.Failed(studio.primeminutes.core.models.failureText(e, resources)))
                     }
                 }
             // A run that ended early (stop, failure, cancellation during ASR) must not leave the
@@ -988,19 +996,17 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
      *  RECORDED for a manual retry) — so the failure isn't silent when the user is elsewhere. */
     override fun notifyItemFailed(title: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Prime Minutes pipeline", NotificationManager.IMPORTANCE_LOW))
-        }
+        createChannel(nm, RESULTS_CHANNEL_ID)
         val open = PendingIntent.getActivity(
             this, 4, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         nm.notify(
             NOTIF_ID + 4,
-            Notification.Builder(this, CHANNEL_ID)
+            Notification.Builder(this, RESULTS_CHANNEL_ID)
                 .setContentTitle(getString(R.string.svc_queue_item_failed, title))
                 .setContentText(getString(R.string.svc_queue_item_failed_hint))
-                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setSmallIcon(R.drawable.ic_stat_primeminutes)
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build(),
@@ -1009,19 +1015,17 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
 
     override fun notifySessionReady(title: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Prime Minutes pipeline", NotificationManager.IMPORTANCE_LOW))
-        }
+        createChannel(nm, RESULTS_CHANNEL_ID)
         val open = PendingIntent.getActivity(
             this, 2, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         nm.notify(
             NOTIF_ID + 2,
-            Notification.Builder(this, CHANNEL_ID)
+            Notification.Builder(this, RESULTS_CHANNEL_ID)
                 .setContentTitle(getString(R.string.notif_session_ready))
                 .setContentText(title.ifBlank { getString(R.string.app_name) })
-                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setSmallIcon(R.drawable.ic_stat_primeminutes)
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build(),
@@ -1033,15 +1037,11 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
     private fun notifyExportResult(done: TranscriptEvent.ExportDone) {
         if (done.share) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Prime Minutes pipeline", NotificationManager.IMPORTANCE_LOW)
-            )
-        }
+        createChannel(nm, RESULTS_CHANNEL_ID)
         val text = if (done.outcome == "FAILED") getString(R.string.session_save_failed) else getString(R.string.session_saved)
         nm.notify(
             NOTIF_ID + 1,
-            Notification.Builder(this, CHANNEL_ID)
+            Notification.Builder(this, RESULTS_CHANNEL_ID)
                 .setContentTitle(getString(R.string.app_name))
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_stat_primeminutes)
@@ -1063,6 +1063,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         dlBegin("asr", models.asrDownloadBytes(ms))
         try {
             models.ensureAsrModels(ms) { frac -> reportDownload(gen, "asr", R.string.svc_downloading_models_pct, frac) }
+            studio.primeminutes.core.models.ModelPrefetch.dismissError()   // an earlier failure is behind us
         } finally { dlEnd("asr"); downloadsDone(gen) }
     }
 
@@ -1133,6 +1134,8 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
     /** Start/refresh the FGS with the right type: microphone while recording, else data-sync. */
     private fun startForegroundTyped(recording: Boolean, text: String) {
         acquireWakeLock()   // keep the CPU awake for this run even if the screen turns off
+        if (notifSince == 0L || recording != notifRecording) notifSince = System.currentTimeMillis()
+        notifPct = -1
         notifRecording = recording
         val notif = buildNotification(text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1147,9 +1150,26 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         }
     }
 
-    override fun updateNotification(text: String) {
+    override fun updateNotification(text: String) = showNotification(text, -1)
+
+    /** [pct] 0..100 draws the progress bar, -1 none. */
+    private fun showNotification(text: String, pct: Int) {
+        notifPct = pct
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIF_ID, buildNotification(text))
+    }
+
+    /** When the current phase (recording or processing) began: the notification's chronometer. */
+    private var notifSince = 0L
+    @Volatile private var notifPct = -1
+
+    private fun createChannel(nm: NotificationManager, id: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val results = id == RESULTS_CHANNEL_ID
+        nm.createNotificationChannel(NotificationChannel(
+            id, getString(if (results) R.string.notif_channel_alerts else R.string.notif_channel_recording),
+            if (results) NotificationManager.IMPORTANCE_DEFAULT else NotificationManager.IMPORTANCE_LOW,
+        ))
     }
 
     /**
@@ -1167,11 +1187,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
     private fun buildNotification(text: String): Notification {
         notifText = text
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Prime Minutes pipeline", NotificationManager.IMPORTANCE_LOW)
-            )
-        }
+        createChannel(nm, CHANNEL_ID)
         val flags = PendingIntent.FLAG_IMMUTABLE
         val openPi = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags,
@@ -1184,9 +1200,14 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             .setContentText(text)
             // A microphone while capturing, the app's mark while processing (it was the system
             // "download" arrow for both).
-            .setSmallIcon(if (notifRecording) R.drawable.ic_stat_mic else R.drawable.ic_stat_primeminutes)
+            .setSmallIcon(R.drawable.ic_stat_primeminutes)
             .setOngoing(true)
             .setContentIntent(openPi)   // tap the notification to reopen the app
+            .setOnlyAlertOnce(true)
+            .setWhen(notifSince.takeIf { it > 0 } ?: System.currentTimeMillis())
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+        if (!notifRecording && notifPct in 0..100) b.setProgress(100, notifPct, false)
         // While recording, one action, the capture screen's own "Stop & save": capture ends, the
         // talk is saved and processed. (A cancelling "Stop" here ended the run behind the app's
         // back: the capture screen kept counting with nothing recording.) Once processing, "Stop".
@@ -1194,9 +1215,9 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             val finishPi = PendingIntent.getService(
                 this, 2, Intent(this, TranscriptionService::class.java).setAction(ACTION_STOP_RECORDING), flags,
             )
-            b.addAction(android.R.drawable.ic_media_pause, getString(R.string.capture_stop), finishPi)
+            b.addAction(R.drawable.ic_tile_stop, getString(R.string.capture_stop), finishPi)
         } else {
-            b.addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.stop_resumable), stopPi)
+            b.addAction(R.drawable.ic_tile_stop, getString(R.string.stop_resumable), stopPi)
         }
         return b.build()
     }

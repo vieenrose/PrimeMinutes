@@ -76,4 +76,11 @@ class DownloadPlanTest {
         val p = DownloadPlan.pending(false, 260_000_000, true, 0, speechStandIn = false)
         assertFalse(p.speechUpgrade); assertEquals(260_000_000L, p.blocking)
     }
+
+    @Test fun downloadsNeedConsentForTheCurrentNetwork() {
+        assertFalse(DownloadPlan.allows(DownloadPlan.Consent.UNSET, true))
+        assertFalse(DownloadPlan.allows(DownloadPlan.Consent.WIFI_ONLY, false))
+        assertTrue(DownloadPlan.allows(DownloadPlan.Consent.WIFI_ONLY, true))
+        assertTrue(DownloadPlan.allows(DownloadPlan.Consent.ANY_NETWORK, false))
+    }
 }

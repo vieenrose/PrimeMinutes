@@ -121,7 +121,7 @@ class UiComponentsTest {
     }
 
     // --- renderMarkdown anchors ---------------------------------------------------------------
-    // NotesSection/CollapsibleMarkdown are private to MainActivity.kt, but both are thin wrappers
+    // CollapsibleMarkdown is private to the app, but is a thin wrapper
     // around this same renderMarkdown() call — exercising it here proves the tap-to-seek wiring
     // (LinkAnnotation.Clickable -> onSeek) without needing a live ASR/summarizer session.
 

@@ -41,10 +41,18 @@ object ModelPrefetch {
     private val _progress = MutableStateFlow<Float?>(null)
     /** Fraction of the prefetch done while it runs, else null. */
     val progress: StateFlow<Float?> = _progress
-    private val _error = MutableStateFlow<String?>(null)
+    private val _error = MutableStateFlow<DownloadFailure?>(null)
     /** Why the last prefetch (or the Ask model fetch) stopped for good (disk full, gone), until dismissed or a new one starts. */
-    val error: StateFlow<String?> = _error
+    val error: StateFlow<DownloadFailure?> = _error
     fun dismissError() { _error.value = null }
+    /** The failure shown is the Ask model's, which [pending] does not count. */
+    @Volatile private var errorIsAsk = false
+    /** Drops a failure whose models are all here now, fetched since by a run or by hand (file checks, off the main thread). */
+    fun clearResolvedError(context: Context, pending: DownloadPlan.Pending = pending(context)) {
+        if (_error.value == null) return
+        val here = if (errorIsAsk) ModelManager(context).llmReady(studio.primeminutes.core.ask.AskEngine.askSpec(context)) else !pending.any
+        if (here) _error.value = null
+    }
     /** Per-model fractions of the running prefetch (kind → bytes, fraction), in download order. */
     private val parts = java.util.LinkedHashMap<String, Part>()
     private fun part(kind: String, f: Float) { synchronized(parts) { parts[kind]?.let { parts[kind] = it.copy(fraction = f.coerceIn(0f, 1f)) } } }
@@ -68,6 +76,10 @@ object ModelPrefetch {
             DownloadPlan.Consent.valueOf(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CONSENT, null) ?: "UNSET")
         }.getOrDefault(DownloadPlan.Consent.UNSET)
 
+    /** A run nobody was asked about (a recording, the queue) may fetch a missing model now. */
+    fun mayDownload(context: Context): Boolean =
+        online(context) && DownloadPlan.allows(consent(context), unmetered(context))
+
     fun setConsent(context: Context, c: DownloadPlan.Consent) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CONSENT, c.name).apply()
     }
@@ -80,7 +92,7 @@ object ModelPrefetch {
     }.getOrDefault(false)
 
     /** Some network with internet access (metered or not). */
-    private fun online(context: Context): Boolean = runCatching {
+    internal fun online(context: Context): Boolean = runCatching {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }.getOrDefault(true)
@@ -106,6 +118,7 @@ object ModelPrefetch {
         if (cancelledThisRun) return
         scope.launch {
             val p = pending(app)
+            clearResolvedError(app, p)
             if (!DownloadPlan.mayPrefetch(consent(app), unmetered(app), p)) {
                 maybeFetchAsk(app)
                 return@launch
@@ -153,15 +166,16 @@ object ModelPrefetch {
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        if (mm.isPermanent(e)) { Log.w(TAG, "prefetch stopped: ${e.message}"); _error.value = e.message; break }
+                        if (mm.isPermanent(e)) { Log.w(TAG, "prefetch stopped: ${e.message}"); errorIsAsk = false; _error.value = DownloadFailure.of(e); break }
                         attempt++
                         Log.w(TAG, "prefetch paused ($attempt): ${e.message}")
                         report(last, p.total, paused = true)
                         while (wake.tryReceive().isSuccess) { /* drop a stale wake */ }
-                        // Offline, it stays paused until a network comes back (onAvailable wakes it).
+                        // Offline, or on a network the user did not agree to (Wi-Fi only, now on mobile data), it
+                        // stays paused until one comes back (onAvailable wakes it).
                         do {
                             kotlinx.coroutines.withTimeoutOrNull(minOf(60_000L, 2_000L shl minOf(attempt - 1, 5))) { wake.receive() }
-                        } while (!online(app))
+                        } while (!mayDownload(app))
                         report(last, p.total)
                         Log.i(TAG, "prefetch resumes")
                     }
@@ -195,10 +209,12 @@ object ModelPrefetch {
             try {
                 mm.ensureLlmModel(ask) { f -> part("ask", f); report(f, ask.totalBytes) }
                 part("ask", 1f)
+                if (errorIsAsk) _error.value = null
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Ask model fetch: ${e.message}")
-                _error.value = e.message?.let { "Ask: $it" }
+                errorIsAsk = true
+                _error.value = DownloadFailure.of(e)
             } finally {
                 synchronized(parts) { parts.remove("ask") }
                 if (job?.isActive != true) report(null, 0L)

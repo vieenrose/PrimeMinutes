@@ -174,7 +174,7 @@ fun AgentPanel(
             Text(
                 stringResource(R.string.run_info_offline_badge),
                 style = MaterialTheme.typography.labelSmall,
-                color = PrimeMinutesPalette.Success,
+                color = pal.SuccessText,
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(PrimeMinutesPalette.Success.copy(alpha = 0.14f))

@@ -16,6 +16,13 @@ class SpeechCheckTest {
         assertTrue(SpeechCheck.hasSpeech(listOf("2026")))
     }
 
+    @Test fun mostlyEnglishCountsLettersOnly() {
+        assertTrue(SpeechCheck.mostlyEnglish(listOf("Let's review the budget, 2026.")))
+        assertFalse(SpeechCheck.mostlyEnglish(listOf("我們檢討一下預算 OK")))
+        assertFalse(SpeechCheck.mostlyEnglish(listOf("123 …")))
+        assertFalse(SpeechCheck.mostlyEnglish(emptyList()))
+    }
+
     /** A re-run keeps a real title; the no-speech one a silent run gave the entry is dropped, so the
      *  new run's generated title replaces it (iOS RerunTitle.kept). */
     @Test fun aRerunKeepsOnlyARealTitle() {
