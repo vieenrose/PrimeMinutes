@@ -1,5 +1,7 @@
 package studio.primeminutes.service
 
+import studio.primeminutes.core.power.PowerPause
+import studio.primeminutes.core.library.ProcessingQueue
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -197,6 +199,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
             }
             decodedAll.set(true)
             inFlight.decoded = true
+            srcFile?.let { SessionLibrary.clearDecodeStrike(ctx, it) }
         }.flowOn(Dispatchers.IO)
 
 
@@ -401,7 +404,13 @@ internal class ImportPipeline(private val host: PipelineHost) {
         // is already a durable, re-runnable fallback.
         val libEntry = entry
         Log.i(STOP_TAG, "runPipeline attach: foreground=$foreground entry=${libEntry?.id} utts=${result.first.size} summary=${result.second.summary != null}")
-        if (foreground && libEntry != null) {
+        if (foreground && libEntry != null && result.second.paused) {
+            // PM-25: not finished. Saving it now would mark it done without a summary: queue it instead.
+            SessionLibrary.savePendingTranscript(libEntry, result.first, host.transcriptFingerprint(cfg))
+            ProcessingQueue.enqueue(ctx, listOf(libEntry.id))
+            if (unfinished?.id == libEntry.id) unfinished = null
+            inFlight.wav = null
+        } else if (foreground && libEntry != null) {
             // NonCancellable: a new import supersedes this job (previousJob.cancel()) and used to land
             // during this ~40 s write, leaving the finished meeting RECORDED. The new job joins this one
             // before starting, so finishing the save only delays it.
@@ -463,6 +472,8 @@ internal class ImportPipeline(private val host: PipelineHost) {
             host.reader.awaitRead(task)
         } catch (ce: CancellationException) {
             throw ce
+        } catch (paused: PowerPause) {
+            ReaderWorker.SummaryResult(null, null, paused = true)
         } catch (t: Throwable) {
             // The summary is an enhancement: a reader failure (download, OOM) keeps the transcript.
             Log.w("primeminutes-reader", "summarization failed", t)

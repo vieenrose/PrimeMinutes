@@ -66,7 +66,10 @@ class AskWave2Test {
         val chunk = x("m", 100, "a transcript passage", a = 100)
         val p = AskEngine.Retrieval(budgetTokens = 400, noteShare = AskRanking.EN_NOTE_SHARE)
         val out = AskEngine.select(notes + chunk, p, { it.split(' ').size }, null)
-        assertEquals(listOf(notes[0], chunk), out)
+        // The transcript gets first call; what it leaves unused goes back to the skipped notes.
+        assertEquals(listOf(notes[0], chunk, notes[1], notes[2]), out)
+        val full = AskEngine.select(notes + chunk, p.copy(budgetTokens = 80), { it.split(' ').size }, null)
+        assertTrue("a note past its share never displaces the transcript", chunk in full)
     }
 
     @Test fun anUncitedPassageOfTheSameMinuteStaysListed() {

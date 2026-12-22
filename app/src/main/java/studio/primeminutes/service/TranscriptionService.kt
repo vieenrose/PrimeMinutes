@@ -668,7 +668,10 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             runCatching {
                 when {
                     summarizeOnly -> {
-                        val r = reader.runSummarizeOnly(transcript.orEmpty(), summarizeWithTitle)
+                        val marks = summarizeReq?.save?.entryId?.let {
+                            studio.primeminutes.core.library.SessionLibrary.byId(this@TranscriptionService, it)
+                        }?.let { studio.primeminutes.core.library.Bookmarks.of(it.dir) }.orEmpty()
+                        val r = reader.runSummarizeOnly(transcript.orEmpty(), summarizeWithTitle, marks)
                         // Read to the end (a Stop or a superseding run throws before this): write it
                         // into its entry here, not only from the screen, which may be gone by now.
                         val save = summarizeReq?.save
@@ -689,7 +692,9 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
                         if (e is studio.primeminutes.core.audio.UndecodableMediaException) uri?.let { Uri.parse(it).path }?.let {
                             studio.primeminutes.core.library.SessionLibrary.markCorrupt(this@TranscriptionService, java.io.File(it))
                         }
-                        emitEvent(TranscriptEvent.Failed(studio.primeminutes.core.models.failureText(e, resources)))
+                        emitEvent(TranscriptEvent.Failed(
+                            if (e is studio.primeminutes.core.power.PowerPause) getString(R.string.svc_paused_battery)
+                            else studio.primeminutes.core.models.failureText(e, resources)))
                     }
                 }
             // A run that ended early (stop, failure, cancellation during ASR) must not leave the

@@ -8,6 +8,23 @@ import studio.primeminutes.core.events.TranscriptEvent
  * (meta cut, merge6, list strip). No model, no Android: unit-tested on the JVM.
  */
 object OnePass {
+    private const val MAX_HIGHLIGHTS = 8
+    /** A mark this long after a part's last line still belongs to that line. */
+    private const val HIGHLIGHT_TAIL_S = 15
+
+    /** The priority note for the lines of [part] being spoken at a mark; null when none is. */
+    fun highlightNote(part: List<Line>, marks: List<Double>): String? {
+        if (part.isEmpty() || marks.isEmpty()) return null
+        val first = part.minOf { it.startS }
+        val last = part.maxOf { it.startS }
+        val times = marks.filter { it >= first && it <= last + HIGHLIGHT_TAIL_S }
+            .map { at -> part.filter { it.startS <= at }.maxOf { it.startS } }
+            .distinct().take(MAX_HIGHLIGHTS)
+        if (times.isEmpty()) return null
+        return "（使用者在會議中標記了重點，摘要務必涵蓋這些時間的內容：" +
+            times.joinToString("、") { "[${ReaderProtocol.formatTs(it)}]" } + "）\n"
+    }
+
 
     /**
      * The watermark of the live transcript the one-pass lane has taken: utterances up to it are final

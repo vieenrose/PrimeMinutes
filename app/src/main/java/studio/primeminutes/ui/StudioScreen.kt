@@ -254,6 +254,9 @@ fun StudioScreen(
     initialQuery: String = "",
     /** A search asked for from outside (Ask refused while a job runs): put in the box, then consumed. */
     searchRequest: String? = null,
+    /** Put the cursor in the search field (the launcher's "Search meetings"). */
+    focusSearch: Boolean = false,
+    onFocusSearchConsumed: () -> Unit = {},
     onSearchRequestConsumed: () -> Unit = {},
     /** DEV (debug builds): typed into the search box one character at a time, for README animations. */
     typeQuery: String = "",
@@ -352,6 +355,13 @@ fun StudioScreen(
     }
     var query by remember { mutableStateOf(initialQuery) }
     LaunchedEffect(searchRequest) { searchRequest?.let { query = it; onSearchRequestConsumed() } }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(focusSearch) {
+        if (!focusSearch) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }   // the field is composed
+        searchFocus.requestFocus(); keyboard?.show(); onFocusSearchConsumed()
+    }
     // Queued rows say "waiting for models" while the speech engine is not on the phone (PM-03).
     val rowContext = androidx.compose.ui.platform.LocalContext.current
     val speechPrefetch by ModelPrefetch.progress.collectAsState()
@@ -470,7 +480,6 @@ fun StudioScreen(
     // A suggestion card (≥ 3 meetings with the same title once numbers and dates are removed), on the plain library only.
     val suggestion = remember(entries, collections) { LibraryCollections.suggestion(entries, collections) }
     fun askLevels() = LibraryCollections.askLevels(entries, collections, openKey, sourceFilter.category())
-    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     fun ask(q: String) { onAsk?.invoke(q, askLevels()) }
     // Source counts over the whole library; a source chip shows only when there are two sources or more.
@@ -613,7 +622,7 @@ fun StudioScreen(
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                         // The keyboard's action only closes the keyboard: the results stay; Ask is its own button.
                         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { keyboard?.hide(); focusManager.clearFocus() }),
-                        modifier = Modifier.weight(1f).onFocusChanged { f ->
+                        modifier = Modifier.weight(1f).focusRequester(searchFocus).onFocusChanged { f ->
                             // Typing is imminent: load the embedder now so the first dense pass is not delayed.
                             if (f.isFocused && searchModelReady) EmbedHost.preload(context, 1)
                         },

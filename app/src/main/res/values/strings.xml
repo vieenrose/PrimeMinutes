@@ -936,4 +936,13 @@
     <string name="run_info_step_write_done">Summary written</string>
     <string name="run_info_step_title">Generating title</string>
     <string name="run_info_total">Total: %1$ds</string>
+    <string name="shortcut_record_short">New recording</string>
+    <string name="shortcut_record_long">New recording</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search meetings</string>
+    <string name="svc_paused_battery">Paused: battery below 5%. Charge the phone, then resume.</string>
+    <string name="bookmark_add">Bookmark</string>
+    <string name="bookmark_done">Marked %1$s</string>
+    <string name="bookmark_marked">Bookmarked</string>
+    <string name="player_skip_silence">Skip silence</string>
 </resources>

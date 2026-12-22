@@ -1,5 +1,6 @@
 package studio.primeminutes.service
 
+import studio.primeminutes.core.library.LiveBookmarks
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -92,6 +93,7 @@ internal class RecordingPipeline(
         // The capture's start (the mail's meeting time); the file is named after it too.
         val startedAt = System.currentTimeMillis()
         val wav = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "recording_$startedAt.wav")
+        LiveBookmarks.begin(wav) { recorder.seconds }
         val utterances = ArrayList<TranscriptEvent.Utterance>()
         var diarized: Pair<List<TranscriptEvent.Utterance>, Int>? = null
         var libEntry: SessionLibrary.Entry? = null
@@ -260,6 +262,7 @@ internal class RecordingPipeline(
             RunRegistry.micLive(false)
             releaseFocus()
             RecordingRecovery.clear(ctx)
+            LiveBookmarks.end(wav)   // before the promote below takes the marks with the audio
             // Auto-save the finalized capture into the app library immediately — this `finally`
             // runs on a clean stop AND on cancellation (ACTION_STOP), so a recording can no longer
             // be lost by a stray Stop. A hard process kill skips it, but then RecordingRecovery

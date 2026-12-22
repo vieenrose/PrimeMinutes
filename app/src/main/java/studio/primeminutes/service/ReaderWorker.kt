@@ -1,5 +1,7 @@
 package studio.primeminutes.service
 
+import studio.primeminutes.core.library.Bookmarks
+import studio.primeminutes.core.library.LiveBookmarks
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -24,6 +26,8 @@ import studio.primeminutes.core.models.LlmSpec
 import studio.primeminutes.core.models.ModelManager
 import studio.primeminutes.core.models.failureText
 import studio.primeminutes.core.models.isModelUnavailable
+import studio.primeminutes.core.power.PowerPause
+import studio.primeminutes.core.power.PowerPolicy
 import studio.primeminutes.core.reader.AgentEvent
 import studio.primeminutes.core.reader.AgentState
 import studio.primeminutes.core.reader.ReaderProtocol
@@ -88,7 +92,7 @@ internal class ReaderWorker(private val host: Host) {
 
     /** What the summary phase produced — captured so the recording pipeline can auto-save the
      *  finished session into the library ([SessionLibrary.attachResults]). */
-    data class SummaryResult(val title: String?, val summary: String?)
+    data class SummaryResult(val title: String?, val summary: String?, val paused: Boolean = false)
 
     /** The loaded model, shared by every task's lane (one lane at a time). */
     private class ReaderModel(
@@ -99,6 +103,8 @@ internal class ReaderWorker(private val host: Host) {
         val card: studio.primeminutes.core.models.ModelCard,
         /** The context the graph was loaded with (tokens): a one-pass lane plans its parts in it. */
         val ctx: Int,
+        /** The thread count it was loaded with (capped when the phone is hot or low, PM-25). */
+        val threads: Int,
         private val cancelFn: () -> Unit,
         private val resumeFn: () -> Unit,
         private val closeFn: () -> Unit,
@@ -118,6 +124,8 @@ internal class ReaderWorker(private val host: Host) {
         /** Library entry the worker saves the results into (null: the caller takes the result). */
         @Volatile var entry: SessionLibrary.Entry? = null,
         val text: String? = null,
+        /** The user's marks for a transcript that has no entry at hand (a re-summarize). */
+        val marks: List<Double>? = null,
         val fromRecording: Boolean = RunRegistry.recordingActive,
     ) {
         @Volatile var latest: TranscriptEvent.UtteranceSnapshot? = null
@@ -255,16 +263,22 @@ internal class ReaderWorker(private val host: Host) {
     }
 
     /** Load (downloading first if needed) the reader model. */
-    private suspend fun loadReaderModel(): ReaderModel {
+    private suspend fun loadReaderModel(threads: Int): ReaderModel {
         val models = ModelManager(ctx)
         val spec = models.readerSpec(TranscriptionConfig.Holder.config.llmModelId)
         ensureLlm(spec, models)
+        return openReaderModel(spec, models, threads)
+    }
+
+    private fun llmThreads() = PowerPolicy.llmThreads(host.threads(), PowerPolicy.read(ctx))
+
+    private fun openReaderModel(spec: LlmSpec, models: ModelManager, threads: Int): ReaderModel {
         val dir = models.llmDir(spec)
         // The mobile graphs on the forked LiteRT engine (integration note §13): CPU only, 4k,
         // the XNNPACK weight cache built on the first load next to the weights.
         val main = File(dir, spec.mainFile)
         val engine = studio.primeminutes.core.llm.MfaEngine.load(
-            main.parentFile!!.path, ctx = spec.maxCtx, threads = host.threads(),
+            main.parentFile!!.path, ctx = spec.maxCtx, threads = threads,
             weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, main = main.path, stopIds = spec.template.stopIds,
         )
         // One pass (v6, 32k, sliding-window graph): the lane only appends; the guard turns any backward edit into a
@@ -275,7 +289,7 @@ internal class ReaderWorker(private val host: Host) {
         val tok = studio.primeminutes.core.llm.SpTokenizer.load(File(dir, spec.tokenizerFile).path)
         val session = studio.primeminutes.core.llm.MfaSession(engine, tok, spec.sampler.topK, spec.sampler.topP, template = spec.template)
         return ReaderModel(
-            spec.id, session, spec.card, engine.context,
+            spec.id, session, spec.card, engine.context, threads,
             cancelFn = session::cancel, resumeFn = session::resume, closeFn = { engine.close(); tok.close() },
         )
     }
@@ -302,12 +316,38 @@ internal class ReaderWorker(private val host: Host) {
         // The model setting changed since this one was loaded (E2B ↔ E4B): load the chosen one.
         // A model being replaced keeps reading until its successor is installed (LlmRegistry.runnable).
         val wanted = readerModelId()
-        readModel?.takeIf { it.specId != wanted }?.let { it.close(); readModel = null }
+        pauseIfBatteryLow(task)
+        val threads = llmThreads()
+        readModel?.takeIf { it.specId != wanted || it.threads != threads }?.let { it.close(); readModel = null }
         Log.i("primeminutes-reader", "reader model: wanted=$wanted loaded=${readModel?.specId}")
-        val model = readModel ?: loadReaderModel().also { readModel = it }
+        val model = readModel ?: loadReaderModel(threads).also { readModel = it }
         model.resume()
         val emit: (AgentEvent) -> Unit = { ev -> TranscriptionService.events.tryEmit(gen to TranscriptEvent.Agent(ev)) }
         return readOnePass(task, model, emit)
+    }
+
+    /** A finished transcript is never read below the battery floor; a live talk is not cut mid-recording. */
+    private fun pauseIfBatteryLow(task: ReadTask) {
+        if (task.final.isCompleted && PowerPolicy.shouldPause(PowerPolicy.read(ctx))) throw PowerPause()
+    }
+
+    /** Between two parts (on the lane thread): pause, or reload the model if the thread cap changed. */
+    private fun betweenStages(task: ReadTask): studio.primeminutes.core.reader.ReaderLlm? {
+        pauseIfBatteryLow(task)
+        val current = readModel ?: return null
+        val threads = llmThreads()
+        if (current.threads == threads) return null
+        val models = ModelManager(ctx)
+        val spec = models.readerSpec(TranscriptionConfig.Holder.config.llmModelId)
+        if (spec.id != current.specId) return null   // a changed model setting waits for the next meeting
+        Log.i("primeminutes-reader", "reader threads ${current.threads} -> $threads")
+        readModel = null
+        current.close()
+        val next = openReaderModel(spec, models, threads)
+        readModel = next
+        next.resume()
+        if (task.aborted || task.preempted) throw CancellationException("reading stopped")
+        return next.llm
     }
 
     /**
@@ -357,6 +397,11 @@ internal class ReaderWorker(private val host: Host) {
             partConverter = scriptPolicy::converter,
             isEink = isEink,
             totalPartsEst = allocator.estimatedParts,
+            onStage = { betweenStages(task) },
+            highlights = {
+                task.entry?.let { Bookmarks.of(it.dir) } ?: task.marks
+                    ?: if (task.fromRecording) LiveBookmarks.marks.value else emptyList()
+            },
             onPhase = { p, part, total ->
                 val clampedTotal = maxOf(total, part)
                 TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(p, part, clampedTotal))
@@ -501,8 +546,20 @@ internal class ReaderWorker(private val host: Host) {
         if (task.gen == TranscriptionService.QUEUE_GEN) host.notifySessionReady(updated.title ?: SessionLibrary.defaultTitle(ctx, updated.createdAt))
     }
 
+    /** PM-25: not a failure. A meeting with a library entry keeps its transcript and waits in the queue. */
+    private fun pausedForPower(task: ReadTask) {
+        Log.i("primeminutes-reader", "reading paused: battery low (gen ${task.gen})")
+        TranscriptionService.events.tryEmit(task.gen to TranscriptEvent.Status(ctx.getString(R.string.svc_paused_battery)))
+        PowerNotice.post(ctx)
+        val entry = task.entry ?: return
+        val fin = task.final.getCompleted()
+        if (fin.isNotEmpty()) SessionLibrary.savePendingTranscript(entry, fin, host.transcriptFingerprint(TranscriptionConfig.Holder.config))
+        ProcessingQueue.enqueue(ctx, listOf(entry.id))
+    }
+
     internal fun readFailed(task: ReadTask, e: Throwable) {
         if (task.aborted) return
+        if (e is PowerPause) { pausedForPower(task); return }
         Log.w("primeminutes-reader", "reading failed", e)
         // A model that could not be had says nothing about the engine: no thread cap, and the meeting stays queued.
         val unavailable = e.isModelUnavailable
@@ -592,7 +649,7 @@ internal class ReaderWorker(private val host: Host) {
         try {
             withContext(Dispatchers.Default) {
                 studio.primeminutes.core.llm.MfaEngine.load(
-                    File(dir, spec.mainFile).parentFile!!.path, ctx = spec.maxCtx, threads = host.threads(),
+                    File(dir, spec.mainFile).parentFile!!.path, ctx = spec.maxCtx, threads = llmThreads(),
                     weightCache = cache.path, main = File(dir, spec.mainFile).path, stopIds = spec.template.stopIds,
                 ).close()
             }
@@ -603,10 +660,10 @@ internal class ReaderWorker(private val host: Host) {
 
     /** Re-summarize an existing transcript (no re-decode / re-ASR). Keeps the existing title unless
      *  asked — a re-run shouldn't churn a title the user likes. */
-    suspend fun runSummarizeOnly(transcript: String, withTitle: Boolean = false): SummaryResult {
+    suspend fun runSummarizeOnly(transcript: String, withTitle: Boolean = false, marks: List<Double> = emptyList()): SummaryResult {
         val cfg = TranscriptionConfig.Holder.config
         if (transcript.isBlank()) return SummaryResult(null, null)
-        val task = ReadTask(currentGen(), host.outputConverter(cfg), withTitle, text = transcript)
+        val task = ReadTask(currentGen(), host.outputConverter(cfg), withTitle, text = transcript, marks = marks)
         task.final.complete(emptyList())
         return awaitRead(submitRead(task))
     }

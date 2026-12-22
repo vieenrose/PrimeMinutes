@@ -167,6 +167,7 @@ object SessionLibrary {
             wav.copyTo(dest, overwrite = true)
             wav.delete()
         }
+        Bookmarks.moveInto(wav, dir)
         // A capture saved as it stops (or recovered after a kill) began when its file was named (recording_<ms>.wav),
         // else durationSec before now, unless the caller knows better.
         val start = captureStart ?: Regex("""^recording_(\d{12,})\.wav$""").find(wav.name)?.groupValues?.get(1)?.toLongOrNull()
@@ -775,6 +776,12 @@ object SessionLibrary {
         if (f.exists()) return true
         runCatching { f.createNewFile() }
         return false
+    }
+
+    /** [file] (inside an entry) decoded to its end: an earlier failure was not the file's. */
+    fun clearDecodeStrike(context: Context, file: File) {
+        val dir = file.parentFile?.takeIf { it.parentFile == root(context) } ?: return
+        synchronized(metaLock) { File(dir, DECODE_STRIKE).delete() }
     }
 
     /** "Try again" on an unreadable row. The strike stays: one more failure marks it again. */

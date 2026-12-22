@@ -124,6 +124,10 @@ android {
     // Only libLiteRt.so is taken from the LiteRT AAR (no Java API, no GPU accelerator): the
     // mobile reader's engine links it, so it is packaged as a jniLib next to libprimeminutes-mfa.so.
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("litert/jni").get().asFile)
+    // Launcher shortcuts name their package literally (Android resolves no @string there): the
+    // isolated test builds override the file with their own id.
+    if (project.hasProperty("isolatedTestId")) sourceSets["debug"].res.srcDir("src/testid/res")
+    if (project.hasProperty("releaseSmoke")) sourceSets["release"].res.srcDir("src/testid/res")
 
     packaging {
         // c++_shared is provided once; avoid duplicate libc++_shared.so clashes.

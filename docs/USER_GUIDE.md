@@ -497,6 +497,8 @@ Compose 介面測試需在實機上執行（x86_64 模擬器上會出現 “Unab
 - **搜尋與提問**：[EmbeddingGemma 2 270M](https://huggingface.co/Luigi/primeminutes-embed-litert)（LiteRT，動態 int8）把每段逐字稿與摘要轉成向量，查詢時與關鍵字比對的結果融合（RRF）；「提問」先找出最相關的兩場會議，把分數最高的段落交給 Prime4／E2B 模型作答（4k 上下文、獨立引擎，不是 Prime6；Prime4 只在 RAM 達 7 GiB 以上且已安裝時使用，其餘使用 E2B）。
 - **辨識聲音**：[CAM++ zh-en](https://huggingface.co/Luigi/primeminutes-speaker-litert)（3D-Speaker）在 CPU 上執行，只在沒有錄音、轉錄或摘要時於背景計算。
 - **CPU 推論**：首次啟動偵測核心數並做一秒測試選執行緒；GPU 沒有加速，見 [`GPU_NPU.md`](GPU_NPU.md)。
+- **背景處理與下載（0.60.0）**：轉錄與摘要在前景服務中執行，切到其他 App 或鎖定螢幕後仍繼續，進度顯示在通知列。模型與 Podcast 下載也在背景進行；中斷後保留已下載的部分，條件恢復時從中斷處接續。
+- **過熱與低電量（0.60.0）**：手機嚴重發熱（Android 10 以上偵測），或未充電且電量低於 15% 時，摘要模型改用 2 個執行緒，速度會較慢。未充電且電量低於 5% 時，在階段之間暫停摘要與佇列；逐字稿會保留，充電後按「繼續處理」即可接著做，未寫完的摘要會重新產生。
 
 ## 附錄 C. 已知限制
 

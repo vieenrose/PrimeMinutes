@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_recording"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_record"
+        android:shortcutShortLabel="@string/shortcut_record_short"
+        android:shortcutLongLabel="@string/shortcut_record_long">
+        <intent
+            android:action="studio.primeminutes.action.START_RECORDING"
+            android:targetPackage="studio.primeminutes.androidtest"
+            android:targetClass="studio.primeminutes.entry.ShortcutActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search_meetings"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search_short"
+        android:shortcutLongLabel="@string/shortcut_search_long">
+        <intent
+            android:action="studio.primeminutes.action.SEARCH_MEETINGS"
+            android:targetPackage="studio.primeminutes.androidtest"
+            android:targetClass="studio.primeminutes.entry.ShortcutActivity" />
+    </shortcut>
+</shortcuts>

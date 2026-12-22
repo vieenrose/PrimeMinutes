@@ -44,6 +44,8 @@ class PlayerController(
     var dragMs by mutableStateOf<Int?>(null)
     /** Underrun: waiting for the buffer to refill. */
     var buffering by mutableStateOf(false)
+    /** 跳過靜音: the gaps playback jumps over (empty = off). */
+    var silenceJumps: List<studio.primeminutes.core.audio.SkipSilence.Jump> = emptyList()
 
     /** The source of the live player. */
     private var uri: Uri? = null
@@ -188,6 +190,7 @@ class PlayerController(
         // player — with one re-prepare on a hard stall. Never stays stuck.
         var lastPos = -1
         var frozen = 0
+        var jumped: studio.primeminutes.core.audio.SkipSilence.Jump? = null
         while (isPlaying) {
             // NOT YET PREPARED: skip the whole tick. A source swap builds the new MediaPlayer on the
             // main thread and prepares it ASYNCHRONOUSLY, and an unprepared player answers
@@ -216,6 +219,14 @@ class PlayerController(
                 if (frozen >= 3) runCatching { if (player?.isPlaying == false) player?.start() }
             } else { frozen = 0; buffering = false }
             lastPos = pos
+            val gap = studio.primeminutes.core.audio.SkipSilence.at(silenceJumps, pos)
+            // Once per gap: a seek that lands a few ms short must not be asked again on every tick.
+            if (gap != null && gap != jumped && advancing && dragMs == null) {
+                val to = gap.toMs.coerceAtMost(durationMs)
+                if (runCatching { player?.seekTo(to) }.isSuccess) positionMs = to
+                lastPos = -1
+            }
+            jumped = gap
             delay(150)
         }
         buffering = false

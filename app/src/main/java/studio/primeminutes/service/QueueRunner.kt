@@ -1,5 +1,7 @@
 package studio.primeminutes.service
 
+import studio.primeminutes.core.power.PowerPause
+import studio.primeminutes.core.power.PowerPolicy
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -24,6 +26,10 @@ internal class QueueRunner(
     private val importPipeline: ImportPipeline,
 ) {
     private val ctx: Context get() = host.context
+
+    /** PM-25: below the battery floor nothing new starts; the items stay queued. */
+    private fun pausedForBattery(): Boolean =
+        PowerPolicy.shouldPause(PowerPolicy.read(ctx)).also { if (it) PowerNotice.post(ctx) }
 
     /** Nothing left to do for [entry]: already done, or neither its audio nor its import source is there. */
     private fun isStale(entry: SessionLibrary.Entry) = entry.status == SessionLibrary.Status.DONE || entry.corrupt ||
@@ -76,6 +82,7 @@ internal class QueueRunner(
                     continue
                 }
                 if (SessionLibrary.loadPendingTranscript(entry, fingerprint) != null) continue   // resume: ASR already done
+                if (pausedForBattery()) break
                 RunRegistry.queueItem(id)
                 host.updateNotification(ctx.getString(R.string.svc_processing_queue, entry.title ?: SessionLibrary.defaultTitle(ctx, entry.createdAt), ProcessingQueue.size(ctx)))
                 // Track decode temp files this item creates so they're reclaimed per-item (a long
@@ -127,6 +134,7 @@ internal class QueueRunner(
             if (toSummarize.isEmpty()) continue
             if (!host.readerReachable(models)) break
             var modelUnavailable = false
+            var powerPaused = false
             for (id in toSummarize) {
                 val entry = SessionLibrary.byId(ctx, id)
                 if (entry == null || isStale(entry)) {
@@ -144,14 +152,15 @@ internal class QueueRunner(
                         .onFailure {
                             if (it is CancellationException) throw it
                             modelUnavailable = it.isModelUnavailable
+                            powerPaused = it is PowerPause
                         }
                 } finally {
                     RunRegistry.queueItem(null)
                 }
                 // Like pass 1: the summary model could not be had, every item waits for it (queued, sidecar kept).
-                if (modelUnavailable) break
+                if (modelUnavailable || powerPaused) break
             }
-            if (modelUnavailable) break
+            if (modelUnavailable || powerPaused) break
         }
         } finally {
             // Drain over (queue empty, last item failed terminally, or superseded): nudge the UI's

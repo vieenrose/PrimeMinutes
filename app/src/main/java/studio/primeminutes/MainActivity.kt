@@ -1,5 +1,8 @@
 package studio.primeminutes
 
+import studio.primeminutes.ui.components.readingColumn
+import kotlinx.coroutines.flow.drop
+import androidx.compose.runtime.SideEffect
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MergeType
@@ -383,7 +386,7 @@ class MainActivity : ComponentActivity() {
         // doesn't absorb, e.g. a navigation-bar or wallpaper-colour overlay) replays the SAME launch
         // intent, which re-offered an already imported file. New ones arrive via onNewIntent.
         if (savedInstanceState == null) handleIncoming(intent)
-        studio.primeminutes.entry.RecordEntry.publishShortcut(this)
+        studio.primeminutes.entry.RecordEntry.dropLegacyShortcut(this)
         studio.primeminutes.entry.RecordEntry.follow(this)
         Thread { studio.primeminutes.online.BackgroundCheck.sync(applicationContext, force = true) }.start()
         setContent {
@@ -580,6 +583,10 @@ class MainActivity : ComponentActivity() {
             intent.action = Intent.ACTION_MAIN
             startRecordingAsked.value = true; return
         }
+        if (intent?.action == studio.primeminutes.entry.RecordEntry.ACTION_SEARCH_MEETINGS) {
+            intent.action = Intent.ACTION_MAIN
+            searchAsked.value = true; return
+        }
         // The "New episodes" notification: open that channel (blank = the shows list).
         intent?.getStringExtra(studio.primeminutes.online.BackgroundCheck.EXTRA_OPEN_CHANNEL)?.let {
             intent.removeExtra(studio.primeminutes.online.BackgroundCheck.EXTRA_OPEN_CHANNEL)
@@ -611,6 +618,8 @@ class MainActivity : ComponentActivity() {
         val sharedVideoLink = MutableStateFlow(false)
         /** "Start recording" from the launcher shortcut, the widget or the tile; consumed once. */
         val startRecordingAsked = MutableStateFlow(false)
+        /** The "Search meetings" shortcut, consumed once by the UI. */
+        val searchAsked = kotlinx.coroutines.flow.MutableStateFlow(false)
         /** A channel to open from the "New episodes" notification ("" = the shows list); consumed once. */
         val openChannel = MutableStateFlow<String?>(null)
         /** Set once the online-import notice (personal use, your responsibility) has been accepted. */
@@ -1150,7 +1159,8 @@ private fun TranscribeScreen(
             confirmButton = {
                 TextButton(onClick = {
                     discardImport = null; recoveryNotices.remove(notice)
-                    ImportRecovery.clear(context); copy.delete()
+                    // Only this import's own marker: one started since must keep its recovery.
+                    ImportRecovery.discard(context, copy)
                 }) { Text(stringResource(R.string.recovery_discard)) }
             },
             dismissButton = { TextButton(onClick = { discardImport = null }) { Text(stringResource(R.string.cancel)) } },
@@ -1431,6 +1441,16 @@ private fun TranscribeScreen(
             if (!asked || !MainActivity.startRecordingAsked.compareAndSet(true, false)) return@collect
             // Already recording (started from the widget, say): the screen shows that capture.
             if (!vm.now.isRecording && !RunRegistry.recordingJobActive) requestRecord()
+            else if (vm.now.isRecording) vm.showScreen(Screen.Capture)
+        }
+    }
+    // The "Search meetings" shortcut: the library, search field focused. A live capture goes on.
+    var focusLibrarySearch by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        MainActivity.searchAsked.collect { asked ->
+            if (!asked || !MainActivity.searchAsked.compareAndSet(true, false)) return@collect
+            if (vm.now.screen != Screen.Studio) vm.leaveToStudio()
+            focusLibrarySearch = true
         }
     }
     // A jump to a line asked by a name/keyword alert (#53): the capture screen shows, and scrolls there.
@@ -1484,8 +1504,13 @@ private fun TranscribeScreen(
     // never be the source of truth for layout.
     val landscape = studio.primeminutes.ui.components.rememberIsLandscape()
     val hasOverview = s.title != null || s.summary != null || s.actionItems != null || stats.perSpeaker.isNotEmpty()
-    // Landscape with something to show → side-by-side overview + transcript panes; otherwise a single column.
-    val twoPane = landscape && hasOverview
+    // Landscape, or a window 840 dp wide (foldable, tablet), with something to show → side-by-side
+    // overview + transcript panes; otherwise a single column with the two tabs.
+    val twoPane = studio.primeminutes.ui.components.WidthClass.twoPane(
+        studio.primeminutes.ui.components.rememberWindowWidthDp(), landscape, hasOverview)
+    // Hoisted so fold / unfold and tab swipes keep their place.
+    val overviewScroll = remember(s.sessionGen) { androidx.compose.foundation.ScrollState(0) }
+    val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = if (sessTab == 0) 0 else 1) { 2 }
     val headerCount = 0   // tabs (portrait) and the left pane (landscape) own the overview now
     // Matches for find-in-transcript; recompute when the query or transcript length changes.
     val searchMatches = remember(s.searchQuery, utterances.size, semanticTargets) {
@@ -1631,6 +1656,19 @@ private fun TranscribeScreen(
     val speakerIds = utterances.mapNotNull { it.speaker }.distinct().sorted()
     // Boundary handles are out of the way while reading; ⋮ or a line's long-press shows them.
     var showSeams by remember(s.sessionGen) { mutableStateOf(false) }
+    var focusSpeaker by remember(s.sessionGen) { mutableStateOf<Int?>(null) }
+    val uiHints = remember { context.getSharedPreferences("ui_hints", android.content.Context.MODE_PRIVATE) }
+    var skipSilence by remember { mutableStateOf(uiHints.getBoolean("skip_silence", false)) }
+    val silenceJumps = remember(skipSilence, utterances) {
+        if (!skipSilence) emptyList() else studio.primeminutes.core.audio.SkipSilence.jumps(
+            utterances.map { (it.startSec * 1000).toInt() to (it.endSec * 1000).toInt() })
+    }
+    SideEffect { pc.silenceJumps = silenceJumps }
+    // Pins of the moments marked while recording.
+    val bookmarks = remember(s.libraryDir, s.sessionGen) { studio.primeminutes.core.library.Bookmarks.of(s.libraryDir) }
+    val markedRows = remember(bookmarks, utterances) {
+        studio.primeminutes.core.library.Bookmarks.markedLines(utterances.map { it.startSec }, bookmarks)
+    }
     val canAdjustSpeakers = !s.running && speakerIds.size > 1
     val transcriptItems: LazyListScope.() -> Unit = {
         items(count = utterances.size, key = { utterances[it].index }) { idx ->
@@ -1674,6 +1712,8 @@ private fun TranscribeScreen(
                 onAdjustSpeakers = if (canAdjustSpeakers && !showSeams) ({ showSeams = true }) else null,
                 // Like the seams: a run rewrites the lines, so a move/merge/edit made now would be lost.
                 editable = !s.running,
+                bookmarked = idx in markedRows,
+                continues = studio.primeminutes.core.events.SoftSplit.continues(utterances, idx),
             )
         }
     }
@@ -2170,6 +2210,7 @@ private fun TranscribeScreen(
                 initialQuery = devQuery,
                 searchRequest = studioSearch,
                 onSearchRequestConsumed = { studioSearch = null },
+                focusSearch = focusLibrarySearch, onFocusSearchConsumed = { focusLibrarySearch = false },
                 typeQuery = devExtras?.getString("vox_type") ?: "",
                 // Ask shows once its models are there (AskEngine.available).
                 onAsk = if (s.config.askEnabled && askModelReady) { q, levels -> askLevels = levels; askQuestion = q.trim() } else null,
@@ -2364,7 +2405,9 @@ private fun TranscribeScreen(
                 ) {
                     Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
                         androidx.compose.material3.HorizontalDivider(color = pal.Hairline)
-                        Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg)) {
+                        Column(
+                            (if (twoPane) Modifier else Modifier.readingColumn()).fillMaxWidth().padding(horizontal = Spacing.lg),
+                        ) {
                             val playPause = {
                                 val p = player
                                 if (p != null) {
@@ -2393,6 +2436,14 @@ private fun TranscribeScreen(
                                 },
                                 compact = landscape,
                                 buffering = buffering,
+                                speakers = speakerIds.map { it to speakerLabel(it) },
+                                focusSpeaker = focusSpeaker,
+                                onFocusSpeaker = { focusSpeaker = it },
+                                skipSilence = skipSilence,
+                                onSkipSilence = { on ->
+                                    skipSilence = on
+                                    uiHints.edit().putBoolean("skip_silence", on).apply()
+                                },
                             )
                             CompactPlayer(
                                 utterances = utterances, positionMs = positionMs, durationMs = durationMs, dragMs = dragMs,
@@ -2404,6 +2455,7 @@ private fun TranscribeScreen(
                                 },
                                 expanded = playerExpanded, onExpand = { playerExpanded = !playerExpanded },
                                 onPlayPause = playPause, onSeekTo = { doSeek(it) }, onDragChange = { dragMs = it },
+                                focusSpeaker = focusSpeaker,
                             )
                         }
                     }
@@ -2415,6 +2467,8 @@ private fun TranscribeScreen(
             Modifier
                 .padding(innerPadding)
                 .fillMaxSize()
+                // One reading column, at most 720 dp; the two panes use the whole window.
+                .then(if (twoPane) Modifier else Modifier.readingColumn())
                 .padding(horizontal = Spacing.lg),
         ) {
             Spacer(Modifier.height(2.dp))
@@ -2441,7 +2495,7 @@ private fun TranscribeScreen(
                             .weight(0.40f)
                             .fillMaxHeight()
                             .citeDismissOnTap(citeTarget >= 0) { closeCite() }
-                            .verticalScroll(rememberScrollState()),
+                            .verticalScroll(overviewScroll),
                     ) {
                         if (askMeetingAvailable) AskEntry { askMeeting = "" }
                         overviewCards()
@@ -2495,14 +2549,26 @@ private fun TranscribeScreen(
                         stringResource(R.string.tab_summary),
                         stringResource(R.string.tab_transcript),
                     ),
-                    onSelect = { sessTab = if (it == 0) 0 else 2 },
+                    onSelect = { sessTab = if (it == 0) 0 else 2; scope.launch { pagerState.animateScrollToPage(it) } },
                 )
                 Spacer(Modifier.height(Spacing.sm))
-                when (sessTab) {
-                    0 -> Column(
-                        Modifier.weight(1f).fillMaxWidth().citeDismissOnTap(citeTarget >= 0) { closeCite() }.verticalScroll(rememberScrollState()),
+                // The tabs also swipe. The audio scrubber lives in the bottom bar, outside the pager,
+                // so dragging it can never change the tab.
+                val tabPage = if (sessTab == 0) 0 else 1
+                LaunchedEffect(tabPage) { if (pagerState.targetPage != tabPage) pagerState.scrollToPage(tabPage) }
+                LaunchedEffect(pagerState) {
+                    snapshotFlow { pagerState.settledPage }.drop(1).collect { sessTab = if (it == 0) 0 else 2 }
+                }
+                androidx.compose.foundation.pager.HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f).fillMaxWidth().testTag("session-pager"),
+                    // Leaving a page disposes it: not while something on it is being typed.
+                    userScrollEnabled = !s.editingSummary && !s.editingActions && s.editingIndex < 0 && s.editingSpeakerId == null,
+                ) { page ->
+                    if (page == 0) Column(
+                        Modifier.fillMaxSize().citeDismissOnTap(citeTarget >= 0) { closeCite() }.verticalScroll(overviewScroll),
                     ) { summaryCards(); Spacer(Modifier.height(Spacing.sm)) }
-                    else -> {
+                    else Column(Modifier.fillMaxSize()) {
                         if (s.searchActive) TranscriptSearchBar(
                             query = s.searchQuery, onQuery = { vm.setSearchQuery(it) },
                             matchCount = searchMatches.size, matchPos = matchPos,
