@@ -187,7 +187,7 @@ struct CaptureView: View {
                     Button { if !search.isOpen { following = true }; withAnimation { proxy.scrollTo("end", anchor: .bottom) } } label: {
                         Label(L("capture_jump_latest"), systemImage: "arrow.down").font(.footnote.weight(.semibold))
                     }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.small).padding(.bottom, 8)
+                    .buttonStyle(.voxProminent).buttonBorderShape(.capsule).controlSize(.small).padding(.bottom, 8)
                 }
             }
             .onChange(of: m.screen.lines.last?.text) { _, _ in

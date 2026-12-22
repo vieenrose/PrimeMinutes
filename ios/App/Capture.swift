@@ -62,7 +62,7 @@ import AVFoundation
                 let agc = LiveAgc()
                 // The microphone first, the engine after: the first words are not lost to a model load.
                 do { try r.start { [buffer = self.buffer, meter = self.meter] c in var c = c; agc.process(&c); wav.append(c); buffer.add(c); meter.add(c) } }
-                catch { await MainActor.run { self.screen.status = L("mic_error", "\(error)"); self.recording = false; UIApplication.shared.isIdleTimerDisabled = false }; return }
+                catch { await MainActor.run { self.screen.status = L("mic_error", "\(error)"); self.recording = false; self.recordingJob = nil; UIApplication.shared.isIdleTimerDisabled = false }; return }
                 let t0 = Date()
                 let eng = audioOnly ? nil : ModelDownloads.nemoEngine()
                 if !audioOnly && eng == nil { await MainActor.run { self.screen.status = L("models_missing") } }   // the audio is still kept

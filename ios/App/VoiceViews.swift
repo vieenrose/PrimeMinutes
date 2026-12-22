@@ -134,10 +134,10 @@ private struct MeEnrolSheet: View {
                     if phase <= 0 { Button(L("cancel"), action: onDone).accessibilityIdentifier("voice-me-cancel") }
                     Spacer()
                     switch phase {
-                    case 0, -1: Button(L("voice_me_start")) { start() }.bold().buttonStyle(.borderedProminent).accessibilityIdentifier("voice-me-start")
-                    case -2: Button(L("voice_me_open_settings")) { OSContacts.openSettings() }.bold().buttonStyle(.borderedProminent)
-                    case -3: Button(L("voice_me_get_model")) { getModel() }.bold().buttonStyle(.borderedProminent).disabled(voice.download != nil)
-                    case 3: Button(L("done"), action: onDone).bold().buttonStyle(.borderedProminent).accessibilityIdentifier("voice-me-done")
+                    case 0, -1: Button(L("voice_me_start")) { start() }.bold().buttonStyle(.voxProminent).accessibilityIdentifier("voice-me-start")
+                    case -2: Button(L("voice_me_open_settings")) { OSContacts.openSettings() }.bold().buttonStyle(.voxProminent)
+                    case -3: Button(L("voice_me_get_model")) { getModel() }.bold().buttonStyle(.voxProminent).disabled(voice.download != nil)
+                    case 3: Button(L("done"), action: onDone).bold().buttonStyle(.voxProminent).accessibilityIdentifier("voice-me-done")
                     default: EmptyView()
                     }
                 }.padding(.top, 4)

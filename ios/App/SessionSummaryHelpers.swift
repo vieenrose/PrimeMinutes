@@ -151,7 +151,7 @@ private struct StaticSessionSummaryBody: View {
                     Spacer(minLength: 4)
                     if let onRetrySummary {
                         Button(L("summary_failed_retry")) { onRetrySummary() }
-                            .font(Vox.fontGroup).buttonStyle(.borderedProminent).controlSize(.small)
+                            .font(Vox.fontGroup).buttonStyle(.voxProminent).controlSize(.small)
                     }
                 }
                 .padding(12)
@@ -379,8 +379,16 @@ struct SpeakerStatsLegendRow: View {
 struct EnglishMeetingBanner: View {
     let session: Session
     @AppStorage("englishBannerDismissed") private var dismissed = ""
+    /// The whole-transcript scan, once per version of the lines (not at every body pass).
+    private static var memo: [String: Bool] = [:]
+    private static func mostlyEnglish(_ s: Session) -> Bool {
+        let key = "\(s.id) \(s.lines.count) \(s.lines.first?.text ?? "") \(s.lines.last?.text ?? "")"
+        if let v = memo[key] { return v }
+        let v = UiText.mostlyEnglish(s.lines.lazy.map(\.text)); memo[key] = v
+        return v
+    }
     var body: some View {
-        if !dismissed.contains(session.id.uuidString), UiText.mostlyEnglish(session.lines.lazy.map(\.text)) {
+        if !dismissed.contains(session.id.uuidString), Self.mostlyEnglish(session) {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "info.circle").foregroundStyle(Vox.accent).accessibilityHidden(true)
                 Text(L("summary_english_banner")).font(Vox.fontMeta).foregroundStyle(Vox.ink).frame(maxWidth: .infinity, alignment: .leading)

@@ -357,7 +357,7 @@ struct SessionView: View {
             Button { userScrolledAt = .distantPast; withAnimation { proxy.scrollTo(c, anchor: .center) } } label: {
                 Label(L("now_playing_jump"), systemImage: "waveform").font(.footnote.weight(.semibold))
             }
-            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.small)
+            .buttonStyle(.voxProminent).buttonBorderShape(.capsule).controlSize(.small)
             .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
             .padding(.bottom, 76)
         }

@@ -275,7 +275,7 @@ struct ChannelPage: View {
                 }
                 if !inLibrary.isEmpty {
                     Button { asking = "" } label: { Label(L("ask_this_channel"), systemImage: "sparkles").frame(maxWidth: .infinity) }
-                        .buttonStyle(.borderedProminent).disabled(scoped.isEmpty || !AskEngine.available).accessibilityIdentifier("ask-channel")
+                        .buttonStyle(.voxProminent).disabled(scoped.isEmpty || !AskEngine.available).accessibilityIdentifier("ask-channel")
                 }
             }
             if person != nil || date != .any {
@@ -286,7 +286,7 @@ struct ChannelPage: View {
                 Section {
                     VStack(spacing: 10) {
                         Vox.hint(L("search_none_in_scope"))
-                        if elsewhere > 0 { Button(L("search_in_all")) { searchAll() }.buttonStyle(.borderedProminent).accessibilityIdentifier("search-in-all") }
+                        if elsewhere > 0 { Button(L("search_in_all")) { searchAll() }.buttonStyle(.voxProminent).accessibilityIdentifier("search-in-all") }
                     }.frame(maxWidth: .infinity).padding(.vertical, 12)
                 }
             }
@@ -362,7 +362,7 @@ struct ChannelPage: View {
         let isNew = !s.seenGuids.contains(ep.guid)
         VStack(alignment: .leading, spacing: 4) {
             Text(ScreenScript.gen(ep.title))
-            let meta = [ep.published > 0 ? Date(timeIntervalSince1970: TimeInterval(ep.published)).formatted(.dateTime.month().day()) : "",
+            let meta = [ep.published > 0 ? Date(timeIntervalSince1970: TimeInterval(ep.published)).formatted(.dateTime.month().day().locale(AppLanguage.current.locale)) : "",
                         ep.durationSec > 0 ? Podcast.formatDuration(String(ep.durationSec)) : ""].filter { !$0.isEmpty }
             if !meta.isEmpty { Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
             HStack {
@@ -393,5 +393,5 @@ struct ChannelPage: View {
 /// An episode row's second line, "Channel · Oct 27 · 58:12" (the channel left out on its own channel page).
 func episodeMeta(_ src: EpisodeSource, _ s: Session, channel: Bool = true) -> String {
     let p = LibrarySources.episodeLine(channel: channel ? src.channelTitle : nil, published: src.published, fallbackDate: s.date, seconds: s.seconds)
-    return ([p.channel.map(ScreenScript.gen), p.date.formatted(.dateTime.month().day()), p.seconds.map { Export.mmss($0) }] as [String?]).compactMap { $0 }.joined(separator: " · ")
+    return ([p.channel.map(ScreenScript.gen), p.date.formatted(.dateTime.month().day().locale(AppLanguage.current.locale)), p.seconds.map { Export.mmss($0) }] as [String?]).compactMap { $0 }.joined(separator: " · ")
 }

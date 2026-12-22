@@ -251,7 +251,7 @@ struct ConsentSheet: View {
     }
     @ViewBuilder private func choice(_ key: String, _ c: DownloadPlan.Consent, primary: Bool) -> some View {
         let b = Button { downloads.answer(r, c) } label: { Text(L(key)).frame(maxWidth: .infinity, minHeight: 32) }
-        if primary { b.buttonStyle(.borderedProminent) } else { b.buttonStyle(.bordered) }
+        if primary { b.buttonStyle(.voxProminent) } else { b.buttonStyle(.bordered) }
     }
 }
 

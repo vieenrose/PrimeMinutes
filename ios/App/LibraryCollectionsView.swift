@@ -88,7 +88,7 @@ struct CollectionRowView: View {
         if let p = processing.progress { return L(row.kind == .channel ? "coll_processing_ep" : "coll_processing_mt", processing.count, Int(p * 100)) }
         if processing.count > 0 { return L("coll_queued", processing.count) }
         if row.latestTitle.isEmpty { return L("coll_empty") }
-        return L("coll_latest", ScreenScript.title(row.latestTitle)) + " · " + row.latest.formatted(.dateTime.month(.defaultDigits).day())
+        return L("coll_latest", ScreenScript.title(row.latestTitle)) + " · " + row.latest.formatted(.dateTime.month(.defaultDigits).day().locale(AppLanguage.current.locale))
     }
     var body: some View {
         Button(action: open) {
@@ -247,7 +247,7 @@ struct CollectionSuggestionCard: View {
             HStack {
                 Spacer()
                 Button(L("coll_skip"), action: skip).buttonStyle(.bordered).tint(Vox.ink2).accessibilityIdentifier("suggest-skip")
-                Button(L("coll_create"), action: create).buttonStyle(.borderedProminent).accessibilityIdentifier("suggest-create")
+                Button(L("coll_create"), action: create).buttonStyle(.voxProminent).accessibilityIdentifier("suggest-create")
             }.controlSize(.small)
         }
         .padding(Vox.inset)
@@ -342,7 +342,7 @@ struct UserCollectionPage: View {
                     }
                 }.accessibilityElement(children: .combine)
                 Button { asking = "" } label: { Label(L("ask_this_collection"), systemImage: "sparkles").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).disabled(scoped.isEmpty || !AskEngine.available).accessibilityIdentifier("ask-collection")
+                    .buttonStyle(.voxProminent).disabled(scoped.isEmpty || !AskEngine.available).accessibilityIdentifier("ask-collection")
                 HStack {
                     Button { store.arm(id); Haptics.toggle(true); m.capture.toggleRecord() } label: { Label(L("coll_record_here"), systemImage: "mic.fill").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered).accessibilityIdentifier("coll-record")
@@ -361,7 +361,7 @@ struct UserCollectionPage: View {
                 if shown.isEmpty {
                     VStack(spacing: 10) {
                         Vox.hint(query.isEmpty ? L("coll_empty") : L("search_none_in_scope"))
-                        if elsewhere > 0 { Button(L("search_in_all")) { searchAll() }.buttonStyle(.borderedProminent).accessibilityIdentifier("search-in-all") }
+                        if elsewhere > 0 { Button(L("search_in_all")) { searchAll() }.buttonStyle(.voxProminent).accessibilityIdentifier("search-in-all") }
                     }.frame(maxWidth: .infinity).padding(.vertical, 12)
                 }
                 ForEach(shown) { s in

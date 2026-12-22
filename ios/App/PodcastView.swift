@@ -38,7 +38,7 @@ struct PodcastView: View {
                             VStack(alignment: .leading) {
                                 Text(ScreenScript.gen(e.title))
                                 Text(L("podcast_transcribe")).font(.caption2.weight(.semibold)).foregroundStyle(.blue)
-                                Text([e.duration, FeedParser.parseDate(e.published) > 0 ? Date(timeIntervalSince1970: TimeInterval(FeedParser.parseDate(e.published))).formatted(.dateTime.month().day()) : String(e.published.prefix(16))].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                                Text([e.duration, FeedParser.parseDate(e.published) > 0 ? Date(timeIntervalSince1970: TimeInterval(FeedParser.parseDate(e.published))).formatted(.dateTime.month().day().locale(AppLanguage.current.locale)) : String(e.published.prefix(16))].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }

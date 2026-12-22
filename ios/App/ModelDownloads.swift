@@ -99,15 +99,24 @@ import Network
     }
     /// A download that stopped on an error: what happened, and the same request again (the library's Retry row).
     @Published var failure: (text: String, retry: () -> Void)?
-    private func failed(_ text: String, _ e: Error, retry: @escaping @MainActor () -> Void) {
+    /// `resolved`: what makes the error stale (by default, the speech and notes models are all here).
+    private func failed(_ text: String, _ e: Error, resolved: (@MainActor () -> Bool)? = nil, retry: @escaping @MainActor () -> Void) {
         guard !(e is CancellationError), (e as? URLError)?.code != .cancelled else { return }
         let text = L(text, (e as? ModelStoreError)?.description ?? e.localizedDescription)
         screen.status = text
+        failureResolved = resolved
         failure = (text, { [weak self] in self?.failure = nil; self?.cancelledThisRun = false; retry() })
+    }
+    private var failureResolved: (@MainActor () -> Bool)?
+    private var askInstalled = false
+    /// An old error row has nothing left to retry once what it was fetching is installed.
+    private func clearResolvedFailure() {
+        if failure != nil, failureResolved?() ?? !pending.any { failure = nil }
     }
     /// The optional Search / Ask pack ticked on the size prompt: fetched as soon as the network agreed to allows.
     private func maybeFetchSearchPack() {
-        guard UserDefaults.standard.bool(forKey: "wantSearchPack"), embedProgress == nil, failure == nil, !EmbedHost.ready,
+        if EmbedHost.ready { UserDefaults.standard.removeObject(forKey: "wantSearchPack"); return }   // installed: deleting it later stays deleted
+        guard UserDefaults.standard.bool(forKey: "wantSearchPack"), embedProgress == nil, failure == nil,
               consent == .anyNetwork || (consent == .wifiOnly && unmetered) else { return }
         downloadEmbed()
     }
@@ -148,9 +157,10 @@ import Network
         gate.answered()
         consent = c
         cancelledThisRun = false
-        if c == .wifiOnly && !r.unmetered { screen.status = L("dl_consent_waiting_wifi"); return }
-        // With a run waiting, the run fetches what it needs (its own progress); else prefetch now.
-        if let a = r.action { a() } else { maybePrefetch(); onReady?() }
+        let waits = c == .wifiOnly && !r.unmetered
+        if waits { screen.status = L("dl_consent_waiting_wifi") }
+        // A run waiting behind the prompt awaits these files (JobRunner / downloadSpeech): no file is fetched twice.
+        QueueStart.answered(waitsForWifi: waits, prefetch: { maybePrefetch() }, action: r.action, ready: { onReady?() })
     }
 
     /// The prompt went away without a button (an alert torn down by a re-render, a sheet swiped down): the
@@ -164,8 +174,10 @@ import Network
     func maybePrefetchSpeech() { maybePrefetch() }
     private func maybePrefetch() {
         let p = pending
+        clearResolvedFailure()
+        guard !cancelledThisRun else { return }
         maybeFetchSearchPack()
-        guard prefetchTask == nil, !cancelledThisRun else { return }
+        guard prefetchTask == nil else { return }
         guard DownloadPlan.mayPrefetch(consent, unmetered: unmetered, p) else {
             maybeFetchAsk()
             return
@@ -194,6 +206,7 @@ import Network
             }
             await MainActor.run {
                 self.prefetchProgress = nil; self.prefetchPaused = false; self.prefetchTask = nil; self.prefetchSpeech = nil
+                self.clearResolvedFailure()
                 self.maybeFetchAsk()
                 self.onReady?()
             }
@@ -212,9 +225,9 @@ import Network
             // Item 247: the Ask model shows its progress in the status line and a failure reaches the UI.
             do {
                 try await self.fetch(ask, "prefetch ask", onPause: { _ in }) { d, t in Task { @MainActor in self.screen.status = L("download_ask_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } }
-                await MainActor.run { self.screen.status = "" }
+                await MainActor.run { self.screen.status = ""; self.askInstalled = true; self.clearResolvedFailure() }
             }
-            catch { StatusLog.add("ask model fetch: \(error)"); await MainActor.run { self.failed("download_failed", error) { self.maybeFetchAsk() } } }
+            catch { StatusLog.add("ask model fetch: \(error)"); await MainActor.run { self.failed("download_failed", error, resolved: { self.askInstalled }) { self.maybeFetchAsk() } } }
         }
     }
     /// Cancel button on the progress card: stops both parts of the prefetch (the partial file stays for a resume).
@@ -260,8 +273,8 @@ import Network
         Task.detached {
             do {
                 try await self.fetch(.embed, "search model", onPause: { _ in }) { d, t in Task { @MainActor in self.embedProgress = Int(d * 100 / max(1, t)) } }
-                await MainActor.run { StatusLog.add("search model downloaded"); self.embedProgress = nil; LibraryIndexer.shared.catchUp(self.library.sessions) }
-            } catch { await MainActor.run { StatusLog.add("search model download failed: \(error)"); self.embedProgress = nil; self.failed("search_model_download_failed", error) { self.downloadEmbed() } } }
+                await MainActor.run { StatusLog.add("search model downloaded"); self.embedProgress = nil; UserDefaults.standard.removeObject(forKey: "wantSearchPack"); self.clearResolvedFailure(); LibraryIndexer.shared.catchUp(self.library.sessions) }
+            } catch { await MainActor.run { StatusLog.add("search model download failed: \(error)"); self.embedProgress = nil; self.failed("search_model_download_failed", error, resolved: { EmbedHost.ready }) { self.downloadEmbed() } } }
         }
     }
     func downloadReader() {

@@ -260,16 +260,25 @@ struct LibraryView: View {
             Button(L(m.runner.failed[j.id] != nil ? "retry" : "action_resume"), systemImage: m.runner.failed[j.id] != nil ? "arrow.clockwise" : "play.circle") { m.runner.resume(j) }
             Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j) }
         } else if j.id != m.capture.recordingJob {
-            Button(L("action_process_now"), systemImage: "text.line.first.and.arrowtriangle.forward") { m.downloads.withModels { m.runner.processNext(j) } }
+            Button(L("action_process_now"), systemImage: "text.line.first.and.arrowtriangle.forward") { m.runner.processNext(j) }
             Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j) }
         }
     }
     /// A waiting row's second line: date · length (its state is the pill); progress and errors keep their own text.
+    /// A queued file does not change: its length is read once, not at every body pass (the one being recorded grows).
+    private static var seconds: [URL: Double] = [:]
+    private func queuedSeconds(_ j: Job) -> Double? {
+        let url = JobQueue.url(j), recording = j.id == m.capture.recordingJob
+        if !recording, let s = Self.seconds[url] { return s }
+        let s = AudioDecode.duration(url)
+        if !recording, let s, s > 0 { Self.seconds[url] = s }
+        return s
+    }
     private func jobLine(_ j: Job) -> String {
         let status = m.jobStatus(j)
         guard j.download == nil, status == L("cd_status_queued") || status == L("waiting_models") else { return status }
         let when = UiText.dateTime(j.date, locale: AppLanguage.current.locale)
-        guard let secs = AudioDecode.duration(JobQueue.url(j)), secs > 0 else { return when }
+        guard let secs = queuedSeconds(j), secs > 0 else { return when }
         return when + " · " + Export.mmss(secs)
     }
     private func jobCardBody(_ j: Job) -> some View {
@@ -486,7 +495,7 @@ struct LiveJobView: View {
     let id: UUID
     @Binding var path: [Route]
     @StateObject private var player = Player(file: nil)
-    @State private var tab = Dev.env["VOX_TAB"].flatMap(Int.init) ?? 0
+    @State private var tab = Dev.env["VOX_TAB"].flatMap(Int.init) ?? (Prefs.summarizerSupported ? 0 : 1)   // no summarizer: Transcript
     @State private var agentOpen = Dev.env["VOX_PROCESS"] != nil
     @State private var userScrolledAt = Date.distantPast
     @State private var dlDeleteAsk = false   // download item awaiting its delete confirmation
@@ -529,7 +538,7 @@ struct LiveJobView: View {
                 else if let j = job, j.download != nil, m.imports.dlId == j.id, m.imports.dlPaused { Button(L("download_resume")) { m.imports.resumeDownload() }.font(.subheadline.weight(.semibold)) }
                 else if let j = job, !active, m.runner.parked.contains(j.id) {
                     Button { m.runner.resume(j) } label: { Label(L(m.runner.failed[j.id] != nil ? "retry" : "action_resume"), systemImage: m.runner.failed[j.id] != nil ? "arrow.clockwise" : "play.fill") }
-                        .buttonStyle(.borderedProminent).controlSize(.small).font(.subheadline.weight(.semibold))
+                        .buttonStyle(.voxProminent).controlSize(.small).font(.subheadline.weight(.semibold))
                 }
                 // The engines' load while this job runs (Android: the same place, the status row of the meeting screen).
                 if active { HwStatusLine() }
@@ -643,7 +652,7 @@ struct LiveJobView: View {
                             Button(L(m.runner.failed[j.id] != nil ? "retry" : "action_resume"), systemImage: m.runner.failed[j.id] != nil ? "arrow.clockwise" : "play.circle") { m.runner.resume(j) }
                             Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j); path.removeAll { $0 == .job(id) } }
                         } else if j.id != m.capture.recordingJob {
-                            Button(L("action_process_now"), systemImage: "text.line.first.and.arrowtriangle.forward") { m.runner.processNext(j); if m.runner.activeJob == nil { m.runner.drain() } }
+                            Button(L("action_process_now"), systemImage: "text.line.first.and.arrowtriangle.forward") { m.runner.processNext(j) }
                             Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j); path.removeAll { $0 == .job(id) } }
                         }
                     } label: { Image(systemName: "ellipsis.circle").accessibilityLabel(L("cd_more_options")) }
@@ -761,7 +770,7 @@ struct ModelDownloadCard: View {
                 HStack {
                     Text(downloads.prefetchPaused ? L("download_paused") : L("dl_prefetching") + " \(Int(p * 100)) %").font(Vox.fontMeta).foregroundStyle(Vox.ink2)
                     Spacer()
-                    if downloads.prefetchPaused { Button(L("download_resume")) { DownloadResumer.shared.kick() }.buttonStyle(.borderedProminent).controlSize(.small) }
+                    if downloads.prefetchPaused { Button(L("download_resume")) { DownloadResumer.shared.kick() }.buttonStyle(.voxProminent).controlSize(.small) }
                     Button(L("cancel")) { downloads.cancelPrefetch() }.buttonStyle(.bordered).tint(Vox.ink2).controlSize(.small)
                 }
             }
@@ -1081,7 +1090,7 @@ struct LibraryNoMatch: View {
             } description: {
                 if elsewhere > 0 { Text(L("search_in_all_n", elsewhere)) }
             } actions: {
-                if elsewhere > 0 { Button(L("search_in_all")) { searchAll() }.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("search-in-all") }
+                if elsewhere > 0 { Button(L("search_in_all")) { searchAll() }.buttonStyle(.voxProminent).controlSize(.large).accessibilityIdentifier("search-in-all") }
                 else if filtered { Button(L("studio_clear_filters")) { clearFilters() }.buttonStyle(.bordered).controlSize(.large) }
             }.frame(maxWidth: .infinity)
         }
@@ -1199,7 +1208,7 @@ struct LibraryFooter: View {
         } trailing: {
             if canRun {
                 Button { m.runner.processAll() } label: { Text(paused ? L("action_resume") : L("source_process_all", p.run.count)).font(.subheadline.weight(.semibold)) }
-                    .buttonStyle(.borderedProminent).controlSize(.small).accessibilityIdentifier("queue-run")
+                    .buttonStyle(.voxProminent).controlSize(.small).accessibilityIdentifier("queue-run")
             }
         }
         .background(Vox.bg)
@@ -1308,9 +1317,9 @@ struct QueueSheet: View {
                         else if active {
                             Button(role: .destructive) { m.runner.stopProcessing() } label: { Label(L("action_stop_processing"), systemImage: "stop.fill") }.buttonStyle(.bordered).controlSize(.small)
                         } else if parked {
-                            Button { m.runner.resume(j) } label: { Label(L(failed ? "retry" : "action_resume"), systemImage: failed ? "arrow.clockwise" : "play.fill") }.buttonStyle(.borderedProminent).controlSize(.small)
+                            Button { m.runner.resume(j) } label: { Label(L(failed ? "retry" : "action_resume"), systemImage: failed ? "arrow.clockwise" : "play.fill") }.buttonStyle(.voxProminent).controlSize(.small)
                         } else if j.id != m.capture.recordingJob {
-                            Button { m.runner.processNext(j); if m.runner.activeJob == nil { m.runner.drain() } } label: { Text(L("action_process_now")) }.buttonStyle(.bordered).controlSize(.small)
+                            Button { m.runner.processNext(j) } label: { Text(L("action_process_now")) }.buttonStyle(.bordered).controlSize(.small)
                         }
                     }
                     .swipeActions { if !active { Button(L("action_remove_from_queue"), role: .destructive) { m.runner.unqueue(j) } } }

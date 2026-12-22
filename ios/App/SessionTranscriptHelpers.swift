@@ -158,7 +158,7 @@ struct PlayerPlayPause: View {
                 .contentTransition(.symbolEffect(.replace))
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.borderedProminent).buttonBorderShape(.circle).controlSize(.large)
+        .buttonStyle(.voxProminent).buttonBorderShape(.circle).controlSize(.large)
         .accessibilityLabel(L(player.playing ? "pause" : "play"))
     }
 }

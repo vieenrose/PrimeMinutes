@@ -35,6 +35,37 @@ final class WcagContrastTests: XCTestCase {
         check(P.onAccent, P.record, "onAccent on record")
     }
 
+    /// The status pills (`VoxPill`): each colour it takes, on its wash over the opaque `raised` backing.
+    func testPills() {
+        for (n, c) in [("waiting / paused", P.warning), ("failed", P.record), ("processing", P.accent), ("queued", P.ink2)] {
+            for (mode, text, base) in [("light", c.light, P.raised.light), ("dark", c.dark, P.raised.dark)] {
+                XCTAssertGreaterThanOrEqual(ratio(rgb(text), mix(rgb(text), rgb(base), P.pillWash)), 4.5, "\(n) pill, \(mode)")
+            }
+        }
+    }
+
+    /// The playing / cited row is washed with 12 % accent. A speaker tag keeps an opaque `bg` under its own wash
+    /// (`transcriptSpeaker`), so the row behind does not enter the pair; the row's time and text sit on the wash.
+    func testHighlightedRow() {
+        for (mode, dark) in [("light", false), ("dark", true)] {
+            func v(_ p: P.Pair) -> [Double] { rgb(dark ? p.dark : p.light) }
+            for (i, c) in P.speakers.enumerated() {
+                XCTAssertGreaterThanOrEqual(ratio(v(c), mix(v(c), v(P.bg), 0.12)), 4.5, "speaker \(i + 1) tag on a highlighted row, \(mode)")
+            }
+            let row = mix(v(P.accent), v(P.bg), 0.12)
+            XCTAssertGreaterThanOrEqual(ratio(v(P.ink), row), 4.5, "ink on highlighted row, \(mode)")
+            XCTAssertGreaterThanOrEqual(ratio(v(P.ink2), row), 4.5, "ink2 on highlighted row, \(mode)")
+        }
+    }
+
+    /// The prominent button's label (`VoxProminentStyle`): onAccent on the accent fill; the system's white fails in dark.
+    func testProminentButtonLabel() {
+        check(P.onAccent, P.accent, "prominent label")
+        XCTAssertLessThan(ratio(rgb(0xFFFFFF), rgb(P.accent.dark)), 4.5, "white on the dark accent is why the style exists")
+    }
+
+    private func mix(_ top: [Double], _ under: [Double], _ a: Double) -> [Double] { zip(top, under).map { $0 * a + $1 * (1 - a) } }
+
     /// A speaker's name on its own 12 % wash, over the page and over a card.
     func testSpeakerTags() {
         XCTAssertEqual(P.speakers.count, 8)

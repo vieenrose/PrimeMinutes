@@ -18,7 +18,10 @@ enum VoxPalette {
     /// Text / glyphs on a solid accent or record fill: white in light, the page colour in dark (white fails on the light-blue / coral dark steps).
     static let onAccent = Pair(0xFFFFFF, 0x10151C)
     static let success = Pair(0x1E7A46, 0x63C78A)
-    static let warning = Pair(0x945D0A, 0xE6B055)
+    static let warning = Pair(0x8A5507, 0xE6B055)   // AA on its own 12 % pill wash too
+
+    /// A status pill's wash, over an opaque `raised` backing whatever the row behind (12 % left the error pill at 4.15:1).
+    static let pillWash = 0.08
 
     /// Speaker slots 1…8 (no red: red is record / destruction only).
     static let speakers: [Pair] = [

@@ -89,7 +89,7 @@ struct MeetingShareSheet: View {
                     Button { go(.other) } label: {
                         Label(L("share_go"), systemImage: "square.and.arrow.up").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
                     }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: Vox.radiusButton))
+                    .buttonStyle(.voxProminent).buttonBorderShape(.roundedRectangle(radius: Vox.radiusButton))
                     .disabled(what == nil || progress != nil).accessibilityIdentifier("share-to-other")
                 }
                 .padding(.horizontal, Vox.gutter).padding(.top, 10).padding(.bottom, 8)

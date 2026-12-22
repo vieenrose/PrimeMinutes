@@ -395,7 +395,7 @@ struct AskSheet: View {
                         if !Prefs.summarizerSupported {
                             Text(L("ask_unsupported_ram")).font(.body).foregroundStyle(Vox.ink)
                             Button(L("search_transcript"), systemImage: "magnifyingglass") { if let searchTranscript { searchTranscript() } else { dismiss() } }
-                                .buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("askSearchTranscript")
+                                .buttonStyle(.voxProminent).controlSize(.large).accessibilityIdentifier("askSearchTranscript")
                         }
                         if levels.count > 1 { AskScopeBar(scopes: levels, index: $scopeIx) }
                         if here != nil, !history.isEmpty { Text(L("ask_meeting_earlier")).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }

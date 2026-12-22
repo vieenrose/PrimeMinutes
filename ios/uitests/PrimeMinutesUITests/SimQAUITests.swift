@@ -50,6 +50,22 @@ final class SimQAUITests: XCTestCase {
         alertsSeen.removeAll()   // one alert fails the check that saw it, not every check after it
     }
 
+    /// Dark mode: a prominent button's label is dark on the light-blue accent (onAccent), not the system's white.
+    func assertDarkLabel(_ b: XCUIElement) {
+        guard let cg = b.screenshot().image.cgImage else { return XCTFail("no button image") }
+        let w = cg.width, h = cg.height; var px = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return XCTFail("no context") }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var dark = 0, white = 0, n = 0   // the middle band only: the capsule's corners show the sheet behind
+        for y in h / 4..<h * 3 / 4 { for x in w / 5..<w * 4 / 5 {
+            let i = (y * w + x) * 4; n += 1
+            if px[i] < 70 && px[i + 1] < 70 && px[i + 2] < 90 { dark += 1 }
+            if px[i] > 235 && px[i + 1] > 235 && px[i + 2] > 235 { white += 1 }
+        } }
+        XCTAssertGreaterThan(Double(dark) / Double(n), 0.03, "dark label pixels")
+        XCTAssertLessThan(Double(white) / Double(n), 0.01, "no white label")
+    }
+
     /// Mean luminance (0…255) of the screen: the light, e-ink and dark appearances are told apart by it.
     func meanLuminance() -> Double {
         guard let cg = XCUIScreen.main.screenshot().image.cgImage else { return -1 }
@@ -146,7 +162,7 @@ final class SimQAUITests: XCTestCase {
             return false
         }
         app.terminate()
-        app.launchEnvironment = ["VOX_UILANG": "en", "VOX_THEME": "light", "VOX_RECORD": "1"]
+        app.launchEnvironment = ["VOX_UILANG": "en", "VOX_THEME": "dark", "VOX_RECORD": "1"]
         app.launch()
         let banner = app.descendants(matching: .any)["offlineBanner"].firstMatch
         if !banner.waitForExistence(timeout: 20) { shot("no-offline-banner"); app.terminate(); throw XCTSkip("the speech models are on this simulator (or recording did not start)") }
@@ -154,7 +170,9 @@ final class SimQAUITests: XCTestCase {
         let stop = app.buttons["Stop and save the recording"]
         XCTAssertTrue(stop.waitForExistence(timeout: 10), "stop button"); sleep(2); stop.tap()
         let later = app.buttons["consentLater"]
-        XCTAssertTrue(later.waitForExistence(timeout: 20), "the consent sheet after Stop"); shot("consent-after-stop"); later.tap()
+        XCTAssertTrue(later.waitForExistence(timeout: 20), "the consent sheet after Stop"); shot("consent-after-stop-dark")
+        assertDarkLabel(app.buttons["Download now"].firstMatch)
+        later.tap()
         let pill = app.staticTexts["Waiting for models"].firstMatch
         XCTAssertTrue(pill.waitForExistence(timeout: 15), "queued, waiting for models"); shot("library-waiting")
         pill.press(forDuration: 1.2)   // leave the simulator's queue as it was

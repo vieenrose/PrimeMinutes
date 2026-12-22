@@ -192,9 +192,26 @@ struct VoxPill: View {
             if spinning { ProgressView().controlSize(.mini).tint(color) }
             Text(text).font(Vox.fontPill).foregroundStyle(color).lineLimit(1)
         }
-        .padding(.horizontal, 8).frame(minHeight: 22).background(color.opacity(0.12), in: Capsule())
+        .padding(.horizontal, 8).frame(minHeight: 22)
+        .background(color.opacity(VoxPalette.pillWash), in: Capsule()).background(Vox.raised, in: Capsule())
     }
 }
+
+/// `.borderedProminent` with the label in `onAccent`: the system's white fails on the light-blue accent in dark mode
+/// (2.48:1). Disabled keeps the system look.
+struct VoxProminentStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Prominent(configuration: configuration) }
+    private struct Prominent: View {
+        let configuration: PrimitiveButtonStyleConfiguration
+        @Environment(\.isEnabled) private var isEnabled
+        var body: some View {
+            Button(role: configuration.role, action: configuration.trigger) {
+                if isEnabled { configuration.label.foregroundStyle(Vox.onAccent) } else { configuration.label }
+            }.buttonStyle(.borderedProminent)
+        }
+    }
+}
+extension PrimitiveButtonStyle where Self == VoxProminentStyle { static var voxProminent: VoxProminentStyle { VoxProminentStyle() } }
 
 /// A speaker chip: 12 % tint fill, solid text, 6 pt rounding; the name always shows (never colour-only).
 struct VoxSpeakerChip: View {
@@ -333,6 +350,8 @@ extension View {
     func transcriptSpeaker(_ tint: Color) -> some View {
         font(.subheadline.bold()).foregroundStyle(tint).padding(.horizontal, 7).padding(.vertical, 2)
             .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: Vox.radiusSM, style: .continuous))
+            // Opaque under the wash: on a highlighted (playing / found) row the tint would drop under AA.
+            .background(Vox.bg, in: RoundedRectangle(cornerRadius: Vox.radiusSM, style: .continuous))
     }
     /// A transcript line's start time.
     func transcriptTime() -> some View { font(.caption.monospacedDigit()).foregroundStyle(Vox.ink2) }
