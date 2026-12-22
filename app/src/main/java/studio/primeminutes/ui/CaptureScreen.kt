@@ -191,7 +191,7 @@ fun CaptureScreen(
                         Spacer(Modifier.weight(1f))
                         if (!typing) {
                             agent?.takeIf { summarizes && !offline }?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
-                            CaptureButtons(isRecording, onNextTalk, onStop)
+                            CaptureButtons(isRecording, onNextTalk, onStop, sideBySide = true)
                         }
                     }
                     Spacer(Modifier.width(Spacing.xl))
@@ -571,6 +571,8 @@ private fun CaptureButtons(
     isRecording: Boolean,
     onNextTalk: () -> Unit,
     onStop: () -> Unit,
+    /** Landscape: the buttons stay on one row even with large fonts (no height for two). */
+    sideBySide: Boolean = false,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     // Both buttons end a capture: felt parity with iOS (record switch `toggle`, saved meeting `success`).
@@ -592,6 +594,9 @@ private fun CaptureButtons(
         },
         dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmSplit = false }) { Text(stringResource(R.string.cancel)) } },
     )
+    // Large fonts: beside their icon the side labels wrap one Han character per line, so the icon goes on
+    // top and, in portrait, the two buttons get their own row under Stop.
+    val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
     // ⏭ Next talk — quiet: auto-save this capture, defer its processing, roll into the next one.
     val splitButton: @Composable () -> Unit = {
         OutlinedButton(
@@ -600,22 +605,23 @@ private fun CaptureButtons(
             },
             enabled = isRecording,
             border = androidx.compose.foundation.BorderStroke(1.dp, pal.Hairline),
-            contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm),
+            shape = sideButtonShape(stacked),
+            contentPadding = PaddingValues(horizontal = if (stacked) Spacing.sm else Spacing.md, vertical = Spacing.sm),
             modifier = Modifier.heightIn(min = 48.dp),
         ) {
-            Icon(Icons.Filled.SkipNext, contentDescription = null, tint = pal.Sky, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.capture_next_talk), color = pal.Sky, maxLines = 2, textAlign = TextAlign.Center)
+            SideButtonContent(Icons.Filled.SkipNext, stacked) {
+                Text(stringResource(R.string.capture_next_talk), color = pal.Sky, maxLines = 2, textAlign = TextAlign.Center)
+            }
         }
     }
-    Row(
-        Modifier.fillMaxWidth().padding(top = Spacing.sm),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Box(Modifier.weight(1f).heightIn(min = 72.dp), contentAlignment = Alignment.Center) { BookmarkButton(isRecording) }
-        // ⏹ Stop & save — always safe: the capture is in the library before processing starts.
+    // ⏹ Stop & save — always safe: the capture is in the library before processing starts.
+    val stopButton: @Composable () -> Unit = {
         val stopCd = stringResource(R.string.capture_stop)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            // Beside the side buttons, a long label must not take their width.
+            if (stacked && sideBySide) Modifier.width(96.dp) else Modifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Surface(
                 onClick = { haptics.toggleOff(); onStop() },
                 enabled = isRecording,
@@ -632,13 +638,32 @@ private fun CaptureButtons(
             Text(stopCd, style = MaterialTheme.typography.labelMedium, color = pal.Slate200, maxLines = 2,
                 textAlign = TextAlign.Center, modifier = Modifier.clearAndSetSemantics {})
         }
-        Box(Modifier.weight(1f).heightIn(min = 72.dp), contentAlignment = Alignment.Center) { splitButton() }
+    }
+    val side = Modifier.heightIn(min = 72.dp)
+    if (stacked && !sideBySide) {
+        Column(
+            Modifier.fillMaxWidth().padding(top = Spacing.sm),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            stopButton()
+            Row(Modifier.fillMaxWidth().padding(top = Spacing.sm), verticalAlignment = Alignment.Top) {
+                Box(side.weight(1f), contentAlignment = Alignment.Center) { BookmarkButton(isRecording, stacked) }
+                Box(side.weight(1f), contentAlignment = Alignment.Center) { splitButton() }
+            }
+        }
+    } else Row(
+        Modifier.fillMaxWidth().padding(top = Spacing.sm),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(side.weight(1f), contentAlignment = Alignment.Center) { BookmarkButton(isRecording, stacked) }
+        stopButton()
+        Box(side.weight(1f), contentAlignment = Alignment.Center) { splitButton() }
     }
 }
 
 /** 標記重點: one tap keeps this moment; the label confirms it for a moment. */
 @Composable
-private fun BookmarkButton(enabled: Boolean) {
+private fun BookmarkButton(enabled: Boolean, stacked: Boolean) {
     val pal = LocalPrimeMinutesPalette.current
     val haptics = LocalHapticFeedback.current
     var marked by remember { mutableStateOf<Int?>(null) }
@@ -650,16 +675,32 @@ private fun BookmarkButton(enabled: Boolean) {
         },
         enabled = enabled,
         border = androidx.compose.foundation.BorderStroke(1.dp, pal.Hairline),
-        contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm),
+        shape = sideButtonShape(stacked),
+        contentPadding = PaddingValues(horizontal = if (stacked) Spacing.sm else Spacing.md, vertical = Spacing.sm),
         modifier = Modifier.heightIn(min = 48.dp).testTag("capture-bookmark"),
     ) {
-        Icon(if (marked != null) Icons.Filled.Bookmark else Icons.Filled.BookmarkAdd, contentDescription = null,
-            tint = pal.Sky, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(marked?.let { stringResource(R.string.bookmark_done, studio.primeminutes.fmtSec(it)) } ?: stringResource(R.string.bookmark_add),
-            color = pal.Sky, maxLines = 2, textAlign = TextAlign.Center,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        SideButtonContent(if (marked != null) Icons.Filled.Bookmark else Icons.Filled.BookmarkAdd, stacked) {
+            Text(marked?.let { stringResource(R.string.bookmark_done, studio.primeminutes.fmtSec(it)) } ?: stringResource(R.string.bookmark_add),
+                color = pal.Sky, maxLines = 2, textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
     }
+}
+
+/** A pill cuts into the corners of a tall, stacked button. */
+@Composable
+private fun sideButtonShape(stacked: Boolean) =
+    if (stacked) RoundedCornerShape(16.dp) else androidx.compose.material3.ButtonDefaults.outlinedShape
+
+/** The icon beside its label, or above it ([stacked]). */
+@Composable
+private fun SideButtonContent(icon: androidx.compose.ui.graphics.vector.ImageVector, stacked: Boolean, label: @Composable () -> Unit) {
+    val content: @Composable () -> Unit = {
+        Icon(icon, contentDescription = null, tint = LocalPrimeMinutesPalette.current.Sky, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.size(4.dp))
+        label()
+    }
+    if (stacked) Column(horizontalAlignment = Alignment.CenterHorizontally) { content() } else content()
 }
 
 /** The pin on a transcript turn marked while recording. */

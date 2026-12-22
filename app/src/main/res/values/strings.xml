@@ -936,7 +936,7 @@
     <string name="run_info_step_write_done">Summary written</string>
     <string name="run_info_step_title">Generating title</string>
     <string name="run_info_total">Total: %1$ds</string>
-    <string name="shortcut_record_short">New recording</string>
+    <string name="shortcut_record_short">Record</string>
     <string name="shortcut_record_long">New recording</string>
     <string name="shortcut_search_short">Search</string>
     <string name="shortcut_search_long">Search meetings</string>

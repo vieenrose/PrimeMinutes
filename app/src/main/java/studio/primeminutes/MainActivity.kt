@@ -994,7 +994,7 @@ private fun TranscribeScreen(
             if (back != null) {
                 previewBack = null
                 pc.positionMs = back.first
-                runCatching { pc.player?.seekTo(back.first) }
+                pc.seekTo(back.first)
                 if (back.second) pc.resumeOrRecover(back.first)
             }
         }
@@ -1604,7 +1604,7 @@ private fun TranscribeScreen(
         positionMs = ms
         kotlinx.coroutines.withTimeoutOrNull(5_000) { snapshotFlow { durationMs }.first { it > 0 } }
         positionMs = ms.coerceIn(0, maxOf(durationMs, ms))
-        player?.let { p -> runCatching { p.seekTo(positionMs) } }
+        pc.seekTo(positionMs)
     }
     LaunchedEffect(s.searchQuery) { matchPos = 0 }
     fun searchPrev() { if (searchMatches.isNotEmpty()) matchPos = (matchPos - 1 + searchMatches.size) % searchMatches.size }
@@ -1639,7 +1639,7 @@ private fun TranscribeScreen(
             runCatching { listState.animateScrollToItem(headerCount + idx, scrollOffset = -120) }
             s.utterances.getOrNull(idx)?.let { u ->
                 positionMs = studio.primeminutes.core.embed.MeetingSearch.parkMs(u.startSec)
-                player?.let { p -> runCatching { p.seekTo(positionMs) } }
+                pc.seekTo(positionMs)
             }
         }
     }
@@ -1663,7 +1663,11 @@ private fun TranscribeScreen(
         if (!skipSilence) emptyList() else studio.primeminutes.core.audio.SkipSilence.jumps(
             utterances.map { (it.startSec * 1000).toInt() to (it.endSec * 1000).toInt() })
     }
-    SideEffect { pc.silenceJumps = silenceJumps }
+    SideEffect {
+        pc.silenceJumps = silenceJumps
+        // A voice sample or boundary preview is a few seconds long: it must not jump into the next speaker.
+        pc.skipSuppressed = { previewJob?.isActive == true }
+    }
     // Pins of the moments marked while recording.
     val bookmarks = remember(s.libraryDir, s.sessionGen) { studio.primeminutes.core.library.Bookmarks.of(s.libraryDir) }
     val markedRows = remember(bookmarks, utterances) {
@@ -2437,7 +2441,8 @@ private fun TranscribeScreen(
                                 compact = landscape,
                                 buffering = buffering,
                                 speakers = speakerIds.map { it to speakerLabel(it) },
-                                focusSpeaker = focusSpeaker,
+                                // A speaker merged away while focused must not leave every line dimmed.
+                                focusSpeaker = focusSpeaker?.takeIf { it in speakerIds },
                                 onFocusSpeaker = { focusSpeaker = it },
                                 skipSilence = skipSilence,
                                 onSkipSilence = { on ->
@@ -2453,9 +2458,12 @@ private fun TranscribeScreen(
                                     val steps = listOf(1f, 1.25f, 1.5f, 2f, 0.75f)
                                     playbackSpeed = steps[(steps.indexOf(playbackSpeed) + 1) % steps.size]
                                 },
-                                expanded = playerExpanded, onExpand = { playerExpanded = !playerExpanded },
+                                expanded = playerExpanded, onExpand = {
+                                    playerExpanded = !playerExpanded
+                                    if (!playerExpanded) focusSpeaker = null   // its chips are gone with the bar
+                                },
                                 onPlayPause = playPause, onSeekTo = { doSeek(it) }, onDragChange = { dragMs = it },
-                                focusSpeaker = focusSpeaker,
+                                focusSpeaker = focusSpeaker?.takeIf { it in speakerIds },
                             )
                         }
                     }

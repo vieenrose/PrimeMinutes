@@ -116,6 +116,9 @@ internal class ImportPipeline(private val host: PipelineHost) {
         val intoEntry = srcFile?.takeIf { existing == null && it.name == SessionLibrary.IMPORT_SOURCE && it.isFile }
             ?.parentFile?.let { SessionLibrary.byId(ctx, it.name) }
         if (intoEntry != null) Log.i(STOP_TAG, "processing the downloaded item ${intoEntry.id}")
+        // Moments marked while a saved meeting was recorded steer its summary on every re-run too. Empty
+        // (never null) otherwise, so an import cannot pick up the marks of a capture in progress.
+        val entryMarks = studio.primeminutes.core.library.Bookmarks.of((existing ?: intoEntry)?.dir)
         // The import copy a Stop keeps with its entry (InFlightImport): only our own transient files.
         val importCopy = srcFile?.takeIf { !ownWav && it.isFile && it.parentFile?.absolutePath == File(ctx.filesDir, "audio").absolutePath }
         // The decoder reached the end of the source (the work WAV holds all of it).
@@ -256,7 +259,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
         }
 
         // Live mode: the reader loads now and reads the transcript while it is being recognized.
-        val live = if (summarizeAfter) host.reader.startLiveReader() else null
+        val live = if (summarizeAfter) host.reader.startLiveReader(entryMarks) else null
         try {
         val engine = try {
             host.createEngine(models)
@@ -397,7 +400,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
             host.emitEvent(TranscriptEvent.Complete(emptyList(), speakerCount = null))
             host.reader.closeLive(live)
             emptyList<TranscriptEvent.Utterance>() to ReaderWorker.SummaryResult(null, null)
-        } else finishPipeline(utterances, diarized, models, converter, live)
+        } else finishPipeline(utterances, diarized, models, converter, live, entryMarks)
 
         // Embed the finished results into the entry (RECORDED → full self-describing session.m4a).
         // Non-fatal on failure: the session view still has the results, and the RECORDED entry above
@@ -462,10 +465,11 @@ internal class ImportPipeline(private val host: PipelineHost) {
         converter: OpenCcConverter?,
         /** The live reading task, when it ran alongside ASR; otherwise the transcript is read now. */
         live: ReaderWorker.ReadTask?,
+        entryMarks: List<Double>,
     ): Pair<List<TranscriptEvent.Utterance>, ReaderWorker.SummaryResult> {
         val tagged = diarized?.first ?: utterances
         host.emitEvent(TranscriptEvent.Complete(tagged, diarized?.second))
-        val task = live ?: host.reader.submitRead(host.reader.ReadTask(currentGen(), converter, withTitle = true))
+        val task = live ?: host.reader.submitRead(host.reader.ReadTask(currentGen(), converter, withTitle = true, marks = entryMarks))
         task.complete(tagged)
         if (host.reader.liveReader === task) host.reader.liveReader = null
         val result = try {

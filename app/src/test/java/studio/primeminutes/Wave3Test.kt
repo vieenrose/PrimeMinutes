@@ -8,6 +8,7 @@ import org.junit.Test
 import org.w3c.dom.Element
 import studio.primeminutes.core.audio.SkipSilence
 import studio.primeminutes.core.events.SoftSplit
+import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.library.Bookmarks
 import studio.primeminutes.core.power.PowerPolicy
 import studio.primeminutes.core.power.PowerState
@@ -37,6 +38,28 @@ class Wave3Test {
         assertEquals(jumps[1], SkipSilence.at(jumps, 9_000))
         assertNull("the landing point is outside the jump", SkipSilence.at(jumps, 11_700))
         assertTrue("1.2 s is not a gap", SkipSilence.jumps(listOf(0 to 1_000, 2_200 to 3_000)).isEmpty())
+    }
+
+    @Test fun aGapIsJumpedOnceEvenWhenTheSeekLandsShort() {
+        val jumps = listOf(SkipSilence.Jump(5_000, 9_000), SkipSilence.Jump(12_000, 15_000))
+        val skipper = SkipSilence.Skipper()
+        assertEquals(jumps[0], skipper.next(jumps, 5_100))
+        // A video lands on the sync frame before the gap and plays into it again.
+        assertNull(skipper.next(jumps, 4_000))
+        assertNull(skipper.next(jumps, 5_200))
+        assertNull("the transcript moved the gap's edges", skipper.next(listOf(SkipSilence.Jump(4_900, 9_100)), 5_200))
+        assertEquals("the next gap still jumps", jumps[1], skipper.next(jumps, 12_050))
+        skipper.reset()   // the user seeked back
+        assertEquals(jumps[0], skipper.next(jumps, 6_000))
+        assertNull(skipper.next(jumps, 9_000 + SkipSilence.PAD_MS))
+        assertEquals("passed, so it may be jumped again", jumps[0], skipper.next(jumps, 6_000))
+    }
+
+    @Test fun aPreviewIsNeverJumped() {
+        val jumps = listOf(SkipSilence.Jump(5_000, 9_000))
+        val skipper = SkipSilence.Skipper()
+        assertNull(skipper.next(jumps, 5_100, suppressed = true))
+        assertEquals("once the preview is over", jumps[0], skipper.next(jumps, 5_100))
     }
 
     @Test fun bookmarksDeduplicateAndFindTheirLines() {
@@ -79,6 +102,15 @@ class Wave3Test {
         assertFalse(SoftSplit.continues("好，", 3.0, 3.1))
         assertFalse(SoftSplit.continues("我們下週要", 3.0, 3.3))
         assertFalse(SoftSplit.continues("", 3.0, 3.0))
+    }
+
+    @Test fun noEllipsisAcrossAChangeOfSpeaker() {
+        fun lines(second: Int) = listOf(
+            TranscriptEvent.Utterance(0, "我們下週要", 0.0, 3.0, 0),
+            TranscriptEvent.Utterance(1, "等一下", 3.1, 4.0, second),
+        )
+        assertTrue(SoftSplit.continues(lines(0), 0))
+        assertFalse(SoftSplit.continues(lines(1), 0))
     }
 
     @Test fun launcherShortcutsAreDeclaredAndTranslated() {

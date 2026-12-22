@@ -21,4 +21,27 @@ object SkipSilence {
     }
 
     fun at(jumps: List<Jump>, positionMs: Int): Jump? = jumps.firstOrNull { positionMs >= it.fromMs && positionMs < it.toMs }
+
+    /**
+     * Decides when to jump, once per gap. A video seek can land before the target (and the gaps move
+     * while a meeting is still being transcribed), so a jumped stretch is not asked again until
+     * playback has passed it, or the user seeks ([reset]).
+     */
+    class Skipper {
+        private var done: Jump? = null
+
+        /** The gap to jump now, or null. [suppressed]: a short preview is playing and must stay put. */
+        fun next(jumps: List<Jump>, positionMs: Int, suppressed: Boolean = false): Jump? {
+            // PAD_MS past the target: a seeking player already reports the target as its position.
+            done?.let { if (positionMs >= it.toMs + PAD_MS) done = null }
+            if (suppressed) return null
+            val gap = at(jumps, positionMs) ?: return null
+            // The same stretch, even when a later transcript update moved its edges.
+            done?.let { if (gap.fromMs < it.toMs && gap.toMs <= it.toMs + PAD_MS) return null }
+            done = gap
+            return gap
+        }
+
+        fun reset() { done = null }
+    }
 }

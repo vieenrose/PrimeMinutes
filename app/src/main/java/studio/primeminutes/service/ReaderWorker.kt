@@ -594,8 +594,8 @@ internal class ReaderWorker(private val host: Host) {
     }
 
     /** The current run's live reading task: queued now, fed as the transcript grows. */
-    suspend fun startLiveReader(): ReadTask =
-        submitRead(ReadTask(currentGen(), host.outputConverter(TranscriptionConfig.Holder.config), withTitle = true))
+    suspend fun startLiveReader(marks: List<Double>? = null): ReadTask =
+        submitRead(ReadTask(currentGen(), host.outputConverter(TranscriptionConfig.Holder.config), withTitle = true, marks = marks))
             .also { liveReader = it }
 
     /** The live reading task of the current run, if any. */

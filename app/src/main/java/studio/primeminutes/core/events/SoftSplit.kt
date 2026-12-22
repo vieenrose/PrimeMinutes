@@ -17,6 +17,6 @@ object SoftSplit {
     fun continues(utterances: List<TranscriptEvent.Utterance>, i: Int): Boolean {
         val u = utterances.getOrNull(i) ?: return false
         val next = utterances.getOrNull(i + 1) ?: return false
-        return continues(u.text, u.endSec, next.startSec)
+        return u.speaker == next.speaker && continues(u.text, u.endSec, next.startSec)
     }
 }
