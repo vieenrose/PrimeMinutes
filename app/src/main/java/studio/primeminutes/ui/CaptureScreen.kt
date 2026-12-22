@@ -1,5 +1,8 @@
 package studio.primeminutes.ui
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -188,7 +191,7 @@ fun CaptureScreen(
                         Spacer(Modifier.weight(1f))
                         if (!typing) {
                             agent?.takeIf { summarizes && !offline }?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
-                            CaptureButtons(isRecording, onNextTalk, onStop)
+                            CaptureButtons(isRecording, onNextTalk, onStop, sideBySide = true)
                         }
                     }
                     Spacer(Modifier.width(Spacing.xl))
@@ -456,6 +459,10 @@ private fun TranscriptList(
         if (!searchingNow.value) return@LaunchedEffect
         listState.revealHit({ currentHit.value }, { LiveTranscriptSearch.itemOf(it.line, noticeNow.value) }, search.drawn, margin, animate)
     }
+    val marks by studio.primeminutes.core.library.LiveBookmarks.marks.collectAsState()
+    val marked = remember(marks, utterances) {
+        studio.primeminutes.core.library.Bookmarks.markedLines(utterances.map { it.startSec }, marks)
+    }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
@@ -474,7 +481,8 @@ private fun TranscriptList(
             items(utterances.size) { i ->
                 val hits = if (searching) found.hitsIn(i) else emptyList()
                 val current = found.currentHit?.takeIf { it.line == i }
-                UtteranceRow(utterances, i, stable, last = i == utterances.lastIndex, hits, current, if (current != null) search.drawn else null)
+                UtteranceRow(utterances, i, stable, last = i == utterances.lastIndex, hits, current, if (current != null) search.drawn else null,
+                    bookmarked = i in marked)
             }
             item { Spacer(Modifier.height(1.dp)) }
         }
@@ -507,6 +515,7 @@ private fun UtteranceRow(
     current: LiveHit? = null,
     /** Set on the line holding the current match: its layout tells the list where the match is. */
     drawn: DrawnHit? = null,
+    bookmarked: Boolean = false,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val u = utterances[i]
@@ -524,8 +533,9 @@ private fun UtteranceRow(
                     color = pal.Slate400,
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 )
+                if (bookmarked) BookmarkPin()
             }
-        }
+        } else if (bookmarked) BookmarkPin()
         val caret = last && !settled
         val caretOn = if (caret && EinkPolicy.motionAllowed(pal)) {
             val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "caret")
@@ -533,7 +543,8 @@ private fun UtteranceRow(
                 androidx.compose.animation.core.tween(500, easing = { f -> if (f < 0.5f) 0f else 1f }),
                 androidx.compose.animation.core.RepeatMode.Reverse), label = "caret-a").value
         } else 1f
-        val text = if (!caret && hits.isEmpty()) androidx.compose.ui.text.AnnotatedString(u.text) else
+        val continues = i + 1 < stable && studio.primeminutes.core.events.SoftSplit.continues(utterances, i)
+        val text = if (!caret && hits.isEmpty() && !continues) androidx.compose.ui.text.AnnotatedString(u.text) else
             androidx.compose.ui.text.buildAnnotatedString {
                 append(u.text)
                 // Matches: the current one in the accent, the others washed (as the session's find bar).
@@ -542,6 +553,9 @@ private fun UtteranceRow(
                     wash = androidx.compose.ui.text.SpanStyle(color = pal.Slate200, background = pal.Sky.copy(alpha = 0.35f)),
                     strong = androidx.compose.ui.text.SpanStyle(color = pal.OnSky, background = pal.Sky),
                 )
+                if (continues) withStyle(androidx.compose.ui.text.SpanStyle(color = pal.Slate400)) {
+                    append(studio.primeminutes.core.events.SoftSplit.MARK)
+                }
                 if (caret) withStyle(androidx.compose.ui.text.SpanStyle(color = pal.Sky.copy(alpha = caretOn))) { append(" \u258F") }
             }
         Text(
@@ -557,6 +571,8 @@ private fun CaptureButtons(
     isRecording: Boolean,
     onNextTalk: () -> Unit,
     onStop: () -> Unit,
+    /** Landscape: the buttons stay on one row even with large fonts (no height for two). */
+    sideBySide: Boolean = false,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     // Both buttons end a capture: felt parity with iOS (record switch `toggle`, saved meeting `success`).
@@ -578,29 +594,34 @@ private fun CaptureButtons(
         },
         dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmSplit = false }) { Text(stringResource(R.string.cancel)) } },
     )
-    Row(
-        Modifier.fillMaxWidth().padding(top = Spacing.sm),
-        verticalAlignment = Alignment.Top,
-    ) {
-        // ⏭ Next talk — quiet: auto-save this capture, defer its processing, roll into the next one.
-        Box(Modifier.weight(1f).heightIn(min = 72.dp), contentAlignment = Alignment.Center) {
-            OutlinedButton(
-                onClick = {
-                    if (hints.getBoolean("split_next_seen", false)) { haptics.toggleOn(); onNextTalk() } else confirmSplit = true
-                },
-                enabled = isRecording,
-                border = androidx.compose.foundation.BorderStroke(1.dp, pal.Hairline),
-                contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm),
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Icon(Icons.Filled.SkipNext, contentDescription = null, tint = pal.Sky, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(4.dp))
+    // Large fonts: beside their icon the side labels wrap one Han character per line, so the icon goes on
+    // top and, in portrait, the two buttons get their own row under Stop.
+    val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
+    // ⏭ Next talk — quiet: auto-save this capture, defer its processing, roll into the next one.
+    val splitButton: @Composable () -> Unit = {
+        OutlinedButton(
+            onClick = {
+                if (hints.getBoolean("split_next_seen", false)) { haptics.toggleOn(); onNextTalk() } else confirmSplit = true
+            },
+            enabled = isRecording,
+            border = androidx.compose.foundation.BorderStroke(1.dp, pal.Hairline),
+            shape = sideButtonShape(stacked),
+            contentPadding = PaddingValues(horizontal = if (stacked) Spacing.sm else Spacing.md, vertical = Spacing.sm),
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+            SideButtonContent(Icons.Filled.SkipNext, stacked) {
                 Text(stringResource(R.string.capture_next_talk), color = pal.Sky, maxLines = 2, textAlign = TextAlign.Center)
             }
         }
-        // ⏹ Stop & save — always safe: the capture is in the library before processing starts.
+    }
+    // ⏹ Stop & save — always safe: the capture is in the library before processing starts.
+    val stopButton: @Composable () -> Unit = {
         val stopCd = stringResource(R.string.capture_stop)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            // Beside the side buttons, a long label must not take their width.
+            if (stacked && sideBySide) Modifier.width(96.dp) else Modifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Surface(
                 onClick = { haptics.toggleOff(); onStop() },
                 enabled = isRecording,
@@ -617,9 +638,76 @@ private fun CaptureButtons(
             Text(stopCd, style = MaterialTheme.typography.labelMedium, color = pal.Slate200, maxLines = 2,
                 textAlign = TextAlign.Center, modifier = Modifier.clearAndSetSemantics {})
         }
-        // Right slot left empty for balance.
-        Spacer(Modifier.weight(1f))
     }
+    val side = Modifier.heightIn(min = 72.dp)
+    if (stacked && !sideBySide) {
+        Column(
+            Modifier.fillMaxWidth().padding(top = Spacing.sm),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            stopButton()
+            Row(Modifier.fillMaxWidth().padding(top = Spacing.sm), verticalAlignment = Alignment.Top) {
+                Box(side.weight(1f), contentAlignment = Alignment.Center) { BookmarkButton(isRecording, stacked) }
+                Box(side.weight(1f), contentAlignment = Alignment.Center) { splitButton() }
+            }
+        }
+    } else Row(
+        Modifier.fillMaxWidth().padding(top = Spacing.sm),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(side.weight(1f), contentAlignment = Alignment.Center) { BookmarkButton(isRecording, stacked) }
+        stopButton()
+        Box(side.weight(1f), contentAlignment = Alignment.Center) { splitButton() }
+    }
+}
+
+/** 標記重點: one tap keeps this moment; the label confirms it for a moment. */
+@Composable
+private fun BookmarkButton(enabled: Boolean, stacked: Boolean) {
+    val pal = LocalPrimeMinutesPalette.current
+    val haptics = LocalHapticFeedback.current
+    var marked by remember { mutableStateOf<Int?>(null) }
+    var taps by remember { mutableStateOf(0) }
+    LaunchedEffect(taps) { if (marked != null) { kotlinx.coroutines.delay(1800); marked = null } }
+    OutlinedButton(
+        onClick = {
+            studio.primeminutes.core.library.LiveBookmarks.mark()?.let { haptics.toggleOn(); marked = it.toInt(); taps++ }
+        },
+        enabled = enabled,
+        border = androidx.compose.foundation.BorderStroke(1.dp, pal.Hairline),
+        shape = sideButtonShape(stacked),
+        contentPadding = PaddingValues(horizontal = if (stacked) Spacing.sm else Spacing.md, vertical = Spacing.sm),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("capture-bookmark"),
+    ) {
+        SideButtonContent(if (marked != null) Icons.Filled.Bookmark else Icons.Filled.BookmarkAdd, stacked) {
+            Text(marked?.let { stringResource(R.string.bookmark_done, studio.primeminutes.fmtSec(it)) } ?: stringResource(R.string.bookmark_add),
+                color = pal.Sky, maxLines = 2, textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+    }
+}
+
+/** A pill cuts into the corners of a tall, stacked button. */
+@Composable
+private fun sideButtonShape(stacked: Boolean) =
+    if (stacked) RoundedCornerShape(16.dp) else androidx.compose.material3.ButtonDefaults.outlinedShape
+
+/** The icon beside its label, or above it ([stacked]). */
+@Composable
+private fun SideButtonContent(icon: androidx.compose.ui.graphics.vector.ImageVector, stacked: Boolean, label: @Composable () -> Unit) {
+    val content: @Composable () -> Unit = {
+        Icon(icon, contentDescription = null, tint = LocalPrimeMinutesPalette.current.Sky, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.size(4.dp))
+        label()
+    }
+    if (stacked) Column(horizontalAlignment = Alignment.CenterHorizontally) { content() } else content()
+}
+
+/** The pin on a transcript turn marked while recording. */
+@Composable
+internal fun BookmarkPin() {
+    Icon(Icons.Filled.Bookmark, contentDescription = stringResource(R.string.bookmark_marked),
+        tint = LocalPrimeMinutesPalette.current.Sky, modifier = Modifier.padding(start = 6.dp).size(16.dp).testTag("bookmark-pin"))
 }
 
 /** Dissolves the first [height] of a scrolling list into the ground, so a line cut by the panel's

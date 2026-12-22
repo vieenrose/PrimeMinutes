@@ -44,6 +44,11 @@ class PlayerController(
     var dragMs by mutableStateOf<Int?>(null)
     /** Underrun: waiting for the buffer to refill. */
     var buffering by mutableStateOf(false)
+    /** 跳過靜音: the gaps playback jumps over (empty = off). */
+    var silenceJumps: List<studio.primeminutes.core.audio.SkipSilence.Jump> = emptyList()
+    /** True while a short preview plays: it must never jump into the next speaker. */
+    var skipSuppressed: () -> Boolean = { false }
+    private val skipper = studio.primeminutes.core.audio.SkipSilence.Skipper()
 
     /** The source of the live player. */
     private var uri: Uri? = null
@@ -111,6 +116,7 @@ class PlayerController(
         pendingSeekMs = null; resumeAfterSwap = false
         android.util.Log.i("primeminutes-play", "REBUILD seekTo=$seekTo resume=$resume uri=${audioUri?.lastPathSegment}")
         durationMs = 0; positionMs = seekTo ?: 0; dragMs = null; buffering = false
+        skipper.reset()
         audioUri?.let { uri ->
             val mp = MediaPlayer()
             // Honor the hoisted mute flag: mute keeps `volume` at its pre-mute value (so unmute can
@@ -152,6 +158,7 @@ class PlayerController(
     // was decoding the same audio (codec/CPU contention, buffer underrun) — reset + re-prepare and
     // retry, so playback self-heals instead of staying stuck.
     fun resumeOrRecover(seekMs: Int?) {
+        if (seekMs != null) skipper.reset()
         val p = player ?: return
         val uri = uri ?: return
         val started = runCatching { seekMs?.let { p.seekTo(it.coerceIn(0, durationMs)) }; p.start() }.isSuccess
@@ -172,6 +179,12 @@ class PlayerController(
                 runCatching { p.start() }.onSuccess { isPlaying = true; buffering = false }
             }
         }
+    }
+
+    /** A seek the user asked for (without starting playback): silence skipping starts afresh. */
+    fun seekTo(ms: Int) {
+        skipper.reset()
+        runCatching { player?.seekTo(ms) }
     }
 
     /** Jump to [ms] and play from there. */
@@ -216,6 +229,13 @@ class PlayerController(
                 if (frozen >= 3) runCatching { if (player?.isPlaying == false) player?.start() }
             } else { frozen = 0; buffering = false }
             lastPos = pos
+            val gap = if (advancing && dragMs == null) skipper.next(silenceJumps, pos, skipSuppressed()) else null
+            if (gap != null) {
+                val to = gap.toMs.coerceAtMost(durationMs)
+                // SEEK_CLOSEST: the default previous-sync seek of a video can land back before the gap.
+                if (runCatching { player?.seekTo(to.toLong(), MediaPlayer.SEEK_CLOSEST) }.isSuccess) positionMs = to
+                lastPos = -1
+            }
             delay(150)
         }
         buffering = false

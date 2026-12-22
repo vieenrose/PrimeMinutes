@@ -295,6 +295,7 @@ internal fun CompactPlayer(
     speed: Float, onSpeed: () -> Unit,
     expanded: Boolean, onExpand: () -> Unit,
     onPlayPause: () -> Unit, onSeekTo: (Int) -> Unit, onDragChange: (Int?) -> Unit,
+    focusSpeaker: Int? = null,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val shown = dragMs ?: positionMs
@@ -321,6 +322,7 @@ internal fun CompactPlayer(
                 utterances = utterances, durationMs = durationMs, activeIndex = activeIndex, progressMs = shown,
                 onSeekTo = onSeekTo, onDragChange = onDragChange,
                 modifier = Modifier.fillMaxWidth().height(14.dp),
+                focusSpeaker = focusSpeaker,
             )
             Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
                 Text(fmtMs(shown), style = MaterialTheme.typography.labelSmall, color = pal.Slate400)

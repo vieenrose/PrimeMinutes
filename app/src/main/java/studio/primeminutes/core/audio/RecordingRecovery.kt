@@ -81,6 +81,12 @@ object ImportRecovery {
         runCatching { progressFile(context).delete() }
     }
 
+    /** The user drops an interrupted import's [copy]; the marker goes only when it is still this import's. */
+    fun discard(context: Context, copy: File) {
+        if (keptPath(context) == copy.absolutePath) clear(context)
+        copy.delete()
+    }
+
     /**
      * The frozen transcript of the in-flight import, refreshed about once a minute of audio while it is
      * transcribed: a kill then resumes after it ("finish the interrupted import") instead of redoing the

@@ -12,9 +12,7 @@ import android.service.quicksettings.TileService
 import android.util.Log
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
-import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
-import androidx.core.graphics.drawable.IconCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,7 +29,7 @@ import studio.primeminutes.service.TranscriptionService
 /**
  * Recording from outside the app: the launcher shortcut, the home-screen widget and the Quick
  * Settings tile. All three end in the in-app record button's own entry points — the shortcut opens
- * the app with [ACTION_START_RECORDING] (MainActivity runs its record button), the widget and the
+ * the app with [ACTION_START_RECORDING] (res/xml/shortcuts.xml; MainActivity runs its record button), the widget and the
  * tile send [TranscriptionService.ACTION_TOGGLE_RECORDING], which starts a recording exactly like
  * ACTION_RECORD or stops the live one exactly like the capture screen's ⏹ Stop & save.
  *
@@ -44,7 +42,8 @@ object RecordEntry {
 
     /** MainActivity: press the record button (the shortcut, and the widget/tile when they cannot start it). */
     const val ACTION_START_RECORDING = "studio.primeminutes.action.START_RECORDING"
-    private const val SHORTCUT_ID = "start_recording"
+    /** MainActivity: the library with its search field focused (res/xml/shortcuts.xml). */
+    const val ACTION_SEARCH_MEETINGS = "studio.primeminutes.action.SEARCH_MEETINGS"
 
     /** What the widget and the tile show. [startedAtMs]: wall-clock start of the live capture. */
     data class State(val recording: Boolean, val startedAtMs: Long, val stopping: Boolean)
@@ -125,16 +124,8 @@ object RecordEntry {
         return v
     }
 
-    /** The launcher shortcut (long-press the icon). Dynamic: a static one cannot name the test build's id. */
-    fun publishShortcut(context: Context) {
-        runCatching {
-            val sc = ShortcutInfoCompat.Builder(context, SHORTCUT_ID)
-                .setShortLabel(context.getString(R.string.rec_entry_start))
-                .setLongLabel(context.getString(R.string.rec_entry_start))
-                .setIcon(IconCompat.createWithResource(context, R.drawable.ic_shortcut_record))
-                .setIntent(Intent(context, MainActivity::class.java).setAction(ACTION_START_RECORDING))
-                .build()
-            ShortcutManagerCompat.pushDynamicShortcut(context, sc)
-        }.onFailure { Log.w(TAG, "shortcut not published", it) }
+    /** Older builds published a dynamic record shortcut: it would sit beside the static one. A pinned copy keeps working. */
+    fun dropLegacyShortcut(context: Context) {
+        runCatching { ShortcutManagerCompat.removeDynamicShortcuts(context, listOf("start_recording")) }
     }
 }

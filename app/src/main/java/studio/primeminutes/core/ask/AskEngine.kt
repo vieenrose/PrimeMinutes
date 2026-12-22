@@ -205,6 +205,7 @@ object AskEngine {
         fun widened(x: Excerpt, a: Int, b: Int): Excerpt? = src?.span(x.entry, a, b)?.copy(score = x.score)
         /** Excerpts of [x]'s meeting overlapping or touching the utterances [a]..[b]. */
         fun touching(x: Excerpt, a: Int, b: Int) = out.filter { it.entry.id == x.entry.id && it.a >= 0 && it.a <= b + 1 && it.b >= a - 1 }
+        val cappedNotes = ArrayList<Excerpt>()
         for (c in ranked) {
             if (out.size >= minOf(p.seeds, p.maxExcerpts)) break
             // A note and its transcript chunk, or a meeting imported twice, can carry the same words: one excerpt is enough.
@@ -218,11 +219,10 @@ object AskEngine {
             }
             val n = price(c)
             if (used + n > p.budgetTokens) continue
-            if (c.a < 0 && p.noteShare != null && out.filter { it.a < 0 }.sumOf { cost.getValue(it) } + n > p.budgetTokens * p.noteShare) continue
+            if (c.a < 0 && p.noteShare != null && out.filter { it.a < 0 }.sumOf { cost.getValue(it) } + n > p.budgetTokens * p.noteShare) { cappedNotes += c; continue }
             out += c; cost[c] = n; used += n
         }
-        if (src == null) return out
-        repeat(p.widen) {
+        if (src != null) repeat(p.widen) {
             for (dir in intArrayOf(1, -1)) {
                 for (x in out.toList()) {
                     if (x !in out || x.a < 0) continue
@@ -235,6 +235,14 @@ object AskEngine {
                     widened(x, a2, b2)?.let { replace(olds, it) }
                 }
             }
+        }
+        // The cap only gives the transcript first call: budget it left unused goes back to the skipped notes.
+        for (c in cappedNotes) {
+            if (out.size >= minOf(p.seeds, p.maxExcerpts)) break
+            if (out.any { it.text == c.text }) continue
+            val n = price(c)
+            if (used + n > p.budgetTokens) continue
+            out += c; cost[c] = n; used += n
         }
         return out
     }

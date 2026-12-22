@@ -29,7 +29,7 @@ import java.util.concurrent.Executors
  * [feedText]). Minutes only: no notes, actions or note provenance.
  */
 class OnePassLane(
-    private val llm: ReaderLlm,
+    private var llm: ReaderLlm,
     private val card: ModelCard,
     /** The context the model was loaded with (tokens). */
     private val ctx: Int,
@@ -57,6 +57,10 @@ class OnePassLane(
     /** SamplerProfile v2.1 only: run the restart guard on the whole reply after it ends (the reference's order, the on-device
      *  parity run) instead of as its lines complete. */
     private val postHocGuard: Boolean = false,
+    /** Asked on the lane thread between two parts: a reloaded model to go on with, or null; it may throw to stop. */
+    private val onStage: () -> ReaderLlm? = { null },
+    /** The moments the user marked (seconds): the part that holds them is told to keep them. */
+    private val highlights: () -> List<Double> = { emptyList() },
 ) : AutoCloseable {
     private val op = checkNotNull(card.onePass) { "${card.name} is not a one-pass card" }
     private val dispatcher = executor.asCoroutineDispatcher()
@@ -155,6 +159,7 @@ class OnePassLane(
 
     /** A fresh cache with the prompt head (its `{len}` is fixed for the whole part: the cached prefix stays valid). */
     private fun openPart(fromS: Int) {
+        if (parts.isNotEmpty()) onStage()?.let { llm = it }   // the cache starts over here anyway
         llm.resetCache()
         slice.clear()
         val head = llm.tokenize(llm.template.userFirst, true) + llm.tokenize(op.head.replace("{len}", len(fromS)), false)
@@ -224,6 +229,13 @@ class OnePassLane(
         events(AgentEvent.Fed(parts.size + 1, what, toks.size, (System.nanoTime() - t0) / 1_000_000, llm.seqLength()))
     }
 
+    /** A short priority note after the transcript, only when the user marked moments of this part and it fits. */
+    private fun highlightNote() {
+        val note = OnePass.highlightNote(cur, highlights()) ?: return
+        val toks = llm.tokenize(note, false)
+        if (llm.seqLength() + toks.size + tailTokens.size + op.maxTokens <= ctx) feed(toks, "highlights")
+    }
+
     /** The part's tail, then its reply with the min-length rule, cleaned. */
     private fun closePart(last: Boolean, keepCache: Boolean = false) {
         val partIdx = parts.size + 1
@@ -231,6 +243,7 @@ class OnePassLane(
         val conv = partConverter?.invoke() ?: convertSimplified
         onPhase(SummaryPhase.PREFILLING, partIdx, total)
         feedSlice()
+        highlightNote()
         feed(tailTokens, "tail")
         onPrefillTokens(partIdx, llm.seqLength())
         events(AgentEvent.State(AgentState.READING, window = partIdx, ctxTokens = llm.seqLength(), ctxMax = ctx))

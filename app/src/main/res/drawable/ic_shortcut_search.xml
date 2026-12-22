@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher shortcut "Search meetings": a magnifier on white. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M24,24m-24,0a24,24 0,1 1,48 0a24,24 0,1 1,-48 0"/>
+    <path android:strokeColor="#FF0369A1" android:strokeWidth="3.5" android:strokeLineCap="round"
+        android:pathData="M22,22m-7.5,0a7.5,7.5 0,1 1,15 0a7.5,7.5 0,1 1,-15 0M27.5,27.5L34,34"/>
+</vector>

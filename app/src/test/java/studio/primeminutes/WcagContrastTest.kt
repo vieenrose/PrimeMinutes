@@ -71,6 +71,17 @@ class WcagContrastTest {
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
+    /** The player's speaker chips: a selected chip sits on the accent wash. */
+    @Test
+    fun speakerNamesReadOnASelectedChip() {
+        val failures = mutableListOf<String>()
+        for ((theme, p) in themes) for (speaker in SPEAKER_PAIRS.indices) {
+            val c = Color(speakerColorOn(speaker, p.isDark))
+            check(failures, "$theme speaker ${speaker + 1} on a selected chip", c, p.AccentWash)
+        }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
     @Test
     fun speakerTagsReadOnThePlayingLine() {
         val failures = mutableListOf<String>()

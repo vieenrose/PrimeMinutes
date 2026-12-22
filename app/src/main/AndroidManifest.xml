@@ -78,6 +78,14 @@
         android:enableOnBackInvokedCallback="true"
         tools:targetApi="34">
 
+        <!-- The manifest shortcuts' landing point (entry/ShortcutActivity.kt). -->
+        <activity
+            android:name=".entry.ShortcutActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -87,6 +95,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
             <!-- "Share to Prime Minutes": receive an audio/video file from any app (LINE / WhatsApp voice
                  notes, call recorders, Gmail attachments, browsers…). Receiving a file to transcribe
                  locally is the opposite of an upload — fully on-device, no account. -->

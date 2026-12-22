@@ -1,5 +1,7 @@
 package studio.primeminutes.service
 
+import studio.primeminutes.core.power.PowerPause
+import studio.primeminutes.core.library.ProcessingQueue
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -114,6 +116,9 @@ internal class ImportPipeline(private val host: PipelineHost) {
         val intoEntry = srcFile?.takeIf { existing == null && it.name == SessionLibrary.IMPORT_SOURCE && it.isFile }
             ?.parentFile?.let { SessionLibrary.byId(ctx, it.name) }
         if (intoEntry != null) Log.i(STOP_TAG, "processing the downloaded item ${intoEntry.id}")
+        // Moments marked while a saved meeting was recorded steer its summary on every re-run too. Empty
+        // (never null) otherwise, so an import cannot pick up the marks of a capture in progress.
+        val entryMarks = studio.primeminutes.core.library.Bookmarks.of((existing ?: intoEntry)?.dir)
         // The import copy a Stop keeps with its entry (InFlightImport): only our own transient files.
         val importCopy = srcFile?.takeIf { !ownWav && it.isFile && it.parentFile?.absolutePath == File(ctx.filesDir, "audio").absolutePath }
         // The decoder reached the end of the source (the work WAV holds all of it).
@@ -197,6 +202,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
             }
             decodedAll.set(true)
             inFlight.decoded = true
+            srcFile?.let { SessionLibrary.clearDecodeStrike(ctx, it) }
         }.flowOn(Dispatchers.IO)
 
 
@@ -253,7 +259,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
         }
 
         // Live mode: the reader loads now and reads the transcript while it is being recognized.
-        val live = if (summarizeAfter) host.reader.startLiveReader() else null
+        val live = if (summarizeAfter) host.reader.startLiveReader(entryMarks) else null
         try {
         val engine = try {
             host.createEngine(models)
@@ -394,14 +400,20 @@ internal class ImportPipeline(private val host: PipelineHost) {
             host.emitEvent(TranscriptEvent.Complete(emptyList(), speakerCount = null))
             host.reader.closeLive(live)
             emptyList<TranscriptEvent.Utterance>() to ReaderWorker.SummaryResult(null, null)
-        } else finishPipeline(utterances, diarized, models, converter, live)
+        } else finishPipeline(utterances, diarized, models, converter, live, entryMarks)
 
         // Embed the finished results into the entry (RECORDED → full self-describing session.m4a).
         // Non-fatal on failure: the session view still has the results, and the RECORDED entry above
         // is already a durable, re-runnable fallback.
         val libEntry = entry
         Log.i(STOP_TAG, "runPipeline attach: foreground=$foreground entry=${libEntry?.id} utts=${result.first.size} summary=${result.second.summary != null}")
-        if (foreground && libEntry != null) {
+        if (foreground && libEntry != null && result.second.paused) {
+            // PM-25: not finished. Saving it now would mark it done without a summary: queue it instead.
+            SessionLibrary.savePendingTranscript(libEntry, result.first, host.transcriptFingerprint(cfg))
+            ProcessingQueue.enqueue(ctx, listOf(libEntry.id))
+            if (unfinished?.id == libEntry.id) unfinished = null
+            inFlight.wav = null
+        } else if (foreground && libEntry != null) {
             // NonCancellable: a new import supersedes this job (previousJob.cancel()) and used to land
             // during this ~40 s write, leaving the finished meeting RECORDED. The new job joins this one
             // before starting, so finishing the save only delays it.
@@ -453,16 +465,19 @@ internal class ImportPipeline(private val host: PipelineHost) {
         converter: OpenCcConverter?,
         /** The live reading task, when it ran alongside ASR; otherwise the transcript is read now. */
         live: ReaderWorker.ReadTask?,
+        entryMarks: List<Double>,
     ): Pair<List<TranscriptEvent.Utterance>, ReaderWorker.SummaryResult> {
         val tagged = diarized?.first ?: utterances
         host.emitEvent(TranscriptEvent.Complete(tagged, diarized?.second))
-        val task = live ?: host.reader.submitRead(host.reader.ReadTask(currentGen(), converter, withTitle = true))
+        val task = live ?: host.reader.submitRead(host.reader.ReadTask(currentGen(), converter, withTitle = true, marks = entryMarks))
         task.complete(tagged)
         if (host.reader.liveReader === task) host.reader.liveReader = null
         val result = try {
             host.reader.awaitRead(task)
         } catch (ce: CancellationException) {
             throw ce
+        } catch (paused: PowerPause) {
+            ReaderWorker.SummaryResult(null, null, paused = true)
         } catch (t: Throwable) {
             // The summary is an enhancement: a reader failure (download, OOM) keeps the transcript.
             Log.w("primeminutes-reader", "summarization failed", t)

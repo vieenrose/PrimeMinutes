@@ -79,6 +79,7 @@ class ImportPipelineTest {
         assertEquals("promoted from the ASR phase's finally", Uri.fromFile(entry.wavFile).toString(),
             host.of<TranscriptEvent.RecordingSaved>().single().uri)
         assertEquals(2, host.of<TranscriptEvent.Complete>().single().speakerCount)
+        assertEquals("a new import takes no marks, not even a live capture's", emptyList<Double>(), task.marks)
         task.result.complete(ReaderWorker.SummaryResult("Title", "Summary"))
         val res = withTimeout(20_000) { run.await() }!!
         assertEquals("Summary", res.second.summary)
@@ -86,6 +87,27 @@ class ImportPipelineTest {
         assertTrue("the whole transcript is the checkpoint", SessionLibrary.loadProgress(entry)!!.asrComplete)
         assertNull(p.inFlight.wav)
         assertNull(host.reader.liveReader)
+    }
+
+    @Test fun aReRunOfAMeetingKeepsItsBookmarksInTheSummary() = runBlocking {
+        val host = FakePipelineHost(ctx, scope, durationSec = 3.0)
+        val p = ImportPipeline(host)
+        suspend fun runToSummary(uri: String): ReaderWorker.ReadTask {
+            val before = host.reader.readTasks.toList()
+            val run = scope.async(RunGen(3)) { p.run(uri) }
+            val task = withTimeout(20_000) {
+                var t: ReaderWorker.ReadTask? = null
+                while (t?.final?.isCompleted != true) { delay(20); t = host.reader.readTasks.firstOrNull { it !in before } }
+                t!!
+            }
+            task.result.complete(ReaderWorker.SummaryResult("Title", "Summary"))
+            withTimeout(20_000) { run.await() }
+            return task
+        }
+        runToSummary(Uri.fromFile(workWav(3.0)).toString())
+        val entry = SessionLibrary.list(ctx).single()
+        File(entry.dir, "bookmarks.json").writeText("[1.5]")
+        assertEquals(listOf(1.5), runToSummary(Uri.fromFile(entry.wavFile).toString()).marks)
     }
 
     @Test fun stopMidTranscriptionBanksTheAudioAndTheFrozenPrefixOnce() = runBlocking {

@@ -3,6 +3,8 @@ package studio.primeminutes
 // The Session screen's stateless pieces (cards, player bar, timeline, transcript rows), split out of
 // MainActivity: they take state and callbacks and own no session logic.
 
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.annotation.StringRes
@@ -50,6 +52,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -550,6 +553,11 @@ internal fun PlayerBar(
     onToggleMute: () -> Unit,
     compact: Boolean = false,
     buffering: Boolean = false,
+    speakers: List<Pair<Int, String>> = emptyList(),
+    focusSpeaker: Int? = null,
+    onFocusSpeaker: (Int?) -> Unit = {},
+    skipSilence: Boolean = false,
+    onSkipSilence: (Boolean) -> Unit = {},
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val shownMs = dragMs ?: positionMs
@@ -585,6 +593,7 @@ internal fun PlayerBar(
             onSeekTo = onSeekTo,
             onDragChange = onDragChange,
             modifier = Modifier.fillMaxWidth().height(stripH),
+            focusSpeaker = focusSpeaker,
         )
         Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(fmtMs(shownMs), style = MaterialTheme.typography.labelSmall, color = pal.Slate400, maxLines = 1)
@@ -634,7 +643,30 @@ internal fun PlayerBar(
                 VolumeControl(volume = volume, muted = muted, onVolume = onVolume, onToggleMute = onToggleMute, btnSize = btnSize)
             }
         }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            PlayerChip(stringResource(R.string.player_skip_silence), skipSilence, "skip-silence") { onSkipSilence(!skipSilence) }
+            if (speakers.size > 1) speakers.forEach { (id, name) ->
+                PlayerChip(name, focusSpeaker == id, "focus-speaker-$id", Color(speakerColorOn(id, pal.isDark))) {
+                    onFocusSpeaker(if (focusSpeaker == id) null else id)
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun PlayerChip(label: String, on: Boolean, tag: String, color: Color? = null, onClick: () -> Unit) {
+    val pal = LocalPrimeMinutesPalette.current
+    androidx.compose.material3.FilterChip(
+        selected = on,
+        onClick = onClick,
+        label = { Text(label, color = color ?: pal.Slate200, maxLines = 1) },
+        leadingIcon = if (on) ({ Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = pal.Slate200) }) else null,
+        modifier = Modifier.heightIn(min = 48.dp).testTag(tag),
+    )
 }
 
 /** Volume behind a tap-to-open popup (a horizontal slider above the speaker icon), so the player bar
@@ -710,6 +742,8 @@ internal fun TimelineStrip(
     onSeekTo: (Int) -> Unit,
     onDragChange: (Int?) -> Unit,
     modifier: Modifier = Modifier,
+    /** Set: this speaker's bars stand out, the others fade to 20 %. */
+    focusSpeaker: Int? = null,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val durSec = (durationMs / 1000.0).coerceAtLeast(0.001)
@@ -763,8 +797,14 @@ internal fun TimelineStrip(
             val base = Color(speakerColorOn(u.speaker, pal.isDark))
             // Already-heard speech reads stronger than what is still ahead: progress at a glance.
             val played = endX <= playX
+            val alpha = when {
+                focusSpeaker != null -> if (u.speaker == focusSpeaker) 1f else 0.2f
+                active -> 0.9f
+                played -> 0.55f
+                else -> 0.2f
+            }
             drawRoundRect(
-                color = if (active) base.copy(alpha = 0.9f) else base.copy(alpha = if (played) 0.55f else 0.2f),
+                color = base.copy(alpha = alpha),
                 topLeft = Offset(startX, if (active) 0f else segTop),
                 size = Size(segW, if (active) h else segH),
                 cornerRadius = CornerRadius(2f, 2f),
@@ -817,6 +857,10 @@ internal fun UtteranceRow(
     topPadding: Dp? = null,
     /** False while a run rewrites the transcript: the line menu and the speaker name are off (an edit would be lost). */
     editable: Boolean = true,
+    /** The user marked this moment while recording. */
+    bookmarked: Boolean = false,
+    /** The next turn carries on this sentence (see SoftSplit): a soft "…" says so on screen. */
+    continues: Boolean = false,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     // Two shapes:
@@ -913,10 +957,17 @@ internal fun UtteranceRow(
                     if (active) Text("▶ ${fmt(utt.startSec)}", style = timeStyle,
                         fontWeight = FontWeight.Bold, color = pal.Slate200)
                     else Text(fmt(utt.startSec), style = timeStyle, color = pal.Slate400)
+                    if (bookmarked) studio.primeminutes.ui.BookmarkPin()
                 }
                 Spacer(Modifier.height(2.dp))
+                val shown = highlightedTranscript(utt.text, highlight, pal.Sky, pal.Slate200)
                 Text(
-                    highlightedTranscript(utt.text, highlight, pal.Sky, pal.Slate200),
+                    if (!continues) shown else androidx.compose.ui.text.buildAnnotatedString {
+                        append(shown)
+                        pushStyle(androidx.compose.ui.text.SpanStyle(color = pal.Slate400))
+                        append(studio.primeminutes.core.events.SoftSplit.MARK)
+                        pop()
+                    },
                     style = MaterialTheme.typography.bodyLarge,
                     color = pal.Slate200,
                 )
