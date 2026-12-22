@@ -16,9 +16,13 @@ import Foundation
             i.level = m.capture.meter.bars().suffix(20).max() ?? 0
         }
         i.elapsed = m.capture.elapsed; i.paused = m.capture.micInterrupted
+        i.summarizes = Prefs.summarizerSupported
         i.active = m.runner.activeJob; i.step = m.runner.jobStage; i.progress = m.runner.jobProgress
         if let id = plan.job, !m.capture.recording {
-            i.saved = m.library.sessions.contains { $0.id == id }
+            let done = m.library.sessions.first { $0.id == id }
+            i.saved = done != nil
+            // Silent, failed or empty reads keep no reader, or the "no notes" line.
+            i.summarized = done.map { $0.reader != nil && !$0.summary.isEmpty && $0.summary != L("summary_no_notes") } ?? false
             i.waiting = m.runner.activeJob != nil && m.runner.waiting.contains { $0.id == id }
                 && !m.runner.parked.contains(id) && m.runner.failed[id] == nil
         }

@@ -99,4 +99,14 @@ final class WcagContrastTests: XCTestCase {
             }
         }
     }
+
+    /// Speaker filter chips, picked or not: full-strength text on the chip's own wash (a picked one adds a mark and a border).
+    func testSpeakerFilterChips() {
+        for (i, c) in P.speakers.enumerated() {
+            for (mode, t, s) in [("light", c.light, P.raised.light), ("dark", c.dark, P.raised.dark)] {
+                let wash = zip(rgb(t), rgb(s)).map { $0 * P.chipWash + $1 * (1 - P.chipWash) }
+                XCTAssertGreaterThanOrEqual(ratio(rgb(t), wash), 4.5, "speaker chip \(i + 1), \(mode)")
+            }
+        }
+    }
 }

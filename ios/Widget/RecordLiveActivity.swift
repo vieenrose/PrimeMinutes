@@ -20,7 +20,7 @@ struct RecordLiveActivity: Widget {
                 if c.state.phase == .recording { LiveStop(job: c.attributes.job) }
             }
             .padding(.horizontal, 16)
-            .frame(height: 84)
+            .frame(minHeight: 84)
             .activityBackgroundTint(rgb(LiveColors.card))
             .activitySystemActionForegroundColor(rgb(LiveColors.text))
         } dynamicIsland: { c in
@@ -69,8 +69,8 @@ private struct LiveTitle: View {
     var body: some View {
         switch state.phase {
         case .recording: Text(state.paused ? "la_paused" : "la_recording")
-        case .processing: Text("la_summarizing")
-        case .done: Text("la_done")
+        case .processing: Text(state.summary ? "la_summarizing" : "la_transcribing")
+        case .done: Text(state.summary ? "la_done" : "la_saved")
         }
     }
 }

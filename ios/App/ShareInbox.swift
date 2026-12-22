@@ -50,9 +50,37 @@ enum ShareInbox {
         try JSONEncoder().encode(Manifest(created: now, files: files)).write(to: batch.appendingPathComponent(manifestName), options: .atomic)
     }
 
+    /// "batch/name" of a claimed file.
+    static func key(_ u: URL) -> String { u.deletingLastPathComponent().lastPathComponent + "/" + u.lastPathComponent }
+
+    /// The claimed files not imported yet, oldest batch first: a file is deleted only once its job is queued or its
+    /// meeting saved, so one left by a kill (or a "Later" at the model prompt) is offered again. `excluding`: the keys
+    /// already being imported by this process.
+    static func pending(in dir: URL = claimed, excluding: Set<String> = []) -> [URL] {
+        let fm = FileManager.default
+        var out: [(Date, [URL])] = []
+        for b in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {
+            let batch = dir.appendingPathComponent(b, isDirectory: true)
+            guard let data = try? Data(contentsOf: batch.appendingPathComponent(manifestName)), let m = try? JSONDecoder().decode(Manifest.self, from: data) else { continue }
+            out.append((m.created, m.files.map { batch.appendingPathComponent(($0 as NSString).lastPathComponent) }
+                .filter { fm.fileExists(atPath: $0.path) && !excluding.contains(key($0)) }))
+        }
+        return out.sorted { $0.0 < $1.0 }.flatMap(\.1)
+    }
+
+    /// Claimed batches with nothing left to import, or older than `maxAge`.
+    static func sweep(_ dir: URL = claimed, now: Date = Date(), maxAge: TimeInterval = 7 * 86_400) {
+        let fm = FileManager.default
+        for b in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            let changed = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? now
+            let empty = (try? fm.contentsOfDirectory(atPath: b.path))?.allSatisfy { $0 == manifestName } == true
+            if empty || now.timeIntervalSince(changed) > maxAge { try? fm.removeItem(at: b) }
+        }
+    }
+
     /// Moves every complete batch into `into` and returns its files, oldest batch first. A batch left without a
     /// manifest (the extension was killed mid-copy) is removed once stale.
-    static func claim(root: URL?, into: URL = claimed, now: Date = Date(), staleAfter: TimeInterval = 3600) -> [URL] {
+    @discardableResult static func claim(root: URL?, into: URL = claimed, now: Date = Date(), staleAfter: TimeInterval = 3600) -> [URL] {
         let fm = FileManager.default
         guard let root, let batches = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
         var out: [(Date, [URL])] = []

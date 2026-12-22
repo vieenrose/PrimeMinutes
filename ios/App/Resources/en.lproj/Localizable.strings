@@ -911,4 +911,4 @@
 "bookmarks_n" = "Highlights (%d)";
 "bookmarks_only" = "Highlights only";
 "player_skip_silence" = "Skip silence";
-"queue_paused_battery" = "Battery below 5%. Processing is paused and resumes when charging.";
+"queue_paused_battery" = "Battery at 5% or less. Processing is paused and resumes when charging.";

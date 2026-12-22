@@ -128,13 +128,7 @@ import AVFoundation
         guard recording, !micInterrupted else { return }
         micInterrupted = true; if lostSince == nil { lostSince = Date() }
         if UIApplication.shared.applicationState != .active { Notifier.micPaused() }
-        Task {
-            for _ in 0..<5 {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                guard recording, micInterrupted else { return }
-                resumeMic()
-            }
-        }
+        Task { await MicTap.retry(stillLost: { self.recording && self.micInterrupted }, resume: { self.resumeMic() }) }
     }
     private func resumeMic() {
         guard recording, micInterrupted, let recorder else { return }

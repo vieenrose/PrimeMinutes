@@ -236,45 +236,62 @@ struct CaptureView: View {
             Text(L("capture_split_hint")).font(.footnote).foregroundStyle(Vox.ink2).multilineTextAlignment(.center)
                 .accessibilityIdentifier("splitHint")
         }
-        HStack(alignment: .center) {
-            markButton.frame(maxWidth: .infinity)
-            Button { Haptics.toggle(false); m.capture.toggleRecord() } label: {
-                VStack(spacing: 6) {
-                    ZStack {
-                        Circle().stroke(Color(.separator), lineWidth: 4).frame(width: 72, height: 72)
-                        RoundedRectangle(cornerRadius: 6).fill(Vox.record).frame(width: 30, height: 30)
-                    }
-                    Text(L("capture_stop")).font(.caption).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.center)
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center) {
+                markButton(oneLine: true).frame(maxWidth: .infinity)
+                stopButton
+                nextTalkButton(oneLine: true).frame(maxWidth: .infinity)
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L("cd_capture_stop")).accessibilityAddTraits(.isButton)
-            Button { Haptics.toggle(true); splitHintSeen = true; m.capture.nextTalk() } label: {
-                sideLabel(Text(L("capture_next_talk")))
+            // Large type on a narrow phone: the side buttons get their own full-width rows.
+            VStack(spacing: 8) {
+                stopButton
+                markButton(oneLine: false)
+                nextTalkButton(oneLine: false)
             }
-            .accessibilityLabel(L("cd_next_talk")).accessibilityIdentifier("splitAndNext")
-            .frame(maxWidth: .infinity)
         }
         }
         .padding(.horizontal, Vox.gutterWide).padding(.top, 10).padding(.bottom, Vox.inset)
     }
 
+    private var stopButton: some View {
+        Button { Haptics.toggle(false); m.capture.toggleRecord() } label: {
+            VStack(spacing: 6) {
+                ZStack {
+                    Circle().stroke(Color(.separator), lineWidth: 4).frame(width: 72, height: 72)
+                    RoundedRectangle(cornerRadius: 6).fill(Vox.record).frame(width: 30, height: 30)
+                }
+                Text(L("capture_stop")).font(.caption).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.center)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L("cd_capture_stop")).accessibilityAddTraits(.isButton)
+    }
+
+    private func nextTalkButton(oneLine: Bool) -> some View {
+        Button { Haptics.toggle(true); splitHintSeen = true; m.capture.nextTalk() } label: {
+            sideLabel(Text(L("capture_next_talk")), oneLine: oneLine)
+        }
+        .accessibilityLabel(L("cd_next_talk")).accessibilityIdentifier("splitAndNext")
+    }
+
     /// 標記重點: one tap pins the current moment; opposite 分段另存, same size.
-    private var markButton: some View {
+    private func markButton(oneLine: Bool) -> some View {
         Button {
             guard let t = m.capture.mark() else { return }
             Haptics.success()
             Toasts.shared.push("bookmark", L("toast_bookmark", Export.mmss(t)), seconds: 2)
         } label: {
-            sideLabel(Label(L("capture_bookmark"), systemImage: m.capture.bookmarkCount > 0 ? "bookmark.fill" : "bookmark").labelStyle(.titleAndIcon))
+            sideLabel(Label(L("capture_bookmark"), systemImage: m.capture.bookmarkCount > 0 ? "bookmark.fill" : "bookmark").labelStyle(.titleAndIcon), oneLine: oneLine)
         }
         .accessibilityLabel(L("cd_capture_bookmark", m.capture.bookmarkCount)).accessibilityIdentifier("bookmark")
     }
 
-    private func sideLabel(_ content: some View) -> some View {
+    /// `oneLine`: ideal width, so ViewThatFits sees when the row no longer fits; else full width, wrapping.
+    private func sideLabel(_ content: some View, oneLine: Bool) -> some View {
         content.font(.body).multilineTextAlignment(.center)
-            .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+            .lineLimit(oneLine ? 1 : nil).fixedSize(horizontal: oneLine, vertical: !oneLine)
+            .padding(.horizontal, 12).frame(minWidth: 44, maxWidth: oneLine ? nil : .infinity, minHeight: 44)
             .overlay(RoundedRectangle(cornerRadius: Vox.radiusButton).stroke(Vox.hairline, lineWidth: 1))
             .contentShape(Rectangle())
     }

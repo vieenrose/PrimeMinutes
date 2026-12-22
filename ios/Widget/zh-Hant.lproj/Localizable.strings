@@ -16,3 +16,5 @@
 "la_done" = "摘要完成";
 "la_done_detail" = "開啟 Prime Minutes 查看";
 "la_stop" = "停止";
+"la_transcribing" = "轉錄中";
+"la_saved" = "錄音已儲存";

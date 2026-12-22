@@ -12,6 +12,8 @@ struct LiveState: Codable, Hashable {
     var speaking = false
     var step = 0
     var percent = 0
+    /// A summary is coming (processing) or was written (done): else the card says "Transcribing" / "Recording saved".
+    var summary = false
 }
 
 /// The lock-screen card's colours (WCAG 2.2 AA on the card, checked by WcagContrastTests).
@@ -36,6 +38,8 @@ struct ActivityPlan {
         var active: UUID?, step = 1, progress = 0.0
         /// The activity's job: saved as a meeting / still queued and going to run.
         var saved = false, waiting = false
+        /// This phone writes summaries / the saved meeting has one.
+        var summarizes = false, summarized = false
     }
     enum Action: Equatable { case start(UUID, LiveState), update(LiveState), end(LiveState?) }
 
@@ -67,13 +71,13 @@ struct ActivityPlan {
         guard job != nil else { return [] }
         if stoppedAt == nil { stoppedAt = now }
         if i.saved {
-            var s = state; s.phase = .done; s.step = 4; s.percent = 100; s.speaking = false; s.paused = false
+            var s = state; s.phase = .done; s.summary = i.summarized; s.step = 4; s.percent = 100; s.speaking = false; s.paused = false
             job = nil
             return [.end(s)]
         }
         let running = i.active == job
         guard running || i.waiting || now.timeIntervalSince(stoppedAt!) < Self.grace else { job = nil; return [.end(nil)] }
-        var s = state; s.phase = .processing; s.speaking = false; s.paused = false
+        var s = state; s.phase = .processing; s.summary = i.summarizes; s.speaking = false; s.paused = false
         if state.phase == .recording { s.elapsed = i.elapsed }
         s.step = running ? i.step : 0
         s.percent = running ? max(0, min(100, Int(i.progress * 20) * 5)) : 0

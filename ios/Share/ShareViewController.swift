@@ -2,7 +2,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// PM-18: Share to Prime Minutes from LINE, Voice Memos, Files… Copies the audio or video into the App Group
-/// (ShareInbox) and opens the app, which imports it. No confirmation step: the tap on Prime Minutes is the choice.
+/// (ShareInbox) and says so; the app imports it the next time it opens (a share extension has no supported way to open it).
 @objc(ShareViewController)
 final class ShareViewController: UIViewController {
     private let spinner = UIActivityIndicatorView(style: .large)
@@ -45,15 +45,18 @@ final class ShareViewController: UIViewController {
         let batch = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: batch, withIntermediateDirectories: true)
         var names: [String] = []
+        var wanted = 0
         for p in providers {
             guard let type = ShareInbox.mediaType(p.registeredTypeIdentifiers) else { continue }
+            wanted += 1
             if let n = await copy(p, type: type, into: batch, taken: names) { names.append(n) }
         }
         guard !names.isEmpty, (try? ShareInbox.writeManifest(names, in: batch)) != nil else {
             try? FileManager.default.removeItem(at: batch)
             return show("share_ext_failed")
         }
-        if openHost() { finish() } else { show("share_ext_saved") }
+        if names.count < wanted { show(String(format: NSLocalizedString("share_ext_partial", comment: ""), names.count, wanted)) }
+        else { show("share_ext_saved") }
     }
 
     /// The provider's file is only there inside the callback: copied there.
@@ -71,26 +74,10 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    /// Share extensions have no supported "open the host app" call: the responder chain's UIApplication does it, asked
-    /// by selector (`UIApplication.open` is not callable in an extension-API-only build).
-    /// When that fails the app still picks the batch up the next time it comes to the front.
-    private func openHost() -> Bool {
-        typealias Open = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
-        let open = NSSelectorFromString("openURL:options:completionHandler:")
-        var r: UIResponder? = self
-        while let cur = r {
-            if cur.responds(to: open), let imp = cur.method(for: open) {
-                unsafeBitCast(imp, to: Open.self)(cur, open, ShareInbox.importURL as NSURL, [:] as NSDictionary, nil)
-                return true
-            }
-            r = cur.next
-        }
-        return false
-    }
-
-    private func show(_ key: String) {
+    /// `text` is a localization key, or an already formatted sentence.
+    private func show(_ text: String) {
         spinner.stopAnimating()
-        label.text = NSLocalizedString(key, comment: "")
+        label.text = NSLocalizedString(text, comment: "")
         done.isHidden = false
         UIAccessibility.post(notification: .announcement, argument: label.text)
     }

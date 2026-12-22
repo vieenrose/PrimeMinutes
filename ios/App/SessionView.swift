@@ -1043,6 +1043,9 @@ struct PlayerBar: View {
         .frame(maxWidth: .infinity)
         .background(Vox.raised)
         .task(id: lanes.count) { player.gaps = SkipSilence.gaps(lanes.map { ($0.0, $0.1) }) }
+        // A focus nothing shows or nothing matches would dim the whole timeline with no way back.
+        .onChange(of: Set(lanes.map(\.3))) { _, ids in if let f = player.focus, !ids.contains(f) { player.focus = nil } }
+        .onChange(of: expanded) { _, on in if !on { player.focus = nil } }
         .overlay(alignment: .top) { Vox.hairline.frame(height: 1) }
     }
 }
@@ -1079,7 +1082,7 @@ struct PlayerLaneScrubber: View {
     }
 }
 
-/// The expanded player's second row: 跳過靜音, and a chip per speaker (tap: the others' lanes dim; tap again: all).
+/// The expanded player's second row: 跳過靜音, and a chip per speaker (tap: the others' timeline bars dim; tap again: all).
 struct PlayerLaneFilters: View {
     @ObservedObject var player: Player
     let speakers: [Int]
@@ -1093,7 +1096,7 @@ struct PlayerLaneFilters: View {
                 HStack(spacing: 6) {
                     ForEach(speakers, id: \.self) { k in
                         Button { player.focus = player.focus == k ? nil : k } label: {
-                            VoxSpeakerChip(name: name(k), color: tint(k)).opacity(player.focus == nil || player.focus == k ? 1 : 0.2)
+                            VoxSpeakerChip(name: name(k), color: tint(k), selected: player.focus == k)
                                 .frame(minHeight: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).accessibilityAddTraits(player.focus == k ? .isSelected : [])

@@ -2,3 +2,4 @@
 "share_ext_saved" = "Saved. Open Prime Minutes to process it.";
 "share_ext_failed" = "This file could not be saved.";
 "share_ext_done" = "Done";
+"share_ext_partial" = "Saved %1$d of %2$d. The others could not be copied. Open Prime Minutes to process the saved ones.";

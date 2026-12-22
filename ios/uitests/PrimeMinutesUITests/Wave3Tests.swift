@@ -78,6 +78,25 @@ final class Wave3Tests: XCTestCase {
         XCTAssertEqual(PowerPolicy.decide(threads: 1, thermal: .serious, battery: 1, plugged: true), .run(threads: 1))
     }
 
+    /// iOS 17+ reports the battery in 5 % steps.
+    func testPowerPolicyOnBatterySteps() {
+        func d(_ b: Float) -> PowerPolicy.Action { PowerPolicy.decide(threads: 4, thermal: .nominal, battery: b, plugged: false) }
+        XCTAssertEqual(d(0), .pause)
+        XCTAssertEqual(d(0.05), .pause)
+        XCTAssertEqual(d(0.10), .run(threads: 2))
+        XCTAssertEqual(d(0.15), .run(threads: 2))
+        XCTAssertEqual(d(0.20), .run(threads: 4))
+    }
+
+    @MainActor func testRouteChangeRetryStopsWhenTheMicIsBack() async {
+        var lost = true, tries = 0
+        await MicTap.retry(delay: 1, stillLost: { lost }, resume: { tries += 1; if tries == 3 { lost = false } })
+        XCTAssertEqual(tries, 3)
+        lost = true; tries = 0
+        await MicTap.retry(delay: 1, stillLost: { lost }, resume: { tries += 1 })
+        XCTAssertEqual(tries, 5)
+    }
+
     func testToastsShowOneAtATimeInOrder() {
         var q = ToastQueue()
         q.push(ToastItem(key: "a", message: "1"))
@@ -109,7 +128,21 @@ final class Wave3Tests: XCTestCase {
         i.saved = true
         guard case .end(let done?)? = plan.next(i, now: t0 + 7).first else { return XCTFail("end") }
         XCTAssertEqual(done.phase, .done)
+        XCTAssertFalse(done.summary)   // no summarizer: "Transcribing", then "Recording saved"
+        XCTAssertFalse(s.summary)
         XCTAssertTrue(plan.next(i, now: t0 + 8).isEmpty)
+    }
+
+    func testActivityNamesASummaryOnlyWhenThereIsOne() {
+        var plan = ActivityPlan()
+        let job = UUID(), t0 = Date(timeIntervalSince1970: 1000)
+        _ = plan.next(ActivityPlan.Input(recording: job), now: t0)
+        var i = ActivityPlan.Input(active: job, summarizes: true)
+        guard case .update(let s)? = plan.next(i, now: t0 + 1).first else { return XCTFail("processing") }
+        XCTAssertTrue(s.summary)
+        i.saved = true; i.summarized = true
+        guard case .end(let done?)? = plan.next(i, now: t0 + 2).first else { return XCTFail("end") }
+        XCTAssertTrue(done.summary)
     }
 
     func testStopLinkNamesItsRecording() {
@@ -134,6 +167,28 @@ final class Wave3Tests: XCTestCase {
         try ShareInbox.writeManifest(["a.m4a"], in: batch)
         XCTAssertEqual(ShareInbox.claim(root: root, into: into).map(\.lastPathComponent), ["a.m4a"])
         XCTAssertTrue(ShareInbox.claim(root: root, into: into).isEmpty)
+    }
+
+    /// Killed after the claim (or "Later" at the model prompt): the file is offered again until imported.
+    func testClaimedFilesSurviveAKill() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: base) }
+        let root = base.appendingPathComponent("inbox"), into = base.appendingPathComponent("claimed")
+        let batch = root.appendingPathComponent("one")
+        try fm.createDirectory(at: batch, withIntermediateDirectories: true)
+        try Data([1]).write(to: batch.appendingPathComponent("a.m4a"))
+        try ShareInbox.writeManifest(["a.m4a"], in: batch)
+        ShareInbox.claim(root: root, into: into)
+        let left = ShareInbox.pending(in: into)
+        XCTAssertEqual(left.map(ShareInbox.key), ["one/a.m4a"])
+        XCTAssertTrue(ShareInbox.pending(in: into, excluding: ["one/a.m4a"]).isEmpty)   // already importing
+        ShareInbox.sweep(into)
+        XCTAssertEqual(ShareInbox.pending(in: into).count, 1)
+        try fm.removeItem(at: left[0])   // imported
+        XCTAssertTrue(ShareInbox.pending(in: into).isEmpty)
+        ShareInbox.sweep(into)
+        XCTAssertFalse(fm.fileExists(atPath: into.appendingPathComponent("one").path))
     }
 
     func testSharedNamesAndTypes() {

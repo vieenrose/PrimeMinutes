@@ -130,8 +130,13 @@ import AVFoundation
 
     // MARK: received files (AirDrop, Files, Open in…; docs: SessionFileCore "sharing")
     /// A received meeting already in the library (same session id): the user picks Open existing / Keep a copy.
-    struct Duplicate: Identifiable { let id = UUID(); let incoming: Session; let existing: Session }
+    struct Duplicate: Identifiable { let id = UUID(); let incoming: Session; let existing: Session; let source: URL }
     @Published var duplicate: Duplicate?
+    /// Several shared at once: asked one after the other.
+    private var waitingDuplicates: [Duplicate] = []
+    private var nextDuplicateDue = false
+    /// Shared files this process is already importing (ShareInbox keys).
+    private var offered: Set<String> = []
     /// A one-off message for an alert (a file from a newer app).
     @Published var notice: String?
     /// A meeting to show now (a restored one, or the existing one of a duplicate).
@@ -174,27 +179,50 @@ import AVFoundation
             let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
             if Date().timeIntervalSince(m) > maxAge { try? fm.removeItem(at: f) }
         }
-        // Shared batches (PM-18), by the folder's own date: the files keep the source's.
-        for f in (try? fm.contentsOfDirectory(at: ShareInbox.claimed, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
-            let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
-            if Date().timeIntervalSince(m) > maxAge || (try? fm.contentsOfDirectory(atPath: f.path))?.allSatisfy({ $0 == ShareInbox.manifestName }) == true { try? fm.removeItem(at: f) }
-        }
+        ShareInbox.sweep()   // shared batches (PM-18)
     }
 
     /// The share extension's batches, each file opened like a received one.
     func openShared(gate: @escaping (@escaping () -> Void) -> Void) {
-        let files = ShareInbox.claim(root: ShareInbox.root)
+        ShareInbox.claim(root: ShareInbox.root)
+        let files = ShareInbox.pending(excluding: offered)
+        offered.formUnion(files.map(ShareInbox.key))
         if !files.isEmpty { StatusLog.add("import: \(files.count) shared") }
         for f in files { open(f, gate: gate) }
+    }
+
+    /// Our own copy of a received file, once the import is durable.
+    private func discard(_ url: URL) { if Self.isInbox(url) { try? FileManager.default.removeItem(at: url) } }
+    /// Removes the source only once the meeting is on disk.
+    private func save(_ s: Session, from source: URL) {
+        Task {
+            do { try await library.store.save(s) } catch { StatusLog.add("import: save failed \(error)"); screen.status = L("import_failed"); return }
+            library.update(s); discard(source)
+        }
     }
 
     /// Duplicate answered: open the meeting already here (the received copy goes), or keep the received one too.
     func resolveDuplicate(keepCopy: Bool) {
         guard let d = duplicate else { return }
         duplicate = nil
-        if keepCopy { var s = d.incoming; s.id = UUID(); library.update(s); openRequest = s; return }
-        if let a = d.incoming.audio { try? FileManager.default.removeItem(at: JobQueue.audioDir.appendingPathComponent(a)) }
-        openRequest = d.existing
+        var shown = d.existing
+        if keepCopy { var s = d.incoming; s.id = UUID(); save(s, from: d.source); shown = s }
+        else {
+            if let a = d.incoming.audio { try? FileManager.default.removeItem(at: JobQueue.audioDir.appendingPathComponent(a)) }
+            discard(d.source)
+        }
+        guard !waitingDuplicates.isEmpty else { openRequest = shown; return }
+        nextDuplicateDue = true
+        // After the alert is gone: one presented while it dismisses is dropped (or answered by its binding).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, !self.waitingDuplicates.isEmpty else { return }
+            self.nextDuplicateDue = false; self.present(self.waitingDuplicates.removeFirst())
+        }
+    }
+
+    private func present(_ d: Duplicate) {
+        duplicate = d
+        if Dev.env["VOX_DUPCOPY"] != nil { resolveDuplicate(keepCopy: true) }
     }
 
     func importAudio(_ url: URL, plain: Bool = false) {
@@ -202,9 +230,7 @@ import AVFoundation
         let before = screen.status; screen.status = L("status_importing")   // Android: a long share (big file, cloud provider) shows progress
         Task {
             let ok = await Task.detached {
-                let ok = Self.reading(url) { (try? FileManager.default.copyItem(at: $0, to: JobQueue.url(j))) != nil } ?? false
-                if ok, Self.isInbox(url) { try? FileManager.default.removeItem(at: url) }
-                return ok
+                Self.reading(url) { (try? FileManager.default.copyItem(at: $0, to: JobQueue.url(j))) != nil } ?? false
             }.value
             if screen.status == L("status_importing") { screen.status = before }
             guard ok else { screen.status = L("import_failed"); return }
@@ -220,11 +246,15 @@ import AVFoundation
             if s.title.isEmpty { s.title = url.deletingPathExtension().lastPathComponent }
             if let t = AVURLAsset(url: JobQueue.url(j)).duration.seconds as Double?, t.isFinite, t > s.seconds { s.seconds = t }
             StatusLog.add("import: meeting \(s.id) v\(man0.primeminutes_version ?? 1), \(s.lines.count) lines")
-            if man0.session_id != nil, let old = library.sessions.first(where: { $0.id == s.id }) { duplicate = Duplicate(incoming: s, existing: old); if Dev.env["VOX_DUPCOPY"] != nil { resolveDuplicate(keepCopy: true) }; return }
-            library.update(s); openRequest = s; return
+            if man0.session_id != nil, let old = library.sessions.first(where: { $0.id == s.id }) {
+                let d = Duplicate(incoming: s, existing: old, source: url)
+                if duplicate == nil && !nextDuplicateDue { present(d) } else { waitingDuplicates.append(d) }
+                return
+            }
+            save(s, from: url); openRequest = s; return
         }
         // When the meeting took place: the file's own creation date, never the import time (none: the time is left out).
         var j = j; j.captureStart = MediaDate.captureStart(JobQueue.url(j))?.timeIntervalSince1970 ?? -1
-        Task { await runner.queue.add(j); runner.drain() }
+        Task { await runner.queue.add(j); discard(url); runner.drain() }
     }
 }

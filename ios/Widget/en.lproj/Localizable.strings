@@ -16,3 +16,5 @@
 "la_done" = "Summary ready";
 "la_done_detail" = "Open Prime Minutes to read it";
 "la_stop" = "Stop";
+"la_transcribing" = "Transcribing";
+"la_saved" = "Recording saved";

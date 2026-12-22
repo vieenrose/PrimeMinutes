@@ -547,7 +547,12 @@ struct SessionUndoToasts: ViewModifier {
                 if let u = speaker { Toasts.shared.push("speakerUndo", u.message, seconds: 8, actionTitle: L("undo"), action: undoSpeaker, onExpire: expireSpeaker) }
                 else { Toasts.shared.dismiss("speakerUndo") }
             }
-            .onDisappear { Toasts.shared.dismiss("resummaryUndo"); Toasts.shared.dismiss("speakerUndo") }
+            // Leaving ends the undo window: it expires now, as if its 8 s had run.
+            .onDisappear {
+                Toasts.shared.dismiss("resummaryUndo"); Toasts.shared.dismiss("speakerUndo")
+                if resummary { expireResummary() }
+                if speaker != nil { expireSpeaker() }
+            }
     }
 }
 
