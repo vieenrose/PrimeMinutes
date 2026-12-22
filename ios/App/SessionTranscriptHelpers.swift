@@ -427,6 +427,14 @@ struct SessionToolbar: ToolbarContent {
                     .accessibilityLabel(L("share_title")).accessibilityIdentifier("shareMeeting")
             }
         }
+        if askMeetingReady {
+            ToolbarItem(placement: .primaryAction) {
+                // The word beside the icon while the bar has room for it (undo / redo take it).
+                Button { onAsk() } label: {
+                    if showUndo { Image(systemName: "bubble.left.and.text.bubble.right") } else { Label(L("ask_title"), systemImage: "bubble.left.and.text.bubble.right").labelStyle(.titleAndIcon) }
+                }.accessibilityLabel(L("ask_meeting_title")).accessibilityIdentifier("askMeeting")
+            }
+        }
         ToolbarItem(placement: .primaryAction) {
             SessionMoreMenu(
                 hasLines: hasLines, hasAudio: hasAudio, noSpeech: noSpeech,
@@ -710,11 +718,12 @@ struct SessionTitleHeader: View {
     let onRename: () -> Void
     var body: some View {
         let button = Button(action: onRename) {
-            Text(title).font(Vox.fontMeetingTitle).foregroundStyle(Vox.ink).multilineTextAlignment(.leading)
+            (busy ? Text(title) : Text(title) + Text("  \(Image(systemName: "pencil"))").font(.footnote).foregroundColor(Vox.ink3))
+                .font(Vox.fontMeetingTitle).foregroundStyle(Vox.ink).multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .cjkTypesetting(title).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(busy).accessibilityHint(L("rename")).accessibilityAddTraits(.isHeader)
+        .buttonStyle(.plain).disabled(busy).accessibilityLabel(title).accessibilityHint(L("rename")).accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("sessionTitleHeader")
         .padding(.horizontal, Vox.gutter).padding(.top, 8)
         if #available(iOS 18.0, *) { button.onScrollVisibilityChange(threshold: 0.1) { visible = $0 } } else { button.onAppear { visible = false } }

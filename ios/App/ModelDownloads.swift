@@ -56,7 +56,11 @@ import Network
 
     /// A size prompt waiting for the user: what is missing, whether the phone is on Wi-Fi, and the run
     /// (a recording, an import) to start once they agree — nil at first launch.
-    struct ConsentRequest: Identifiable { let id = UUID(); let pending: DownloadPlan.Pending; let unmetered: Bool; let action: (() -> Void)? }
+    struct ConsentRequest: Identifiable {
+        let id = UUID(); let pending: DownloadPlan.Pending; let unmetered: Bool; let action: (() -> Void)?
+        /// The action only queues a file: it runs even when the answer is to wait for Wi-Fi.
+        var keepsAction = false
+    }
     @Published var consentRequest: ConsentRequest?
     /// Fraction of the background prefetch while it runs.
     @Published var prefetchProgress: Double?
@@ -144,11 +148,15 @@ import Network
 
     /// Runs `action` (a recording, an import) at once when nothing needs downloading or the user agreed for
     /// this network; else asks first with the size.
-    func withModels(_ action: @escaping () -> Void) {
+    func withModels(_ action: @escaping () -> Void) { gated(action, keepsAction: false) }
+    /// A file import: "Wi-Fi only" on mobile data still queues the file (it is processed once Wi-Fi is there);
+    /// only "Later" declines it.
+    func withModelsToImport(_ action: @escaping () -> Void) { gated(action, keepsAction: true) }
+    private func gated(_ action: @escaping () -> Void, keepsAction: Bool) {
         let p = pending
         if DownloadPlan.decide(consent, unmetered: unmetered, p) == .proceed { action(); return }
         gate.explicitPrompt()
-        consentRequest = ConsentRequest(pending: p, unmetered: unmetered, action: action)
+        consentRequest = ConsentRequest(pending: p, unmetered: unmetered, action: action, keepsAction: keepsAction)
     }
 
     func answer(_ r: ConsentRequest, _ c: DownloadPlan.Consent?) {
@@ -157,10 +165,10 @@ import Network
         gate.answered()
         consent = c
         cancelledThisRun = false
-        let waits = c == .wifiOnly && !r.unmetered
+        let waits = c == .wifiOnly && !unmetered   // the network now, not when the prompt opened
         if waits { screen.status = L("dl_consent_waiting_wifi") }
         // A run waiting behind the prompt awaits these files (JobRunner / downloadSpeech): no file is fetched twice.
-        QueueStart.answered(waitsForWifi: waits, prefetch: { maybePrefetch() }, action: r.action, ready: { onReady?() })
+        QueueStart.answered(waitsForWifi: waits, keepsAction: r.keepsAction, prefetch: { maybePrefetch() }, action: r.action, ready: { onReady?() })
     }
 
     /// The prompt went away without a button (an alert torn down by a re-render, a sheet swiped down): the

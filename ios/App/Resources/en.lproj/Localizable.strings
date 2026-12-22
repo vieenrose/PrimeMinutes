@@ -306,7 +306,6 @@
 "summary_no_notes" = "Nothing to note in this recording: no decisions, actions or figures.";
 "status_starting" = "Starting…";
 "session_save_failed" = "Couldn't save the meeting";
-"rec_interrupted" = "Recording stopped by another app (call or alarm) — what was recorded is saved and queued.";
 
 /* v2 NOTES sections (older summarizer sessions) */
 "notes_decisions" = "Decisions";
@@ -380,7 +379,6 @@
 /* People directory (docs/design/speaker-tags.md), same wording as Android people_* */
 "people_who_is" = "Who is %@?";
 "people_search_hint" = "Type a name…";
-"people_play_sample" = "Play this speaker";
 "people_section_voice" = "Suggested by voice";
 "people_section_here" = "In this meeting";
 "people_section_recent" = "Recent";
@@ -871,3 +869,38 @@
 "dl_consent_free" = "Free space on this iPhone: %@";
 "dl_consent_search_pack" = "Also get offline Search & Ask (+%@)";
 "dl_consent_wifi_auto" = "Wi-Fi only — download when connected";
+"queue_corrupt" = "This file cannot be read (damaged or unsupported)";
+"queue_corrupt_export" = "Export original file";
+"queue_corrupt_actions" = "Options for the unreadable file";
+"ask_clear" = "Clear chat";
+"ask_scope_all" = "All meetings";
+"ask_starter_meeting_1" = "What were the key decisions?";
+"ask_starter_meeting_2" = "What are the action items, and who owns them?";
+"ask_starter_meeting_3" = "What is still unresolved?";
+"ask_starter_library_1" = "What was decided recently?";
+"ask_starter_library_2" = "Which action items are still open?";
+"ask_starter_library_3" = "What topics keep coming up?";
+"ask_sources_more" = "Other retrieved passages (%d)";
+"ask_error_context" = "The question and excerpts are too long for the model. Clear the chat or ask a shorter question.";
+"ask_error_generic" = "Couldn’t answer this time. Try again.";
+"ask_busy_progress" = "Current job %d%%";
+"ask_busy_eta_sec" = "about %d s left";
+"ask_busy_eta_min" = "about %d min left";
+"cite_jump_a11y" = "Jump to source at %1$d min %2$d s";
+"queue_stage_1" = "Transcribing";
+"queue_stage_2" = "AI reading";
+"queue_stage_3" = "Writing summary";
+"queue_stage_4" = "Title and index";
+"queue_paused_at" = "Paused at %d%% (audio and transcript are kept)";
+"recovered_banner" = "The app closed while it was working. Your audio and transcript are kept.";
+"capture_warn_mic" = "Microphone interrupted by a call or another app. Recording resumes when it is free.";
+"rec_disk_full" = "Recording stopped safely: less than 80 MB free. The audio is saved.";
+"settings_page_general" = "General";
+"settings_page_models" = "AI models and storage";
+"settings_page_recording" = "Recording and alerts";
+"settings_page_advanced" = "Advanced and about";
+"settings_advanced_inference" = "Advanced inference";
+"people_play_sample_3s" = "Listen 3 s";
+"notif_mic_paused_title" = "Recording paused";
+"notif_mic_paused_body" = "A call or another app is using the microphone. Tap to reopen Prime Minutes and resume.";
+"queue_open_failed" = "Couldn’t open this recording. Try again.";

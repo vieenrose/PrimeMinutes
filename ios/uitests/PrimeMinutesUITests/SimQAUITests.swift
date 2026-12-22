@@ -100,6 +100,9 @@ final class SimQAUITests: XCTestCase {
 
     // MARK: Settings sheet (matrix U4)
 
+    /// Back from a settings page to the four of them, where Done is. By label: the library's bar under the sheet has buttons too.
+    func backToSettings() { app.buttons.matching(NSPredicate(format: "label == 'Settings' AND identifier != 'gearshape'")).firstMatch.tap() }
+
     /// VOX_SETTINGS opens the sheet at launch: it comes up, no alert covers it, the background-check toggle (which asks
     /// for notifications on a normal device) flips both ways without one, and Done closes it.
     func testSettingsSheetNoPermissionAlert() {
@@ -107,6 +110,7 @@ final class SimQAUITests: XCTestCase {
         let done = app.buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout: 20), "Settings sheet is up"); shot("settings-open")
         assertNoAlerts("when Settings opened")
+        app.buttons["settings-page-recording"].tap()
         let bg = app.switches["settings-sub-bg-check"]
         scrollTo(bg); XCTAssertTrue(bg.waitForExistence(timeout: 10), "background check toggle")
         let was = bg.value as? String
@@ -116,7 +120,7 @@ final class SimQAUITests: XCTestCase {
         if bg.isHittable { bg.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap(); sleep(1) }
         assertNoAlerts("after turning it back")
         shot("settings-after-toggle")
-        app.swipeDown(); app.swipeDown(); app.swipeDown()
+        backToSettings()
         if done.isHittable { done.tap() }
         XCTAssertTrue(done.waitForNonExistence(timeout: 10), "Done closed the sheet")
     }
@@ -127,8 +131,10 @@ final class SimQAUITests: XCTestCase {
         let gear = app.buttons["Settings"]
         XCTAssertTrue(gear.waitForExistence(timeout: 20), "gear button in the library"); gear.tap()
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 15), "Settings sheet up after the tap"); shot("settings-tap")
+        app.buttons["settings-page-general"].tap()
         for t in ["Auto", "Light", "Dark"] { XCTAssertTrue(app.buttons[t].waitForExistence(timeout: 10), "appearance picker offers \(t)") }
         assertNoAlerts("in Settings")
+        backToSettings()
         app.buttons["Done"].tap()
     }
 
@@ -146,6 +152,7 @@ final class SimQAUITests: XCTestCase {
         // the picker in Settings shows the one in use
         launch(["VOX_THEME": "dark", "VOX_SETTINGS": "1"]); shot("settings-dark")
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 20)); assertNoAlerts("in the dark Settings")
+        app.buttons["settings-page-general"].tap()
         let dark = app.buttons["Dark"]
         XCTAssertTrue(dark.waitForExistence(timeout: 10), "Dark in the appearance picker")
         XCTAssertTrue(dark.isSelected, "the picker shows Dark as the one in use")
@@ -203,6 +210,7 @@ final class SimQAUITests: XCTestCase {
     func testKeywordAlertsSettings() {
         launch(["VOX_SETTINGS": "1"])
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 20), "Settings sheet is up")
+        app.buttons["settings-page-recording"].tap()
         let name = app.textFields["alerts-name"]
         scrollTo(name); XCTAssertTrue(name.waitForExistence(timeout: 10), "my name field")
         typeInto(name, "Luigi")

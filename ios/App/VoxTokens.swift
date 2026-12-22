@@ -172,7 +172,7 @@ enum Vox {
     /// A row title in the redesign: 2 lines, ink.
     static func rowTitle(_ s: String) -> some View { Text(s).font(fontRowTitle).foregroundStyle(Vox.ink) }
     /// A grouped-list header: ink3, tracked.
-    static func group(_ s: String) -> some View { Text(s).font(fontGroup).tracking(0.6).foregroundStyle(Vox.ink3).textCase(nil) }
+    static func group(_ s: String) -> some View { Text(s).font(fontGroup).tracking(0.6).foregroundStyle(Vox.ink3).textCase(nil).accessibilityAddTraits(.isHeader) }
 }
 
 extension UIColor {

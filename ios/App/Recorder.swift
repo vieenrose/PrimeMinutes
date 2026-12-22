@@ -17,6 +17,18 @@ final class Recorder: @unchecked Sendable {
     private var _feeding = false
     private var feeding: Bool { get { lock.withLock { _feeding } } set { lock.withLock { _feeding = newValue } } }
 
+    private var _sink: (@Sendable ([Float]) -> Void)?
+    private var sink: (@Sendable ([Float]) -> Void)? { get { lock.withLock { _sink } } set { lock.withLock { _sink = newValue } } }
+
+    /// Takes the microphone back after an interruption; throws while someone else still holds it.
+    func resume() throws {
+        guard configObs != nil, let onChunk = sink else { return }
+        try AVAudioSession.sharedInstance().setActive(true)
+        engine.inputNode.removeTap(onBus: 0); engine.stop()
+        try tap(onChunk)
+    }
+    private struct NotBack: Error {}
+
     func start(_ onChunk: @escaping @Sendable ([Float]) -> Void) throws {
         // VOX_MICFILE=a.wav[,b.wav…]: each recording plays the next file; at the end of one that has a successor
         // the app moves on with "Next talk", after the last one it stops (demo of consecutive meetings).
@@ -30,20 +42,26 @@ final class Recorder: @unchecked Sendable {
         try? s.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try s.setActive(true)
         try tap(onChunk)
+        sink = onChunk
         // A route change (AirPods in or out, a USB mic) stops the engine and changes the input format:
         // without a restart the rest of the meeting was recorded as silence.
         configObs = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            guard let self, self.configObs != nil else { return }
+            guard let self, self.configObs != nil, MicTap.retapsOnRouteChange(interrupted: self.interrupted) else { return }
             self.engine.inputNode.removeTap(onBus: 0)
             do { try self.tap(onChunk); StatusLog.add("trace mic route changed: restarted at \(self.engine.inputNode.outputFormat(forBus: 0).sampleRate) Hz") }
             catch { StatusLog.add("trace mic restart failed: \(error)") }
         }
     }
+    private var _interrupted = false
+    /// The mic is taken (a call, Siri): set by CaptureController, read by the route-change observer.
+    var interrupted: Bool { get { lock.withLock { _interrupted } } set { lock.withLock { _interrupted = newValue } } }
     private var _configObs: NSObjectProtocol?
     private var configObs: NSObjectProtocol? { get { lock.withLock { _configObs } } set { lock.withLock { _configObs = newValue } } }
 
     private func tap(_ onChunk: @escaping @Sendable ([Float]) -> Void) throws {
         let input = engine.inputNode, inFmt = input.outputFormat(forBus: 0)
+        // The guard for both callers (resume and the route change): the input is not back yet.
+        guard MicTap.usable(sampleRate: inFmt.sampleRate, channels: inFmt.channelCount) else { throw NotBack() }
         converter = AVAudioConverter(from: inFmt, to: out)
         input.installTap(onBus: 0, bufferSize: 4096, format: inFmt) { [self] buf, _ in
             let cap = AVAudioFrameCount(Double(buf.frameLength) * 16000 / inFmt.sampleRate) + 16

@@ -9,6 +9,9 @@ import Foundation
     private let appIsActive: @MainActor () -> Bool
     init(appIsActive: @escaping @MainActor () -> Bool) { self.appIsActive = appIsActive }
 
+    /// The user's Stop: a start asked for before it must not restart the queue once the pass returns.
+    func forgetRequest() { again = false }
+
     /// `pass` runs the queue once and returns true when it stopped because it yielded to the system. After a yield the
     /// queue restarts only if a start was asked for meanwhile AND the app is in front (never a spin in the background).
     func start(pass: @escaping @MainActor () async -> Bool, finished: @escaping @MainActor () -> Void) {
@@ -23,6 +26,20 @@ import Foundation
     }
 }
 
+/// Why the running job is being stopped. The user's Stop always wins over a system yield, whichever came first:
+/// a yielded job stays queued and may restart, a stopped one is parked until resumed.
+struct StopReason {
+    private(set) var yielding = false
+    /// The background window is over. False (nothing to do) when a stop is already under way.
+    mutating func system(alreadyStopping: Bool) -> Bool {
+        guard !alreadyStopping else { return false }
+        yielding = true; return true
+    }
+    mutating func user() { yielding = false }
+    /// Read once per finished job.
+    mutating func take() -> Bool { defer { yielding = false }; return yielding }
+}
+
 /// A start the user asked for, and what the size prompt's answer runs.
 enum QueueStart {
     /// Models missing: the prompt first, with the drain as what agreeing runs.
@@ -30,12 +47,25 @@ enum QueueStart {
         if blocked { ask(drain) } else { drain() }
     }
     /// After "Download now" / "Wi-Fi only": the download starts, then the waiting run or else the queue. Waiting for
-    /// Wi-Fi runs nothing: the network watch starts the queue once it is there.
-    @MainActor static func answered(waitsForWifi: Bool, prefetch: () -> Void, action: (() -> Void)?, ready: () -> Void) {
-        guard !waitsForWifi else { return }
+    /// Wi-Fi runs nothing: the network watch starts the queue once it is there. `keepsAction` (a file import): the
+    /// action only puts the file on the queue, so it runs even while waiting.
+    @MainActor static func answered(waitsForWifi: Bool, keepsAction: Bool = false, prefetch: () -> Void, action: (() -> Void)?, ready: () -> Void) {
+        guard !waitsForWifi else { if keepsAction { action?() }; return }
         prefetch()
         if let action { action() } else { ready() }
     }
+}
+
+/// A queued file nothing can be decoded from is corrupt: a permanent state, not a failed run to retry.
+enum MediaCheck {
+    static func isCorrupt(seconds: Double?) -> Bool {
+        guard let s = seconds else { return true }
+        return !(s.isFinite && s > 0)
+    }
+    /// One failed open may be transient (the job is parked with a Retry); the second is permanent.
+    static func isPermanent(failedOpens: Int) -> Bool { failedOpens >= 2 }
+    /// A permanently corrupt file is not work: no background task, no place in the queue's count.
+    static func isWork(corrupt: Bool?) -> Bool { corrupt != true }
 }
 
 /// What the queue bar's "Process all" does with the waiting jobs. A job stopped by the user is parked (kept queued,
@@ -48,4 +78,43 @@ enum QueueResume {
         let run = waiting.filter { !$0.downloading && !failed.contains($0.id) }.map(\.id)
         return (run, parked.intersection(run))
     }
+}
+
+/// The queue strip's four steps: 1 transcription, 2 the AI reading, 3 writing the summary, 4 title and index. The
+/// reader also takes notes while the audio is still transcribed, so its events count only once step 2 is reached.
+enum JobStage {
+    static func advance(_ now: Int, to n: Int) -> Int { now >= 2 && n > now ? n : now }
+}
+
+/// Marks left on disk while a run or a recording is going: one still there at launch means the app died in the middle.
+enum RunMarker {
+    static let job = "activeRun", recording = "activeRecording"
+    /// Read once, before this launch writes its own marks (`set` reads it first).
+    static let interrupted = take(.standard)
+    static func take(_ d: UserDefaults) -> Bool {
+        let hit = d.bool(forKey: job) || d.bool(forKey: recording)
+        d.removeObject(forKey: job); d.removeObject(forKey: recording)
+        return hit
+    }
+    static func set(_ key: String, _ on: Bool) {
+        _ = interrupted
+        if on { UserDefaults.standard.set(true, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+    }
+}
+
+/// A recording stops by itself, its audio saved, before the disk is full.
+enum DiskGuard {
+    static let floor: Int64 = 80_000_000
+    /// nil or 0: the system could not tell; keep recording.
+    static func mustStop(free: Int64?) -> Bool { guard let free, free > 0 else { return false }; return free < floor }
+    static func free() -> Int64? {
+        try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+    }
+}
+
+/// installTap raises an Objective-C exception (uncatchable from Swift) on a 0 Hz format: a call holds the input.
+enum MicTap {
+    static func usable(sampleRate: Double, channels: UInt32) -> Bool { sampleRate > 0 && channels > 0 }
+    /// A route change re-taps a live mic only; an interrupted one is re-tapped when the mic is taken back.
+    static func retapsOnRouteChange(interrupted: Bool) -> Bool { !interrupted }
 }

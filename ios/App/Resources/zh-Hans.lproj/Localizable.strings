@@ -306,7 +306,6 @@
 "summary_no_notes" = "这段录音没有需要记下的决议、待办或数字。";
 "status_starting" = "启动中…";
 "session_save_failed" = "无法保存会议";
-"rec_interrupted" = "录音被其他应用（来电或闹钟）中断——已录下的部分已保存并加入队列。";
 
 /* v2 NOTES sections (older summarizer sessions) */
 "notes_decisions" = "决议事项";
@@ -380,7 +379,6 @@
 /* People directory (docs/design/speaker-tags.md), same wording as Android people_* */
 "people_who_is" = "%@ 是谁？";
 "people_search_hint" = "输入名字…";
-"people_play_sample" = "播放这位说话人";
 "people_section_voice" = "依声音建议";
 "people_section_here" = "这场会议中";
 "people_section_recent" = "最近";
@@ -772,7 +770,7 @@
 "search_in_collection" = "在此合集中搜索…";
 "ask_this_channel" = "提问此频道";
 "ask_this_collection" = "提问此合集";
-"ask_scope_meeting" = "此会议";
+"ask_scope_meeting" = "此场会议";
 "ask_scope_channel" = "此频道";
 "ask_scope_collection" = "此合集";
 "ask_scope_note" = "只根据“%@”回答";
@@ -871,3 +869,38 @@
 "dl_consent_free" = "iPhone 可用空间：%@";
 "dl_consent_search_pack" = "一并下载离线搜索与提问（+%@）";
 "dl_consent_wifi_auto" = "连上 Wi-Fi 时自动下载";
+"queue_corrupt" = "无法读取此文件（已损坏或格式不支持）";
+"queue_corrupt_export" = "导出原文件";
+"queue_corrupt_actions" = "无法读取文件的选项";
+"ask_clear" = "清除对话";
+"ask_scope_all" = "全部会议";
+"ask_starter_meeting_1" = "有哪些重要决定？";
+"ask_starter_meeting_2" = "有哪些待办事项？由谁负责？";
+"ask_starter_meeting_3" = "还有哪些问题没有解决？";
+"ask_starter_library_1" = "最近做了哪些决定？";
+"ask_starter_library_2" = "还有哪些待办事项没完成？";
+"ask_starter_library_3" = "哪些话题一再出现？";
+"ask_sources_more" = "显示其他检索片段 (%d)";
+"ask_error_context" = "问题与摘录超出模型能处理的长度。请清除对话或缩短问题。";
+"ask_error_generic" = "这次无法回答，请再试一次。";
+"ask_busy_progress" = "当前任务 %d%%";
+"ask_busy_eta_sec" = "约剩 %d 秒";
+"ask_busy_eta_min" = "约剩 %d 分钟";
+"cite_jump_a11y" = "跳至出处 %1$d 分 %2$d 秒";
+"queue_stage_1" = "转录";
+"queue_stage_2" = "AI 阅读";
+"queue_stage_3" = "撰写摘要";
+"queue_stage_4" = "标题与索引";
+"queue_paused_at" = "已于 %d%% 暂停（音频与转写文本完整保留）";
+"recovered_banner" = "上次 App 在处理途中关闭了。音频与转写文本都已保留。";
+"capture_warn_mic" = "来电或其他 App 占用了麦克风。麦克风可用后会继续录音。";
+"rec_disk_full" = "剩余空间不到 80 MB，已安全停止录音，音频已保存。";
+"settings_page_general" = "通用";
+"settings_page_models" = "AI 模型与存储空间";
+"settings_page_recording" = "录音与提醒";
+"settings_page_advanced" = "高级与关于";
+"settings_advanced_inference" = "高级推理设置";
+"people_play_sample_3s" = "试听 3 秒";
+"notif_mic_paused_title" = "录音已暂停";
+"notif_mic_paused_body" = "通话或其他 App 正在使用麦克风。点按重新打开 Prime Minutes 以继续录音。";
+"queue_open_failed" = "无法打开这个录音，请再试一次。";

@@ -10,7 +10,15 @@ import AVFoundation
     private let downloads: ModelDownloads
     init(screen: MeetingScreen, runner: JobRunner, downloads: ModelDownloads) { self.screen = screen; self.runner = runner; self.downloads = downloads }
 
-    @Published var recording = false
+    @Published var recording = false { didSet { RunMarker.set(RunMarker.recording, recording); if !recording { micInterrupted = false; diskWatch?.cancel() } } }
+    /// A call, Siri or another app holds the microphone: the recording stays open and resumes afterwards.
+    @Published private(set) var micInterrupted = false { didSet { recorder?.interrupted = micInterrupted; if !micInterrupted { Notifier.micResumed() } } }
+    /// The last recording was stopped because the disk was nearly full.
+    @Published var diskStopped = false
+    private var diskWatch: Task<Void, Never>?
+    /// Time the microphone was away: not part of the recording's clock.
+    private var lost: TimeInterval = 0, lostSince: Date?
+    private func clock(_ t0: Date) -> Int { Int(Date().timeIntervalSince(t0) - lost - (lostSince.map { Date().timeIntervalSince($0) } ?? 0)) }
     @Published var elapsed = 0
     /// Recording with no speech model on the phone yet: audio only, transcribed once the models are in.
     @Published private(set) var offline = false
@@ -24,19 +32,17 @@ import AVFoundation
     private let buffer = ChunkBuffer()
     private var liveBuffer: ChunkBuffer?
 
-    private var interruptObs: NSObjectProtocol?
+    private var interruptObs: NSObjectProtocol?, activeObs: NSObjectProtocol?, backgroundObs: NSObjectProtocol?
     /// Set from the tap until the recorder exists: a second tap during the permission prompt or the
     /// model download started a second recorder and a second job.
     private var startingRecord = false
     func toggleRecord() {
-        // A call, Siri or another app taking the mic: save what was recorded (queued like any stop) and say so, instead of a stalled tap.
-        if interruptObs == nil { interruptObs = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
-            guard (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init) == .began else { return }
-            Task { @MainActor in guard let self, self.recording else { return }; self.toggleRecord(); self.screen.status = L("rec_interrupted") }
-        } }
+        watchInterruptions()
         if recording { recorder?.stop(); recorder = nil; liveBuffer?.close(); liveBuffer = nil; recording = false; screen.status = L("stopping"); return }
         guard !startingRecord else { return }
+        guard !DiskGuard.mustStop(free: DiskGuard.free()) else { diskStopped = true; screen.status = L("rec_disk_full"); return }
         startingRecord = true
+        diskStopped = false; lost = 0; lostSince = nil
         Task {
             defer { startingRecord = false }   // early returns; cleared as soon as the recorder exists
             guard await Recorder.requestPermission() else { screen.status = L("mic_permission_required"); return }
@@ -50,6 +56,7 @@ import AVFoundation
             job.captureStart = job.date.timeIntervalSince1970   // the mail's meeting time: the recording's start
             guard let wav = try? WavWriter(JobQueue.url(job)) else { recording = false; return }
             recordingJob = job.id
+            watchDisk()
             await runner.queue.add(job)       // on the list before the first sample: a kill mid-recording keeps the audio
             // Android: the reader takes notes while the meeting is recorded, so the summary is ready moments after Stop. One
             // engine pair at a time: with the queue at work (or the previous talk still being read), record only; it is processed after.
@@ -71,7 +78,7 @@ import AVFoundation
                 while await MainActor.run(body: { self.recording }) {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     let chunk = self.buffer.take()
-                    guard let eng else { await MainActor.run { self.elapsed = Int(Date().timeIntervalSince(t0)) }; continue }
+                    guard let eng else { await MainActor.run { self.elapsed = self.clock(t0) }; continue }
                     if !chunk.isEmpty { _ = eng.push(chunk) }
                     let (fresh, tail) = eng.live(); frozen += fresh   // the engine returns only the newly frozen lines
                     watch.onSnapshot(frozen + tail, stable: frozen.count, captureOver: false)
@@ -80,6 +87,47 @@ import AVFoundation
                 watch.close()
                 wav.finish()
                 await MainActor.run { self.recordingJob = nil; self.processQueued() }   // full pipeline (diarization settled + notes) from the saved audio
+            }
+        }
+    }
+    /// A call, Siri or another app taking the mic: keep the recording open, say so, and take the mic back when it is
+    /// free. iOS does not always send `.ended`, so coming back to the app tries again.
+    private func watchInterruptions() {
+        guard interruptObs == nil else { return }
+        interruptObs = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
+            let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            Task { @MainActor in
+                guard let self, self.recording else { return }
+                if type == .began { self.micInterrupted = true; if self.lostSince == nil { self.lostSince = Date() }; StatusLog.add("trace mic interrupted"); if UIApplication.shared.applicationState != .active { Notifier.micPaused() } }
+                else if type == .ended { self.resumeMic() }
+            }
+        }
+        // Interrupted in front, then left behind: nothing would say the recording is still paused.
+        backgroundObs = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in if let self, self.recording, self.micInterrupted { Notifier.micPaused() } }
+        }
+        activeObs = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.resumeMic() }
+        }
+    }
+    private func resumeMic() {
+        guard recording, micInterrupted, let recorder else { return }
+        do {
+            try recorder.resume()
+            micInterrupted = false
+            if let t = lostSince { lost += Date().timeIntervalSince(t); lostSince = nil }
+            StatusLog.add("trace mic resumed")
+        } catch { StatusLog.add("trace mic resume failed: \(error)") }
+    }
+    private func watchDisk() {
+        diskWatch?.cancel()
+        diskWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self, self.recording, !Task.isCancelled else { return }
+                if DiskGuard.mustStop(free: DiskGuard.free()) {
+                    self.toggleRecord(); self.diskStopped = true; self.screen.status = L("rec_disk_full"); return
+                }
             }
         }
     }
@@ -100,7 +148,7 @@ import AVFoundation
         catch { screen.status = L("mic_error", "\(error)"); recording = false; recordingJob = nil; return }
         liveBuffer = buf; runner.beginLive(job.id)
         let t0 = Date()   // the timer runs on the clock, not on what the recognizer has caught up with (models still loading)
-        Task { while self.recording, self.runner.liveJob == job.id { self.elapsed = Int(Date().timeIntervalSince(t0)); try? await Task.sleep(nanoseconds: 500_000_000) } }
+        Task { while self.recording, self.runner.liveJob == job.id { self.elapsed = self.clock(t0); try? await Task.sleep(nanoseconds: 500_000_000) } }
         await runner.process(seconds: 0, job: job, live: true) { [weak self] sink in
             while true {
                 // Half-second blocks, as the record-only loop: the live diarizer settles speakers on what it is pushed.

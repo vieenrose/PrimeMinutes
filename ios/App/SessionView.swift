@@ -20,6 +20,7 @@ import AVFoundation
     }
     func toggle() {
         guard let p else { return }
+        abandonPreview()
         if p.isPlaying { p.pause(); playing = false; timer?.invalidate(); return }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default); try? AVAudioSession.sharedInstance().setActive(true)   // the recorder left .measurement, which plays very quietly
         p.play(); playing = true; engaged = true
@@ -37,25 +38,36 @@ import AVFoundation
     /// Playback speed (the compact bar's 1× button cycles 1 → 1.25 → 1.5 → 2 → 0.75).
     @Published var rate: Float = Float(Dev.env["VOX_RATE"] ?? "") ?? 1 { didSet { p?.rate = rate } }
     func cycleRate() { let r: [Float] = [1, 1.25, 1.5, 2, 0.75]; rate = r[((r.firstIndex(of: rate) ?? 0) + 1) % r.count] }
-    func seek(_ t: Double) { p?.currentTime = max(0, min(t, duration)); time = p?.currentTime ?? 0; engaged = true }
+    func seek(_ t: Double) { abandonPreview(); p?.currentTime = max(0, min(t, duration)); time = p?.currentTime ?? 0; engaged = true }
     /// A tap on a line or the end of a slider drag: the cursor moves there and playback starts from it.
     func seekPlay(_ t: Double) { seek(t); if !playing { toggle() } }
-    func stop() { previewStop?.cancel(); previewStop = nil; p?.stop(); timer?.invalidate(); playing = false }
-    func pause() { guard let p, p.isPlaying else { return }; p.pause(); playing = false; timer?.invalidate() }
-    /// Speaker-boundary editor preview: play [from, to] once, then pause (a newer preview cancels the older stop).
+    func stop() { abandonPreview(); p?.stop(); timer?.invalidate(); playing = false }
+    func pause() { abandonPreview(); guard let p, p.isPlaying else { return }; p.pause(); playing = false; timer?.invalidate() }
+    /// Speaker preview (voice sample, boundary editor): play [from, to] once at 1×, then give back the listening
+    /// position, the speed and whether it was playing. Any use of the player meanwhile keeps what the user chose.
     private var previewStop: Task<Void, Never>?
+    private var beforePreview: (time: Double, playing: Bool, engaged: Bool)?
     func preview(from a: Double, to b: Double) {
         guard let p else { return }
-        previewStop?.cancel()
+        let before = beforePreview ?? (p.currentTime, p.isPlaying, engaged)   // a second sample keeps the first position
         seek(a); if !p.isPlaying { toggle() }
+        p.rate = 1; beforePreview = before
         previewStop = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(max(0.3, b - a) * 1_000_000_000))
-            if Task.isCancelled { return }
-            self?.pause(); self?.previewStop = nil
+            if !Task.isCancelled { self?.endPreview() }
         }
     }
-    /// Closing the editor stops a preview that is still playing (it must not run on into the meeting).
-    func endPreview() { if previewStop != nil { previewStop?.cancel(); previewStop = nil; pause() } }
+    /// The sample is over, or its sheet closed (it must not run on into the meeting).
+    func endPreview() {
+        guard let before = beforePreview else { return }
+        pause()   // also ends the preview
+        seek(before.time); engaged = before.engaged
+        if before.playing { toggle() }
+    }
+    private func abandonPreview() {
+        guard beforePreview != nil else { return }
+        previewStop?.cancel(); previewStop = nil; beforePreview = nil; p?.rate = rate
+    }
 }
 
 /// One finished meeting: player, summary (timestamps seek), notes, searchable transcript, rename, share.
@@ -595,7 +607,8 @@ struct SessionView: View {
             Button(L("cancel"), role: .cancel) {}
         }
         // Naming a speaker: the people picker (docs/design/speaker-tags.md §2.1), not a free-text alert any more.
-        .sheet(isPresented: Binding(get: { renamingSpeaker != nil && !busy }, set: { if !$0 { renamingSpeaker = nil } })) {
+        .environment(\.renameSpeaker, busy ? nil : { renamingSpeaker = $0 })
+        .sheet(isPresented: Binding(get: { renamingSpeaker != nil && !busy }, set: { if !$0 { renamingSpeaker = nil } }), onDismiss: { player.endPreview() }) {
             if let k = renamingSpeaker {
                 SessionRenameSheet(session: s, speakerKey: k, sessions: Model.shared.library.sessions,
                     canPlaySample: player.available,
@@ -657,7 +670,7 @@ struct SessionView: View {
             Button(L("cancel"), role: .cancel) {}
         }
         // A re-run would replace what the user typed: ask first (Android RerunAsk).
-        .alert(L(confirmRerun == true ? "confirm_retranscribe_title" : "confirm_resummarize_title"), isPresented: Binding(get: { confirmRerun != nil }, set: { if !$0 { confirmRerun = nil } })) {
+        .confirmationDialog(L(confirmRerun == true ? "confirm_retranscribe_title" : "confirm_resummarize_title"), isPresented: Binding(get: { confirmRerun != nil }, set: { if !$0 { confirmRerun = nil } }), titleVisibility: .visible) {
             Button(L(confirmRerun == true ? "re_transcribe" : "re_summarize"), role: .destructive) { if let t = confirmRerun { confirmRerun = nil; rerun(s, t) } }
             Button(L("cancel"), role: .cancel) { confirmRerun = nil }
         } message: { Text(L(confirmRerun == true ? "confirm_retranscribe_body" : "confirm_resummarize_body")) }
@@ -766,11 +779,10 @@ struct SessionView: View {
         speakerEdited(L("people_linked"), before, nameOnly: true)
         if let was { VoiceLinks.impl?.unlinked(session: s.id, speaker: k, person: was) }
     }
-    /// A short clip of the speaker: its longest clean line (CleanSpeech), 5 s.
+    /// A short clip of the speaker: its longest clean line (CleanSpeech), 3 s.
     private func playSample(_ k: Int) {
         guard let t = CleanSpeech.sampleStart(s.lines, speaker: k) else { return }
-        player.seek(t); if !player.playing { player.toggle() }
-        Task { try? await Task.sleep(nanoseconds: 5_000_000_000); if player.playing, player.time >= t, player.time < t + 6 { player.toggle() } }
+        player.preview(from: t, to: t + 3)
     }
     private func undoSpeakerEdit(_ u: SpeakerUndo) {
         withAnimation { speakerUndo = nil }
@@ -933,7 +945,8 @@ struct SpeakerStats: View {
     var body: some View {
         let sh = shares
         if !sh.isEmpty {
-            Button { withAnimation { legend.toggle() } } label: { VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation { legend.toggle() } } label: {
                 HStack(spacing: 12) {
                     Text(L("speaker_count", sh.count)).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     SpeakerStatsBar(shares: sh, palette: palette)
@@ -941,13 +954,14 @@ struct SpeakerStats: View {
                     // decoration and only added "Chevron Up" noise after the speaker count.
                     Image(systemName: legend ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
                 }
-                if legend {
-                    SpeakerStatsLegend(shares: sh, names: names, palette: palette)
-                }
+                .frame(minHeight: 32).contentShape(Rectangle())
             }
-            .padding(.horizontal, 4).contentShape(Rectangle()) }.buttonStyle(.plain)
+            .buttonStyle(.plain)
             // A Button (button trait, press highlight); the value names what the tap does (the chevron's job for sighted users).
             .accessibilityValue(L(legend ? "show_less" : "show_more"))
+            if legend { SpeakerStatsLegend(shares: sh, names: names, palette: palette) }
+            }
+            .padding(.horizontal, 4)
         }
     }
 }
