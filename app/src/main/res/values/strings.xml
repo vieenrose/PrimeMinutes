@@ -59,7 +59,7 @@
     <string name="settings_asr_latency_accurate">most accurate</string>
     <string name="settings_asr_latency_hint">How long after speech the words appear. Longer = more accurate words, live and in the saved transcript. A new choice downloads its speech model (about 155 MB) in the background; the current one keeps working until it is ready.</string>
     <string name="lang_auto">System default</string>
-    <string name="settings_language_hint">Sets the interface and the script of the transcript, summary and notes.</string>
+    <string name="settings_language_hint">Sets the app language and the script (Traditional or Simplified) of generated transcripts, summaries, and titles.</string>
     <string name="settings_language">Language</string>
     <string name="settings_storage">Storage</string>
     <string name="storage_total">Models on device: %1$s</string>
@@ -68,7 +68,7 @@
     <string name="storage_delete">Delete model</string>
     <string name="storage_delete_title">Delete this model?</string>
     <string name="storage_delete_body">%1$s (%2$s) will be downloaded again the next time it is needed.</string>
-    <string name="model_kind_asr">Transcription model</string>
+    <string name="model_kind_asr">Speech &amp; speaker recognition</string>
     <string name="model_kind_llm">Summary model</string>
     <string name="model_kind_embed">Search model</string>
     <string name="model_kind_other">Other</string>
@@ -135,7 +135,7 @@
     <string name="undo">Undo</string>
     <string name="deleted_one">Deleted “%s”</string>
     <string name="deleted_many">Deleted %d sessions</string>
-    <string name="svc_asr_model_corrupt">The speech model couldn\'t be loaded — it may be incomplete. It has been cleared; tap Retry to download a fresh copy.</string>
+    <string name="svc_asr_model_corrupt">The speech recognition model was incomplete and has been cleared. Tap Retry to download it again.</string>
     <string name="mic_permission_required">Microphone permission is required to record</string>
 
     <!-- Foreground-service notifications -->
@@ -223,7 +223,8 @@
     <string name="recover_import_message">Importing “%s” was interrupted before it finished. Transcribe it now?</string>
 
     <!-- Batch recording: "Next talk" + deferred processing queue -->
-    <string name="cd_next_talk">Next talk (save and record the next one)</string>
+    <string name="cd_next_talk">Split &amp; next (save and start a new recording)</string>
+    <string name="split_next_hint">Saves this recording and starts a new one right away</string>
     <string name="status_saved_for_later">Recording saved — process it later from Add audio</string>
     <string name="source_process_all">Process pending (%d)</string>
     <string name="svc_processing_queue">Processing %1$s (%2$d left)</string>
@@ -232,21 +233,27 @@
     <string name="svc_paused_time_limit">Processing paused by the system time limit — reopen Prime Minutes to resume.</string>
 
     <string name="library_empty">No saved recordings yet — every recording is saved here automatically.</string>
-    <string name="first_run_download_notice">The first recording downloads the speech and summary models (%1$s) — Wi‑Fi recommended.</string>
+    <string name="first_run_download_notice">Downloaded once (%1$s) — every meeting is then transcribed and summarized offline on this phone. Wi-Fi recommended.</string>
+    <string name="first_run_download_notice_speech">Downloaded once (%1$s) — every meeting is then transcribed offline on this phone. Wi-Fi recommended.</string>
 
     <!-- Studio refonte -->
     <string name="back">Back</string>
     <string name="capture_title">Record</string>
-    <string name="capture_next_talk">Next talk</string>
+    <string name="capture_next_talk">Split &amp; next</string>
     <string name="capture_stop">Stop &amp; save</string>
-    <string name="capture_listening_hint">Listening — the transcript will appear here once someone speaks</string>
+    <string name="capture_listening_hint">Listening — the transcript appears here as people speak.</string>
+    <string name="menu_adjust_speakers_done">Done adjusting</string>
+    <string name="menu_adjust_speakers">Adjust speaker segments</string>
+    <string name="pill_waiting_models">Waiting for models</string>
+    <string name="waiting_models_hint">Recording saved. It will be transcribed once the speech models are downloaded.</string>
+    <string name="capture_offline_banner">Recording offline — it will be transcribed once the models are downloaded.</string>
     <string name="capture_jump_latest">Latest</string>
     <string name="menu_show_meters">Show performance info</string>
     <string name="a11y_rec_pill">Recording, %1$d min %2$d s</string>
-    <string name="capture_warn_heat">The phone is running hot: recording continues, transcription may slow down</string>
-    <string name="capture_warn_memory">Memory is running low: close other apps if transcription falls behind</string>
+    <string name="capture_warn_heat">Phone is warm: recording is safe, live transcription may slow down.</string>
+    <string name="capture_warn_memory">Memory is running low: close other apps if live transcription falls behind.</string>
     <string name="capture_warn_battery">Battery is low: plug in the charger to keep recording</string>
-    <string name="capture_warn_load">The processor is at full load: transcription may lag behind</string>
+    <string name="capture_warn_load">The processor is at full load: live transcription may lag behind.</string>
     <string name="capture_warn_mic">The microphone was cut off: another app may be using it</string>
     <string name="capture_warn_storage">Storage is almost full (under 500 MB)</string>
     <string name="studio_return_capture">Recording… (return)</string>
@@ -259,7 +266,7 @@
 
     <string name="studio_processing_banner">%s (tap to watch live)</string>
 
-    <string name="studio_search_hint">Search meetings, topics, “who said…”</string>
+    <string name="studio_search_hint">Search meetings, topics, or quotes…</string>
     <string name="search_semantic_download">Search by meaning — download the model (%1$s)</string>
     <string name="search_semantic_downloading">Downloading the search model… %1$d%%</string>
     <string name="search_semantic_marker">≈</string>
@@ -283,7 +290,9 @@
     <string name="tab_summary">Summary</string>
     <string name="tab_transcript">Transcript</string>
     <string name="summary_pending_hint">No summary yet — it appears here once processing finishes.</string>
-    <string name="summary_missing_hint">No summary for this session — choose Re-summarize in the ⋮ menu to try again.</string>
+    <string name="summary_missing_hint">No summary yet — choose Re-summarize from the menu to generate one.</string>
+    <string name="cd_dismiss">Dismiss</string>
+    <string name="summary_english_notice">Summaries are currently written in Traditional Chinese — open Ask to query this meeting in English.</string>
     <string name="summary_unsupported_hint">No summary on this phone: summaries need %1$d GB of RAM or more. The transcript is saved.</string>
 
     <string name="mic_capture_failed">Microphone failed — nothing was recorded. Close other apps using the mic and try again.</string>
@@ -301,7 +310,8 @@
     <string name="cd_manage">Manage</string>
     <string name="action_watch_live">Watch live</string>
     <string name="filter_all">All (%d)</string>
-    <string name="filter_new">New (%d)</string>
+    <string name="filter_new">Unread (%d)</string>
+    <string name="filter_unread_name">Unread</string>
     <string name="filter_done">Done (%d)</string>
     <string name="import_confirm_title">Import this file?</string>
     <string name="import_confirm_recording">A recording is in progress. Importing will stop and save it, then transcribe the shared file.</string>
@@ -350,11 +360,14 @@
     <string name="ask_thinking">Thinking…</string>
     <string name="ask_busy">Ask waits until the current recording, transcription or summary is done.</string>
     <string name="ask_no_model">The summary model is not downloaded yet (Settings › Storage).</string>
-    <string name="ask_failed">Ask failed: %1$s</string>
+    <string name="ask_search_instead">Search transcripts</string>
+    <string name="ask_unsupported_ram">Ask requires %1$d GB of RAM. Use Search to find anything in your transcripts.</string>
+    <string name="ask_failed">Couldn\'t answer this time. Please try again.</string>
+    <string name="ask_error_context">Question or scope is too broad for on-device memory. Try narrowing the filter to fewer meetings.</string>
     <string name="ask_cancel">Stop</string>
     <string name="ask_followup_hint">Follow-up question…</string>
     <string name="ask_sources">Sources</string>
-    <string name="ask_disclaimer">Answers come from a small on-device model and can be wrong — tap a citation to check.</string>
+    <string name="ask_disclaimer">Generated offline on your device — tap any citation to verify in the transcript.</string>
     <string name="agent_simple_listening">Reading the transcript as it is recorded</string>
     <string name="settings_reader_model">Summary model</string>
     <string name="reader_model_e2b">Mobile E2B</string>
@@ -390,18 +403,31 @@
     <string name="dl_consent_total">%1$s to download</string>
     <string name="dl_consent_speech">• Speech recognition: %1$s</string>
     <string name="dl_consent_reader">• Summary model: %1$s</string>
-    <string name="dl_consent_body">Downloaded once; after that every meeting is transcribed and summarized on this phone, offline.</string>
+    <string name="dl_consent_ask">• Ask (questions about a meeting): %1$s more, fetched afterwards</string>
+    <string name="dl_consent_search">Meeting search is a further %1$s, offered separately.</string>
+    <string name="dl_consent_body">Downloaded once — every meeting is then transcribed and summarized offline on this phone. Wi-Fi recommended.</string>
     <string name="dl_consent_body_speech">Downloaded once; after that every meeting is transcribed on this phone, offline. This phone has too little memory for summaries, so meetings are saved as transcripts only.</string>
-    <string name="dl_consent_metered">You are not on Wi‑Fi: this download may use your mobile data.</string>
+    <string name="dl_consent_metered">You are not on Wi-Fi: this download may use your mobile data.</string>
     <string name="dl_consent_now">Download now</string>
-    <string name="dl_consent_wifi_only">Wi‑Fi only</string>
+    <string name="dl_consent_wifi_only">Download when on Wi-Fi</string>
     <string name="dl_consent_later">Later</string>
-    <string name="dl_consent_waiting_wifi">The models will download as soon as you are on Wi‑Fi.</string>
+    <string name="dl_consent_waiting_wifi">The models will download as soon as you are on Wi-Fi.</string>
     <string name="dl_prefetching">Downloading the models…</string>
     <string name="dl_paused">Download paused · resumes automatically</string>
     <string name="dl_resume">Resume</string>
     <string name="dl_waiting">Waiting to download</string>
     <string name="dl_failed_reason">Download failed: %1$s</string>
+    <string name="notif_channel_alerts">Completed summaries &amp; alerts</string>
+    <string name="notif_channel_recording">Recording &amp; live processing</string>
+    <string name="dl_open_storage">Manage storage</string>
+    <string name="dl_retry">Retry</string>
+    <string name="dl_error_generic">The download could not finish. Please retry.</string>
+    <string name="dl_error_corrupt">The downloaded file was damaged and has been removed. Please retry.</string>
+    <string name="dl_error_not_found">This model file is no longer available. Please update the app.</string>
+    <string name="dl_error_server">The download server did not respond correctly. Please retry later.</string>
+    <string name="dl_error_storage">Not enough storage for this download. Free up space and retry.</string>
+    <string name="dl_error_network">Network problem. Check your connection and retry.</string>
+    <string name="storage_insufficient">Not enough storage for %1$s: %2$s free space needed (%3$s available). Free up space and retry.</string>
     <string name="dl_downloaded_ready">Downloaded · tap to process</string>
     <string name="dl_will_start">Downloaded: processing starts when the current job ends</string>
     <string name="cd_status_downloading">Downloading</string>
@@ -446,7 +472,7 @@
     <string name="people_same_no">Someone else named %s</string>
     <string name="people_linked">Speaker named</string>
     <string name="people_names_kept">Names kept from the previous run (%d)</string>
-    <string name="people_title">People</string>
+    <string name="people_title">Speakers</string>
     <string name="people_settings_desc">The names you gave to speakers, shared by all your meetings</string>
     <string name="people_none">No one yet. Tap a speaker’s name in a transcript to name them.</string>
     <string name="people_rename">Rename everywhere</string>
@@ -654,8 +680,8 @@
         <item quantity="other">%d new</item>
     </plurals>
     <string name="share_preparing">Preparing the meeting…</string>
-    <string name="share_dup_title">Already in your library</string>
-    <string name="share_dup_message">“%1$s” is already in your library.</string>
+    <string name="share_dup_title">Already in your meetings</string>
+    <string name="share_dup_message">“%1$s” is already in your meetings.</string>
     <string name="share_dup_open">Open existing</string>
     <string name="share_dup_copy">Keep a copy</string>
     <string name="share_too_new">This meeting comes from a newer version of Prime Minutes. Update the app to restore it; it was imported as plain audio for now.</string>
@@ -697,11 +723,11 @@
     <string name="share_what">What</string>
     <string name="share_where">Where</string>
     <string name="share_what_session">Whole meeting (.pmin)</string>
-    <string name="share_what_session_desc">Audio, transcript, speakers, summary, actions and notes. Opens in Prime Minutes.</string>
+    <string name="share_what_session_desc">Audio, speaker-labeled transcript, and summary — opens directly in Prime Minutes.</string>
     <string name="share_what_pdf">Summary + transcript</string>
-    <string name="share_what_pdf_desc">Summary linked to the transcript lines it cites.</string>
+    <string name="share_what_pdf_desc">Summary with timestamps linked to the cited transcript lines.</string>
     <string name="share_what_audio">Audio only (.m4a)</string>
-    <string name="share_what_audio_desc">The recording, without the transcript.</string>
+    <string name="share_what_audio_desc">Recording only, without transcript.</string>
     <string name="share_attach_audio">Attach the recording (%1$s)</string>
     <string name="share_hint_voices">Contains every participant\'s voice.</string>
     <string name="share_hint_copyright">The audio belongs to its publisher: share it only if you may.</string>
@@ -720,7 +746,7 @@
     <string name="share_format_pdf">PDF</string>
     <string name="share_format_word">Word</string>
     <string name="bg_check_title">Check for new episodes in the background</string>
-    <string name="bg_check_hint">Once a day on Wi‑Fi, reads the RSS of your subscribed shows (paused ones skipped) and notifies you of new episodes. Nothing is downloaded.</string>
+    <string name="bg_check_hint">Once a day on Wi-Fi, reads the RSS of your subscribed shows (paused ones skipped) and notifies you of new episodes. Nothing is downloaded.</string>
     <string name="bg_check_no_notif">Notifications are off for Prime Minutes: new episodes only show as a badge on the shows list.</string>
     <string name="bg_check_channel">New episodes</string>
     <plurals name="bg_check_found">
@@ -744,17 +770,17 @@
     <string name="alerts_show_line">Show the line</string>
     <string name="alerts_dismiss">Dismiss</string>
     <!-- Redesign 2026-10 -->
-    <string name="dl_part_speech">Speech recognition + speakers</string>
+    <string name="dl_part_speech">Speech &amp; speaker recognition</string>
     <string name="dl_part_reader">Summary reader</string>
     <string name="dl_part_done">Done</string>
-    <string name="dl_part_ask">Ask model</string>
+    <string name="dl_part_ask">Ask &amp; search model</string>
     <string name="dl_error_dismiss">OK</string>
     <string name="settings_general">General</string>
     <string name="settings_ai_group">AI models</string>
     <string name="agent_status_summary_done">AI summary done</string>
     <string name="cd_edit_summary">Edit summary</string>
     <string name="library_title">Meetings</string>
-    <string name="agent_see_process">See process</string>
+    <string name="agent_see_process">Processing log</string>
     <string name="agent_status_reading">AI is reading…</string>
     <string name="jump_now_playing">Now playing</string>
     <string name="share_go">Share…</string>
@@ -829,7 +855,7 @@
     <string name="ask_scope_count">%1$s · %2$d</string>
     <string name="ask_scope_only">Answers only from these %d items</string>
     <string name="queue_running">Processing · %1$s %2$d%%</string>
-    <string name="queue_paused">Paused · %d</string>
+    <string name="queue_paused">Paused (%1$d)</string>
     <!-- Recording from outside the app: launcher shortcut, home-screen widget, Quick Settings tile. -->
     <string name="rec_entry_start">Start recording</string>
     <string name="rec_entry_stop">Stop &amp; save</string>
@@ -847,7 +873,7 @@
     <string name="phase_chip_done">Done</string>
     <string name="phase_chip_failed">Failed</string>
     <string name="capture_strip_loading">Loading on-device AI…</string>
-    <string name="capture_strip_ready">Ready — reads transcript as you speak</string>
+    <string name="capture_strip_ready">Ready — reading transcript as you record</string>
     <string name="capture_strip_listening">Keeping up with live transcript</string>
     <string name="capture_strip_listening_part">Reading live transcript · Part %1$d</string>
     <string name="capture_strip_writing_part">Saving part %1$d summary…</string>

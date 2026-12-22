@@ -91,6 +91,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import studio.primeminutes.core.library.LibraryCollections
 
+private val TOO_LONG = Regex("does not fit|too long|context", RegexOption.IGNORE_CASE)
+
 /** `[[entryId@sec]]` as AskEngine publishes the model's `[[k]]` tags (and a tolerant `[[id@sec]`/`[id@sec]`). */
 private val CITE_RE = Regex("""\[{1,2}([A-Za-z0-9_\-]+)@(\d+)]{1,2}""")
 /** A tag still being written (streaming) or cut by the token cap: hidden rather than shown raw. */
@@ -292,7 +294,9 @@ fun AskSheet(
                     is AskEngine.Phase.Reading -> stringResource(R.string.ask_stage_reading, p.excerpts, secs)
                     AskEngine.Phase.Answering -> stringResource(R.string.ask_stage_answering, secs)
                     AskEngine.Phase.Busy -> stringResource(R.string.ask_busy)
-                    is AskEngine.Phase.Failed -> stringResource(R.string.ask_failed, p.error)
+                    is AskEngine.Phase.Failed -> stringResource(
+                        // The engine's message is English and technical: say what to do about it instead.
+                        if (TOO_LONG.containsMatchIn(p.error)) R.string.ask_error_context else R.string.ask_failed)
                     AskEngine.Phase.Idle -> null
                 }
                 if (status != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {

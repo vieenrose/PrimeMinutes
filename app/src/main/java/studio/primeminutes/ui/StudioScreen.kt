@@ -3,6 +3,8 @@ package studio.primeminutes.ui
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import studio.primeminutes.core.models.ModelManager
+import studio.primeminutes.core.models.ModelPrefetch
 import androidx.compose.foundation.shape.CircleShape
 
 import androidx.activity.compose.BackHandler
@@ -63,8 +65,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.MoveToInbox
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DockedSearchBar
-import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.SwipeToDismissBox
@@ -139,6 +139,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.delay
 import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
 import studio.primeminutes.ui.theme.PrimeMinutesPalette
+import studio.primeminutes.ui.theme.Radius
 import studio.primeminutes.ui.theme.Spacing
 import studio.primeminutes.ui.theme.TypeRole
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -337,6 +338,14 @@ fun StudioScreen(
         else -> 0f
     }
     var query by remember { mutableStateOf(initialQuery) }
+    // Queued rows say "waiting for models" while the speech engine is not on the phone (PM-03).
+    val rowContext = androidx.compose.ui.platform.LocalContext.current
+    val speechPrefetch by ModelPrefetch.progress.collectAsState()
+    val speechReady by androidx.compose.runtime.produceState(true, queuedIds, speechPrefetch == null) {
+        value = withContext(Dispatchers.IO) {
+            ModelManager(rowContext).asrReady(studio.primeminutes.core.config.ConfigStore.load(rowContext).asrLatencyMs)
+        }
+    }
     var statusFilter by remember { mutableStateOf(StatusFilter.ALL) }
     var sourceFilter by remember { mutableStateOf(SourceFilter.ALL) }
     /** The person whose meetings the list is narrowed to (null: everyone). */
@@ -411,11 +420,6 @@ fun StudioScreen(
         // (relaunched for the same query when the entries change, it flashed "no match" for a frame).
         densePending = null
     }
-    val want = when (statusFilter) {   // map the filter to a target status once, not per entry
-        StatusFilter.ALL -> null
-        StatusFilter.NEW -> SessionLibrary.Status.RECORDED
-        StatusFilter.DONE -> SessionLibrary.Status.DONE
-    }
     // A stray space is not a query: blank-after-trim falls through to the full list (like
     // iOS) instead of a no-match screen from zero lexical hits.
     val searching = query.trim().isNotEmpty()
@@ -423,7 +427,7 @@ fun StudioScreen(
     fun inSource(e: SessionLibrary.Entry) = wantSource == null || e.category == wantSource
     fun inCollection(e: SessionLibrary.Entry) = openKey == null || LibraryCollections.keyOf(e, collections) == openKey
     fun wanted(e: SessionLibrary.Entry) = (personIds == null || e.id in personIds) && inSource(e) && inCollection(e) &&
-        when (want) { null -> true; SessionLibrary.Status.DONE -> isDone(e); else -> e.status == want }
+        when (statusFilter) { StatusFilter.ALL -> true; StatusFilter.NEW -> isDone(e) && e.unread; StatusFilter.DONE -> isDone(e) }
     // Search runs over the whole library; the scope keeps its own hits, the rest is counted ("n more in All").
     val shownHits = remember(hits, statusFilter, sourceFilter, personIds, openKey, collections) { hits.filter { wanted(it.entry) } }
     val hitsElsewhere = if (scoped) hits.size - shownHits.size else 0
@@ -442,7 +446,9 @@ fun StudioScreen(
         if (openKey != null) emptyList()
         else LibraryCollections.rows(entries, collections, podcastsOnly = sourceFilter == SourceFilter.PODCASTS, keep = ::wanted)
     }
-    val groups = remember(rows) { rows.groupBy { dayStart(it.date) } }
+    // Collections sit in their own strip above the day groups, which hold meetings only.
+    val collRows = remember(rows) { rows.filterIsInstance<LibraryCollections.Row.Coll>() }
+    val groups = remember(rows) { rows.filterIsInstance<LibraryCollections.Row.Item>().groupBy { dayStart(it.date) } }
     val visibleItems = if (searching || openKey != null) shown else rows.mapNotNull { (it as? LibraryCollections.Row.Item)?.entry }
     val openColl = remember(openKey, entries, collections) {
         openKey?.let { k -> LibraryCollections.build(entries, collections).firstOrNull { it.key == k } }
@@ -471,7 +477,7 @@ fun StudioScreen(
     }
     // The status chips count within the chosen source (source × status narrow together).
     val doneCount = remember(inSourceEntries) { inSourceEntries.count(::isDone) }
-    val newCount = remember(inSourceEntries) { inSourceEntries.count { it.status == SessionLibrary.Status.RECORDED } }
+    val newCount = remember(inSourceEntries) { inSourceEntries.count { isDone(it) && it.unread } }
     // The active filter's chip stops rendering once its count hits 0 (e.g. the last New session was
     // processed, or all Done were batch-deleted) — reset to ALL so we don't strand the list on an
     // empty 'no match' screen with no way back except guessing to tap All.
@@ -484,7 +490,7 @@ fun StudioScreen(
     @Composable fun libraryRow(e: SessionLibrary.Entry) {
         val status = rowStatus(e, processingId, queuedIds, foregroundId)
         SwipeToDelete(enabled = !selectionMode && status != RowStatus.Processing, onDelete = { requestDelete(e) }) {
-            SessionRow(
+            SessionRow(speechReady = speechReady,
                 entry = e, status = status,
                 // Feed live progress ONLY to the processing row — otherwise every tick
                 // changes the args of every visible row and defeats skipping (a full
@@ -577,62 +583,59 @@ fun StudioScreen(
                 scrollBehavior = topBarScroll,
             )
 
-            // Search over the library (lexical at once, by meaning after a short pause): an M3 docked
-            // search bar that never expands — the results are the list below, as before.
-            DockedSearchBar(
-                inputField = {
-                    SearchBarDefaults.InputField(
-                        query = query, onQueryChange = { query = it },
+            // Search over the library (lexical at once, by meaning after a short pause): a plain pill field,
+            // the results are the list below.
+            androidx.compose.material3.Surface(
+                color = pal.Fill, shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter),
+            ) {
+                Row(Modifier.heightIn(min = 56.dp).padding(start = Spacing.lg), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = pal.Slate400)
+                    Spacer(Modifier.width(Spacing.md))
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = query, onValueChange = { query = it }, singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = pal.Slate200),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(pal.Sky),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                         // The keyboard's action only closes the keyboard: the results stay; Ask is its own button.
-                        onSearch = { keyboard?.hide(); focusManager.clearFocus() },
-                        expanded = false, onExpandedChange = {},
-                        placeholder = {
-                            Text(when {
-                                openKey == null && !scoped -> stringResource(R.string.search_all_hint, entries.size)
-                                openKey == null -> stringResource(R.string.studio_search_hint)
-                                LibraryCollections.kindOf(openKey!!) == LibraryCollections.Kind.CHANNEL -> stringResource(R.string.search_in_channel)
-                                else -> stringResource(R.string.search_in_collection)
-                            }, maxLines = 1)
-                        },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        trailingIcon = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
-                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_search))
-                                }
-                                if (indexingIds.isNotEmpty()) Chip(stringResource(R.string.studio_indexing), pal.Slate400)
-                                if (onAsk != null) {
-                                    // Ask, labelled (an unlabelled paper plane was missed): with a query it asks it, empty
-                                    // it opens the Ask sheet on its own question field.
-                                    Spacer(Modifier.width(6.dp))
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.clip(CircleShape)
-                                            .clickable { ask(query) }
-                                            .semantics(mergeDescendants = true) { role = Role.Button }
-                                            .heightIn(min = 44.dp).padding(horizontal = 10.dp, vertical = 4.dp),
-                                    ) {
-                                        Icon(Icons.Filled.QuestionAnswer, contentDescription = null, tint = pal.Sky, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(Spacing.xs))
-                                        Text(stringResource(R.string.ask_title), color = pal.Sky, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                    }
-                                    Spacer(Modifier.width(Spacing.sm))
-                                }
-                            }
-                        },
-                        modifier = Modifier.onFocusChanged { f ->
-                            // Typing is imminent: load the embedder now so the first dense pass is not
-                            // delayed by the model load.
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { keyboard?.hide(); focusManager.clearFocus() }),
+                        modifier = Modifier.weight(1f).onFocusChanged { f ->
+                            // Typing is imminent: load the embedder now so the first dense pass is not delayed.
                             if (f.isFocused && searchModelReady) EmbedHost.preload(context, 1)
                         },
+                        decorationBox = { field ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (query.isEmpty()) Text(when {
+                                    openKey == null && !scoped -> stringResource(R.string.search_all_hint, entries.size)
+                                    openKey == null -> stringResource(R.string.studio_search_hint)
+                                    LibraryCollections.kindOf(openKey!!) == LibraryCollections.Kind.CHANNEL -> stringResource(R.string.search_in_channel)
+                                    else -> stringResource(R.string.search_in_collection)
+                                }, color = pal.Slate400, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                field()
+                            }
+                        },
                     )
-                },
-                expanded = false, onExpandedChange = {},
-                colors = SearchBarDefaults.colors(containerColor = pal.Fill),
-                shape = CircleShape,
-                tonalElevation = 0.dp, shadowElevation = 0.dp,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter),
-            ) {}
+                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_search), tint = pal.Slate400)
+                    }
+                    if (indexingIds.isNotEmpty()) Chip(stringResource(R.string.studio_indexing), pal.Slate400)
+                    if (onAsk != null) {
+                        // Ask, labelled: with a query it asks it, empty it opens the Ask sheet on its own question field.
+                        Spacer(Modifier.width(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clip(CircleShape).clickable { ask(query) }
+                                .semantics(mergeDescendants = true) { role = Role.Button }
+                                .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Filled.QuestionAnswer, contentDescription = null, tint = pal.Sky, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(Spacing.xs))
+                            Text(stringResource(R.string.ask_title), color = pal.Sky, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                    Spacer(Modifier.width(Spacing.sm))
+                }
+            }
             // The semantic-search model download lives in Settings > Search (redesign).
 
             // The scope as one pill (hidden at All): what search and Ask act on; tap: the filters, ✕: back to All.
@@ -645,7 +648,7 @@ fun StudioScreen(
                 }
                 val statusName = when (statusFilter) {
                     StatusFilter.ALL -> null
-                    StatusFilter.NEW -> stringResource(R.string.pill_new)
+                    StatusFilter.NEW -> stringResource(R.string.filter_unread_name)
                     StatusFilter.DONE -> stringResource(R.string.cd_status_done)
                 }
                 val collName = openKey?.let { openColl?.name ?: LibraryCollections.nameOf(it, entries, collections) ?: stringResource(R.string.podcasts_other) }
@@ -785,7 +788,10 @@ fun StudioScreen(
                     if (prefetch == null && pendingBytes > 0) {
                         Spacer(Modifier.height(Spacing.md))
                         Text(
-                            stringResource(R.string.first_run_download_notice, studio.primeminutes.core.models.SizeFormat.bytes(pendingBytes)),
+                            stringResource(
+                                if (studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context))) R.string.first_run_download_notice
+                                else R.string.first_run_download_notice_speech,
+                                studio.primeminutes.core.models.SizeFormat.bytes(pendingBytes)),
                             color = pal.Slate400, style = MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center,
                         )
@@ -812,7 +818,7 @@ fun StudioScreen(
                     Text(
                         stringResource(R.string.scope_elsewhere, hitsElsewhere), color = pal.Sky, style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { val q = query; clearScope(); query = q }
-                            .heightIn(min = 44.dp).padding(horizontal = Gutter, vertical = Spacing.sm).testTag("scope-elsewhere"),
+                            .heightIn(min = 48.dp).padding(horizontal = Gutter, vertical = Spacing.sm).testTag("scope-elsewhere"),
                     )
                 }
                 if (searching) items(shownHits, key = { it.entry.id }, contentType = { "hit" }) { h ->
@@ -820,7 +826,7 @@ fun StudioScreen(
                     val status = rowStatus(e, processingId, queuedIds, foregroundId)
                     Column {
                         SwipeToDelete(enabled = !selectionMode && status != RowStatus.Processing, onDelete = { requestDelete(e) }) {
-                        SessionRow(
+                        SessionRow(speechReady = speechReady,
                             entry = e, status = status,
                             processingLabel = rowLabel(e, status),
                             processingFraction = rowFraction(e, status),
@@ -857,6 +863,28 @@ fun StudioScreen(
                                 onSkip = { onEditCollections { LibraryCollections.dismiss(it, sg.key) } })
                         }
                     }
+                    if (collRows.isNotEmpty()) item(key = "collections", contentType = "collections") {
+                        androidx.compose.foundation.lazy.LazyRow(
+                            Modifier.fillMaxWidth().padding(top = Spacing.sm),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = Gutter),
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        ) {
+                            items(collRows, key = { it.collection.key }) { r ->
+                                val c = r.collection
+                                // Only what is being processed now (a queued item waiting while the queue is paused is not "processing").
+                                val live = c.items.filter { it.id == processingId || it.id == foregroundId }
+                                val frac = when {
+                                    c.items.any { it.id == processingId } -> processingFraction
+                                    c.items.any { it.id == foregroundId } -> foregroundFraction
+                                    else -> 0f
+                                }
+                                CollectionCard(c, newCount = c.newCount(collections), processing = live.size, fraction = frac,
+                                    dateFmt = formats.date,
+                                    onClick = { if (!selectionMode) openCollection(c.key) },
+                                    onLongClick = { if (!selectionMode && c.kind == LibraryCollections.Kind.USER) collActionsFor = c.key })
+                            }
+                        }
+                    }
                     groups.forEach { (day, list) ->
                     stickyHeader(key = "day-$day", contentType = "header") {
                         Text(
@@ -866,26 +894,7 @@ fun StudioScreen(
                                 .semantics { heading() },
                         )
                     }
-                    items(list, key = { r -> when (r) { is LibraryCollections.Row.Item -> r.entry.id; is LibraryCollections.Row.Coll -> r.collection.key } },
-                        contentType = { r -> if (r is LibraryCollections.Row.Coll) "coll" else "row" }) { r ->
-                        when (r) {
-                            is LibraryCollections.Row.Item -> libraryRow(r.entry)
-                            is LibraryCollections.Row.Coll -> {
-                                val c = r.collection
-                                // Only what is being processed now (a queued item waiting while the queue is paused is not "processing").
-                                val live = c.items.filter { it.id == processingId || it.id == foregroundId }
-                                val frac = when {
-                                    c.items.any { it.id == processingId } -> processingFraction
-                                    c.items.any { it.id == foregroundId } -> foregroundFraction
-                                    else -> 0f
-                                }
-                                CollectionRow(c, newCount = c.newCount(collections), processing = live.size, fraction = frac,
-                                    dateFmt = formats.date,
-                                    onClick = { if (!selectionMode) openCollection(c.key) },
-                                    onLongClick = { if (!selectionMode && c.kind == LibraryCollections.Kind.USER) collActionsFor = c.key })
-                            }
-                        }
-                    }
+                    items(list, key = { it.entry.id }, contentType = { "row" }) { libraryRow(it.entry) }
                     }
                 }
             }
@@ -943,9 +952,11 @@ fun StudioScreen(
                     modifier = Modifier.size(72.dp).semantics { contentDescription = recLabel }.testTag("record-fab"),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        // A white dot (record) or a white square (a capture is running: back to it).
-                        if (isRecording) Box(Modifier.size(22.dp).clip(RoundedCornerShape(5.dp)).background(Color.White))
-                        else Box(Modifier.size(26.dp).clip(CircleShape).background(Color.White))
+                        // A microphone (record) or a square (a capture is running: back to it). Dark ink on the
+                        // dark theme's light red, where white is under 3:1.
+                        val ink = if (pal.isDark) pal.Slate900 else Color.White
+                        if (isRecording) Box(Modifier.size(22.dp).clip(RoundedCornerShape(Radius.Chip)).background(ink))
+                        else Icon(Icons.Filled.Mic, contentDescription = null, tint = ink, modifier = Modifier.size(28.dp))
                     }
                 }
                 Text(
@@ -1314,6 +1325,7 @@ private fun SessionRow(
     /** The user collection it sits in, named in its meta line (search hits under All). */
     collection: String? = null,
     formats: StudioFormats,
+    speechReady: Boolean = true,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val uiLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
@@ -1332,8 +1344,8 @@ private fun SessionRow(
     // The pill: text always (never colour alone); none once the row is done.
     val pill: Pair<String, Color>? = when (status) {
         RowStatus.Done -> null
-        RowStatus.Queued -> stringResource(R.string.pill_queued) to pal.Slate400
-        RowStatus.Processing -> (if (pct > 0) stringResource(R.string.pill_processing, pct) else stringResource(R.string.pill_working)) to PrimeMinutesPalette.Success
+        RowStatus.Queued -> stringResource(if (speechReady) R.string.pill_queued else R.string.pill_waiting_models) to pal.Slate400
+        RowStatus.Processing -> (if (pct > 0) stringResource(R.string.pill_processing, pct) else stringResource(R.string.pill_working)) to pal.SuccessText
         RowStatus.Downloading -> (if (pct > 0) stringResource(R.string.pill_downloading, pct) else statusLabel) to pal.Sky
         RowStatus.DownloadFailed -> stringResource(R.string.pill_failed) to pal.ErrorText
         RowStatus.NoSpeech -> stringResource(R.string.pill_no_speech) to pal.Slate400
@@ -1346,7 +1358,8 @@ private fun SessionRow(
     val receivedLabel = stringResource(R.string.label_received)
     val title = entry.title ?: SessionLibrary.defaultTitle(entry.createdAt, uiLocale)
     val speakersLabel = if (speakers.isNotEmpty()) stringResource(R.string.speakers_count, speakers.size) else null
-    val rowDesc = listOfNotNull(title, channel, statusLabel, speakersLabel, receivedLabel.takeIf { received }).joinToString(", ")
+    val unreadLabel = stringResource(R.string.filter_unread_name).takeIf { status == RowStatus.Done && entry.unread }
+    val rowDesc = listOfNotNull(title, unreadLabel, channel, statusLabel, speakersLabel, receivedLabel.takeIf { received }).joinToString(", ")
     val longLabel = stringResource(R.string.action_more)
     val renameLabel = stringResource(R.string.action_rename)
     val selectLabel = stringResource(R.string.action_select)
@@ -1391,7 +1404,13 @@ private fun SessionRow(
                 }
             }
             Column(Modifier.weight(1f)) {
-                Text(title, color = pal.Slate200, style = TypeRole.rowTitle(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (status == RowStatus.Done && entry.unread) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(pal.Sky))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(title, color = pal.Slate200, style = TypeRole.rowTitle(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val meta = buildString {
@@ -1399,9 +1418,10 @@ private fun SessionRow(
                         if (podcast) {
                             channel?.let { append(it); append(" · ") }
                             append(formats.date.format(Date(src?.published?.takeIf { it > 0 }?.times(1000) ?: entry.createdAt)))
-                        } else append(formats.time.format(Date(entry.createdAt)))
+                        } else if (entry.title != null) append(formats.time.format(Date(entry.createdAt)))
+                        // An untitled row's title already says when (date and time).
                         if (entry.durationSec > 0 || entry.download == null) {
-                            append(" · ")
+                            if (isNotEmpty() && !endsWith(" · ")) append(" · ")
                             append(studio.primeminutes.fmtSec(entry.durationSec))
                         }
                         if (status == RowStatus.DownloadFailed && processingLabel.isNotBlank()) { append(" · "); append(processingLabel) }
@@ -1588,11 +1608,11 @@ private fun ScopePill(text: String, onOpen: () -> Unit, onClear: () -> Unit) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.clip(CircleShape).background(pal.ActiveTint).clickable(role = Role.Button, onClick = onOpen)
-                .heightIn(min = 36.dp).padding(start = Spacing.md).testTag("scope-pill"),
+                .heightIn(min = 48.dp).padding(start = Spacing.md).testTag("scope-pill"),
         ) {
             Text(stringResource(R.string.scope_label, text), style = MaterialTheme.typography.labelLarge, color = pal.Sky,
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            IconButton(onClick = onClear, modifier = Modifier.size(36.dp).testTag("scope-clear")) {
+            IconButton(onClick = onClear, modifier = Modifier.testTag("scope-clear")) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_scope_clear), tint = pal.Sky, modifier = Modifier.size(16.dp))
             }
         }
@@ -1615,7 +1635,7 @@ private fun CollectionMark(c: LibraryCollections.Collection?, kind: LibraryColle
 /** One collection in the library: mark, name, count, latest item, "N new" (channels), its processing state. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CollectionRow(c: LibraryCollections.Collection, newCount: Int, processing: Int, fraction: Float, dateFmt: DateFormat, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun CollectionCard(c: LibraryCollections.Collection, newCount: Int, processing: Int, fraction: Float, dateFmt: DateFormat, onClick: () -> Unit, onLongClick: () -> Unit) {
     val pal = LocalPrimeMinutesPalette.current
     val channel = c.kind == LibraryCollections.Kind.CHANNEL
     val name = c.name ?: stringResource(if (channel) R.string.podcasts_other else R.string.coll_user)
@@ -1628,35 +1648,31 @@ private fun CollectionRow(c: LibraryCollections.Collection, newCount: Int, proce
     val kindLabel = stringResource(if (channel) R.string.coll_channel else R.string.coll_user)
     val badge = if (newCount > 0) stringResource(R.string.coll_new_badge, newCount) else null
     Column(
-        Modifier.fillMaxWidth().background(pal.Slate900)
+        Modifier.width(240.dp).clip(RoundedCornerShape(12.dp)).background(pal.Slate800)
+            .border(1.dp, pal.Hairline, RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(name, kindLabel, count, badge, procLine, latestLine).joinToString(", ") }
-            .padding(horizontal = Gutter).testTag("collection-row"),
+            .padding(Spacing.md).testTag("collection-row"),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = Spacing.md)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             CollectionMark(c, c.kind, 40.dp)
             Spacer(Modifier.width(Spacing.md))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, color = pal.Slate200, style = TypeRole.rowTitle(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Spacer(Modifier.width(Spacing.sm))
-                    Text(count, color = pal.Slate400, style = TypeRole.meta(), maxLines = 1)
-                }
-                Spacer(Modifier.height(3.dp))
-                Text(procLine ?: latestLine ?: kindLabel, color = if (procLine != null) PrimeMinutesPalette.Success else pal.Slate400,
-                    style = TypeRole.meta(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(name, color = pal.Slate200, style = TypeRole.rowTitle(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(count, color = pal.Slate400, style = TypeRole.meta(), maxLines = 1)
             }
-            if (badge != null) {
-                Spacer(Modifier.width(Spacing.sm))
-                StatusPill(badge, pal.Sky)
-            }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = pal.Slate400)
+        }
+        Spacer(Modifier.height(Spacing.sm))
+        Text(procLine ?: latestLine ?: kindLabel, color = if (procLine != null) pal.SuccessText else pal.Slate400,
+            style = TypeRole.meta(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (badge != null) {
+            Spacer(Modifier.height(Spacing.xs))
+            StatusPill(badge, pal.Sky)
         }
         if (processing > 0) LinearProgressIndicator(
             progress = { fraction }, color = PrimeMinutesPalette.Success, trackColor = pal.Slate700,
-            modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.sm).height(3.dp).clip(RoundedCornerShape(2.dp)),
+            modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm).height(3.dp).clip(RoundedCornerShape(2.dp)),
         )
-        androidx.compose.material3.HorizontalDivider(color = pal.Hairline, thickness = 1.dp)
     }
 }
 

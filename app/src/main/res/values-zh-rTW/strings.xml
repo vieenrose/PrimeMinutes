@@ -50,7 +50,7 @@
     <string name="settings_speaker_delay">即時語者標註延遲</string>
     <string name="settings_seconds">%1$d 秒</string>
     <string name="settings_speaker_delay_hint">錄音時文字會立即顯示；語者標註則至少在此延遲之後才出現。延遲越長，語者標註越準確。不影響最後儲存的逐字稿。</string>
-    <string name="settings_asr_latency">語音轉寫延遲</string>
+    <string name="settings_asr_latency">語音轉錄延遲</string>
     <string name="settings_asr_latency_value" formatted="false">%1$s 秒 · %2$s</string>
     <string name="settings_asr_latency_fastest">最快、最不準</string>
     <string name="settings_asr_latency_fast">快</string>
@@ -58,7 +58,7 @@
     <string name="settings_asr_latency_accurate">最準確</string>
     <string name="settings_asr_latency_hint">說話後文字出現所需的時間。延遲越長，文字越準確（即時顯示與儲存的逐字稿皆是）。選擇新的延遲會在背景下載對應的語音模型（約 155 MB），下載完成前仍使用目前的模型。</string>
     <string name="lang_auto">跟隨系統</string>
-    <string name="settings_language_hint">同時決定介面語言，以及逐字稿、摘要與筆記使用的字體（繁體或簡體）。</string>
+    <string name="settings_language_hint">同時設定介面語言，以及新產生逐字稿、摘要與標題的繁簡字體。</string>
     <string name="settings_language">語言</string>
     <string name="settings_storage">儲存空間</string>
     <string name="storage_total">裝置上的模型：%1$s</string>
@@ -67,7 +67,7 @@
     <string name="storage_delete">刪除模型</string>
     <string name="storage_delete_title">刪除這個模型？</string>
     <string name="storage_delete_body">%1$s（%2$s）下次使用時會重新下載。</string>
-    <string name="model_kind_asr">轉錄模型</string>
+    <string name="model_kind_asr">語音辨識模型（含語者區分）</string>
     <string name="model_kind_llm">摘要模型</string>
     <string name="model_kind_embed">搜尋模型</string>
     <string name="model_kind_other">其他</string>
@@ -129,8 +129,8 @@
     <string name="resummary_done">新摘要已完成。</string>
     <string name="undo">復原</string>
     <string name="deleted_one">已刪除「%s」</string>
-    <string name="deleted_many">已刪除 %d 個場次</string>
-    <string name="svc_asr_model_corrupt">語音模型無法載入，檔案可能不完整，已自動清除；請點「重試」重新下載。</string>
+    <string name="deleted_many">已刪除 %d 場會議</string>
+    <string name="svc_asr_model_corrupt">語音辨識模型檔案不完整，已自動清除；請點「重試」重新下載。</string>
     <string name="mic_permission_required">錄音需要麥克風權限</string>
 
     <!-- Foreground-service notifications -->
@@ -157,24 +157,24 @@
     <string name="update_check_failed">無法檢查更新</string>
 
     <!-- Session as a self-describing .ogg + share -->
-    <string name="session_save_m4a">儲存場次（.m4a）</string>
-    <string name="session_share_m4a">分享場次（.m4a）</string>
-    <string name="session_saved">場次已儲存</string>
+    <string name="session_save_m4a">儲存會議（.m4a）</string>
+    <string name="session_share_m4a">分享會議（.m4a）</string>
+    <string name="session_saved">會議已儲存</string>
     <string name="session_saved_as">已儲存 %1$s</string>
     <string name="session_saved_partial">已儲存 %1$s — 逐字稿太大無法內嵌；僅含音訊與摘要</string>
-    <string name="session_save_failed">無法儲存場次</string>
-    <string name="session_open_failed">無法開啟場次</string>
-    <string name="session_share_failed">無法分享場次</string>
+    <string name="session_save_failed">無法儲存會議</string>
+    <string name="session_open_failed">無法開啟會議</string>
+    <string name="session_share_failed">無法分享會議</string>
     <string name="summary_copied">已複製摘要</string>
     <string name="cd_copy_summary">複製摘要</string>
-    <string name="exporting">正在匯出場次…</string>
+    <string name="exporting">正在匯出會議…</string>
     <string name="exporting_hint">將在背景繼續完成，您可以繼續使用應用程式</string>
     <string name="export_heading_summary">摘要</string>
     <string name="export_heading_transcript">逐字稿</string>
     <string name="status_importing">正在匯入分享的音訊…</string>
     <string name="import_failed">無法匯入該檔案</string>
     <string name="recent_sessions">最近</string>
-    <string name="recent_untitled">未命名場次</string>
+    <string name="recent_untitled">未命名會議</string>
     <string name="search_transcript">搜尋逐字稿</string>
     <string name="search_transcript_hint">搜尋逐字稿…</string>
     <string name="search_match_count">%1$d / %2$d</string>
@@ -191,7 +191,7 @@
     <string name="speaker_merged">已合併語者</string>
     <string name="speaker_line_moved">已移動此行</string>
     <plurals name="status_session_loaded">
-        <item quantity="other">已載入場次 — %d 行</item>
+        <item quantity="other">已載入會議 — %d 行</item>
     </plurals>
 
     <!-- 背景可靠性（設定區） -->
@@ -208,37 +208,44 @@
     <string name="recover_message">一段 %s 的錄音在完成前被中斷。要立即完成轉錄嗎？</string>
     <string name="recover_finish">完成轉錄</string>
     <string name="recover_discard">捨棄</string>
-    <string name="resume_prompt_title">繼續中斷的場次？</string>
+    <string name="resume_prompt_title">繼續中斷的會議？</string>
     <string name="resume_prompt_message">「%s」在完成前被中斷。要從中斷處繼續嗎？</string>
     <string name="resume_prompt_later">稍後</string>
     <string name="recover_import_title">要完成中斷的匯入嗎？</string>
     <string name="recover_import_message">「%s」在匯入完成前被中斷。要立即轉錄嗎？</string>
 
     <!-- Batch recording: "Next talk" + deferred processing queue -->
-    <string name="cd_next_talk">下一場（儲存並開始下一段錄音）</string>
+    <string name="cd_next_talk">分段另存（儲存並開始下一段錄音）</string>
+    <string name="split_next_hint">存檔目前錄音，並立即開始新的一場</string>
     <string name="status_saved_for_later">錄音已儲存——稍後可從「加入音訊」進行處理</string>
     <string name="source_process_all">處理待辦（%d）</string>
     <string name="svc_processing_queue">正在處理 %1$s（剩餘 %2$d）</string>
-    <string name="svc_queue_item_failed">無法處理 %s——已保留在資料庫中</string>
+    <string name="svc_queue_item_failed">無法處理 %s——已保留在會議列表中</string>
     <string name="svc_queue_item_failed_hint">點一下開啟 Prime Minutes 再試一次。</string>
     <string name="svc_paused_time_limit">處理已因系統時間限制而暫停——重新開啟 Prime Minutes 即可繼續。</string>
 
     <string name="library_empty">尚無錄音——每段錄音都會自動儲存在這裡。</string>
-    <string name="first_run_download_notice">第一次錄音會下載語音與摘要模型（%1$s），建議使用 Wi‑Fi。</string>
+    <string name="first_run_download_notice">只需下載一次（%1$s），之後所有會議皆在本機離線轉錄與摘要（建議使用 Wi-Fi）。</string>
+    <string name="first_run_download_notice_speech">只需下載一次（%1$s），之後所有會議皆在本機離線轉錄（建議使用 Wi-Fi）。</string>
 
     <!-- Studio refonte -->
     <string name="back">返回</string>
     <string name="capture_title">錄音</string>
-    <string name="capture_next_talk">下一場</string>
+    <string name="capture_next_talk">分段另存</string>
     <string name="capture_stop">停止並儲存</string>
-    <string name="capture_listening_hint">正在聆聽，說話後逐字稿會出現在這裡</string>
+    <string name="capture_listening_hint">正在聆聽，說話後逐字稿會即時顯示於此。</string>
+    <string name="menu_adjust_speakers_done">完成調整</string>
+    <string name="menu_adjust_speakers">調整語者分段</string>
+    <string name="pill_waiting_models">等待模型</string>
+    <string name="waiting_models_hint">錄音已儲存，語音模型下載完成後即會轉錄。</string>
+    <string name="capture_offline_banner">正在離線錄音，模型下載完成後自動轉錄。</string>
     <string name="capture_jump_latest">最新</string>
     <string name="menu_show_meters">顯示效能資訊</string>
     <string name="a11y_rec_pill">錄音中，已錄 %1$d 分 %2$d 秒</string>
-    <string name="capture_warn_heat">手機溫度偏高：錄音不受影響，逐字稿可能變慢</string>
-    <string name="capture_warn_memory">記憶體不足：逐字稿跟不上時，請關閉其他 App</string>
+    <string name="capture_warn_heat">手機溫度偏高：錄音不受影響，即時轉錄可能變慢。</string>
+    <string name="capture_warn_memory">記憶體不足：即時轉錄跟不上時，請關閉其他 App。</string>
     <string name="capture_warn_battery">電量偏低：請接上充電器，以免錄音中斷</string>
-    <string name="capture_warn_load">處理器滿載：逐字稿可能延遲</string>
+    <string name="capture_warn_load">處理器滿載：即時轉錄可能延遲。</string>
     <string name="capture_warn_mic">麥克風被中斷了：可能有其他 App 正在使用</string>
     <string name="capture_warn_storage">儲存空間快滿了（不到 500 MB）</string>
     <string name="studio_return_capture">錄音中…（返回）</string>
@@ -251,7 +258,7 @@
 
     <string name="studio_processing_banner">%s（點按即時查看）</string>
 
-    <string name="studio_search_hint">搜尋會議、主題、「誰說過…」</string>
+    <string name="studio_search_hint">搜尋會議、主題或關鍵字…</string>
     <string name="search_semantic_download">依語意搜尋 — 下載模型（%1$s）</string>
     <string name="search_semantic_downloading">正在下載搜尋模型… %1$d%%</string>
     <string name="search_semantic_marker">≈</string>
@@ -275,15 +282,17 @@
     <string name="tab_summary">摘要</string>
     <string name="tab_transcript">逐字稿</string>
     <string name="summary_pending_hint">尚無摘要——處理完成後會顯示在這裡。</string>
-    <string name="summary_missing_hint">此場次沒有摘要——可從選單選「重新摘要」再試一次。</string>
+    <string name="summary_missing_hint">此會議尚無摘要，可從右上角選單點選「重新摘要」。</string>
+    <string name="cd_dismiss">關閉</string>
+    <string name="summary_english_notice">英文會議目前以繁體中文產生摘要；如需英文問答，可使用「提問」。</string>
     <string name="summary_unsupported_hint">這支手機不提供摘要：摘要需要 %1$d GB 以上記憶體。逐字稿已儲存。</string>
 
     <string name="mic_capture_failed">麥克風失效——未錄到任何聲音。請關閉其他使用麥克風的 App 後重試。</string>
     <string name="rec_storage_failed">錄音已停止——儲存空間已滿。請釋出空間後再試。</string>
 
-    <string name="notif_session_ready">場次已完成</string>
+    <string name="notif_session_ready">會議已完成</string>
 
-    <string name="delete_confirm_many">確定要永久刪除 %d 個場次嗎？音訊與逐字稿都會被移除。</string>
+    <string name="delete_confirm_many">確定要永久刪除 %d 場會議嗎？音訊與逐字稿都會被移除。</string>
     <string name="selection_count">已選取 %d 個</string>
     <string name="select_all">全選</string>
     <string name="cd_exit_selection">結束選取</string>
@@ -293,7 +302,8 @@
     <string name="cd_manage">管理</string>
     <string name="action_watch_live">即時查看</string>
     <string name="filter_all">全部（%d）</string>
-    <string name="filter_new">新（%d）</string>
+    <string name="filter_new">未讀（%d）</string>
+    <string name="filter_unread_name">未讀</string>
     <string name="filter_done">已完成（%d）</string>
     <string name="import_confirm_title">匯入這個檔案？</string>
     <string name="import_confirm_recording">錄音進行中。匯入會先停止並儲存錄音，再轉錄分享的檔案。</string>
@@ -335,20 +345,23 @@
         <item quantity="other">%d 集</item>
     </plurals>
     <string name="settings_ask">向會議提問</string>
-    <string name="settings_ask_hint">在首頁點「提問」（或在搜尋框輸入問題後點「提問」）：摘要模型根據搜尋找到的段落作答並註明出處。需要摘要模型與語意搜尋模型，且裝置閒置（沒有錄音、轉寫或摘要在進行）。</string>
+    <string name="settings_ask_hint">在首頁點「提問」（或在搜尋框輸入問題後點「提問」）：摘要模型根據搜尋找到的段落作答並註明出處。需要摘要模型與語意搜尋模型，且裝置閒置（沒有錄音、轉錄或摘要在進行）。</string>
     <string name="ask_title">提問</string>
     <string name="ask_experimental">實驗性</string>
     <string name="ask_cd">向會議提問</string>
     <string name="ask_retrieving">正在尋找段落…</string>
     <string name="ask_loading">正在載入模型…</string>
     <string name="ask_thinking">思考中…</string>
-    <string name="ask_busy">請等目前的錄音、轉寫或摘要完成後再提問。</string>
+    <string name="ask_busy">請等目前的錄音、轉錄或摘要完成後再提問。</string>
     <string name="ask_no_model">尚未下載摘要模型（設定 › 儲存空間）。</string>
-    <string name="ask_failed">提問失敗：%1$s</string>
+    <string name="ask_search_instead">搜尋逐字稿</string>
+    <string name="ask_unsupported_ram">提問功能需要 %1$d GB 以上記憶體；你仍可搜尋所有逐字稿內容。</string>
+    <string name="ask_failed">這次無法回答，請再試一次。</string>
+    <string name="ask_error_context">提問範圍超出本機記憶體上限，請縮小篩選範圍或改針對單場會議提問。</string>
     <string name="ask_cancel">停止</string>
     <string name="ask_followup_hint">繼續提問…</string>
     <string name="ask_sources">出處</string>
-    <string name="ask_disclaimer">回答由裝置上的小模型產生，可能有誤——點出處即可核對。</string>
+    <string name="ask_disclaimer">回答由本機模型離線產生，請點按出處核對逐字稿原話。</string>
     <string name="agent_simple_listening">邊錄音邊閱讀逐字稿</string>
     <string name="settings_reader_model">摘要模型</string>
     <string name="reader_model_e2b">行動版 E2B</string>
@@ -384,18 +397,31 @@
     <string name="dl_consent_total">需下載 %1$s</string>
     <string name="dl_consent_speech">• 語音辨識模型：%1$s</string>
     <string name="dl_consent_reader">• 摘要模型：%1$s</string>
-    <string name="dl_consent_body">只需下載一次，之後所有會議都在這支手機上離線轉寫與摘要。</string>
-    <string name="dl_consent_body_speech">只需下載一次，之後所有會議都在這支手機上離線轉寫。這支手機的記憶體不足以產生摘要，會議只會儲存逐字稿。</string>
-    <string name="dl_consent_metered">目前未連上 Wi‑Fi，下載可能會使用行動數據。</string>
+    <string name="dl_consent_ask">• 提問（向會議發問）：之後另外下載 %1$s</string>
+    <string name="dl_consent_search">會議搜尋另需約 %1$s，可另行下載。</string>
+    <string name="dl_consent_body">只需下載一次，之後所有會議皆在本機離線轉錄與摘要（建議使用 Wi-Fi）。</string>
+    <string name="dl_consent_body_speech">只需下載一次，之後所有會議都在這支手機上離線轉錄。這支手機的記憶體不足以產生摘要，會議只會儲存逐字稿。</string>
+    <string name="dl_consent_metered">目前未連上 Wi-Fi，下載可能會使用行動數據。</string>
     <string name="dl_consent_now">立即下載</string>
-    <string name="dl_consent_wifi_only">僅限 Wi‑Fi</string>
+    <string name="dl_consent_wifi_only">連上 Wi-Fi 時自動下載</string>
     <string name="dl_consent_later">稍後</string>
-    <string name="dl_consent_waiting_wifi">連上 Wi‑Fi 後會自動下載模型。</string>
+    <string name="dl_consent_waiting_wifi">連上 Wi-Fi 後會自動下載模型。</string>
     <string name="dl_prefetching">正在下載模型…</string>
     <string name="dl_paused">下載已暫停 · 會自動繼續</string>
     <string name="dl_resume">繼續</string>
     <string name="dl_waiting">等待下載</string>
     <string name="dl_failed_reason">下載失敗：%1$s</string>
+    <string name="notif_channel_alerts">處理完成與關鍵字提醒</string>
+    <string name="notif_channel_recording">錄音與背景處理</string>
+    <string name="dl_open_storage">管理儲存空間</string>
+    <string name="dl_retry">重試</string>
+    <string name="dl_error_generic">下載未能完成，請重試。</string>
+    <string name="dl_error_corrupt">下載的檔案已損毀並移除，請重試。</string>
+    <string name="dl_error_not_found">此模型檔案已無法取得，請更新 App。</string>
+    <string name="dl_error_server">下載伺服器回應異常，請稍後再試。</string>
+    <string name="dl_error_storage">儲存空間不足，無法下載。請清出空間後再試一次。</string>
+    <string name="dl_error_network">網路發生問題，請檢查連線後重試。</string>
+    <string name="storage_insufficient">儲存空間不足，無法下載%1$s：需要 %2$s 可用空間（目前剩餘 %3$s）。請釋出空間後重試。</string>
     <string name="dl_downloaded_ready">已下載 · 點按開始處理</string>
     <string name="dl_will_start">已下載，目前的工作完成後開始處理</string>
     <string name="cd_status_downloading">下載中</string>
@@ -439,7 +465,7 @@
     <string name="people_same_no">另一位 %s</string>
     <string name="people_linked">已命名語者</string>
     <string name="people_names_kept">已沿用上次的名字（%d 位）</string>
-    <string name="people_title">說話者名錄</string>
+    <string name="people_title">語者名錄</string>
     <string name="people_settings_desc">你為語者取的名字，所有會議共用</string>
     <string name="people_none">還沒有任何人。在逐字稿中點語者名稱即可命名。</string>
     <string name="people_rename">全部改名</string>
@@ -457,7 +483,7 @@
     <string name="people_save">儲存</string>
     <string name="cd_people_back">返回</string>
     <string name="people_note_short">備註</string>
-    <string name="people_settings_open">說話者名錄（%d 人）</string>
+    <string name="people_settings_open">語者名錄（%d 人）</string>
     <string name="voice_title">辨識聲音</string>
     <string name="voice_off_desc">關閉。名字只來自你輸入的內容。</string>
     <string name="voice_on_desc">開啟。命名時會建議聲音相符的人。僅存於這支手機。</string>
@@ -566,7 +592,7 @@
     <string name="ask_meeting_query">問這場會議：「%1$s」</string>
     <string name="ask_meeting_stage_searching">正在搜尋這場會議… %1$d 秒</string>
     <string name="ask_meeting_earlier">先前的問題</string>
-    <string name="ask_meeting_clear">清除這場會議的問答</string>
+    <string name="ask_meeting_clear">清除這場會議的提問紀錄</string>
     <string name="ask_meeting_clear_body">這場會議之前問過的問題和回答都會刪掉，刪了就找不回來。</string>
     <string name="ask_meeting_clear_action">清除</string>
     <string name="ask_reset">新對話</string>
@@ -616,7 +642,7 @@
     <string name="sub_download">下載並轉錄</string>
     <string name="sub_imported">已匯入</string>
     <string name="sub_queued">已加入佇列 · 處理中</string>
-    <string name="sub_open">開場次</string>
+    <string name="sub_open">開會議</string>
     <string name="sub_error">訂閱來源失效：%1$s</string>
     <string name="sub_err_gone">訂閱已失效 · 來源已移除</string>
     <string name="sub_err_paywalled">此節目需要訂閱服務，無法在 App 內取得</string>
@@ -625,9 +651,9 @@
     <string name="sub_err_retry">上次檢查失敗 · 稍後自動重試</string>
     <string name="sub_no_space">空間不足 · 等待空間</string>
     <string name="sub_delete">刪除訂閱</string>
-    <string name="sub_delete_note">只移除訂閱，已下載的場次保留。</string>
+    <string name="sub_delete_note">只移除訂閱，已下載的會議保留。</string>
     <string name="sub_deleted">已刪除訂閱</string>
-    <string name="sub_already">已在場次庫 · 開啟該場次</string>
+    <string name="sub_already">已在會議列表 · 開啟該會議</string>
     <string name="sub_pause">暫停訂閱</string>
     <string name="sub_resume">繼續訂閱</string>
     <string name="sub_paused">已暫停 · 不會檢查新集數</string>
@@ -642,13 +668,13 @@
         <item quantity="other">%d 集新</item>
     </plurals>
     <string name="share_preparing">正在準備會議…</string>
-    <string name="share_dup_title">資料庫中已有這場會議</string>
-    <string name="share_dup_message">「%1$s」已在你的資料庫中。</string>
+    <string name="share_dup_title">會議列表中已有此會議</string>
+    <string name="share_dup_message">「%1$s」已在你的會議列表中。</string>
     <string name="share_dup_open">開啟現有的</string>
     <string name="share_dup_copy">保留副本</string>
     <string name="share_too_new">這場會議來自較新版本的 Prime Minutes。請更新 App 以還原；目前先以一般音訊匯入。</string>
     <string name="share_not_meeting">這個檔案不是 Prime Minutes 會議。</string>
-    <string name="share_received">已收到會議並加入資料庫</string>
+    <string name="share_received">已收到會議並加入會議列表</string>
     <string name="share_hint_original">會議已存入 Prime Minutes，可以刪除「下載」中的原始檔案。</string>
     <string name="confirm_resummarize_title">要取代你編輯過的摘要嗎？</string>
     <string name="confirm_resummarize_body">你改過摘要。重新摘要會寫出新的內容取代它（完成後仍可立即復原）。</string>
@@ -669,26 +695,26 @@
     <string name="filter_received">收到的（%d）</string>
     <string name="label_received">收到的</string>
     <string name="podcasts_other">其他 Podcast</string>
-    <string name="channel_in_library">場次庫有 %d 集</string>
+    <string name="channel_in_library">會議列表有 %d 集</string>
     <string name="channel_section_new">節目新集數</string>
-    <string name="channel_section_library">在場次庫</string>
+    <string name="channel_section_library">在會議列表</string>
     <string name="channel_feed_collapse">收合</string>
     <plurals name="channel_feed_show_all">
         <item quantity="other">顯示全部 %d 集</item>
     </plurals>
     <string name="cd_open_channel">開啟節目頁</string>
-    <string name="cd_channel_group">%1$s，場次庫有 %2$d 集</string>
+    <string name="cd_channel_group">%1$s，會議列表有 %2$d 集</string>
     <string name="cd_filter_sources">依來源篩選</string>
     <!-- Share sheet (spec v2) -->
     <string name="share_title">分享</string>
     <string name="share_what">內容</string>
     <string name="share_where">傳送到</string>
     <string name="share_what_session">整場會議（.pmin）</string>
-    <string name="share_what_session_desc">錄音、逐字稿、說話者、摘要、待辦和筆記，可在 Prime Minutes 開啟。</string>
+    <string name="share_what_session_desc">包含錄音、語者標註逐字稿與摘要，可在 Prime Minutes 直接開啟。</string>
     <string name="share_what_pdf">摘要＋逐字稿</string>
-    <string name="share_what_pdf_desc">摘要連到它引用的逐字稿段落。</string>
+    <string name="share_what_pdf_desc">摘要附帶時間標記，並連至引用的逐字稿段落。</string>
     <string name="share_what_audio">只有錄音（.m4a）</string>
-    <string name="share_what_audio_desc">只有錄音，沒有逐字稿。</string>
+    <string name="share_what_audio_desc">僅含錄音，不含逐字稿。</string>
     <string name="share_attach_audio">附上錄音（%1$s）</string>
     <string name="share_hint_voices">含所有與會者的聲音。</string>
     <string name="share_hint_copyright">這段音訊的版權屬於發布者，請確認你有權分享。</string>
@@ -707,7 +733,7 @@
     <string name="share_format_pdf">PDF</string>
     <string name="share_format_word">Word</string>
     <string name="bg_check_title">在背景檢查新集數</string>
-    <string name="bg_check_hint">每天在 Wi‑Fi 下讀取已訂閱節目的 RSS（暫停的節目略過），有新集時通知你。不會下載任何內容。</string>
+    <string name="bg_check_hint">每天在 Wi-Fi 下讀取已訂閱節目的 RSS（暫停的節目略過），有新集時通知你。不會下載任何內容。</string>
     <string name="bg_check_no_notif">Prime Minutes 的通知已關閉：新集只會在節目清單顯示徽章。</string>
     <string name="bg_check_channel">新集數</string>
     <plurals name="bg_check_found">
@@ -730,17 +756,17 @@
     <string name="alerts_show_line">顯示那一行</string>
     <string name="alerts_dismiss">關閉</string>
     <!-- Redesign 2026-10 -->
-    <string name="dl_part_speech">語音辨識＋講者</string>
+    <string name="dl_part_speech">語音辨識模型（含語者區分）</string>
     <string name="dl_part_reader">摘要模型</string>
     <string name="dl_part_done">完成</string>
-    <string name="dl_part_ask">問答模型</string>
+    <string name="dl_part_ask">提問與搜尋模型</string>
     <string name="dl_error_dismiss">好</string>
     <string name="settings_general">一般</string>
     <string name="settings_ai_group">AI 模型</string>
     <string name="agent_status_summary_done">AI 摘要已完成</string>
     <string name="cd_edit_summary">編輯摘要</string>
     <string name="library_title">會議</string>
-    <string name="agent_see_process">看過程</string>
+    <string name="agent_see_process">處理紀錄</string>
     <string name="agent_status_reading">AI 閱讀中…</string>
     <string name="jump_now_playing">目前播放</string>
     <string name="share_go">分享…</string>
@@ -777,7 +803,7 @@
     <string name="coll_processing_episodes">處理中 %1$d 集 · %2$d%%</string>
     <string name="coll_processing_meetings">處理中 %1$d 場 · %2$d%%</string>
     <string name="coll_total">共 %s</string>
-    <string name="coll_empty">還沒有會議。可以在這裡錄音或匯入，或從資料庫加入會議。</string>
+    <string name="coll_empty">還沒有會議。可以在這裡錄音或匯入，或從會議列表加入會議。</string>
     <string name="scope_label">範圍：%s</string>
     <string name="cd_scope_clear">清除範圍</string>
     <string name="scope_elsewhere">%d 筆在全部 ›</string>
@@ -798,7 +824,7 @@
     <string name="coll_move_note">已在其他合集的會議會被移過來（一場會議只屬於一個合集）。</string>
     <string name="coll_rename">重新命名合集</string>
     <string name="coll_delete">刪除合集</string>
-    <string name="coll_delete_body">合集內的會議會留在資料庫中。</string>
+    <string name="coll_delete_body">合集內的會議會留在會議列表中。</string>
     <string name="coll_added">已加入「%s」</string>
     <string name="coll_suggest">「%2$s」%1$d 場相似，建立合集？</string>
     <string name="coll_create">建立</string>
@@ -815,7 +841,7 @@
     <string name="ask_scope_count">%1$s · %2$d</string>
     <string name="ask_scope_only">只根據這 %d 項回答</string>
     <string name="queue_running">處理中 · %1$s %2$d%%</string>
-    <string name="queue_paused">已暫停 · %d</string>
+    <string name="queue_paused">已暫停（%1$d 項）</string>
     <!-- Recording from outside the app: launcher shortcut, home-screen widget, Quick Settings tile. -->
     <string name="rec_entry_start">開始錄音</string>
     <string name="rec_entry_stop">停止並儲存</string>
@@ -833,7 +859,7 @@
     <string name="phase_chip_done">已完成</string>
     <string name="phase_chip_failed">處理失敗</string>
     <string name="capture_strip_loading">正在載入本機 AI 模型…</string>
-    <string name="capture_strip_ready">準備就緒 — 將隨錄音即時閱讀逐字稿</string>
+    <string name="capture_strip_ready">準備就緒，將隨錄音即時閱讀逐字稿</string>
     <string name="capture_strip_listening">正在隨錄音即時閱讀逐字稿</string>
     <string name="capture_strip_listening_part">即時閱讀逐字稿中 · 第 %1$d 段</string>
     <string name="capture_strip_writing_part">正在完成第 %1$d 段摘要…</string>

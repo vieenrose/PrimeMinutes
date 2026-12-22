@@ -59,6 +59,8 @@ data class PrimeMinutesColors(
     val ActiveBar: Color,
     /** Amber for TEXT on the panel surface (the status [PrimeMinutesPalette.Warning] is too light on white). */
     val WarningText: Color,
+    /** Success ink for TEXT ([PrimeMinutesPalette.Success] is for dots and bars only). */
+    val SuccessText: Color,
     /** Ink for text/glyphs drawn ON the [Sky] accent (a selected chip, the selection tick, a filled
      *  chip). Never `Color.White`: the dark theme's accent is a light blue, and white on it is ~2.6:1.
      *  [Slate900] is the app's ground, i.e. the contrasting ink of each theme (near-black ink on the
@@ -110,30 +112,31 @@ val DarkColors = PrimeMinutesColors(
     // Redesign P2 (cool slate, blue accent): the recording screen's calm ground, hairlines not slabs.
     Sky = Color(0xFF7DA2FF),
     Indigo = Color(0xFF7DA2FF),
-    Slate900 = Color(0xFF12161C),   // bg
-    Slate800 = Color(0xFF1A2029),   // raised (sheets, menus, grouped blocks)
-    Slate700 = Color(0xFF2A313B),   // inactive tracks, disabled fills
+    Slate900 = Color(0xFF10151C),   // bg
+    Slate800 = Color(0xFF18202B),   // raised (sheets, menus, grouped blocks)
+    Slate700 = Color(0xFF2C3848),   // inactive tracks, disabled fills
     Slate600 = Color(0xFF4A5462),   // borders
     Slate400 = Color(0xFFA3ADBA),   // ink2 (meta)
-    Slate200 = Color(0xFFE8ECF1),   // ink
+    Slate200 = Color(0xFFDCE3EC),   // ink
     OnBrand = Color.White,
     OnBrandMuted = Color.White.copy(alpha = 0.70f),
     OnBrandFaint = Color.White.copy(alpha = 0.35f),
     BrandGradient = Brush.linearGradient(listOf(Color(0xFF7DA2FF), Color(0xFF7DA2FF))),
-    Slate900Grad = Brush.verticalGradient(listOf(Color(0xFF12161C), Color(0xFF12161C))),
-    PanelSurface = Color(0xFF1A2029),
-    InsetSurface = Color(0xFF222934),
-    Hairline = Color(0xFF2A313B),
+    Slate900Grad = Brush.verticalGradient(listOf(Color(0xFF10151C), Color(0xFF10151C))),
+    PanelSurface = Color(0xFF18202B),
+    InsetSurface = Color(0xFF212B38),
+    Hairline = Color(0xFF2C3848),
     ActiveTint = Color(0xFF7DA2FF).copy(alpha = 0.14f),
     ActiveBar = Color(0xFF7DA2FF),
-    WarningText = Color(0xFFE0A84A),
-    AccentWash = Color(0xFF1E2A44),
+    WarningText = Color(0xFFE6B055),
+    AccentWash = Color(0xFF1C2A47),
     AccentMuted = Color(0xFF9DB8FF),
     ErrorText = Color(0xFFFF7A7A),
-    Ink3 = Color(0xFF6F7A88),
-    Fill = Color(0xFF222934),
+    Ink3 = Color(0xFF8692A2),
+    Fill = Color(0xFF212B38),
     Record = Color(0xFFFF6B6F),
     WarningTint = Color(0xFF3A2E17),
+    SuccessText = Color(0xFF63C78A),
 )
 
 /**
@@ -143,34 +146,35 @@ val DarkColors = PrimeMinutesColors(
  */
 val LightColors = PrimeMinutesColors(
     isDark = false,
-    // Redesign P2 (cool slate, blue accent): ink #16202E on #F8FAFC (16:1), accent #2F5BD3 (6.3:1 on white).
-    Sky = Color(0xFF2F5BD3),        // the ONE action colour
-    Indigo = Color(0xFF2F5BD3),
+    // Redesign P2 (cool slate, blue accent): ink #16202E on #F8FAFC (16:1), accent #2952C8 (6.7:1 on white).
+    Sky = Color(0xFF2952C8),        // the ONE action colour
+    Indigo = Color(0xFF2952C8),
     Slate900 = Color(0xFFF8FAFC),   // bg
     Slate800 = Color(0xFFFFFFFF),   // raised (sheets, grouped blocks)
-    Slate700 = Color(0xFFE3E7EC),   // inactive tracks / disabled fills
+    Slate700 = Color(0xFFDCE2EA),   // inactive tracks / disabled fills
     Slate600 = Color(0xFFB8C0CB),   // borders
-    Slate400 = Color(0xFF5B6573),   // ink2 (meta) — 6:1
+    Slate400 = Color(0xFF525D6B),   // ink2 (meta) — 6:1
     Slate200 = Color(0xFF16202E),   // ink
     OnBrand = Color.White,
     OnBrandMuted = Color.White.copy(alpha = 0.80f),
     OnBrandFaint = Color.White.copy(alpha = 0.45f),
-    BrandGradient = Brush.linearGradient(listOf(Color(0xFF2F5BD3), Color(0xFF2F5BD3))),
+    BrandGradient = Brush.linearGradient(listOf(Color(0xFF2952C8), Color(0xFF2952C8))),
     Slate900Grad = Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFF8FAFC))),
     PanelSurface = Color(0xFFFFFFFF),
-    InsetSurface = Color(0xFFEEF1F5),
-    Hairline = Color(0xFFE3E7EC),
-    ActiveTint = Color(0xFF2F5BD3).copy(alpha = 0.10f),
-    ActiveBar = Color(0xFF2F5BD3),
-    WarningText = Color(0xFF8A5A12),
-    AccentWash = Color(0xFFE6ECFA),
-    AccentMuted = Color(0xFF2F5BD3),
+    InsetSurface = Color(0xFFEEF2F6),
+    Hairline = Color(0xFFDCE2EA),
+    ActiveTint = Color(0xFF2952C8).copy(alpha = 0.10f),
+    ActiveBar = Color(0xFF2952C8),
+    WarningText = Color(0xFF945D0A),
+    AccentWash = Color(0xFFE8EEFB),
+    AccentMuted = Color(0xFF2952C8),
     ErrorText = Color(0xFFB3261E),
-    Ink3 = Color(0xFF8A94A3),
-    Fill = Color(0xFFEEF1F5),
-    Record = Color(0xFFE5484D),
+    Ink3 = Color(0xFF647080),
+    Fill = Color(0xFFEEF2F6),
+    Record = Color(0xFFC9353B),
     WarningTint = Color(0xFFFBF1DF),
     OnSky = Color.White,
+    SuccessText = Color(0xFF1E7A46),
 )
 
 /**
@@ -210,6 +214,7 @@ val EinkColors = PrimeMinutesColors(
     Fill = Color(0xFFF2F2F2),
     Record = Color(0xFFB00020),
     WarningTint = Color(0xFFFFFFFF),
+    SuccessText = Color(0xFF000000),
 )
 
 /** Ambient palette. Defaults to dark so previews / stray reads outside [PrimeMinutesTheme] still resolve. */
@@ -371,15 +376,16 @@ object Spacing {
  * NOTE: `MaterialTheme.shapes.*` is @Composable, so it cannot back a top-level `val`. Keep
  * these as plain dp and construct shapes at the call site via `MaterialTheme.shapes.*`.
  */
+/** Five tiers: 4 / 6 / 12 / 16 / 24 (plus pills). */
 object Radius {
     /** Speaker / note-type tag. */
-    val Tag = 6.dp
+    val Tag = 4.dp
     val Chip = 6.dp
-    val Card = 10.dp
-    val Dialog = 12.dp
+    val Card = 12.dp
+    val Dialog = 16.dp
     /** Grouped block: the queue bar, a settings group. */
-    val Group = 14.dp
-    val Sheet = 14.dp
+    val Group = 16.dp
+    val Sheet = 16.dp
     /** Bottom sheet top corners. */
     val BottomSheet = 24.dp
 }
@@ -395,7 +401,9 @@ private val PrimeMinutesShapes = Shapes(
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun PrimeMinutesTheme(themeMode: ThemeMode = ThemeMode.AUTO, fontScale: Float = 1f, dynamicColor: Boolean = false, content: @Composable () -> Unit) {
+fun PrimeMinutesTheme(themeMode: ThemeMode = ThemeMode.AUTO, fontScale: Float = 1f, dynamicColor: Boolean = false,
+                      /** BCP-47 tag of the Han script of generated text: picks the CJK glyph forms even under an English UI. */
+                      hanLang: String = "zh-Hant-TW", content: @Composable () -> Unit) {
     val dark = when (themeMode) {
         ThemeMode.AUTO -> isSystemInDarkTheme()
         ThemeMode.DARK -> true
@@ -440,7 +448,9 @@ fun PrimeMinutesTheme(themeMode: ThemeMode = ThemeMode.AUTO, fontScale: Float = 
         // The text-size setting scales the typography, not LocalDensity: dialogs and sheets open in their
         // own windows, which re-provide the window's density but inherit the MaterialTheme.
         val base = androidx.compose.material3.Typography()
-        val typography = remember(fontScale) { if (fontScale == 1f) base else base.scaled(fontScale) }
+        val typography = remember(fontScale, hanLang) {
+            (if (fontScale == 1f) base else base.scaled(fontScale)).localized(androidx.compose.ui.text.intl.LocaleList(hanLang))
+        }
         MaterialTheme(colorScheme = schemeFor(pal), shapes = PrimeMinutesShapes, typography = typography) {
             val ripple = androidx.compose.material3.LocalRippleConfiguration.current
             CompositionLocalProvider(
@@ -573,3 +583,14 @@ private fun androidx.compose.material3.Typography.scaled(f: Float) = copy(
     bodyLarge = bodyLarge.scaled(f), bodyMedium = bodyMedium.scaled(f), bodySmall = bodySmall.scaled(f),
     labelLarge = labelLarge.scaled(f), labelMedium = labelMedium.scaled(f), labelSmall = labelSmall.scaled(f),
 )
+
+private fun androidx.compose.material3.Typography.localized(l: androidx.compose.ui.text.intl.LocaleList): androidx.compose.material3.Typography {
+    fun androidx.compose.ui.text.TextStyle.l() = copy(localeList = l)
+    return copy(
+        displayLarge = displayLarge.l(), displayMedium = displayMedium.l(), displaySmall = displaySmall.l(),
+        headlineLarge = headlineLarge.l(), headlineMedium = headlineMedium.l(), headlineSmall = headlineSmall.l(),
+        titleLarge = titleLarge.l(), titleMedium = titleMedium.l(), titleSmall = titleSmall.l(),
+        bodyLarge = bodyLarge.l(), bodyMedium = bodyMedium.l(), bodySmall = bodySmall.l(),
+        labelLarge = labelLarge.l(), labelMedium = labelMedium.l(), labelSmall = labelSmall.l(),
+    )
+}

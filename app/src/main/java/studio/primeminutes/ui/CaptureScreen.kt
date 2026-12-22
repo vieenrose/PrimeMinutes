@@ -1,5 +1,6 @@
 package studio.primeminutes.ui
 
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
@@ -141,7 +142,10 @@ fun CaptureScreen(
         keepOnView.keepScreenOn = isRecording
         onDispose { keepOnView.keepScreenOn = false }
     }
+    // Recording without models: nothing is listening to the words yet, and no AI is loading.
+    val offline = notice == stringResource(R.string.capture_offline_banner)
     val ctx = LocalContext.current
+    val summarizes = remember { studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(ctx)) }
     var metersPinned by remember { mutableStateOf(studio.primeminutes.core.config.ThemeStore.loadCaptureMeters(ctx)) }
     val landscape = studio.primeminutes.ui.components.rememberIsLandscape()
     // The list position and the follow flag live here, above the portrait/landscape branches, so a
@@ -169,7 +173,7 @@ fun CaptureScreen(
     ) {
         // Before the first words (no transcript yet) the pill says what is happening — e.g. models
         // loading — instead of a clock nobody is waiting on (iOS shows the status the same way).
-        val pillStatus = notice?.takeIf { it.isNotBlank() && utterances.isEmpty() }
+        val pillStatus = notice?.takeIf { it.isNotBlank() && utterances.isEmpty() && !offline }
         val onSearch = if (search.isOpen || utterances.isEmpty()) null else ({ search.open(follow.value); follow.value = false })
         CaptureTopBar(isRecording, recSeconds, pillStatus, metersPinned, onBack, onSearch) {
             metersPinned = !metersPinned
@@ -183,7 +187,7 @@ fun CaptureScreen(
                         WaveformStrip(micLevel, isRecording)
                         Spacer(Modifier.weight(1f))
                         if (!typing) {
-                            agent?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
+                            agent?.takeIf { summarizes && !offline }?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
                             CaptureButtons(isRecording, onNextTalk, onStop)
                         }
                     }
@@ -198,7 +202,7 @@ fun CaptureScreen(
                 Spacer(Modifier.height(Spacing.sm))
                 TranscriptPanel(utterances, stable, notice, listState, follow, search, found, closeSearch)
                 if (!typing) {
-                    agent?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
+                    agent?.takeIf { summarizes && !offline }?.let { AgentLine(it, utterances, onOpenAgent, summaryPhase, partIndex, readerDeferred) }
                     CaptureButtons(isRecording, onNextTalk, onStop)
                 }
                 Spacer(Modifier.height(Spacing.sm))
@@ -299,7 +303,7 @@ private fun WaveformStrip(micLevel: Float, active: Boolean) {
     val pal = LocalPrimeMinutesPalette.current
     val mod = Modifier.fillMaxWidth().height(40.dp).semantics { invisibleToUser() }
     if (!EinkPolicy.motionAllowed(pal)) {
-        Box(mod, contentAlignment = Alignment.Center) { MicLevelBars(micLevel, pal.Sky, scale = 2f) }
+        Box(mod, contentAlignment = Alignment.Center) { MicLevelBars(micLevel, pal.Record, scale = 2f) }
         return
     }
     val level = androidx.compose.runtime.rememberUpdatedState(micLevel)
@@ -312,7 +316,7 @@ private fun WaveformStrip(micLevel: Float, active: Boolean) {
             kotlinx.coroutines.delay(50)
         }
     }
-    val color = pal.Sky
+    val color = pal.Record
     Canvas(mod) {
         val n = head
         val slot = size.width / WAVE_BARS
@@ -394,7 +398,7 @@ private fun ColumnScope.TranscriptPanel(
     ) {
         if (utterances.isEmpty()) {
             Column(Modifier.fillMaxSize().padding(Spacing.lg), verticalArrangement = Arrangement.Top) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (notice != stringResource(R.string.capture_offline_banner)) Row(verticalAlignment = Alignment.CenterVertically) {
                     if (EinkPolicy.motionAllowed(pal)) {
                         CircularProgressIndicator(Modifier.size(14.dp), color = pal.Slate400, strokeWidth = 2.dp)
                         Spacer(Modifier.width(Spacing.sm))
@@ -557,6 +561,23 @@ private fun CaptureButtons(
     val pal = LocalPrimeMinutesPalette.current
     // Both buttons end a capture: felt parity with iOS (record switch `toggle`, saved meeting `success`).
     val haptics = LocalHapticFeedback.current
+    // The first "Split & next" says what it does before doing it (it ends the current recording).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val hints = remember { context.getSharedPreferences("ui_hints", android.content.Context.MODE_PRIVATE) }
+    var confirmSplit by remember { mutableStateOf(false) }
+    if (confirmSplit) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmSplit = false },
+        title = { Text(stringResource(R.string.capture_next_talk)) },
+        text = { Text(stringResource(R.string.split_next_hint)) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                confirmSplit = false
+                hints.edit().putBoolean("split_next_seen", true).apply()
+                haptics.toggleOn(); onNextTalk()
+            }, modifier = Modifier.testTag("split-confirm")) { Text(stringResource(R.string.capture_next_talk)) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmSplit = false }) { Text(stringResource(R.string.cancel)) } },
+    )
     Row(
         Modifier.fillMaxWidth().padding(top = Spacing.sm),
         verticalAlignment = Alignment.Top,
@@ -564,7 +585,9 @@ private fun CaptureButtons(
         // ⏭ Next talk — quiet: auto-save this capture, defer its processing, roll into the next one.
         Box(Modifier.weight(1f).height(72.dp), contentAlignment = Alignment.Center) {
             OutlinedButton(
-                onClick = { haptics.toggleOn(); onNextTalk() },
+                onClick = {
+                    if (hints.getBoolean("split_next_seen", false)) { haptics.toggleOn(); onNextTalk() } else confirmSplit = true
+                },
                 enabled = isRecording,
                 border = androidx.compose.foundation.BorderStroke(1.dp, pal.Hairline),
                 contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm),

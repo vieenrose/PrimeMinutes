@@ -58,6 +58,9 @@ internal class QueueRunner(
             // item is stuck (e.g. sidecar write failing on a full disk). Break instead of spinning.
             if (ids == lastLap) break
             lastLap = ids
+            // Missing models that may not be fetched now (no consent, offline): the items wait.
+            val models = studio.primeminutes.core.models.ModelManager(ctx)
+            if (!host.speechModelReachable(models, cfgAll.asrLatencyMs)) break
 
             // --- Pass 1: ASR + diarization per item; transcript → sidecar; item stays queued. ---
             for (id in ids) {
@@ -96,6 +99,9 @@ internal class QueueRunner(
                     // A terminally failed item must not wedge the queue — drop it and continue; its
                     // capture stays safe (RECORDED) in the library for a manual retry. Surface it
                     // via a NOTIFICATION (the user may be elsewhere), not an UNTAGGED Status.
+                    // The speech models could not be had (offline, disk full): every item waits for them.
+                    if (t is studio.primeminutes.core.models.ModelManager.DownloadFailed ||
+                        t is studio.primeminutes.core.models.ModelManager.InsufficientStorage) break
                     Log.w("TranscriptionService", "queue item $id failed terminally", t)
                     host.notifyItemFailed(entry.title ?: SessionLibrary.defaultTitle(ctx, entry.createdAt))
                     ProcessingQueue.remove(ctx, id)
@@ -111,6 +117,7 @@ internal class QueueRunner(
             // abortQueueRead): the item stays queued with its sidecar, so Resume is reader-only. ---
             val toSummarize = ProcessingQueue.ids(ctx)
             if (toSummarize.isEmpty()) continue
+            if (!host.readerReachable(models)) break
             for (id in toSummarize) {
                 val entry = SessionLibrary.byId(ctx, id)
                 if (entry == null || entry.status == SessionLibrary.Status.DONE || !entry.wavFile.exists()) {

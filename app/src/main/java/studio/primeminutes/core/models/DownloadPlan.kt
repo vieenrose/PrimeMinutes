@@ -36,10 +36,13 @@ object DownloadPlan {
     /** Before a recording or an import: ask only for what it cannot run without. */
     fun decide(consent: Consent, unmetered: Boolean, pending: Pending): Action = when {
         pending.blocking <= 0L -> Action.PROCEED
-        consent == Consent.ANY_NETWORK -> Action.PROCEED
-        consent == Consent.WIFI_ONLY && unmetered -> Action.PROCEED
+        allows(consent, unmetered) -> Action.PROCEED
         else -> Action.ASK
     }
+
+    /** The user agreed to model downloads on the current network. */
+    fun allows(consent: Consent, unmetered: Boolean): Boolean =
+        consent == Consent.ANY_NETWORK || consent == Consent.WIFI_ONLY && unmetered
 
     /** A background prefetch may run: consent given for the current network. A model upgrade alone
      *  (the old model still works) waits for Wi-Fi whatever the consent: it is GBs nobody waits for. */

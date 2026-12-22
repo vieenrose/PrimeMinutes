@@ -1,5 +1,9 @@
 package studio.primeminutes.ui.components
 
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.background
@@ -20,6 +24,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import studio.primeminutes.R
+import studio.primeminutes.core.models.DownloadFailureReason
 import studio.primeminutes.core.models.ModelPrefetch
 import studio.primeminutes.core.models.SizeFormat
 import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
@@ -53,7 +58,7 @@ fun ModelDownloadCard(status: ModelPrefetch.Status, onCancel: () -> Unit, modifi
                 Text(stringResource(when (pt.kind) { "asr" -> R.string.dl_part_speech; "ask" -> R.string.dl_part_ask; else -> R.string.dl_part_reader }),
                     color = pal.Slate200, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 Text(if (pt.fraction >= 1f) stringResource(R.string.dl_part_done) else "${(pt.fraction * 100).toInt()}% · ${SizeFormat.bytes(pt.bytes)}",
-                    color = if (pt.fraction >= 1f) studio.primeminutes.ui.theme.PrimeMinutesPalette.Success else pal.Slate400,
+                    color = if (pt.fraction >= 1f) pal.SuccessText else pal.Slate400,
                     style = MaterialTheme.typography.labelSmall)
             }
             androidx.compose.material3.LinearProgressIndicator(progress = { pt.fraction }, color = pal.Sky, trackColor = pal.Slate700,
@@ -72,11 +77,20 @@ fun ModelDownloadCard(status: ModelPrefetch.Status, onCancel: () -> Unit, modifi
 fun ModelDownloadError(modifier: Modifier = Modifier) {
     val pal = LocalPrimeMinutesPalette.current
     val err by ModelPrefetch.error.collectAsState()
-    err?.let { msg ->
-        Row(modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(pal.Fill).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(msg, color = pal.WarningText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = { ModelPrefetch.dismissError() }) { Text(stringResource(R.string.dl_error_dismiss)) }
+    val ctx = LocalContext.current
+    err?.let { failure ->
+        Column(modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(pal.Fill).padding(start = 12.dp, end = 4.dp, top = 8.dp)) {
+            Text(failure.text(LocalContext.current.resources), color = pal.WarningText, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(end = Spacing.sm).testTag("model-download-error"))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { ModelPrefetch.dismissError() }) { Text(stringResource(R.string.dl_error_dismiss)) }
+                if (failure.reason == DownloadFailureReason.STORAGE) TextButton(onClick = {
+                    runCatching { ctx.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }) { Text(stringResource(R.string.dl_open_storage)) }
+                TextButton(onClick = { ModelPrefetch.dismissError(); ModelPrefetch.maybeStart(ctx, userAsked = true) }) {
+                    Text(stringResource(R.string.dl_retry))
+                }
+            }
         }
     }
 }

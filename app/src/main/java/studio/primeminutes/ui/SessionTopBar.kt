@@ -26,12 +26,14 @@ import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.Title
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ContentCopy
@@ -99,6 +101,7 @@ fun SessionTopBar(
     onSearch: () -> Unit,
     canReTranscribe: Boolean, onReTranscribe: () -> Unit,
     canReSummarize: Boolean, onReSummarize: () -> Unit,
+    adjustingSpeakers: Boolean = false, onAdjustSpeakers: (() -> Unit)? = null,
     /** An interrupted run left a checkpoint: continue it instead of starting over. */
     canResume: Boolean = false, onResume: () -> Unit = {},
     canExport: Boolean,
@@ -195,6 +198,7 @@ fun SessionTopBar(
                     canResume, onResume,
                     canExport, onSettings, onAskMeeting, onShare,
                     onRename, onCopySummary, onEditSummary, onDelete,
+                    adjustingSpeakers, onAdjustSpeakers,
                 )
             },
             windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
@@ -305,6 +309,8 @@ private fun OverflowMenu(
     onCopySummary: (() -> Unit)? = null,
     onEditSummary: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    adjustingSpeakers: Boolean = false,
+    onAdjustSpeakers: (() -> Unit)? = null,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     var open by remember { mutableStateOf(false) }
@@ -330,6 +336,12 @@ private fun OverflowMenu(
             if (canReSummarize) DropdownMenuItem(leadingIcon = { Icon(Icons.Filled.Summarize, null, Modifier.size(18.dp)) },
                 text = { Text(stringResource(R.string.re_summarize)) }, onClick = pick(onReSummarize))
             if (canResume || canReTranscribe || canReSummarize) HorizontalDivider()
+            if (onAdjustSpeakers != null) {
+                DropdownMenuItem(leadingIcon = { Icon(Icons.Filled.UnfoldMore, null, Modifier.size(18.dp)) },
+                    text = { Text(stringResource(if (adjustingSpeakers) R.string.menu_adjust_speakers_done else R.string.menu_adjust_speakers)) },
+                    onClick = pick(onAdjustSpeakers), modifier = Modifier.testTag("menu-adjust-speakers"))
+                HorizontalDivider()
+            }
             if (onAskMeeting != null) {
                 DropdownMenuItem(leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, Modifier.size(18.dp)) },
                     text = { Text(stringResource(R.string.ask_meeting_title)) }, onClick = pick(onAskMeeting),
@@ -354,36 +366,9 @@ private fun OverflowMenu(
     }
 }
 
-/** Summary · Transcript session tabs: the M3 primary TabRow (indicator under the selected tab). */
-@Composable
-fun SessionTabs(selected: Int, onSelect: (Int) -> Unit) {
-    val pal = LocalPrimeMinutesPalette.current
-    val labels = listOf(
-        stringResource(R.string.tab_summary),
-        stringResource(R.string.tab_transcript),
-    )
-    androidx.compose.material3.PrimaryTabRow(
-        selectedTabIndex = selected,
-        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-        containerColor = Color.Transparent,
-        contentColor = pal.Sky,
-        divider = { androidx.compose.material3.HorizontalDivider(color = pal.Hairline) },
-    ) {
-        labels.forEachIndexed { i, label ->
-            androidx.compose.material3.Tab(
-                selected = i == selected,
-                onClick = { onSelect(i) },
-                selectedContentColor = pal.Sky,
-                unselectedContentColor = pal.Slate400,
-                text = { Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) },
-            )
-        }
-    }
-}
-
 
 /**
- * Redesign: the meeting's segmented control 摘要 / 筆記 n / 逐字稿 — a fill track with a raised
+ * Redesign: the meeting's segmented control 摘要 / 逐字稿 — a fill track with a raised
  * selected segment. Each segment is a [Role.Tab] with its selected state (TalkBack: "tab, selected").
  */
 @Composable
@@ -396,7 +381,7 @@ fun SessionSegmented(selected: Int, labels: List<String>, onSelect: (Int) -> Uni
         labels.forEachIndexed { i, label ->
             val on = i == selected
             Box(
-                Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(9.dp))
+                Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(9.dp))
                     .background(if (on) (if (pal.isDark) pal.Slate700 else pal.Slate800) else Color.Transparent)
                     .then(if (on && !pal.isDark) Modifier.border(1.dp, pal.Hairline, RoundedCornerShape(9.dp)) else Modifier)
                     .selectable(selected = on, role = Role.Tab, onClick = { onSelect(i) })

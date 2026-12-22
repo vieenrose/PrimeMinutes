@@ -222,12 +222,10 @@ import studio.primeminutes.data.SpeakerEdits
 import studio.primeminutes.data.SpeakerName
 import studio.primeminutes.data.computeDiarizationStats
 import androidx.compose.ui.graphics.SolidColor
-import studio.primeminutes.data.speakerColor
 import studio.primeminutes.data.speakerColorOn
 import studio.primeminutes.service.TranscriptionService
 import studio.primeminutes.ui.AddSourceSheet
 import studio.primeminutes.ui.CaptureScreen
-import studio.primeminutes.ui.SessionTabs
 import studio.primeminutes.ui.SessionTopBar
 import studio.primeminutes.ui.StudioScreen
 import studio.primeminutes.ui.ConfigSheet
@@ -356,7 +354,6 @@ class MainActivity : ComponentActivity() {
         // icon colours follow the app theme (PrimeMinutesTheme), not the system dark mode.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        maybeRequestNotifications()
         // First launch (and after an update / on a new SoC): measure how many threads this phone scales to.
         if (!studio.primeminutes.service.RunRegistry.pipelineActive) lifecycleScope.launch {
             runCatching { studio.primeminutes.core.hw.BackendBench.settleCrash(applicationContext, studio.primeminutes.core.hw.HwInfo.benchKey(applicationContext)) }
@@ -425,7 +422,14 @@ class MainActivity : ComponentActivity() {
                     android.content.res.Configuration(realConfig).also { it.setLocales(localized.resources.configuration.locales) }
                 },
             ) {
-                PrimeMinutesTheme(themeMode, fontScale, dynamicColor) {
+                // The script generated text is written in (an English UI keeps the one in use).
+                val hanLang = remember(langCode) {
+                    val current = studio.primeminutes.core.config.SummaryScript.fromId(
+                        studio.primeminutes.core.config.ConfigStore.load(this@MainActivity).summaryScript)
+                    val script = studio.primeminutes.core.config.AppLanguage.scriptFor(langCode, current)
+                    if (script == studio.primeminutes.core.config.SummaryScript.SIMPLIFIED) "zh-Hans-CN" else "zh-Hant-TW"
+                }
+                PrimeMinutesTheme(themeMode, fontScale, dynamicColor, hanLang) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         if (!studio.primeminutes.core.power.CpuSupport.hasDotProd) {
                             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -486,6 +490,7 @@ class MainActivity : ComponentActivity() {
 
     private fun startRecording(gen: Int) {
         maybeAskBatteryExemption()   // a meeting recording is a long job by nature
+        maybeRequestNotifications()  // asked when first needed, never at launch
         ContextCompat.startForegroundService(
             this,
             Intent(this, TranscriptionService::class.java).setAction(TranscriptionService.ACTION_RECORD)
@@ -503,6 +508,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startTranscription(uri: Uri, gen: Int) {
+        maybeRequestNotifications()
         lifecycleScope.launch {
             val sec = withContext(Dispatchers.IO) { probeSeconds(uri) }
             if (sec >= LONG_JOB_SEC) maybeAskBatteryExemption()
@@ -1126,6 +1132,35 @@ private fun TranscribeScreen(
             else { dlUnmetered = unmetered; dlAsk = p to action }
         }
     }
+    // PM-03: meetings recorded before the models arrived wait in the queue. It starts when they do,
+    // and a download that needs consent is asked for after the recording, never in front of it.
+    var speechReady by remember { mutableStateOf(true) }
+    var modelsReady by remember { mutableStateOf(true) }
+    var seenQueued by remember { mutableStateOf(-1) }
+    LaunchedEffect(s.config.asrLatencyMs, s.config.llmModelId, s.running, s.isRecording, s.recentsVersion, prefetching == null) {
+        val (speech, all, queued) = withContext(Dispatchers.IO) {
+            val mm = ModelManager(context)
+            val speech = mm.asrReady(s.config.asrLatencyMs)
+            val summarizes = LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context))
+            Triple(speech, speech && (!summarizes || mm.llmReady(mm.readerSpec(s.config.llmModelId))),
+                studio.primeminutes.core.library.ProcessingQueue.size(context))
+        }
+        val arrived = speech && !speechReady || all && !modelsReady
+        speechReady = speech
+        modelsReady = all
+        val idle = !s.running && !s.isRecording
+        if (arrived && idle && queued > 0) onProcessQueue()
+        // The first look is the launch's: its own prompt below covers it.
+        if (seenQueued < 0) seenQueued = queued
+        else if (idle && !all && queued > seenQueued && dlAsk == null) {
+            seenQueued = queued
+            val p = withContext(Dispatchers.IO) { ModelPrefetch.pending(context) }
+            val unmetered = ModelPrefetch.unmetered(context)
+            if (DownloadPlan.decide(ModelPrefetch.consent(context), unmetered, p) == DownloadPlan.Action.ASK) {
+                dlUnmetered = unmetered; dlAsk = p to null
+            }
+        } else if (idle) seenQueued = queued
+    }
     /** A downloaded podcast / YouTube item, tapped: processed now, or after the job that runs (one at a time). */
     fun processDownloaded(e: SessionLibrary.Entry) {
         if (RunRegistry.busy || vm.now.isRecording) {
@@ -1153,6 +1188,10 @@ private fun TranscribeScreen(
     dlAsk?.let { (p, action) ->
         DownloadConsentDialog(
             pending = p, unmetered = dlUnmetered,
+            askBytes = studio.primeminutes.core.ask.AskEngine.askSpec(context)
+                .takeIf { s.config.askEnabled && !s.config.askOnV6 && !ModelManager(context).llmReady(it) &&
+                    studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) }
+                ?.totalBytes ?: 0L,
             summarize = studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)),
             onNow = {
                 dlAsk = null
@@ -1281,7 +1320,8 @@ private fun TranscribeScreen(
         if (granted) vm.beginRecording()
         else vm.notify(currentResources.getString(R.string.mic_permission_required))
     }
-    fun requestRecord() = withModels {
+    // Never gated on the models: the meeting is recorded at once and waits in the queue for them.
+    fun requestRecord() {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         if (granted) vm.beginRecording() else recordPermission.launch(Manifest.permission.RECORD_AUDIO)
@@ -1334,7 +1374,9 @@ private fun TranscribeScreen(
         } else i
     } }
 
-    LaunchedEffect(s.sessionGen) { sessTab = if (s.summary != null) 0 else 2 }
+    val summarizes = remember { studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) }
+    // Below the RAM gate there is no summary to land on: the transcript.
+    LaunchedEffect(s.sessionGen) { sessTab = if (s.summary != null && summarizes) 0 else 2 }
     val utterances = s.utterances
     val stats = computeDiarizationStats(utterances)
     // Landscape uses a two-pane layout: title/summary/stats move to a left overview pane.
@@ -1399,10 +1441,17 @@ private fun TranscribeScreen(
     // Note10+, the passes themselves 40 ms): load it while the user types, as the Studio search box does.
     LaunchedEffect(s.searchActive) { if (s.searchActive && searchModelReady && !s.running) EmbedHost.preload(context, 2) }
     // The open meeting as a library entry (the in-meeting Ask's scope); null for a file opened from outside.
+    // A meeting on screen with its result is read (the library's "Unread" filter).
+    LaunchedEffect(s.screen, s.libraryDir, s.recentsVersion, s.running) {
+        val dir = s.libraryDir ?: return@LaunchedEffect
+        if (s.screen == Screen.Session && !s.running &&
+            withContext(Dispatchers.IO) { SessionLibrary.markOpened(dir) }) vm.bumpRecents()
+    }
     val meetingEntry by produceState<SessionLibrary.Entry?>(null, s.libraryDir, s.recentsVersion) {
         value = s.libraryDir?.let { d -> withContext(Dispatchers.IO) { SessionLibrary.byId(context, d.name) } }
     }
-    val askMeetingAvailable = s.config.askEnabled && askModelReady && meetingEntry != null && utterances.isNotEmpty()
+    // Below the RAM gate the entry stays: tapping it says why Ask is missing and offers the transcript search.
+    val askMeetingAvailable = s.config.askEnabled && (askModelReady || !summarizes) && meetingEntry != null && utterances.isNotEmpty()
     fun pickResult(r: studio.primeminutes.core.embed.MeetingSearch.Result) {
         resultsOpen = false
         searchMatches.indexOf(r.line).takeIf { it >= 0 }?.let { matchPos = it }
@@ -1480,12 +1529,10 @@ private fun TranscribeScreen(
 
     // The utterance list — shared by the portrait (single column) and landscape (right pane) layouts.
     val speakerIds = utterances.mapNotNull { it.speaker }.distinct().sorted()
+    // Boundary handles are out of the way while reading; ⋮ or a line's long-press shows them.
+    var showSeams by remember(s.sessionGen) { mutableStateOf(false) }
+    val canAdjustSpeakers = !s.running && speakerIds.size > 1
     val transcriptItems: LazyListScope.() -> Unit = {
-        if (utterances.isNotEmpty()) {
-            item(key = "pipeline-note") {
-                TranscriptPipelineNote(asr = asrDisplay, diarization = diarizationDisplay)
-            }
-        }
         items(count = utterances.size, key = { utterances[it].index }) { idx ->
             val u = utterances[idx]
             // Consecutive utterances from the same speaker read as one turn: only the
@@ -1493,7 +1540,7 @@ private fun TranscribeScreen(
             val speakerChanged = idx == 0 || utterances[idx - 1].speaker != u.speaker
             // A seam handle between two speakers (finished transcripts only: live lines still move).
             val seam = !s.running && idx > 0 && speakerChanged && u.speaker != null && utterances[idx - 1].speaker != null
-            if (seam) {
+            if (seam && showSeams) {
                 val a = utterances[idx - 1].speaker!!; val b = u.speaker!!
                 studio.primeminutes.ui.SpeakerSeam(
                     Color(speakerColorOn(a, pal.isDark)), Color(speakerColorOn(b, pal.isDark)),
@@ -1523,7 +1570,8 @@ private fun TranscribeScreen(
                 // A merge relabels every line of a speaker: confirmed first, then offered for Undo.
                 onMergeSpeaker = { target -> u.speaker?.let { mergeAsk = it to target } },
                 onSplitLine = if (!s.running && studio.primeminutes.data.BoundaryEdits.tokenize(u.text).size > 1) ({ splitLineAt = idx }) else null,
-                topPadding = if (seam) 0.dp else null,
+                topPadding = if (seam && showSeams) 0.dp else null,
+                onAdjustSpeakers = if (canAdjustSpeakers && !showSeams) ({ showSeams = true }) else null,
                 // Like the seams: a run rewrites the lines, so a move/merge/edit made now would be lost.
                 editable = !s.running,
             )
@@ -1593,6 +1641,21 @@ private fun TranscribeScreen(
             studio.primeminutes.ui.LocalSpeakerNames provides utterances.mapNotNull { it.speaker }.toSet().associateWith { unbreakable(speakerLabel(it)) },
         ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // An English meeting summarised in Chinese: say so once, and where English answers are.
+            val hints = remember { context.getSharedPreferences("ui_hints", android.content.Context.MODE_PRIVATE) }
+            val bannerKey = "en_banner_" + (s.libraryDir?.name ?: s.sessionGen.toString())
+            var bannerDismissed by remember(bannerKey) { mutableStateOf(hints.getBoolean(bannerKey, false)) }
+            val english = remember(s.utterances) { studio.primeminutes.core.library.SpeechCheck.mostlyEnglish(s.utterances.map { it.text }) }
+            if (english && s.summary != null && !bannerDismissed) Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(pal.Fill).padding(start = Spacing.md).testTag("summary-english-notice"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.summary_english_notice), style = MaterialTheme.typography.bodyMedium, color = pal.Slate200,
+                    modifier = Modifier.weight(1f).padding(vertical = Spacing.md))
+                IconButton(onClick = { bannerDismissed = true; hints.edit().putBoolean(bannerKey, true).apply() }) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_dismiss), tint = pal.Slate400)
+                }
+            }
             // A podcast / YouTube item still downloading: its download, and what can be done about it.
             dlEntry?.takeIf { it.download != null }?.let { e ->
                 studio.primeminutes.ui.ItemDownloadCard(
@@ -1694,7 +1757,7 @@ private fun TranscribeScreen(
                     }
                 } else {
                     Text(
-                        if (utterances.isEmpty()) stringResource(R.string.status_no_speech)
+                        if (utterances.isEmpty()) stringResource(if (speechReady) R.string.status_no_speech else R.string.waiting_models_hint)
                         else if (!studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)))
                             stringResource(R.string.summary_unsupported_hint, studio.primeminutes.core.models.LlmRegistry.RC2_MIN_RAM_GB)
                         else stringResource(R.string.summary_missing_hint),
@@ -2022,7 +2085,7 @@ private fun TranscribeScreen(
                 onDownloadSearchModel = { downloadSearchModel() },
                 indexingIds = indexingIds,
                 onWatchLive = { e -> vm.watchQueueItem(e) },
-                onProcessNow = { e -> if (e.sourceOnly) processDownloaded(e) else vm.enqueueAndStart(listOf(e.id)) },
+                onProcessNow = { e -> if (e.sourceOnly) processDownloaded(e) else withModels { vm.enqueueAndStart(listOf(e.id)) } },
                 onResume = { e -> vm.resumeEntry(e) },
                 onRemoveFromQueue = { e ->
                     scope.launch { withContext(Dispatchers.IO) { ProcessingQueue.remove(context, e.id) }; vm.bumpRecents() }
@@ -2031,11 +2094,13 @@ private fun TranscribeScreen(
                 // RECORDED and queued items remain, so "Process pending" resumes them.
                 onStopProcessing = { onStop() },
                 onProcessAll = {
-                    vm.enqueueAndStart(
-                        SessionLibrary.list(context)
-                            .filter { it.status == SessionLibrary.Status.RECORDED && it.wavFile.exists() }
-                            .map { it.id },
-                    )
+                    withModels {
+                        vm.enqueueAndStart(
+                            SessionLibrary.list(context)
+                                .filter { it.status == SessionLibrary.Status.RECORDED && it.wavFile.exists() }
+                                .map { it.id },
+                        )
+                    }
                 },
                 onRename = { e, n ->
                     scope.launch { withContext(Dispatchers.IO) { SessionLibrary.rename(context, e.dir, n) }; vm.bumpRecents() }
@@ -2098,6 +2163,8 @@ private fun TranscribeScreen(
                     totalParts = s.totalPartsEst,
                     runMeta = s.summaryRunMeta,
                 )
+                // Which engines produced the transcript (not on the transcript itself: provenance, not reading).
+                if (utterances.isNotEmpty()) TranscriptPipelineNote(asr = asrDisplay, diarization = diarizationDisplay)
             }
         }
     }
@@ -2151,7 +2218,9 @@ private fun TranscribeScreen(
                 canReTranscribe = !s.running && s.audioUri != null,
                 onReTranscribe = { vm.askRerun(studio.primeminutes.session.RerunAsk.RETRANSCRIBE) },
                 // Nothing was said: no AI notes to write (the reader never runs on a silent meeting).
-                canReSummarize = s.transcriptReady && !s.running &&
+                adjustingSpeakers = showSeams,
+                onAdjustSpeakers = if (canAdjustSpeakers) ({ showSeams = !showSeams; if (showSeams) sessTab = 2 }) else null,
+                canReSummarize = summarizes && s.transcriptReady && !s.running &&
                     remember(s.utterances) { studio.primeminutes.core.library.SpeechCheck.hasSpeech(s.utterances.map { it.text }) },
                 onReSummarize = { vm.askRerun(studio.primeminutes.session.RerunAsk.RESUMMARIZE) },
                 canResume = !s.running && resumableEntry != null,
@@ -2191,7 +2260,7 @@ private fun TranscribeScreen(
                     if (isPlaying) player?.let { p -> runCatching { p.playbackParams = p.playbackParams.setSpeed(playbackSpeed) } }
                 }
                 Surface(
-                    color = pal.Slate900, tonalElevation = 0.dp, shadowElevation = 0.dp,
+                    color = pal.Slate800, tonalElevation = 0.dp, shadowElevation = 0.dp,
                     modifier = Modifier.onGloballyPositioned { playerBarPx = it.size.height },
                 ) {
                     Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
@@ -2373,7 +2442,7 @@ private fun TranscribeScreen(
                             // 目前播放: the playing line scrolled out of view → one tap brings it back.
                             val playingOffscreen by remember { derivedStateOf {
                                 val vis = listState.layoutInfo.visibleItemsInfo
-                                val target = headerCount + activeIndex + (if (utterances.isNotEmpty()) 1 else 0)
+                                val target = headerCount + activeIndex
                                 activeIndex >= 0 && vis.isNotEmpty() && (target < vis.first().index || target > vis.last().index)
                             } }
                             if (player != null && activeIndex >= 0 && playingOffscreen) NowPlayingJump(
@@ -2616,7 +2685,15 @@ private fun TranscribeScreen(
     }
     // In-meeting Ask: this meeting's excerpts only; a citation moves the transcript and player there.
     val askScope = meetingEntry
-    if (askMeeting != null && askScope != null) androidx.compose.runtime.CompositionLocalProvider(studio.primeminutes.ui.LocalScreenScript provides screenScript) {
+    val unsupportedAsk = askMeeting.takeIf { !summarizes }
+    if (unsupportedAsk != null) LaunchedEffect(unsupportedAsk) {
+        studio.primeminutes.ui.AppSnackbar.showAction(
+            resources.getString(R.string.ask_unsupported_ram, studio.primeminutes.core.models.LlmRegistry.RC2_MIN_RAM_GB),
+            resources.getString(R.string.ask_search_instead),
+        ) { search -> if (search) vm.setSearch(true, unsupportedAsk) }
+        askMeeting = null
+    }
+    if (summarizes && askMeeting != null && askScope != null) androidx.compose.runtime.CompositionLocalProvider(studio.primeminutes.ui.LocalScreenScript provides screenScript) {
         studio.primeminutes.ui.AskSheet(
             question = askMeeting ?: "", entries = listOf(askScope), scope = askScope,
             // This meeting, then its collection (or its source), then all: a citation elsewhere opens that meeting.

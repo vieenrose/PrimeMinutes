@@ -1,7 +1,6 @@
 package studio.primeminutes.ui
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -10,10 +9,33 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import studio.primeminutes.ui.theme.Radius
 
 /**
  * Minimal Markdown to [AnnotatedString] renderer for LLM summaries: bold, italic, inline
@@ -27,7 +49,7 @@ fun renderMarkdown(
     /** Seek the player to this many MILLISECONDS. Supplied only where a player exists. */
     onSeek: ((Int) -> Unit)? = null,
 ): AnnotatedString = buildAnnotatedString {
-    val lines = md.trim().lines()
+    val lines = joinHan(md.trim()).lines()
     lines.forEachIndexed { idx, raw ->
         val heading = Regex("^\\s{0,3}#{1,6}\\s+(.*)$").find(raw)
         val bullet = Regex("^(\\s*)[-*+]\\s+(.*)$").find(raw)
@@ -67,6 +89,17 @@ private val SEP_RE = Regex("""\s*[,，、;；]\s*""")
 internal fun splitAnchors(text: String): String =
     MULTI_RE.replace(text) { m -> m.groupValues[1].split(SEP_RE).joinToString(" ") { "[$it]" } }
 
+private val SPACE_BEFORE_PUNCT = Regex("""^ +(?=[。，；、！？])""")
+
+private const val HAN = "[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF]"
+private val HAN_GAP = Regex("(?<=$HAN) +(?=$HAN)")
+
+/** Drop the stray ASCII spaces a model leaves inside a Chinese run ("會 議" reads as two words). */
+internal fun joinHan(text: String): String = HAN_GAP.replace(text, "")
+
+private fun anchorSecs(g: List<String>): Int =
+    if (g[3].isNotEmpty()) g[1].toInt() * 3600 + g[2].toInt() * 60 + g[3].toInt() else g[1].toInt() * 60 + g[2].toInt()
+
 private fun AnnotatedString.Builder.appendWithAnchors(
     raw: String,
     anchorColor: Color?,
@@ -76,40 +109,43 @@ private fun AnnotatedString.Builder.appendWithAnchors(
     val text = splitAnchors(raw)
     var last = 0
     var prevAnchor = -1
-    for (m in ANCHOR_RE.findAll(text)) {
+    val matches = ANCHOR_RE.findAll(text).toList()
+    for ((n, m) in matches.withIndex()) {
+        val g = m.groupValues
+        // Two groups is m:ss; three is h:mm:ss — the format the transcript switches to past an hour.
+        val secs = anchorSecs(g)
+        var gap = text.substring(last, m.range.first)
+        // "[4:29] 。": the punctuation stays on the sentence, not after a space behind the mark.
+        if (prevAnchor >= 0) gap = gap.replace(SPACE_BEFORE_PUNCT, "")
+        last = m.range.last + 1
+        // The next mark cites the same moment: keep only that later one.
+        if (matches.getOrNull(n + 1)?.let { anchorSecs(it.groupValues) } == secs) {
+            appendInline(gap.trimEnd(' '))
+            continue
+        }
         // Raised like a footnote mark, so the space the model puts before it would only open a gap.
-        val gap = text.substring(last, m.range.first)
         if (prevAnchor >= 0 && gap.isBlank()) {
             // "[0:44] [4:09]": with the space trimmed the two labels read as one ("0:444:09").
             append('\u202F')
         } else { appendInline(gap.trimEnd(' ')); append('\u202F') }
         prevAnchor = m.range.first
         append('\u2060') // word joiner: the mark never wraps to the next line alone
-        val g = m.groupValues
-        // Two groups is m:ss; three is h:mm:ss — the format the transcript switches to past an hour.
-        val secs = if (g[3].isNotEmpty()) g[1].toInt() * 3600 + g[2].toInt() * 60 + g[3].toInt()
-                   else g[1].toInt() * 60 + g[2].toInt()
         val label = if (g[3].isNotEmpty()) "${g[1]}:${g[2]}:${g[3]}" else "${g[1]}:${g[2]}"
         withLink(
             LinkAnnotation.Clickable(
                 tag = "anchor-$secs",
                 styles = TextLinkStyles(
-                    // A superscript, like a footnote mark: the prose keeps its line rhythm, and the grey
-                    // stays clear of the speaker colours (语者 2's blue next to blue timestamps read as
-                    // one thing).
-                    // Redesign: a citation pill — 12 % tint behind SemiBold accent digits, slightly raised.
-                    style = SpanStyle(
-                        color = anchorColor, fontWeight = FontWeight.SemiBold, background = anchorColor.copy(alpha = 0.12f),
-                        fontSize = 0.68.em, baselineShift = BaselineShift(0.25f),
-                    ),
-                    pressedStyle = SpanStyle(color = anchorColor, background = anchorColor.copy(alpha = 0.28f),
-                        fontSize = 0.68.em, baselineShift = BaselineShift(0.25f)),
+                    // [CiteText] swaps the range for a rounded capsule; this is the plain-Text look.
+                    style = SpanStyle(color = anchorColor, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
                 ),
             ) { onSeek(secs * 1000) },
         ) { append('\u2009'); append(label); append('\u2009') }
-        last = m.range.last + 1
+        // Word joiner: the punctuation after a mark never starts the next line.
+        if (text.substring(last).trimStart(' ').firstOrNull()?.let { it in "。，；、！？" } == true) append('\u2060')
     }
-    appendInline(text.substring(last))
+    var tail = text.substring(last)
+    if (prevAnchor >= 0) tail = tail.replace(SPACE_BEFORE_PUNCT, "")
+    appendInline(tail)
 }
 
 /** Append text, turning inline **bold** / __bold__ / *italic* / `code` into styled spans. */
@@ -170,3 +206,55 @@ fun cleanReleaseNotes(md: String): String = md
     .joinToString("\n")
     .replace(Regex("\n{3,}"), "\n\n")
     .trim()
+
+/**
+ * A [Text] of [renderMarkdown] output whose [m:ss] links are rounded capsules (6 dp corners, 20 dp
+ * high) that seek on tap. [anchorColor] is the colour given to [renderMarkdown].
+ */
+@Composable
+fun CiteText(
+    text: AnnotatedString,
+    anchorColor: Color?,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+    onTextLayout: (TextLayoutResult) -> Unit = {},
+) {
+    val links = text.getLinkAnnotations(0, text.length).filter { (it.item as? LinkAnnotation.Clickable)?.tag?.startsWith("anchor-") == true }
+    if (anchorColor == null || links.isEmpty()) {
+        Text(text, style = style, color = color, modifier = modifier, maxLines = maxLines, overflow = overflow, onTextLayout = onTextLayout)
+        return
+    }
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val scale = MaterialTheme.typography.bodyLarge.fontSize.value / 16f
+    val chip = style.copy(fontSize = (12f * scale).sp, lineHeight = (16f * scale).sp, fontWeight = FontWeight.SemiBold,
+        fontFeatureSettings = "tnum", color = anchorColor)
+    val inline = mutableMapOf<String, InlineTextContent>()
+    val shown = buildAnnotatedString {
+        var last = 0
+        links.sortedBy { it.start }.forEachIndexed { i, range ->
+            val link = range.item as LinkAnnotation.Clickable
+            val label = text.text.substring(range.start, range.end).trim()
+            append(text.subSequence(last, range.start))
+            val id = "cite-$i"
+            appendInlineContent(id, label)
+            val size = measurer.measure(label, chip).size
+            val height = with(density) { maxOf(20.dp.toPx(), size.height.toFloat()).toSp() }
+            val width = with(density) { (size.width + 12.dp.toPx()).toSp() }
+            inline[id] = InlineTextContent(Placeholder(width, height, PlaceholderVerticalAlign.TextCenter)) {
+                Box(
+                    Modifier.fillMaxSize().clip(RoundedCornerShape(Radius.Chip)).background(anchorColor.copy(alpha = 0.12f))
+                        .clickable(role = Role.Button) { link.linkInteractionListener?.onClick(link) },
+                    contentAlignment = Alignment.Center,
+                ) { Text(label, style = chip, maxLines = 1) }
+            }
+            last = range.end
+        }
+        append(text.subSequence(last, text.length))
+    }
+    Text(shown, inlineContent = inline, style = style, color = color, modifier = modifier, maxLines = maxLines, overflow = overflow,
+        onTextLayout = onTextLayout)
+}

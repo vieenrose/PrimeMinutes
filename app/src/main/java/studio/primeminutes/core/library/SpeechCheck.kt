@@ -12,6 +12,13 @@ object SpeechCheck {
     fun hasSpeech(texts: List<String>): Boolean =
         texts.any { t -> ReaderProtocol.cleanText(t).any { it.isLetterOrDigit() } }
 
+    /** More than 60 % of the letters are ASCII: an English meeting, whose summary is nonetheless in Chinese. */
+    fun mostlyEnglish(texts: List<String>): Boolean {
+        var letters = 0; var ascii = 0
+        for (t in texts) for (c in t) if (c.isLetter()) { letters++; if (c.code < 128) ascii++ }
+        return letters > 0 && ascii * 10L > letters * 6L
+    }
+
     /** Titles a silent meeting was given before the status existed (English, Traditional and
      *  Simplified Chinese): such entries read back as no-speech. */
     val LEGACY_TITLES = setOf("No speech detected", "未偵測到語音", "未检测到语音")

@@ -41,9 +41,9 @@ object ModelPrefetch {
     private val _progress = MutableStateFlow<Float?>(null)
     /** Fraction of the prefetch done while it runs, else null. */
     val progress: StateFlow<Float?> = _progress
-    private val _error = MutableStateFlow<String?>(null)
+    private val _error = MutableStateFlow<DownloadFailure?>(null)
     /** Why the last prefetch (or the Ask model fetch) stopped for good (disk full, gone), until dismissed or a new one starts. */
-    val error: StateFlow<String?> = _error
+    val error: StateFlow<DownloadFailure?> = _error
     fun dismissError() { _error.value = null }
     /** Per-model fractions of the running prefetch (kind → bytes, fraction), in download order. */
     private val parts = java.util.LinkedHashMap<String, Part>()
@@ -68,6 +68,10 @@ object ModelPrefetch {
             DownloadPlan.Consent.valueOf(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CONSENT, null) ?: "UNSET")
         }.getOrDefault(DownloadPlan.Consent.UNSET)
 
+    /** A run nobody was asked about (a recording, the queue) may fetch a missing model now. */
+    fun mayDownload(context: Context): Boolean =
+        online(context) && DownloadPlan.allows(consent(context), unmetered(context))
+
     fun setConsent(context: Context, c: DownloadPlan.Consent) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CONSENT, c.name).apply()
     }
@@ -80,7 +84,7 @@ object ModelPrefetch {
     }.getOrDefault(false)
 
     /** Some network with internet access (metered or not). */
-    private fun online(context: Context): Boolean = runCatching {
+    internal fun online(context: Context): Boolean = runCatching {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }.getOrDefault(true)
@@ -153,7 +157,7 @@ object ModelPrefetch {
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        if (mm.isPermanent(e)) { Log.w(TAG, "prefetch stopped: ${e.message}"); _error.value = e.message; break }
+                        if (mm.isPermanent(e)) { Log.w(TAG, "prefetch stopped: ${e.message}"); _error.value = DownloadFailure.of(e); break }
                         attempt++
                         Log.w(TAG, "prefetch paused ($attempt): ${e.message}")
                         report(last, p.total, paused = true)
@@ -198,7 +202,7 @@ object ModelPrefetch {
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Ask model fetch: ${e.message}")
-                _error.value = e.message?.let { "Ask: $it" }
+                _error.value = DownloadFailure.of(e)
             } finally {
                 synchronized(parts) { parts.remove("ask") }
                 if (job?.isActive != true) report(null, 0L)

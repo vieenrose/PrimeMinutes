@@ -40,6 +40,11 @@ internal interface PipelineHost {
     fun transcriptConverter(): OpenCcConverter?
     /** Download the engine's models when missing (progress on the current run's bar). */
     suspend fun ensureEngineModels(models: ModelManager)
+    /** False when the speech model is neither on the phone nor downloadable now (offline, or no consent
+     *  to download): don't even try. */
+    fun speechModelReachable(models: ModelManager, latencyMs: Int): Boolean = true
+    /** The same for the summary model (true where this phone writes no summaries). */
+    fun readerReachable(models: ModelManager): Boolean = true
     /** The streaming ASR + diarization engine. */
     fun createEngine(models: ModelManager): LiveAsrEngine
     /** Total media duration in seconds; 0 if unknown. */
