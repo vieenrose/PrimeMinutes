@@ -109,7 +109,7 @@ fun CaptureMeters(pinned: Boolean, modifier: Modifier = Modifier) {
     val s = remember { hwSamples(ctx) }.collectAsState(initial = null).value
     // Read at each 2 s sample alongside it: free space where recordings are written, and whether the
     // system silenced our capture (another app took the mic, or the privacy toggle; API 29+).
-    val warn = s?.let { captureWarn(it, freeBytes(ctx), micSilenced(ctx)) }
+    val warn = s?.let { captureWarn(it, freeBytes(ctx), micSilenced(ctx) || studio.primeminutes.core.audio.CaptureGuard.focusLost) }
     var lastWarn by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<CaptureWarn?>(null) }
     var lastWarnAt by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     androidx.compose.runtime.LaunchedEffect(s) {
@@ -124,9 +124,7 @@ fun CaptureMeters(pinned: Boolean, modifier: Modifier = Modifier) {
     androidx.compose.foundation.layout.Column(
         modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(bg)
             .padding(horizontal = Spacing.md, vertical = Spacing.sm)
-            .semantics(mergeDescendants = true) {
-                liveRegion = if (shown != null) LiveRegionMode.Assertive else LiveRegionMode.Polite
-            },
+            .semantics(mergeDescendants = true) {},
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         shown?.let {
@@ -140,6 +138,8 @@ fun CaptureMeters(pinned: Boolean, modifier: Modifier = Modifier) {
                     CaptureWarn.LOAD -> R.string.capture_warn_load
                 }),
                 style = MaterialTheme.typography.labelMedium, color = pal.WarningText,
+                // Announced when a warning appears; the gauges below change every 2 s and stay silent.
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
             )
         }
         Row(

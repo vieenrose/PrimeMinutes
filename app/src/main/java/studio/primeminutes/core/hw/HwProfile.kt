@@ -23,6 +23,9 @@ object ThreadPolicy {
         return freqs.count { it > low }.takeIf { it > 0 } ?: freqs.size
     }
 
+    /** 2 performance + 6 efficiency cores (Exynos 1280 and the like): 2 threads decode faster than spilling onto the small ones. */
+    fun twoPlusSix(freqs: List<Long>, cores: Int): Boolean = cores == 8 && freqs.size == 8 && upperCores(freqs, cores) == 2
+
     /** Without a benchmark: the upper cores, 2..4 (the benchmark is what earns 5 or 6), never more than the phone has. */
     fun heuristic(freqs: List<Long>, cores: Int): Int = clamp(minOf(upperCores(freqs, cores), 4), cores)
 
@@ -97,7 +100,9 @@ object HwInfo {
         val p = prefs(context)
         val fresh = p.getString("benchKey", null) == key(context)
         val scores = if (fresh) parseScores(p.getString("scores", null)) else emptyMap()
-        val benched = if (fresh) p.getInt("benchThreads", 0).takeIf { it > 0 } else null
+        // On a 2+6 SoC Auto means 2, whatever the synthetic benchmark says; a manual choice still wins.
+        val little = ThreadPolicy.twoPlusSix(freqs, cores)
+        val benched = if (fresh) p.getInt("benchThreads", 0).takeIf { it > 0 }?.let { if (little) 2 else it } else null
         val capped = fresh && p.getBoolean("capped", false)
         val m = mode(context)
         val mi = android.app.ActivityManager.MemoryInfo()
@@ -105,7 +110,7 @@ object HwInfo {
         return HwProfile(
             cores = cores, upperCores = ThreadPolicy.upperCores(freqs, cores), totalRamMb = mi.totalMem shr 20,
             soc = soc, mode = m, benchThreads = benched, benchScores = scores, capped = capped,
-            threads = ThreadPolicy.resolve(m, benched, ThreadPolicy.heuristic(freqs, cores), capped, cores),
+            threads = ThreadPolicy.resolve(m, benched, if (little) 2 else ThreadPolicy.heuristic(freqs, cores), capped, cores),
         )
     }
 

@@ -3,6 +3,8 @@ package studio.primeminutes
 // The Session screen's stateless pieces (cards, player bar, timeline, transcript rows), split out of
 // MainActivity: they take state and callbacks and own no session logic.
 
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.annotation.StringRes
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -323,6 +325,8 @@ internal fun TitleCard(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = pal.Slate200,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).clickable { onBeginEdit() },
                 )
                 EditPencil(onBeginEdit)
@@ -877,8 +881,17 @@ internal fun UtteranceRow(
             LaunchedEffect(editable) { if (!editable) menuOpen = false }
             // Reading layout: a slim header line (speaker in its colour · time), then the text on the
             // full width with a CJK-friendly line height. Tap seeks; long-press opens the line menu.
+            val editAction = stringResource(R.string.cd_edit)
+            val nameAction = stringResource(R.string.speaker_name_action)
+            val splitAction = stringResource(R.string.line_split)
             Column(
-                Modifier.fillMaxWidth().then(
+                Modifier.fillMaxWidth().semantics {
+                    if (editable) customActions = listOfNotNull(
+                        CustomAccessibilityAction(editAction) { onBeginEdit(); true },
+                        utt.speaker?.let { sid -> CustomAccessibilityAction(nameAction) { onBeginSpeakerEdit(sid); true } },
+                        onSplitLine?.let { split -> CustomAccessibilityAction(splitAction) { split(); true } },
+                    )
+                }.then(
                     if (editable) Modifier.combinedClickable(
                         onClick = { onSeek(utt.startSec) },
                         onLongClick = { menuOpen = true },

@@ -124,9 +124,9 @@ object AskEngine {
 
     private val SHORT_TAG = Regex("""\[{1,2}(\d{1,3})]{1,2}""")
 
-    /** The model's `[[k]]` tags rewritten `[[entryId@sec]]`; a number no excerpt carries is left for the sheet to drop. */
+    /** The model's `[[k]]` tags rewritten `[[entryId@sec]]`; a number no excerpt carries reads `[k]`. */
     fun expandTags(answer: String, pool: List<Excerpt>, pattern: Regex = SHORT_TAG): String = dedupeTags(pattern.replace(answer) { m ->
-        pool.firstOrNull { it.k == m.groupValues[1].toInt() }?.let { "[[${it.entry.id}@${it.sec}]]" } ?: m.value
+        pool.firstOrNull { it.k == m.groupValues[1].toInt() }?.let { "[[${it.entry.id}@${it.sec}]]" } ?: "[${m.groupValues[1]}]"
     })
 
     private val LONG_TAG = Regex("""\[\[[^\[\]@]+@\d+]]""")
@@ -445,8 +445,9 @@ object AskEngine {
         } ?: routeMeetings(dense, keyword, p.routeMeetings)
         // The other meetings keep perMeeting candidates per list (the passages are in score order).
         fun trim(hs: List<LibrarySearch.Hit>) = hs.map { h -> if (h.entry.id in routed) h else h.copy(passages = h.passages.take(p.perMeeting)) }
-        val fused = fuse(trim(dense), trim(keyword), p.rrfK) { id, sid -> sid != null && personMeetings[id]?.contains(sid) == true }
-        val ranked = fused.filter { it.entry.id in routed } + fused.filter { it.entry.id !in routed }
+        val trimmed = trim(keyword)
+        val fused = fuse(trim(dense), trimmed, p.rrfK) { id, sid -> sid != null && personMeetings[id]?.contains(sid) == true }
+        val routedFirst = fused.filter { it.entry.id in routed } + fused.filter { it.entry.id !in routed }
         val t = mutex.withLock { tok ?: tokenizer(app) }
         val src = object : Transcripts {
             override fun chunks(e: SessionLibrary.Entry) = LibrarySearch.chunkRanges(e)
@@ -456,6 +457,7 @@ object AskEngine {
         }
         if (routed.isNotEmpty()) Log.d(TAG, "routed to ${routed.joinToString()}" + if (named.isNotEmpty()) " (people ${named.size})" else "")
         val speak = speakerText(app, uiLanguage)
+        val ranked = calibrate(app, entries, question, routedFirst, trimmed, p, { t.encode(speak(it)).size }, src)
         return withContext(Dispatchers.Default) { select(ranked, p, { t.encode(it).size }, src, speak).map { it.copy(prompt = speak(it)) } }
     }
 
@@ -481,7 +483,7 @@ object AskEngine {
             question, studio.primeminutes.core.people.PeopleStore.doc.value, studio.primeminutes.core.people.PeopleStore.fold(app))
         val speakers = if (named.isEmpty()) emptySet() else studio.primeminutes.core.people.PeopleRouting.meetingsOf(
             studio.primeminutes.core.people.PeopleStore.allLinks(app), named)[e.id].orEmpty()
-        val ranked = fuse(dense, keyword, p.rrfK) { _, sid -> sid != null && sid in speakers }
+        val fused = fuse(dense, keyword, p.rrfK) { _, sid -> sid != null && sid in speakers }
         val t = mutex.withLock { tok ?: tokenizer(app) }
         val src = object : Transcripts {
             override fun chunks(e: SessionLibrary.Entry) = LibrarySearch.chunkRanges(e, unindexed = true)
@@ -490,7 +492,35 @@ object AskEngine {
             }
         }
         val speak = speakerText(app, uiLanguage)
+        val ranked = calibrate(app, listOf(e), question, fused, keyword, p, { t.encode(speak(it)).size }, src)
         return withContext(Dispatchers.Default) { select(ranked, p, { t.encode(it).size }, src, speak).map { it.copy(prompt = speak(it)) } }
+    }
+
+    /**
+     * [AskRanking]'s two corrections of the fused ranking [fused]: an English question on English
+     * transcripts leads with the transcript's own matching utterances (old meetings' notes, written
+     * in Chinese, left out); otherwise the passages with the question's rare CJK name lead.
+     */
+    private suspend fun calibrate(
+        app: Context, entries: List<SessionLibrary.Entry>, question: String, fused: List<Excerpt>,
+        keyword: List<LibrarySearch.Hit>, p: Retrieval, price: (Excerpt) -> Int, src: Transcripts,
+    ): List<Excerpt> = withContext(Dispatchers.Default) {
+        if (AskRanking.englishQuestion(question)) {
+            val meetings = entries.mapNotNull { e ->
+                LibrarySearch.speakerLines(e)?.second?.map { it.text }?.takeIf(AskRanking::englishTranscript)?.let { e to it }
+            }
+            val english = meetings.map { it.first.id }.toSet()
+            val hits = AskRanking.englishSpans(question, meetings.map { it.second })
+                .mapNotNull { s -> src.span(meetings[s.meeting].first, s.a, s.b)?.copy(score = s.score) }
+            if (hits.isNotEmpty()) {
+                val rest = fused.filter { it.a >= 0 || it.entry.id !in english }
+                return@withContext AskRanking.lead(hits, rest, p.budgetTokens, AskRanking.EN_SHARE) { price(it) + HEADER_TOKENS }
+            }
+        }
+        val table = studio.primeminutes.core.text.OpenCcConverter.simplifiedChars(app)
+        val kw = keyword.flatMap { h -> h.passages.map { h.entry to it } }.sortedByDescending { it.second.score }
+            .map { (e, x) -> Excerpt(e, x.timeSec.toInt(), x.snippet, x.score, x.timeSec) }
+        AskRanking.anchored(question, fused, kw) { studio.primeminutes.core.embed.Keywords.fold(it, table) }
     }
 
     /**

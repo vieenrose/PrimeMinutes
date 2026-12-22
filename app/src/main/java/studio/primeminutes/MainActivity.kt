@@ -231,6 +231,8 @@ import studio.primeminutes.ui.StudioScreen
 import studio.primeminutes.ui.ConfigSheet
 import studio.primeminutes.ui.EmptyState
 import studio.primeminutes.ui.PodcastSheet
+import studio.primeminutes.ui.RecoveryBanner
+import studio.primeminutes.ui.RecoveryNotice
 import studio.primeminutes.ui.UpdateBanner
 import studio.primeminutes.ui.renderMarkdown
 import studio.primeminutes.ui.SpeakerStatsPanel
@@ -659,6 +661,7 @@ private fun TranscribeScreen(
     val snackbarHostState = vm.snackbar
     // Ask (experimental, plan §6): the Studio question being answered; null = sheet closed.
     var askQuestion by remember { mutableStateOf<String?>(null) }
+    var studioSearch by remember { mutableStateOf<String?>(null) }
     // Where the library Ask may look (its scope switch); empty: the whole library.
     var askLevels by remember { mutableStateOf<List<studio.primeminutes.core.library.LibraryCollections.AskLevel>>(emptyList()) }
     // The library's collections, read once off the main thread; edits write the file and publish the new doc.
@@ -809,10 +812,10 @@ private fun TranscribeScreen(
 
     // --- Crash recovery: a live recording the OS killed mid-capture (OEM freeze, OOM, swipe-away)
     // is repaired and offered on next launch, so a meeting is never silently lost. ---
-    var recoveredRec by remember { mutableStateOf<File?>(null) }
-    // A stopped/killed session with a checkpoint that nothing is going to continue by itself.
-    var interruptedEntry by remember { mutableStateOf<SessionLibrary.Entry?>(null) }
-    var recoveredImport by remember { mutableStateOf<Pair<File, String>?>(null) }
+    // What launch recovery did or still offers: calm, non-blocking notices, and nothing here deletes audio.
+    val recoveryNotices = remember { mutableStateListOf<RecoveryNotice>() }
+    // Read before any collector consumes it: a new share at launch outranks resuming an old import.
+    val shareAtLaunch = remember { MainActivity.sharedAudioUri.value != null }
     // A share/open-with import that arrived while a recording or run is active — confirm before it
     // supersedes (a co-installed app firing ACTION_SEND/VIEW must not silently kill a live capture).
     var importConfirm by remember { mutableStateOf<Uri?>(null) }
@@ -821,6 +824,10 @@ private fun TranscribeScreen(
     // The update banner as a reusable slot: rendered on BOTH the Studio home (where the user lands)
     // and the Session screen.
     val updateBannerSlot: @Composable () -> Unit = {
+        recoveryNotices.forEach { n ->
+            RecoveryBanner(n, onDismiss = { recoveryNotices.remove(n) })
+            Spacer(Modifier.height(Spacing.sm))
+        }
         updateInfo?.takeIf { !updateDismissed }?.let { info ->
             UpdateBanner(
                 versionTag = info.tag,
@@ -863,28 +870,67 @@ private fun TranscribeScreen(
         vm.bumpRecents()
     }
 
-    // --- Launch recovery, in priority order. (1) An interrupted live recording: the repaired WAV is
-    // promoted into the app library FIRST — so even if the recovery dialog is never answered (another
-    // kill), the audio is already safe — then offered. One effect, so the paths can't race each
-    // other's RecordingRecovery.pending() side effects. ---
+    // --- Launch recovery, without questions. (1) An interrupted live recording: the repaired WAV is
+    // promoted into the app library and queued. (2) An interrupted import carries on from its saved
+    // progress, once; if that run dies too it is only offered. (3) A stopped session is only offered.
+    // One effect, so the paths can't race each other's RecordingRecovery.pending() side effects. ---
     LaunchedEffect(Unit) {
         // recordingJobActive is set on MAIN in onStartCommand — before any recreation could run
         // this check — closing the window where recordingActive (set later, on the pipeline
         // thread) was still false and pending() would "recover" (move!) a live capture's WAV.
         if (RunRegistry.recordingActive || RunRegistry.recordingJobActive) return@LaunchedEffect
-        val interrupted = withContext(Dispatchers.IO) {
+        val res = resources
+        val recovered = withContext(Dispatchers.IO) {
             RecordingRecovery.pending(context)?.let { wav ->
-                SessionLibrary.promoteRecording(context, wav, RecordingRecovery.seconds(wav))?.wavFile ?: wav
+                val secs = RecordingRecovery.seconds(wav)
+                val entry = SessionLibrary.promoteRecording(context, wav, secs)
+                if (entry != null) {
+                    ProcessingQueue.enqueue(context, listOf(entry.id))
+                    RecordingRecovery.clear(context)
+                }
+                Triple(entry, wav, secs)
             }
         }
-        if (interrupted != null) { recoveredRec = interrupted; vm.bumpRecents() }
-        else if (!RunRegistry.pipelineActive) recoveredImport = withContext(Dispatchers.IO) { ImportRecovery.pending(context) }
-        if (interrupted == null && recoveredImport == null && !RunRegistry.pipelineActive) {
-            interruptedEntry = withContext(Dispatchers.IO) {
+        recovered?.let { (entry, wav, secs) ->
+            vm.bumpRecents()
+            recoveryNotices += if (entry != null) {
+                RecoveryNotice(res.getString(R.string.recovery_recording_queued, fmtSec(secs)))
+            } else {
+                // Not in the library (no room?): the marker stays, and the file can be finished from here.
+                RecoveryNotice(res.getString(R.string.recovery_recording_found, fmtSec(secs)), res.getString(R.string.recover_finish)) {
+                    RecordingRecovery.clear(context)
+                    vm.launchAudio(Uri.fromFile(wav))
+                }
+            }
+        }
+        var importStarted = false
+        val pendingImport = if (RunRegistry.pipelineActive) null
+            else withContext(Dispatchers.IO) { ImportRecovery.pending(context) }
+        pendingImport?.let { (copy, name) ->
+            // Continue after the progress saved while it was transcribed, if any.
+            val finish = {
+                TranscriptionService.importResumeRequested = true
+                vm.launchAudio(Uri.fromFile(copy))
+            }
+            val prefs = context.getSharedPreferences("recovery", Context.MODE_PRIVATE)
+            if (!shareAtLaunch && prefs.getString("auto_import", null) != copy.absolutePath) {
+                prefs.edit().putString("auto_import", copy.absolutePath).apply()
+                importStarted = true
+                finish()
+                recoveryNotices += RecoveryNotice(res.getString(R.string.recovery_import_resumed, name))
+            } else {
+                recoveryNotices += RecoveryNotice(res.getString(R.string.recovery_import_found, name), res.getString(R.string.recover_finish), finish)
+            }
+        }
+        if (recovered == null && pendingImport == null && !RunRegistry.pipelineActive) {
+            withContext(Dispatchers.IO) {
                 val queued = ProcessingQueue.ids(context).toSet()
                 SessionLibrary.list(context)
                     .filter { it.id !in queued && SessionLibrary.hasProgress(it) && it.wavFile.exists() }
                     .maxByOrNull { it.createdAt }
+            }?.let { e ->
+                val title = e.title ?: SessionLibrary.defaultTitle(context, e.createdAt)
+                recoveryNotices += RecoveryNotice(res.getString(R.string.resume_prompt_message, title), res.getString(R.string.action_resume)) { vm.resumeEntry(e) }
             }
         }
         // Podcast / YouTube items whose download a kill cut short carry on (from their partial file).
@@ -895,7 +941,8 @@ private fun TranscribeScreen(
         // pipeline is live (process death mid-drain, or a kill before the post-run auto-resume),
         // restart the drain. Runs even when a recording was recovered above: the queue's ⋮ menu has
         // no "start" action, so returning early stranded every queued item.
-        if (!RunRegistry.pipelineActive &&
+        // (An import just resumed above owns the pipeline; the queue follows it.)
+        if (!importStarted && !RunRegistry.pipelineActive &&
             withContext(Dispatchers.IO) { ProcessingQueue.size(context) } > 0
         ) onProcessQueue()
     }
@@ -1063,8 +1110,6 @@ private fun TranscribeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    // Offer to finish a recording the OS killed mid-capture. Requires an explicit choice (no
-    // outside-tap dismiss) so the recovered meeting can't be lost by a stray tap.
     importConfirm?.let { uri ->
         AlertDialog(
             onDismissRequest = { importConfirm = null },
@@ -1080,57 +1125,6 @@ private fun TranscribeScreen(
             },
         )
     }
-    // A shared file whose import a kill interrupted (see ImportRecovery): finish or drop it.
-    recoveredImport?.let { (copy, name) ->
-        AlertDialog(
-            onDismissRequest = {},
-            icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Restore, contentDescription = null) },
-            title = { Text(stringResource(R.string.recover_import_title)) },
-            text = { Text(stringResource(R.string.recover_import_message, name)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    recoveredImport = null
-                    // Continue after the progress saved while it was transcribed, if any.
-                    TranscriptionService.importResumeRequested = true
-                    vm.launchAudio(Uri.fromFile(copy))
-                }) { Text(stringResource(R.string.recover_finish)) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    recoveredImport = null
-                    ImportRecovery.clear(context)
-                    runCatching { copy.delete() }
-                }) { Text(stringResource(R.string.recover_discard)) }
-            },
-        )
-    }
-    recoveredRec?.let { wav ->
-        val secs = RecordingRecovery.seconds(wav).toInt()
-        val dur = fmtSec(secs)
-        AlertDialog(
-            onDismissRequest = {},
-            icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Restore, contentDescription = null) },
-            title = { Text(stringResource(R.string.recover_title)) },
-            text = { Text(stringResource(R.string.recover_message, dur)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    recoveredRec = null
-                    RecordingRecovery.clear(context)
-                    vm.launchAudio(Uri.fromFile(wav))
-                }) { Text(stringResource(R.string.recover_finish)) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    recoveredRec = null
-                    RecordingRecovery.clear(context)
-                    // Explicit user deletion — removes the promoted library entry (or a bare file).
-                    SessionLibrary.discard(context, wav)
-                    vm.bumpRecents()
-                }) { Text(stringResource(R.string.recover_discard)) }
-            },
-        )
-    }
-
     // --- First-use model downloads (DownloadPlan): the size, and a warning off Wi-Fi, before any byte. ---
     // Shown once at first launch, and again before a recording or an import that would download.
     var dlAsk by remember { mutableStateOf<DownloadAsk?>(null) }
@@ -1186,7 +1180,9 @@ private fun TranscribeScreen(
     }
     LaunchedEffect(dlAsk != null) { onDownloadPrompt(dlAsk != null) }
     var wasRecording by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(s.isRecording) {
+    LaunchedEffect(s.isRecording, s.pendingNextTalk) {
+        // "Split & next": the capture only pauses between two recordings, nothing is asked over the next one.
+        if (s.pendingNextTalk) return@LaunchedEffect
         if (wasRecording && !s.isRecording) onRecordingStopped()
         wasRecording = s.isRecording
     }
@@ -2015,16 +2011,6 @@ private fun TranscribeScreen(
         dismissButton = { TextButton(onClick = { sharePrep?.cancel() }) { Text(stringResource(R.string.cancel)) } },
     )
 
-    interruptedEntry?.let { e ->
-        AlertDialog(
-            onDismissRequest = { interruptedEntry = null },
-            icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.History, contentDescription = null) },
-            title = { Text(stringResource(R.string.resume_prompt_title)) },
-            text = { Text(stringResource(R.string.resume_prompt_message, e.title ?: SessionLibrary.defaultTitle(context, e.createdAt))) },
-            confirmButton = { TextButton(onClick = { interruptedEntry = null; vm.resumeEntry(e) }) { Text(stringResource(R.string.action_resume)) } },
-            dismissButton = { TextButton(onClick = { interruptedEntry = null }) { Text(stringResource(R.string.resume_prompt_later)) } },
-        )
-    }
 
     // Back inside the stack: Capture/Session → Studio (sheets keep their own handler below).
     BackHandler(
@@ -2092,6 +2078,10 @@ private fun TranscribeScreen(
                 processingId = s.queueItemId,
                 processingLabel = s.queueLabel,
                 processingFraction = s.queueFraction,
+                processingPhase = s.queuePhase,
+                foregroundPhase = s.summaryPhase,
+                processingSummary = s.queueSummary,
+                pausedPct = pausedPct(context, s.queueItemId, s.queueFraction, studioQueuedIds),
                 isRecording = s.isRecording,
                 recSeconds = recSeconds,
                 // !deferStopped: after ⏹ Stop&save, running stays true until the deferred Complete
@@ -2108,7 +2098,7 @@ private fun TranscribeScreen(
                 onRetryDownload = { e -> studio.primeminutes.online.ImportDownloads.retry(context, e) },
                 // Exclude already-queued items: they show the Queued glyph on their row.
                 pendingCount = studioEntries.count {
-                    it.status == SessionLibrary.Status.RECORDED && it.wavFile.exists() && it.id !in studioQueuedIds
+                    it.status == SessionLibrary.Status.RECORDED && !it.corrupt && it.wavFile.exists() && it.id !in studioQueuedIds
                 },
                 onRecord = { requestRecord() },
                 onResumeCapture = { vm.showScreen(Screen.Capture) },
@@ -2118,6 +2108,8 @@ private fun TranscribeScreen(
                 onOpenAt = { e, t -> pendingSeekSec = t; vm.openSessionUri(Uri.fromFile(e.audioFile)) },
                 searchModelReady = searchModelReady,
                 initialQuery = devQuery,
+                searchRequest = studioSearch,
+                onSearchRequestConsumed = { studioSearch = null },
                 typeQuery = devExtras?.getString("vox_type") ?: "",
                 // Ask shows once its models are there (AskEngine.available).
                 onAsk = if (s.config.askEnabled && askModelReady) { q, levels -> askLevels = levels; askQuestion = q.trim() } else null,
@@ -2143,7 +2135,7 @@ private fun TranscribeScreen(
                 onProcessAll = {
                     val pendingIds = {
                         SessionLibrary.list(context)
-                            .filter { it.status == SessionLibrary.Status.RECORDED && it.wavFile.exists() }
+                            .filter { it.status == SessionLibrary.Status.RECORDED && !it.corrupt && it.wavFile.exists() }
                             .map { it.id }
                     }
                     withModels(onWait = { queueForWifi(pendingIds) }) { vm.enqueueAndStart(pendingIds()) }
@@ -2152,6 +2144,7 @@ private fun TranscribeScreen(
                     scope.launch { withContext(Dispatchers.IO) { SessionLibrary.rename(context, e.dir, n) }; vm.bumpRecents() }
                 },
                 onShare = { e -> openShare(e) },
+                onExportOriginal = { e -> scope.launch { exportOriginal(context, e) } },
                 onDelete = { e -> vm.deleteEntries(listOf(e)) },
                 onDeleteMany = vm::deleteEntries,
                 onImport = { vm.showAddSourceSheet(true) },
@@ -2390,6 +2383,7 @@ private fun TranscribeScreen(
                             .citeDismissOnTap(citeTarget >= 0) { closeCite() }
                             .verticalScroll(rememberScrollState()),
                     ) {
+                        if (askMeetingAvailable) AskEntry { askMeeting = "" }
                         overviewCards()
                         Spacer(Modifier.height(Spacing.sm))
                     }
@@ -2430,7 +2424,10 @@ private fun TranscribeScreen(
                     ).joinToString(" · "),
                     speakers = speakerIds.map { it to speakerLabel(it) },
                     onTitleClick = if (!s.title.isNullOrBlank() && !s.running) ({ vm.editTitle(true) }) else null,
+                    onNameSpeakers = speakerIds.takeIf { ids -> !s.running && ids.isNotEmpty() && ids.all { s.speakerNames[it] == null } }
+                        ?.let { ids -> { vm.beginSpeakerEdit(ids.first(), -1) } },
                 )
+                if (askMeetingAvailable) AskEntry { askMeeting = "" }
                 studio.primeminutes.ui.SessionSegmented(
                     // Two tabs (summary, transcript); sessTab keeps its old values (0, 2).
                     selected = if (sessTab == 0) 0 else 1,
@@ -2695,7 +2692,7 @@ private fun TranscribeScreen(
             speaker = me, speakers = pickerSpeakers,
             suggestions = voice.first, voiceNote = voice.second, voiceAction = voice.third,
             onPlaySample = if (s.audioUri != null) ({
-                studio.primeminutes.core.people.CleanSpeech.sampleStart(s.utterances, sid)?.let { t -> seekAndPlay((t * 1000).toInt()) }
+                studio.primeminutes.core.people.CleanSpeech.sampleStart(s.utterances, sid)?.let { t -> boundaryPreview(t, t + 3.0) }
             }) else null,
             onLink = { p -> vm.linkPerson(sid, p.id) },
             onNew = { n, e, edit ->
@@ -2713,6 +2710,12 @@ private fun TranscribeScreen(
             onDismiss = { vm.cancelSpeakerEdit() },
         )
     }
+    // The job Ask is waiting on, for the time left it shows.
+    val askJobFraction = when {
+        s.queueItemId != null -> s.queueFraction
+        s.running && !s.isRecording -> s.progress
+        else -> null
+    }?.takeIf { it > 0f }
     askQuestion?.let { q ->
         // Ask waits for the summarizer's download, except on a phone that has none (below RC2's RAM gate).
         if (studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) &&
@@ -2726,6 +2729,8 @@ private fun TranscribeScreen(
                 levels = askLevels,
                 onOpenAt = { e, t -> askQuestion = null; askLevels = emptyList(); pendingSeekSec = t; vm.openSessionUri(Uri.fromFile(e.audioFile)) },
                 onDismiss = { askQuestion = null; askLevels = emptyList() },
+                onSearch = { words -> askQuestion = null; askLevels = emptyList(); studioSearch = words },
+                jobFraction = askJobFraction,
             )
         }
     }
@@ -2752,6 +2757,8 @@ private fun TranscribeScreen(
                 else openCite((t * 1000).toInt())
             },
             onDismiss = { askMeeting = null },
+            onSearch = { words -> askMeeting = null; sessTab = 2; vm.setSearch(true, words) },
+            jobFraction = askJobFraction,
         )
     }
     // DEV: `--es vox_ask_meeting "…"` opens the in-meeting Ask on the open meeting (device checks, screenshots).
@@ -2840,4 +2847,42 @@ private fun TranscribeScreen(
     if (s.opening) OpeningOverlay()
     // No BackHandler for the sheets: AddSource/Podcast are ModalBottomSheets, which own back
     // (and its predictive-back shrink) in their own window; full-screen Settings has its own.
+}
+
+/** The visible way into the in-meeting Ask (it was only in the ⋮ menu and under a search). */
+@Composable
+private fun AskEntry(onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        TextButton(onClick = onClick, modifier = Modifier.testTag("session-ask")) {
+            Text("💬 " + stringResource(R.string.ask_title), color = LocalPrimeMinutesPalette.current.Sky, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/** The percent the queue's item had reached, kept so a paused (or killed) queue can say where it stopped. */
+@Composable
+private fun pausedPct(context: android.content.Context, itemId: String?, fraction: Float, queued: Set<String>): Int? {
+    val prefs = remember { context.getSharedPreferences("queue_progress", android.content.Context.MODE_PRIVATE) }
+    val pct = (fraction * 100).toInt()
+    LaunchedEffect(itemId, pct) { if (itemId != null && pct > 0) prefs.edit().putString("id", itemId).putInt("pct", pct).apply() }
+    if (itemId != null) return null
+    return prefs.getInt("pct", 0).takeIf { it > 0 && prefs.getString("id", null) in queued }
+}
+
+/** An entry whose audio cannot be decoded: send its file, byte for byte, to another app. */
+private suspend fun exportOriginal(context: Context, e: SessionLibrary.Entry) {
+    val out = withContext(Dispatchers.IO) {
+        runCatching {
+            val src = SessionLibrary.importSource(e) ?: e.wavFile
+            val dir = File(context.cacheDir, "share_out").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val name = (e.title ?: e.id).replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(60)
+            src.copyTo(File(dir, name), overwrite = true)
+        }.getOrNull()
+    }
+    val uri = out?.let { runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }.getOrNull() }
+    if (uri == null) { studio.primeminutes.ui.AppSnackbar.show(context, R.string.session_share_failed); return }
+    val send = Intent(Intent.ACTION_SEND).setType("*/*").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    send.clipData = android.content.ClipData.newRawUri(null, uri)
+    runCatching { context.startActivity(Intent.createChooser(send, null)) }
 }

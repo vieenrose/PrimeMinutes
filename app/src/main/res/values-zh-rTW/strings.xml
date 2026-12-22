@@ -204,15 +204,13 @@
     <string name="bg_open_oem">開啟裝置設定</string>
 
     <!-- 中斷錄音的復原 -->
-    <string name="recover_title">要復原中斷的錄音嗎？</string>
-    <string name="recover_message">一段 %s 的錄音在完成前被中斷。要立即完成轉錄嗎？</string>
     <string name="recover_finish">完成轉錄</string>
-    <string name="recover_discard">捨棄</string>
-    <string name="resume_prompt_title">繼續中斷的會議？</string>
+    <string name="recovery_recording_queued">上次中斷的 %s 錄音已保存，並排入轉錄。</string>
+    <string name="recovery_recording_found">已復原一段中斷的 %s 錄音。</string>
+    <string name="recovery_import_resumed">繼續匯入上次中斷的「%s」。</string>
+    <string name="recovery_import_found">「%s」的匯入中斷了，檔案仍保留著。</string>
+    <string name="capture_stopped_storage">儲存空間快滿了，錄音已停止並保存</string>
     <string name="resume_prompt_message">「%s」在完成前被中斷。要從中斷處繼續嗎？</string>
-    <string name="resume_prompt_later">稍後</string>
-    <string name="recover_import_title">要完成中斷的匯入嗎？</string>
-    <string name="recover_import_message">「%s」在匯入完成前被中斷。要立即轉錄嗎？</string>
 
     <!-- Batch recording: "Next talk" + deferred processing queue -->
     <string name="cd_next_talk">分段另存（儲存並開始下一段錄音）</string>
@@ -340,6 +338,9 @@
     <string name="err_open_file">無法開啟檔案</string>
     <string name="err_no_decoder">此裝置無法解碼 %1$s 音訊（沒有對應的解碼器）</string>
     <string name="err_decode_failed">此裝置無法解碼 %1$s 音訊</string>
+    <string name="err_corrupt_media">無法解碼此檔案（已損毀或格式不支援）</string>
+    <string name="pill_corrupt">無法讀取</string>
+    <string name="action_export_original">匯出原檔</string>
     <string name="network_error">網路錯誤——請檢查連線後再試一次。</string>
     <plurals name="podcast_episodes">
         <item quantity="other">%d 集</item>
@@ -353,10 +354,19 @@
     <string name="ask_loading">正在載入模型…</string>
     <string name="ask_thinking">思考中…</string>
     <string name="ask_busy">請等目前的錄音、轉錄或摘要完成後再提問。</string>
+    <string name="ask_busy_eta">約剩 %1$d 分鐘</string>
     <string name="ask_no_model">尚未下載摘要模型（設定 › 儲存空間）。</string>
     <string name="ask_search_instead">搜尋逐字稿</string>
     <string name="ask_unsupported_ram">提問功能需要 %1$d GB 以上記憶體；你仍可搜尋所有逐字稿內容。</string>
-    <string name="ask_failed">這次無法回答，請再試一次。</string>
+    <string name="ask_error_generic">這次無法回答，請再試一次。</string>
+    <string name="ask_source_cd">跳至出處 %1$d 分 %2$d 秒</string>
+    <string name="ask_other_sources">顯示其他檢索片段（%d）</string>
+    <string name="ask_starter_meeting_1">這場會議決定了什麼？</string>
+    <string name="ask_starter_meeting_2">接下來誰要做什麼？</string>
+    <string name="ask_starter_meeting_3">提到了哪些日期或金額？</string>
+    <string name="ask_starter_library_1">最近的會議決定了什麼？</string>
+    <string name="ask_starter_library_2">還有哪些事情要做？</string>
+    <string name="ask_starter_library_3">哪場會議談到預算？</string>
     <string name="ask_error_context">提問範圍超出本機記憶體上限，請縮小篩選範圍或改針對單場會議提問。</string>
     <string name="ask_cancel">停止</string>
     <string name="ask_followup_hint">繼續提問…</string>
@@ -441,7 +451,9 @@
     <!-- 說話者名錄（docs/design/speaker-tags.md） -->
     <string name="people_who_is">%s 是誰？</string>
     <string name="people_search_hint">輸入名字…</string>
-    <string name="people_play_sample">播放這位語者</string>
+    <string name="people_sample_3s">試聽 3 秒</string>
+    <string name="cd_cite_seek">跳至出處 %1$d 分 %2$d 秒</string>
+    <string name="speaker_name_action">命名語者</string>
     <string name="people_section_voice">依聲音建議</string>
     <string name="people_section_here">這場會議中</string>
     <string name="people_section_recent">最近</string>
@@ -831,16 +843,21 @@
     <string name="coll_skip">略過</string>
     <string name="coll_channel_info">頻道資訊</string>
     <string name="scope_filters">篩選</string>
-    <string name="ask_scope_meeting">此會議</string>
+    <string name="ask_scope_meeting">此場會議</string>
     <string name="ask_scope_channel">此頻道</string>
     <string name="ask_scope_collection">此合集</string>
     <string name="ask_scope_podcasts">Podcast</string>
     <string name="ask_scope_meetings">會議</string>
     <string name="ask_scope_received">收到的</string>
-    <string name="ask_scope_all">全部</string>
+    <string name="ask_scope_all">全部會議</string>
     <string name="ask_scope_count">%1$s · %2$d</string>
     <string name="ask_scope_only">只根據這 %d 項回答</string>
-    <string name="queue_running">處理中 · %1$s %2$d%%</string>
+    <string name="queue_step_1">轉錄</string>
+    <string name="queue_step_2">模型閱讀</string>
+    <string name="queue_step_3">撰寫摘要</string>
+    <string name="queue_step_4">標題與索引</string>
+    <string name="queue_step_running">%1$d/4 %2$s · %3$s %4$d%%</string>
+    <string name="queue_paused_at">已於 %1$d%% 暫停（音訊與逐字稿完整保留）</string>
     <string name="queue_paused">已暫停（%1$d 項）</string>
     <!-- Recording from outside the app: launcher shortcut, home-screen widget, Quick Settings tile. -->
     <string name="rec_entry_start">開始錄音</string>

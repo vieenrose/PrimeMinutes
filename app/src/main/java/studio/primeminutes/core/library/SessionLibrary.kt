@@ -66,6 +66,8 @@ object SessionLibrary {
         val status: Status,
         /** Processed, but no speech was found ([SpeechCheck]): shown as such, never as "Done". */
         val noSpeech: Boolean = false,
+        /** Its audio cannot be decoded: never processed again, only exported or deleted. */
+        val corrupt: Boolean = false,
         /** A podcast / YouTube item whose audio is still to be downloaded (or whose download failed). */
         val download: PendingDownload? = null,
         /** Downloaded, not processed yet: its audio is the kept source only (no recording.wav). */
@@ -612,7 +614,8 @@ object SessionLibrary {
             if (dir != null && dir.parentFile == root(context)) {
                 RecentSessions.remove(context, Uri.fromFile(File(dir, WAV_NAME)).toString())
                 RecentSessions.remove(context, Uri.fromFile(File(dir, SESSION_NAME)).toString())
-                dir.deleteRecursively()
+                // Under the meta lock: no promotion may move audio into the entry while it goes.
+                synchronized(metaLock) { dir.deleteRecursively() }
                 // Its people links went with it; its voice samples go too (docs/design/speaker-tags.md §2.6).
                 studio.primeminutes.core.people.PeopleStore.onMeetingDeleted(context, dir.name)
             } else file.delete()
@@ -659,7 +662,10 @@ object SessionLibrary {
      */
     fun replaceImportAudio(entry: Entry, wav: File): Entry? = runCatching {
         val dest = entry.wavFile
-        if (!wav.renameTo(dest)) { wav.copyTo(dest, overwrite = true); wav.delete() }
+        synchronized(metaLock) {
+            if (readMeta(entry.dir) == null) { wav.delete(); return null }   // deleted meanwhile: stays deleted
+            if (!wav.renameTo(dest)) { wav.copyTo(dest, overwrite = true); wav.delete() }
+        }
         val sec = ((dest.length() - studio.primeminutes.core.audio.WavIo.HEADER).coerceAtLeast(0) / (studio.primeminutes.core.audio.WavIo.SAMPLE_RATE * 2L)).toInt()
         val updated = synchronized(metaLock) {
             val cur = readMeta(entry.dir) ?: entry
@@ -744,18 +750,29 @@ object SessionLibrary {
      * The decoded WAV of a downloaded item's processing (its kept source decoded) moves into the item:
      * like [promoteRecording], into the existing entry instead of a new one. When [decodedAll], the WAV
      * holds the whole source, which is then no longer needed. Never throws; null on failure.
+     * An entry deleted while its source was decoded stays deleted: the WAV is dropped.
      */
     fun promoteInto(entry: Entry, wav: File, durationSec: Int, decodedAll: Boolean): Entry? = runCatching {
-        val dest = File(entry.dir, WAV_NAME)
-        if (!wav.renameTo(dest)) { wav.copyTo(dest, overwrite = true); wav.delete() }
-        if (decodedAll) File(entry.dir, IMPORT_SOURCE).delete()
         synchronized(metaLock) {
-            val cur = readMeta(entry.dir) ?: entry
+            // `copyTo` below would recreate a deleted directory: the meeting would come back.
+            val cur = readMeta(entry.dir) ?: run { wav.delete(); return@synchronized null }
+            val dest = File(entry.dir, WAV_NAME)
+            if (!wav.renameTo(dest)) { wav.copyTo(dest, overwrite = true); wav.delete() }
+            if (decodedAll) File(entry.dir, IMPORT_SOURCE).delete()
             // Stopped mid-decode: the row keeps the source's length (Resume decodes all of it), see InFlightImport.save.
             cur.copy(durationSec = if (decodedAll || durationSec > cur.durationSec) durationSec else cur.durationSec, status = Status.RECORDED)
                 .also { writeMeta(it) }
-        }.let { readMeta(entry.dir) ?: it }
+            readMeta(entry.dir)
+        }
     }.onFailure { Log.w(TAG, "could not move the decoded audio into ${entry.id}", it) }.getOrNull()
+
+    /** [file] (inside an entry) cannot be decoded: mark its entry so nothing retries it. False when [file]
+     *  is not a library file, or the mark could not be written. */
+    fun markCorrupt(context: Context, file: File): Boolean = synchronized(metaLock) {
+        val dir = file.parentFile?.takeIf { it.parentFile == root(context) } ?: return false
+        val e = readMeta(dir) ?: return false
+        runCatching { writeMeta(e.copy(corrupt = true)) }.isSuccess
+    }
 
     /** The meeting is on screen: it is no longer unread. True when that changed something. */
     fun markOpened(dir: File): Boolean = synchronized(metaLock) {
@@ -770,6 +787,7 @@ object SessionLibrary {
             .put("durationSec", entry.durationSec)
             .put("status", entry.status.name)
             .put("noSpeech", entry.noSpeech)
+        if (entry.corrupt) o.put("corrupt", true)
         entry.title?.let { o.put("title", it) }
         entry.captureStart?.let { o.put("captureStart", it) }
         entry.sessionId?.let { o.put("sessionId", it) }
@@ -802,6 +820,7 @@ object SessionLibrary {
                 sessionId = o.optString("sessionId", "").ifEmpty { null },
                 source = Provenance.read(dir),
                 unread = o.optBoolean("unread"),
+                corrupt = o.optBoolean("corrupt"),
             )
         }.onFailure { Log.w(TAG, "corrupt library meta in ${dir.name}", it) }.getOrNull()
     }

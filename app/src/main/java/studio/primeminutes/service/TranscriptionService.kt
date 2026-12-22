@@ -664,6 +664,9 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             }
                 .onFailure { e ->
                     if (e !is CancellationException) {
+                        if (e is studio.primeminutes.core.audio.UndecodableMediaException) uri?.let { Uri.parse(it).path }?.let {
+                            studio.primeminutes.core.library.SessionLibrary.markCorrupt(this@TranscriptionService, java.io.File(it))
+                        }
                         emitEvent(TranscriptEvent.Failed(studio.primeminutes.core.models.failureText(e, resources)))
                     }
                 }

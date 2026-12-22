@@ -731,7 +731,9 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
                 else if (!e.nameOnly) update { SessionReducer.speakerEditKept(it, e.gen, e.after) }
             }
             is SessionEffect.OfferRetry -> viewModelScope.launch {
-                val res = snackbar.showSnackbar(message = e.message, actionLabel = strings.str(R.string.retry), duration = SnackbarDuration.Long)
+                // A file that cannot be decoded gets no retry: it would only fail again.
+                val retry = strings.str(R.string.retry).takeUnless { e.message.contains(strings.str(R.string.err_corrupt_media)) }
+                val res = snackbar.showSnackbar(message = e.message, actionLabel = retry, duration = SnackbarDuration.Long)
                 // Drop the action if the session moved on in the meantime.
                 if (res == SnackbarResult.ActionPerformed && now.sessionGen == e.gen) launchAudio(e.source)
             }

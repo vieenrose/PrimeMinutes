@@ -54,9 +54,9 @@ object AskHistory {
 
     @Synchronized fun clear(dir: File) { file(dir).delete() }
 
-    /** The saved questions as finished turns of [e] (excerpts without text: they only resolve citations). */
-    fun turns(e: SessionLibrary.Entry, items: List<Item>): List<AskEngine.Turn> = items.map { i ->
-        val xs = i.cites.map { (sec, at) -> AskEngine.Excerpt(e, sec, "", 0f, at) }
+    /** The saved questions as finished turns of [e]; [text] gives an excerpt's words from its start time. */
+    fun turns(e: SessionLibrary.Entry, items: List<Item>, text: (Double) -> String = { "" }): List<AskEngine.Turn> = items.map { i ->
+        val xs = i.cites.map { (sec, at) -> AskEngine.Excerpt(e, sec, text(at), 0f, at) }
         AskEngine.Turn(i.question, i.answer, xs, done = true, pool = xs)
     }
 }

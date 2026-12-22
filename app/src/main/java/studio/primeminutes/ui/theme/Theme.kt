@@ -39,6 +39,8 @@ data class PrimeMinutesColors(
     /** True only for the e-ink palette — UI reads it to avoid continuous animation (spinners) that
      *  ghosts on e-paper; static indicators are used instead. */
     val isEink: Boolean = false,
+    /** The system's animator duration scale is 0 ("remove animations"). */
+    val reducedMotion: Boolean = false,
     val Sky: Color,
     val Indigo: Color,
     val Slate900: Color,
@@ -413,6 +415,20 @@ private val PrimeMinutesShapes = Shapes(
     extraLarge = RoundedCornerShape(Radius.BottomSheet),
 )
 
+@Composable
+private fun rememberReducedMotion(): Boolean {
+    val resolver = LocalView.current.context.contentResolver
+    fun read() = android.provider.Settings.Global.getFloat(resolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    val reduced = androidx.compose.runtime.produceState(read(), resolver) {
+        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { value = read() }
+        }
+        resolver.registerContentObserver(android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
+        awaitDispose { resolver.unregisterContentObserver(observer) }
+    }
+    return reduced.value
+}
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun PrimeMinutesTheme(themeMode: ThemeMode = ThemeMode.AUTO, fontScale: Float = 1f, dynamicColor: Boolean = false,
@@ -453,7 +469,9 @@ fun PrimeMinutesTheme(themeMode: ThemeMode = ThemeMode.AUTO, fontScale: Float = 
             }
         }
     }
-    CompositionLocalProvider(LocalPrimeMinutesPalette provides pal) {
+    val reducedMotion = rememberReducedMotion()
+    val motionPal = remember(pal, reducedMotion) { if (reducedMotion) pal.copy(reducedMotion = true) else pal }
+    CompositionLocalProvider(LocalPrimeMinutesPalette provides motionPal) {
         // Ripples fade over several frames and leave grey ghost smears on e-ink — kill them there
         // (taps then register instantly, no ghosting). Other themes keep the normal ripple.
         // One call site for every theme: branching here moved the whole app to another place in the
@@ -564,15 +582,14 @@ object EinkPolicy {
     fun selectedInk(pal: PrimeMinutesColors): androidx.compose.ui.graphics.Color =
         if (pal.isEink) androidx.compose.ui.graphics.Color.White else pal.Sky
 
-    /** Whether continuous motion (pulses, spinners, fades) is allowed — never on e-ink. */
-    fun motionAllowed(pal: PrimeMinutesColors): Boolean = !pal.isEink
+    /** Whether continuous motion (pulses, spinners, fades) is allowed — never on e-ink nor with animations removed. */
+    fun motionAllowed(pal: PrimeMinutesColors): Boolean = !pal.isEink && !pal.reducedMotion
 }
 
 /**
  * Motion tokens — the M3 duration ladder at one source of truth (durations in ms). Pair with
  * M3 easing (`short*` → FastOutSlowIn, `medium*` → Emphasized); call sites gate on
- * [EinkPolicy.motionAllowed] so e-ink never animates. Reading `ANIMATOR_DURATION_SCALE == 0`
- * (reduced motion) is left to the call site via the platform setting.
+ * [EinkPolicy.motionAllowed], which covers e-ink and `ANIMATOR_DURATION_SCALE == 0` (read once, by the theme).
  */
 object Motion {
     const val short1 = 50

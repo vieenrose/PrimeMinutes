@@ -150,6 +150,7 @@ data class SessionState(
     val queueItemId: String? = null,
     val queueLabel: String = "",
     val queueFraction: Float = 0f,
+    val queuePhase: SummaryPhase = SummaryPhase.IDLE,
     val queueUtterances: List<TranscriptEvent.Utterance> = emptyList(),
     val queueTitle: String? = null,
     val queueSummary: String? = null,

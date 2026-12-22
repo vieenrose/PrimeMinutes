@@ -19,6 +19,15 @@ enum class SummaryPhase {
     CANCELLED,
 }
 
+/** The step (1..4) of the four a processing job shows: speech, the model reading, the summary, title and index. */
+val SummaryPhase.jobStep: Int
+    get() = when (this) {
+        SummaryPhase.LOADING_MODEL, SummaryPhase.LISTENING_LIVE, SummaryPhase.PREFILLING -> 2
+        SummaryPhase.STRUCTURING, SummaryPhase.WRITING_SUMMARY -> 3
+        SummaryPhase.GENERATING_TITLE, SummaryPhase.FINALIZING, SummaryPhase.DONE -> 4
+        else -> 1
+    }
+
 /**
  * Engine flavor driving phase ordering (Prime6: decode -> title; Prime8: title -> brief decode).
  */

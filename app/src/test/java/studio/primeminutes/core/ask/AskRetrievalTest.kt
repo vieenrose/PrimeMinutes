@@ -67,7 +67,7 @@ class AskRetrievalTest {
 
     @Test fun shortTagsExpandAcrossTheConversation() {
         val pool = listOf(AskEngine.Excerpt(a, 120, "x", 0f, k = 1), AskEngine.Excerpt(b, 45, "y", 0f, k = 9))
-        assertEquals("頭獎是手機[[${a.id}@120]]，禮券[[${b.id}@45]] [[7]]", AskEngine.expandTags("頭獎是手機[[1]]，禮券[9] [[7]]", pool))
+        assertEquals("頭獎是手機[[${a.id}@120]]，禮券[[${b.id}@45]] [7]", AskEngine.expandTags("頭獎是手機[[1]]，禮券[9] [[7]]", pool))
     }
 
     @Test fun followUpNeedsRoomForAWholeAnswer() {

@@ -583,7 +583,7 @@ private fun CaptureButtons(
         verticalAlignment = Alignment.Top,
     ) {
         // ⏭ Next talk — quiet: auto-save this capture, defer its processing, roll into the next one.
-        Box(Modifier.weight(1f).height(72.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.weight(1f).heightIn(min = 72.dp), contentAlignment = Alignment.Center) {
             OutlinedButton(
                 onClick = {
                     if (hints.getBoolean("split_next_seen", false)) { haptics.toggleOn(); onNextTalk() } else confirmSplit = true

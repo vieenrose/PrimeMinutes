@@ -45,6 +45,11 @@ class ThreadPolicyTest {
         assertEquals(2, ThreadPolicy.resolve(ThreadMode.AUTO, 4, 4, true, 8))            // capped after a failure
         assertEquals(4, ThreadPolicy.resolve(ThreadMode.T4, 2, 2, true, 8))              // a manual choice wins over the cap
     }
+    @Test fun twoPlusSixIsRecognisedByItsFrequencies() {
+        assertEquals(true, ThreadPolicy.twoPlusSix(List(6) { 2_000_000L } + List(2) { 2_400_000L }, 8))
+        assertEquals(false, ThreadPolicy.twoPlusSix(List(4) { 1_800_000L } + List(3) { 2_400_000L } + 2_800_000L, 8))
+        assertEquals(false, ThreadPolicy.twoPlusSix(emptyList(), 8))
+    }
 }
 
 class ThreadBenchTest {

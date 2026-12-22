@@ -9,6 +9,9 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/** The file itself cannot be decoded on this phone: trying again cannot help. */
+class UndecodableMediaException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+
 /**
  * Decode an arbitrary audio file (mp3/m4a/aac/ogg/wav/opus/flac) to 16 kHz mono float PCM
  * using Android's built-in MediaExtractor + MediaCodec — NO ffmpeg.
@@ -122,9 +125,17 @@ object AudioDecoder {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
-            extractor.setDataSource(context, uri, null)
+            val corrupt = { cause: Throwable? -> UndecodableMediaException(context.getString(studio.primeminutes.R.string.err_corrupt_media), cause) }
+            try {
+                extractor.setDataSource(context, uri, null)
+            } catch (e: Exception) {
+                // A file we can read but the platform cannot parse is bad for good; a provider or
+                // permission failure on a content Uri is not.
+                if (uri.scheme == "file" && uri.path?.let { File(it).canRead() } == true) throw corrupt(e)
+                throw e
+            }
             val trackIndex = selectAudioTrack(extractor)
-            require(trackIndex >= 0) { "No audio track in $uri" }
+            if (trackIndex < 0) throw corrupt(null)
             extractor.selectTrack(trackIndex)
 
             val inFormat = extractor.getTrackFormat(trackIndex)
@@ -135,8 +146,7 @@ object AudioDecoder {
             // resampler's step <= 0 → an infinite loop that hangs the decode coroutine forever;
             // srcChannels <= 0 divides by zero and emits NaN samples into native ASR. Fail fast and
             // catchably instead (surfaces as a clean pipeline error).
-            require(srcRate > 0) { "Invalid sample rate: $srcRate" }
-            require(srcChannels > 0) { "Invalid channel count: $srcChannels" }
+            if (srcRate <= 0 || srcChannels <= 0) throw corrupt(IllegalArgumentException("$srcRate Hz, $srcChannels channels"))
 
             // Not every device has every decoder — a Boox Tab Mini C (API 30) ships no Opus codec
             // at all, so an Opus/WebM file (what YouTube serves as its best audio) fails right
@@ -145,7 +155,7 @@ object AudioDecoder {
             val dec = try {
                 MediaCodec.createDecoderByType(mime)
             } catch (e: Exception) {
-                throw IllegalStateException(context.getString(studio.primeminutes.R.string.err_no_decoder, mime), e)
+                throw UndecodableMediaException(context.getString(studio.primeminutes.R.string.err_no_decoder, mime), e)
             }
             codec = dec
             try {

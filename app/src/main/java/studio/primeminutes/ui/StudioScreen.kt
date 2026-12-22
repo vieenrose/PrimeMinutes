@@ -120,6 +120,7 @@ import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import studio.primeminutes.R
 import studio.primeminutes.core.library.SessionLibrary
+import studio.primeminutes.core.events.jobStep
 import studio.primeminutes.core.library.LibraryCollections
 import studio.primeminutes.core.library.Provenance
 import androidx.compose.runtime.mutableStateListOf
@@ -170,7 +171,7 @@ private fun SourceFilter.category() = when (this) {
  *  the color and glyph decoders can't silently drift out of order. Selection is an orthogonal overlay. */
 /** [NoSpeech]: processed, but nothing was said — not "Done" (no check mark, no AI notes). */
 /** [Downloading] / [DownloadFailed]: a podcast / YouTube item whose audio is still to come. */
-private enum class RowStatus { New, Queued, Processing, Done, NoSpeech, Downloading, DownloadFailed }
+private enum class RowStatus { New, Queued, Processing, Done, NoSpeech, Downloading, DownloadFailed, Corrupt }
 
 /** One priority definition for a row's status (color + glyph decode from it). */
 private fun rowStatus(e: SessionLibrary.Entry, processingId: String?, queuedIds: Set<String>, foregroundId: String? = null): RowStatus = when {
@@ -178,6 +179,7 @@ private fun rowStatus(e: SessionLibrary.Entry, processingId: String?, queuedIds:
     e.id == processingId || e.id == foregroundId -> RowStatus.Processing
     e.status == SessionLibrary.Status.DONE && e.noSpeech -> RowStatus.NoSpeech
     e.status == SessionLibrary.Status.DONE -> RowStatus.Done
+    e.corrupt -> RowStatus.Corrupt
     e.id in queuedIds -> RowStatus.Queued
     else -> RowStatus.New
 }
@@ -211,6 +213,12 @@ fun StudioScreen(
     onResumeSession: () -> Unit,
     /** The screen's own run's progress (its row's bar when it processes a library item). */
     foregroundFraction: Float = 0f,
+    /** Where the queue's item and the screen's own run are, and the queue item's summary as it streams. */
+    processingPhase: studio.primeminutes.core.events.SummaryPhase = studio.primeminutes.core.events.SummaryPhase.IDLE,
+    foregroundPhase: studio.primeminutes.core.events.SummaryPhase = studio.primeminutes.core.events.SummaryPhase.IDLE,
+    processingSummary: String? = null,
+    /** The percent the paused queue had reached; null: unknown. */
+    pausedPct: Int? = null,
     pendingCount: Int,
     onRecord: () -> Unit,
     onResumeCapture: () -> Unit,
@@ -224,6 +232,7 @@ fun StudioScreen(
     onProcessAll: () -> Unit,
     onRename: (SessionLibrary.Entry, String) -> Unit,
     onShare: (SessionLibrary.Entry) -> Unit,
+    onExportOriginal: (SessionLibrary.Entry) -> Unit = {},
     /** "Share meeting": the processed meeting as one enriched file (Quick Share / AirDrop / any app). */
     onDelete: (SessionLibrary.Entry) -> Unit,
     onDeleteMany: (List<SessionLibrary.Entry>) -> Unit,
@@ -243,6 +252,9 @@ fun StudioScreen(
      *  (the first: the screen's scope, then wider, [LibraryCollections.askLevels]). */
     onAsk: ((String, List<LibraryCollections.AskLevel>) -> Unit)? = null,
     initialQuery: String = "",
+    /** A search asked for from outside (Ask refused while a job runs): put in the box, then consumed. */
+    searchRequest: String? = null,
+    onSearchRequestConsumed: () -> Unit = {},
     /** DEV (debug builds): typed into the search box one character at a time, for README animations. */
     typeQuery: String = "",
     /** The podcast / YouTube download running now (its item's row shows it). */
@@ -321,7 +333,7 @@ fun StudioScreen(
             status == RowStatus.Processing -> if (e.id == foregroundId) onResumeSession() else onWatchLive(e)
             status == RowStatus.Downloading || status == RowStatus.DownloadFailed -> onOpenDownload(e)
             status == RowStatus.Done || status == RowStatus.NoSpeech -> onOpen(e)
-            e.sourceOnly && e.id !in queuedIds -> onProcessNow(e)
+            e.sourceOnly && !e.corrupt && e.id !in queuedIds -> onProcessNow(e)
             else -> actionsFor = e
         }
     }
@@ -339,6 +351,7 @@ fun StudioScreen(
         else -> 0f
     }
     var query by remember { mutableStateOf(initialQuery) }
+    LaunchedEffect(searchRequest) { searchRequest?.let { query = it; onSearchRequestConsumed() } }
     // Queued rows say "waiting for models" while the speech engine is not on the phone (PM-03).
     val rowContext = androidx.compose.ui.platform.LocalContext.current
     val speechPrefetch by ModelPrefetch.progress.collectAsState()
@@ -913,9 +926,16 @@ fun StudioScreen(
                 processingId != null -> entries.firstOrNull { it.id == processingId }?.let { it.title ?: SessionLibrary.defaultTitle(it.createdAt, uiLocale) } ?: processingLabel
                 else -> foregroundLabel.ifBlank { stringResource(R.string.status_processing) }
             }
+            val step = (if (processingId != null) processingPhase else foregroundPhase).jobStep
+            val stepName = stringResource(listOf(R.string.queue_step_1, R.string.queue_step_2, R.string.queue_step_3, R.string.queue_step_4)[step - 1])
             QueueStrip(
-                text = if (running) stringResource(R.string.queue_running, name, (frac * 100).toInt()) else stringResource(R.string.queue_paused, queueCount),
-                running = running, fraction = frac,
+                text = when {
+                    running -> stringResource(R.string.queue_step_running, step, stepName, name, (frac * 100).toInt())
+                    pausedPct != null -> stringResource(R.string.queue_paused_at, pausedPct)
+                    else -> stringResource(R.string.queue_paused, queueCount)
+                },
+                running = running, step = step,
+                detail = processingSummary?.takeIf { processingId != null && step == 3 }?.trimEnd()?.substringAfterLast('\n')?.takeLast(80),
                 onResume = if (!running) onProcessAll else null,
                 onClick = { if (queueCount > 0) queueOpen = true else onResumeSession() },
             )
@@ -1146,10 +1166,10 @@ fun StudioScreen(
                     }
                     ActionRow(Icons.Filled.RemoveCircleOutline, stringResource(R.string.action_remove_from_queue)) { actionsFor = null; onRemoveFromQueue(e) }
                 }
-                if (e.id != processingId && SessionLibrary.hasProgress(e)) {
+                if (e.id != processingId && !e.corrupt && SessionLibrary.hasProgress(e)) {
                     ActionRow(Icons.Filled.PlayArrow, stringResource(R.string.action_resume)) { actionsFor = null; onResume(e) }
                 }
-                if (e.status != SessionLibrary.Status.DONE && e.id != processingId && e.id !in queuedIds) {
+                if (e.status != SessionLibrary.Status.DONE && !e.corrupt && e.id != processingId && e.id !in queuedIds) {
                     ActionRow(Icons.Filled.PlaylistPlay, stringResource(R.string.action_process_now)) { actionsFor = null; onProcessNow(e) }
                 }
                 if (e.status == SessionLibrary.Status.DONE) {
@@ -1163,7 +1183,9 @@ fun StudioScreen(
                         actionsFor = null; onEditCollections { LibraryCollections.removeItems(it, listOf(e.id)) }
                     }
                 }
-                ActionRow(Icons.Filled.Share, stringResource(R.string.share_title)) { actionsFor = null; onShare(e) }
+                // Nothing to build a share from when the audio cannot be read: hand back the file as it came.
+                if (e.corrupt) ActionRow(Icons.Filled.Share, stringResource(R.string.action_export_original)) { actionsFor = null; onExportOriginal(e) }
+                else ActionRow(Icons.Filled.Share, stringResource(R.string.share_title)) { actionsFor = null; onShare(e) }
                 ActionRow(Icons.Filled.Delete, stringResource(R.string.action_delete), PrimeMinutesPalette.Red) { actionsFor = null; requestDelete(e) }
                 }
             }
@@ -1340,6 +1362,7 @@ private fun SessionRow(
         RowStatus.NoSpeech -> R.string.status_no_speech
         RowStatus.Downloading -> R.string.cd_status_downloading
         RowStatus.DownloadFailed -> R.string.cd_status_download_failed
+        RowStatus.Corrupt -> R.string.pill_corrupt
     })
     val pct = (processingFraction * 100).toInt()
     // The pill: text always (never colour alone); none once the row is done.
@@ -1349,6 +1372,7 @@ private fun SessionRow(
         RowStatus.Processing -> (if (pct > 0) stringResource(R.string.pill_processing, pct) else stringResource(R.string.pill_working)) to pal.SuccessText
         RowStatus.Downloading -> (if (pct > 0) stringResource(R.string.pill_downloading, pct) else statusLabel) to pal.Sky
         RowStatus.DownloadFailed -> stringResource(R.string.pill_failed) to pal.ErrorText
+        RowStatus.Corrupt -> stringResource(R.string.pill_corrupt) to pal.ErrorText
         RowStatus.NoSpeech -> stringResource(R.string.pill_no_speech) to pal.Slate400
         RowStatus.New -> stringResource(if (entry.sourceOnly) R.string.pill_ready else R.string.pill_new) to pal.WarningText
     }
@@ -1481,7 +1505,7 @@ internal fun StatusPill(text: String, color: Color) {
 
 /** The queue as a docked strip (the recording screen's minimized notes strip): hairline, dot, one line, ›. */
 @Composable
-private fun QueueStrip(text: String, running: Boolean, fraction: Float, onResume: (() -> Unit)?, onClick: () -> Unit) {
+private fun QueueStrip(text: String, running: Boolean, step: Int, detail: String?, onResume: (() -> Unit)?, onClick: () -> Unit) {
     val pal = LocalPrimeMinutesPalette.current
     studio.primeminutes.ui.components.DockedStrip(
         onClick = onClick, onClickLabel = stringResource(R.string.queue_open),
@@ -1490,9 +1514,11 @@ private fun QueueStrip(text: String, running: Boolean, fraction: Float, onResume
         trailing = if (onResume != null) ({
             TextButton(onClick = onResume, modifier = Modifier.testTag("queue-resume")) { Text(stringResource(R.string.action_resume), color = pal.Sky, fontWeight = FontWeight.SemiBold) }
         }) else null,
-        progress = if (running) fraction else null,
+        step = if (running) step else null,
     ) {
         Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = pal.Slate200,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (!detail.isNullOrBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = pal.Slate400,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -1504,7 +1530,7 @@ private fun statusIcon(status: RowStatus): ImageVector = when (status) {
     RowStatus.NoSpeech -> Icons.Filled.MicOff
     RowStatus.Queued -> Icons.Filled.Schedule
     RowStatus.Downloading -> Icons.Filled.Download
-    RowStatus.DownloadFailed -> Icons.Filled.ErrorOutline
+    RowStatus.DownloadFailed, RowStatus.Corrupt -> Icons.Filled.ErrorOutline
     else -> Icons.Filled.GraphicEq
 }
 

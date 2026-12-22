@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import studio.primeminutes.R
+import studio.primeminutes.core.audio.UndecodableMediaException
 import studio.primeminutes.core.config.TranscriptionConfig
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.library.ProcessingQueue
@@ -25,7 +26,7 @@ internal class QueueRunner(
     private val ctx: Context get() = host.context
 
     /** Nothing left to do for [entry]: already done, or neither its audio nor its import source is there. */
-    private fun isStale(entry: SessionLibrary.Entry) = entry.status == SessionLibrary.Status.DONE ||
+    private fun isStale(entry: SessionLibrary.Entry) = entry.status == SessionLibrary.Status.DONE || entry.corrupt ||
         !entry.wavFile.exists() && SessionLibrary.importSource(entry) == null
 
     /**
@@ -109,6 +110,7 @@ internal class QueueRunner(
                     // The speech models could not be had (offline, disk full): every item waits for them.
                     if (t.isModelUnavailable) break
                     Log.w("TranscriptionService", "queue item $id failed terminally", t)
+                    if (t is UndecodableMediaException) SessionLibrary.markCorrupt(ctx, File(entry.dir, SessionLibrary.IMPORT_SOURCE))
                     host.notifyItemFailed(entry.title ?: SessionLibrary.defaultTitle(ctx, entry.createdAt))
                     ProcessingQueue.remove(ctx, id)
                 } finally {
