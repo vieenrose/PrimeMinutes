@@ -282,7 +282,7 @@ final class AskHolder: @unchecked Sendable {
         let qv = EmbedHost.use(threads: 2, { $0.embed(EmbedPrompts.query(question)) }) ?? nil
         let dense = qv.map { LibrarySearch.dense(sessions, qv: $0, maxPassages: depth, snippetChars: 1200) } ?? []
         let english = Self.englishQuestion(question)
-        let keyword = Self.lexical(english, dense, LibrarySearch.keyword(sessions, query: question, maxPassages: depth, snippetChars: 1200))
+        let keyword = Self.lexical(english, question, dense, LibrarySearch.keyword(sessions, query: question, maxPassages: depth, snippetChars: 1200))
         // "What did Mark say": the meetings Mark is linked in are routed first, and his lines get the note bonus
         // (retrieval only: the excerpts already carry "Mark:", the prompt is unchanged).
         let personMeetings = PeopleStore.meetingsNaming(question, sessions)
@@ -308,9 +308,15 @@ final class AskHolder: @unchecked Sendable {
     }
 
     static func englishQuestion(_ question: String) -> Bool { AskLanguage.answerKey(question, ui: "") == "en" }
-    /// The keyword hits that join the ranking (AskCite.usesKeywords).
-    static func lexical(_ english: Bool, _ dense: [LibrarySearch.Hit], _ keyword: [LibrarySearch.Hit]) -> [LibrarySearch.Hit] {
-        AskCite.usesKeywords(questionIsEnglish: english, densePassages: dense.flatMap { $0.passages.filter { $0.kind == .chunk }.map(\.snippet) }) ? keyword : []
+    /// The keyword hits that join the ranking: all of them (AskCite.usesKeywords), else only the passages holding a
+    /// Latin anchor of the question as a whole word.
+    static func lexical(_ english: Bool, _ question: String, _ dense: [LibrarySearch.Hit], _ keyword: [LibrarySearch.Hit]) -> [LibrarySearch.Hit] {
+        if AskCite.usesKeywords(questionIsEnglish: english, densePassages: dense.flatMap { $0.passages.filter { $0.kind == .chunk }.map(\.snippet) }) { return keyword }
+        let holds = AskCite.holdsLatinAnchor(question, fold: { Keywords.fold($0, OpenCC.simplifiedChars) })
+        return keyword.compactMap { h in
+            let ps = h.passages.filter { holds($0.snippet) }
+            return ps.isEmpty ? nil : LibrarySearch.Hit(session: h.session, score: h.score, passages: ps)
+        }
     }
     /// The fused passages with those holding the question's rare words first (AskCite.anchored).
     static func anchored(_ xs: [AskEngine.Excerpt], _ question: String, routed: (AskEngine.Excerpt) -> Bool = { _ in true }) -> [AskEngine.Excerpt] {
@@ -349,7 +355,7 @@ extension AskHolder {
         let qv = indexed ? (EmbedHost.use(threads: 2, { $0.embed(EmbedPrompts.query(question)) }) ?? nil) : nil
         let dense = qv.map { LibrarySearch.dense([s], qv: $0, maxPassages: depth, snippetChars: 1200) } ?? []
         let english = Self.englishQuestion(question)
-        let keyword = Self.lexical(english, dense, LibrarySearch.keyword([s], query: question, maxPassages: depth, snippetChars: 1200, unindexed: true))
+        let keyword = Self.lexical(english, question, dense, LibrarySearch.keyword([s], query: question, maxPassages: depth, snippetChars: 1200, unindexed: true))
         StatusLog.add("ask this meeting: indexed \(indexed), dense \(dense.flatMap(\.passages).count), keyword \(keyword.flatMap(\.passages).count)")
         let speakers = PeopleStore.meetingsNaming(question, [s])[s.id.uuidString] ?? []
         let fused = AskEngine.fuse(dense, keyword, k: p.rrfK, noteBonus: english ? 0 : AskEngine.noteBonus) { _, sid in sid.map { speakers.contains($0) } ?? false }

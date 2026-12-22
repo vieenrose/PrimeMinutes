@@ -27,6 +27,15 @@ import Foundation
             let xs = AskSelect.select(ranked, p, tokens: words, src: src)
             check(xs.map { "\($0.meeting)@\($0.sec)" } == ["A@60", "B@20", "A@50"], "defaults \(xs.map { "\($0.meeting)@\($0.sec)" })")
         }
+        do {   // the note cap is a first pass: what transcript excerpts leave of the budget goes back to the skipped notes
+            var p = AskSelect.Retrieval(); p.noteShare = 0.15; p.budgetTokens = 800
+            let notes = (0..<4).map { note(a, 10 + $0, "note number \($0) " + String(repeating: "w ", count: 60), 0.9 - Float($0) / 10) }
+            let xs = AskSelect.select(notes + [chunk(b, 1, 0.1)], p, tokens: words, src: src)
+            check(xs.filter { $0.a < 0 }.count == 4, "skipped notes backfill an unfilled budget")
+            check(xs.first(where: { $0.a >= 0 }) != nil, "the transcript excerpt stays")
+            var tight = p; tight.budgetTokens = 2 * (63 + h)
+            check(AskSelect.select(notes, tight, tokens: words, src: src).count == 2, "backfill respects the budget")
+        }
         do {   // overlapping chunks of a meeting merge
             let xs = AskSelect.select([chunk(a, 3, 0.9), chunk(a, 4, 0.8), chunk(a, 3, 0.1)], AskSelect.Retrieval(), tokens: words, src: src)
             check(xs.count == 1 && xs[0].a == 6 && xs[0].b == 10 && xs[0].sec == 60 && xs[0].text == "m6 m7 m8 m9 m10", "merge \(xs)")

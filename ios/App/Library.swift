@@ -45,6 +45,8 @@ struct Session: Identifiable, Codable, Hashable {
     /// Restored from a .pmin or a shared manifest (SessionFile.session): the library's "Received" source. Sessions
     /// restored before the flag are known by `receivedReader` (set by the same restore when the sender had a summary).
     var received: Bool? = nil
+    /// Moments the user marked while recording, audio seconds.
+    var bookmarks: [Double]? = nil
     var isReceived: Bool { received == true || receivedReader != nil }
     /// The user's rename: a blank draft gives the title back to the automatic one.
     mutating func rename(_ draft: String) {

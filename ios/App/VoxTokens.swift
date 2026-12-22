@@ -217,12 +217,16 @@ extension PrimitiveButtonStyle where Self == VoxProminentStyle { static var voxP
 struct VoxSpeakerChip: View {
     let name: String
     let color: Color
+    /// A picked filter chip: a checkmark and a border; the others keep their full, readable colour.
+    var selected = false
     var body: some View {
         HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true)
+            if selected { Image(systemName: "checkmark").font(Vox.fontPill).foregroundStyle(color).accessibilityHidden(true) }
+            else { Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true) }
             Text(name).font(Vox.fontPill).foregroundStyle(color).lineLimit(1)
         }
-        .padding(.horizontal, 7).padding(.vertical, 3).background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: Vox.radiusTag, style: .continuous))
+        .padding(.horizontal, 7).padding(.vertical, 3).background(color.opacity(VoxPalette.chipWash), in: RoundedRectangle(cornerRadius: Vox.radiusTag, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Vox.radiusTag, style: .continuous).stroke(color, lineWidth: selected ? 2 : 0))
     }
 }
 

@@ -11,6 +11,11 @@ import AVFoundation
     private var p: AVAudioPlayer?
     private var timer: Timer?
     var available: Bool { p != nil }
+    /// 跳過靜音: remembered across meetings; `gaps` come from the utterance times.
+    @Published var skipSilence = UserDefaults.standard.bool(forKey: "skipSilence") { didSet { UserDefaults.standard.set(skipSilence, forKey: "skipSilence") } }
+    var gaps: [ClosedRange<Double>] = []
+    /// The speaker picked out on the lane (nil: everyone).
+    @Published var focus: Int?
 
     init(file: String?) { load(file) }
     /// (Re)opens the file: a job's audio can appear after its view opened (a download landing). False when unreadable.
@@ -27,6 +32,7 @@ import AVFoundation
         timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let p = self.p else { return }
+                if self.skipSilence, self.beforePreview == nil, p.isPlaying, let to = SkipSilence.jump(at: p.currentTime, in: self.gaps) { p.currentTime = to }
                 self.time = p.currentTime
                 if !p.isPlaying { self.playing = false; self.timer?.invalidate() }
             }
@@ -289,7 +295,7 @@ struct SessionView: View {
     private func card<C: View>(@ViewBuilder _ c: () -> C) -> some View {
         SessionCard(c)
     }
-    private var playerBar: some View { PlayerBar(player: player, lanes: v.lines.map { ($0.start, $0.end, tint($0.speaker)) }) }
+    private var playerBar: some View { PlayerBar(player: player, lanes: v.lines.map { ($0.start, $0.end, tint($0.speaker), $0.speaker) }, speakerName: { [v] in v.name($0) }, speakerTint: { tint($0) }) }
     private var summaryTab: some View {
         SessionSummaryTab(
             session: v,
@@ -321,6 +327,20 @@ struct SessionView: View {
             onSeekPlay: { openCite($0) }
         )
     }
+    @State private var onlyMarked = false
+    private var filtering: Bool { onlyMarked && !searching && !(s.bookmarks ?? []).isEmpty }
+    private var transcriptLines: [Utterance] {
+        guard filtering else { return shown }
+        let ids = SessionTranscriptLines.bookmarkedLines(s.bookmarks, in: shown)
+        return shown.filter { ids.contains($0.id) }
+    }
+    private func jumpToMark(_ t: Double) {
+        guard let i = Bookmarks.line(t, starts: shown.map(\.start)) else { return }
+        let id = shown[i].id
+        if player.available { player.seek(t) }
+        jumpTo = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { jumpTo = id }
+    }
     private var transcriptTab: some View {
         LazyVStack(alignment: .leading, spacing: 8) {
             if searching {
@@ -343,8 +363,11 @@ struct SessionView: View {
                     resultsView: AnyView(resultsList)
                 )
             }
+            if !(s.bookmarks ?? []).isEmpty && !searching {
+                SessionBookmarkBar(marks: s.bookmarks ?? [], onlyMarked: $onlyMarked, jump: { jumpToMark($0) })
+            }
             SessionTranscriptLines(
-                lines: shown,
+                lines: transcriptLines,
                 noSpeech: s.noSpeech,
                 busy: busy,
                 currentId: current,
@@ -359,7 +382,7 @@ struct SessionView: View {
                 onMoveLine: { moveLine = $0 },
                 onSeam: { seamAt = $0 },
                 lineMenu: { AnyView(lineMenu($0)) }
-            , showSeams: adjustingSeams)
+            , showSeams: adjustingSeams && !filtering, bookmarked: SessionTranscriptLines.bookmarkedLines(s.bookmarks, in: shown))
         }.padding(.horizontal, Vox.gutter)
     }
 
@@ -433,10 +456,11 @@ struct SessionView: View {
         withAnimation { speakerUndo = nil }
         if (!s.summary.isEmpty || s.actionItems != nil) && !u.nameOnly { transcriptDirty = true }
     }
-    /// Wait out the speaker-undo banner, then expire it (cancelled by a newer banner's task id).
-    private func expireSpeakerUndoAfter(_ u: SpeakerUndo) async {
-        try? await Task.sleep(nanoseconds: 8_000_000_000)
-        expireSpeakerUndo(u)
+    private var undoToasts: SessionUndoToasts {
+        let u = speakerUndo
+        return SessionUndoToasts(resummary: undoable != nil, speaker: u.map { ($0.id, $0.message) }, busy: busy,
+            undoResummary: { undoResummary() }, expireResummary: { undoable = nil },
+            undoSpeaker: { if let u { undoSpeakerEdit(u) } }, expireSpeaker: { if let u { expireSpeakerUndo(u) } })
     }
     /// VoiceOver hears what sighted users see change (a copy, a moved boundary): no toast on screen.
     private func announce(_ t: String) { UIAccessibility.post(notification: .announcement, argument: t) }
@@ -702,18 +726,7 @@ struct SessionView: View {
         .task { checkSummaryStale() }
         .task { if Dev.env["VOX_SHARE"] != nil { try? await Task.sleep(nanoseconds: 1_500_000_000); sharing = .of(s) } }
         .onReceive(NotificationCenter.default.publisher(for: .voxSessionSaved)) { sessionSaved($0) }
-        .overlay(alignment: .bottom) {
-            if undoable != nil {
-                SessionResummaryUndo(session: $s, onUndo: { undoResummary() }, onExpire: { undoable = nil })
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if let u = speakerUndo {
-                SessionSpeakerUndoBanner(message: u.message, busy: busy, onUndo: { undoSpeakerEdit(u) },
-                    onExpire: { expireSpeakerUndo(u) })
-                    .task(id: u.id) { await expireSpeakerUndoAfter(u) }
-            }
-        }
+        .modifier(undoToasts)
         .onChange(of: busy) { _, b in busyChanged(b) }
         .onReceive(LibraryIndexer.shared.$indexing) { indexingLanded($0) }
         .onDisappear { player.stop() }
@@ -990,7 +1003,9 @@ struct TrailingIconLabel: LabelStyle {
 struct PlayerBar: View {
     @ObservedObject var player: Player
     /// Who speaks when: (start, end, colour) per line, drawn as the scrubber's lane (empty: a plain track).
-    var lanes: [(Double, Double, Color)] = []
+    var lanes: [(Double, Double, Color, Int)] = []
+    var speakerName: (Int) -> String = { _ in "" }
+    var speakerTint: (Int) -> Color = { _ in .clear }
     @State private var expanded = false
     @ScaledMetric(relativeTo: .title2) private var side: CGFloat = 44
     private var target: CGFloat { min(max(side, 44), 60) }
@@ -1021,11 +1036,16 @@ struct PlayerBar: View {
                     PlayerSkipForward(player: player, side: target)
                     PlayerVolumeMenu(player: player).frame(width: target, height: target)
                 }.dynamicTypeSize(...DynamicTypeSize.accessibility3).transition(.opacity)
+                if !lanes.isEmpty { PlayerLaneFilters(player: player, speakers: Set(lanes.map(\.3)).sorted(), name: speakerName, tint: speakerTint).transition(.opacity) }
             }
         }
         .padding(.horizontal, Vox.gutter).padding(.vertical, 2)
         .frame(maxWidth: .infinity)
         .background(Vox.raised)
+        .task(id: lanes.count) { player.gaps = SkipSilence.gaps(lanes.map { ($0.0, $0.1) }) }
+        // A focus nothing shows or nothing matches would dim the whole timeline with no way back.
+        .onChange(of: Set(lanes.map(\.3))) { _, ids in if let f = player.focus, !ids.contains(f) { player.focus = nil } }
+        .onChange(of: expanded) { _, on in if !on { player.focus = nil } }
         .overlay(alignment: .top) { Vox.hairline.frame(height: 1) }
     }
 }
@@ -1034,7 +1054,7 @@ struct PlayerBar: View {
 /// to seek (the end of a drag plays). VoiceOver: an adjustable "1:48 / 7:38" (±5 s per swipe).
 struct PlayerLaneScrubber: View {
     @ObservedObject var player: Player
-    let lanes: [(Double, Double, Color)]
+    let lanes: [(Double, Double, Color, Int)]
     @State private var dragging = false
     var body: some View {
         GeometryReader { g in
@@ -1042,7 +1062,7 @@ struct PlayerLaneScrubber: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Vox.fill).frame(height: 6)
                 ForEach(Array(lanes.enumerated()), id: \.offset) { _, l in
-                    Rectangle().fill(l.2.opacity(0.55)).frame(width: max(1, CGFloat((l.1 - l.0) / d) * w), height: 6).offset(x: CGFloat(l.0 / d) * w)
+                    Rectangle().fill(l.2.opacity(player.focus == nil ? 0.55 : (player.focus == l.3 ? 0.95 : 0.2))).frame(width: max(1, CGFloat((l.1 - l.0) / d) * w), height: 6).offset(x: CGFloat(l.0 / d) * w)
                 }
                 Capsule().fill(Vox.ink.opacity(0.25)).frame(width: x, height: 6)
                 Circle().fill(Vox.accent).frame(width: dragging ? 18 : 14, height: dragging ? 18 : 14).offset(x: x - (dragging ? 9 : 7))
@@ -1059,5 +1079,31 @@ struct PlayerLaneScrubber: View {
         .accessibilityAdjustableAction { dir in
             switch dir { case .increment: player.seek(player.time + 5); case .decrement: player.seek(player.time - 5); @unknown default: break }
         }
+    }
+}
+
+/// The expanded player's second row: 跳過靜音, and a chip per speaker (tap: the others' timeline bars dim; tap again: all).
+struct PlayerLaneFilters: View {
+    @ObservedObject var player: Player
+    let speakers: [Int]
+    let name: (Int) -> String
+    let tint: (Int) -> Color
+    var body: some View {
+        HStack(spacing: 8) {
+            Toggle(L("player_skip_silence"), isOn: $player.skipSilence).toggleStyle(.button).font(.footnote.weight(.semibold))
+                .frame(minHeight: 44).accessibilityIdentifier("skipSilence")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(speakers, id: \.self) { k in
+                        Button { player.focus = player.focus == k ? nil : k } label: {
+                            VoxSpeakerChip(name: name(k), color: tint(k), selected: player.focus == k)
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityAddTraits(player.focus == k ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 }

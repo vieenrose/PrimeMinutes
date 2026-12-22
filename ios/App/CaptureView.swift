@@ -41,6 +41,7 @@ struct CaptureView: View {
                         .accessibilityAddTraits(.isButton)
                 }
                 controls
+                    .overlay(alignment: .top) { ToastHost(bottom: 8).alignmentGuide(.top) { $0[.bottom] } }
             }
             .background(Vox.bg)
             .toolbar {
@@ -157,14 +158,14 @@ struct CaptureView: View {
                             Text(m.screen.status).font(.footnote).foregroundStyle(.secondary)
                         }
                     }
-                    ForEach(m.screen.lines) { l in
+                    ForEach(Array(m.screen.lines.enumerated()), id: \.element.id) { i, l in
                         let c = Self.palette[max(0, l.speaker) % Self.palette.count]
                         VStack(alignment: .leading, spacing: TranscriptStyle.textSpacing) {
                             HStack(spacing: TranscriptStyle.headerSpacing) {
                                 Text(L("speaker_n", max(0, l.speaker) + 1)).transcriptSpeaker(c)
                                 Text(Export.mmss(l.start)).transcriptTime()
                             }
-                            lineText(l, result, lineIndex)
+                            lineText(l, result, lineIndex, cut: i + 1 < m.screen.lines.count && SoftConnector.continues(l.text, end: l.end, nextStart: m.screen.lines[i + 1].start))
                         }
                         .padding(.vertical, TranscriptStyle.rowPadding())
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -221,10 +222,11 @@ struct CaptureView: View {
     }
 
     /// A transcript line's text, its find matches marked while the bar is open.
-    @ViewBuilder private func lineText(_ l: Utterance, _ result: LiveSearchResult, _ lineIndex: [UUID: Int]) -> some View {
+    @ViewBuilder private func lineText(_ l: Utterance, _ result: LiveSearchResult, _ lineIndex: [UUID: Int], cut: Bool) -> some View {
         let hits = lineIndex[l.id].map { result.hits(in: $0) } ?? []
-        if hits.isEmpty { Text(l.text).transcriptText() }
-        else { Text(AttributedString.marked(l.text, hits: hits, current: result.currentHit)).transcriptText() }
+        var a = hits.isEmpty ? AttributedString(l.text) : AttributedString.marked(l.text, hits: hits, current: result.currentHit)
+        if cut { a.append(AttributedString.softCut) }
+        return Text(a).transcriptText()
     }
 
     @AppStorage("splitHintSeen") private var splitHintSeen = false
@@ -234,31 +236,64 @@ struct CaptureView: View {
             Text(L("capture_split_hint")).font(.footnote).foregroundStyle(Vox.ink2).multilineTextAlignment(.center)
                 .accessibilityIdentifier("splitHint")
         }
-        HStack {
-            Button { Haptics.toggle(true); splitHintSeen = true; m.capture.nextTalk() } label: {
-                Text(L("capture_next_talk")).font(.body).multilineTextAlignment(.center)
-                    .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
-                    .overlay(RoundedRectangle(cornerRadius: Vox.radiusButton).stroke(Vox.hairline, lineWidth: 1))
-                    .contentShape(Rectangle())
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center) {
+                markButton(oneLine: true).frame(maxWidth: .infinity)
+                stopButton
+                nextTalkButton(oneLine: true).frame(maxWidth: .infinity)
             }
-            .accessibilityLabel(L("cd_next_talk")).accessibilityIdentifier("splitAndNext")
-            .frame(maxWidth: .infinity)
-            Button { Haptics.toggle(false); m.capture.toggleRecord() } label: {
-                VStack(spacing: 6) {
-                    ZStack {
-                        Circle().stroke(Color(.separator), lineWidth: 4).frame(width: 72, height: 72)
-                        RoundedRectangle(cornerRadius: 6).fill(Vox.record).frame(width: 30, height: 30)
-                    }
-                    Text(L("capture_stop")).font(.caption).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.center)
-                }
+            // Large type on a narrow phone: the side buttons get their own full-width rows.
+            VStack(spacing: 8) {
+                stopButton
+                markButton(oneLine: false)
+                nextTalkButton(oneLine: false)
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L("cd_capture_stop")).accessibilityAddTraits(.isButton)
-            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)   // balances 分段另存
         }
         }
         .padding(.horizontal, Vox.gutterWide).padding(.top, 10).padding(.bottom, Vox.inset)
+    }
+
+    private var stopButton: some View {
+        Button { Haptics.toggle(false); m.capture.toggleRecord() } label: {
+            VStack(spacing: 6) {
+                ZStack {
+                    Circle().stroke(Color(.separator), lineWidth: 4).frame(width: 72, height: 72)
+                    RoundedRectangle(cornerRadius: 6).fill(Vox.record).frame(width: 30, height: 30)
+                }
+                Text(L("capture_stop")).font(.caption).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.center)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L("cd_capture_stop")).accessibilityAddTraits(.isButton)
+    }
+
+    private func nextTalkButton(oneLine: Bool) -> some View {
+        Button { Haptics.toggle(true); splitHintSeen = true; m.capture.nextTalk() } label: {
+            sideLabel(Text(L("capture_next_talk")), oneLine: oneLine)
+        }
+        .accessibilityLabel(L("cd_next_talk")).accessibilityIdentifier("splitAndNext")
+    }
+
+    /// 標記重點: one tap pins the current moment; opposite 分段另存, same size.
+    private func markButton(oneLine: Bool) -> some View {
+        Button {
+            guard let t = m.capture.mark() else { return }
+            Haptics.success()
+            Toasts.shared.push("bookmark", L("toast_bookmark", Export.mmss(t)), seconds: 2)
+        } label: {
+            sideLabel(Label(L("capture_bookmark"), systemImage: m.capture.bookmarkCount > 0 ? "bookmark.fill" : "bookmark").labelStyle(.titleAndIcon), oneLine: oneLine)
+        }
+        .accessibilityLabel(L("cd_capture_bookmark", m.capture.bookmarkCount)).accessibilityIdentifier("bookmark")
+    }
+
+    /// `oneLine`: ideal width, so ViewThatFits sees when the row no longer fits; else full width, wrapping.
+    private func sideLabel(_ content: some View, oneLine: Bool) -> some View {
+        content.font(.body).multilineTextAlignment(.center)
+            .lineLimit(oneLine ? 1 : nil).fixedSize(horizontal: oneLine, vertical: !oneLine)
+            .padding(.horizontal, 12).frame(minWidth: 44, maxWidth: oneLine ? nil : .infinity, minHeight: 44)
+            .overlay(RoundedRectangle(cornerRadius: Vox.radiusButton).stroke(Vox.hairline, lineWidth: 1))
+            .contentShape(Rectangle())
     }
 }
 

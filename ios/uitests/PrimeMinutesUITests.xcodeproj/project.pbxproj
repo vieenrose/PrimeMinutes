@@ -11,6 +11,14 @@
 		A1000000000000000003101 /* QueueStartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000003102 /* QueueStartTests.swift */; };
 		A10000000000000000003301 /* Wave2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000003302 /* Wave2Tests.swift */; };
 		A10000000000000000003401 /* AskCite.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000003402 /* AskCite.swift */; };
+		A10000000000000000045001 /* AskSelect.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000045002 /* AskSelect.swift */; };
+		A10000000000000000046001 /* ReaderProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000046002 /* ReaderProtocol.swift */; };
+		A10000000000000000035001 /* Wave3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000035002 /* Wave3Tests.swift */; };
+		A10000000000000000036001 /* PlaybackAids.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000036002 /* PlaybackAids.swift */; };
+		A10000000000000000037001 /* PowerPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000037002 /* PowerPolicy.swift */; };
+		A10000000000000000038001 /* ToastQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000038002 /* ToastQueue.swift */; };
+		A10000000000000000039001 /* ActivityPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000039002 /* ActivityPlan.swift */; };
+		A10000000000000000040001 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000040002 /* ShareInbox.swift */; };
 		A10000000000000000000001 /* ContactsMailUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* ContactsMailUITests.swift */; };
 		A10000000000000000000101 /* DynamicTypeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000102 /* DynamicTypeUITests.swift */; };
 		A10000000000000000000201 /* AirDropUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000202 /* AirDropUITests.swift */; };
@@ -32,6 +40,14 @@
 		A1000000000000000003102 /* QueueStartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueStartTests.swift; sourceTree = "<group>"; };
 		A10000000000000000003302 /* Wave2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Wave2Tests.swift; sourceTree = "<group>"; };
 		A10000000000000000003402 /* AskCite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AskCite.swift; path = ../../App/AskCite.swift; sourceTree = "<group>"; };
+		A10000000000000000045002 /* AskSelect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AskSelect.swift; path = ../../App/AskSelect.swift; sourceTree = "<group>"; };
+		A10000000000000000046002 /* ReaderProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderProtocol.swift; path = ../../App/Reader/ReaderProtocol.swift; sourceTree = "<group>"; };
+		A10000000000000000035002 /* Wave3Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Wave3Tests.swift; sourceTree = "<group>"; };
+		A10000000000000000036002 /* PlaybackAids.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlaybackAids.swift; path = ../../App/PlaybackAids.swift; sourceTree = "<group>"; };
+		A10000000000000000037002 /* PowerPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PowerPolicy.swift; path = ../../App/PowerPolicy.swift; sourceTree = "<group>"; };
+		A10000000000000000038002 /* ToastQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ToastQueue.swift; path = ../../App/ToastQueue.swift; sourceTree = "<group>"; };
+		A10000000000000000039002 /* ActivityPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ActivityPlan.swift; path = ../../App/ActivityPlan.swift; sourceTree = "<group>"; };
+		A10000000000000000040002 /* ShareInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShareInbox.swift; path = ../../App/ShareInbox.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* ContactsMailUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsMailUITests.swift; sourceTree = "<group>"; };
 		A10000000000000000000102 /* DynamicTypeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicTypeUITests.swift; sourceTree = "<group>"; };
 		A10000000000000000000202 /* AirDropUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirDropUITests.swift; sourceTree = "<group>"; };
@@ -89,6 +105,14 @@
 				A1000000000000000003102 /* QueueStartTests.swift */,
 				A10000000000000000003302 /* Wave2Tests.swift */,
 				A10000000000000000003402 /* AskCite.swift */,
+				A10000000000000000045002 /* AskSelect.swift */,
+				A10000000000000000046002 /* ReaderProtocol.swift */,
+				A10000000000000000035002 /* Wave3Tests.swift */,
+				A10000000000000000036002 /* PlaybackAids.swift */,
+				A10000000000000000037002 /* PowerPolicy.swift */,
+				A10000000000000000038002 /* ToastQueue.swift */,
+				A10000000000000000039002 /* ActivityPlan.swift */,
+				A10000000000000000040002 /* ShareInbox.swift */,
 			);
 			path = PrimeMinutesUITests;
 			sourceTree = "<group>";
@@ -182,6 +206,14 @@
 				A1000000000000000003101 /* QueueStartTests.swift in Sources */,
 				A10000000000000000003301 /* Wave2Tests.swift in Sources */,
 				A10000000000000000003401 /* AskCite.swift in Sources */,
+				A10000000000000000045001 /* AskSelect.swift in Sources */,
+				A10000000000000000046001 /* ReaderProtocol.swift in Sources */,
+				A10000000000000000035001 /* Wave3Tests.swift in Sources */,
+				A10000000000000000036001 /* PlaybackAids.swift in Sources */,
+				A10000000000000000037001 /* PowerPolicy.swift in Sources */,
+				A10000000000000000038001 /* ToastQueue.swift in Sources */,
+				A10000000000000000039001 /* ActivityPlan.swift in Sources */,
+				A10000000000000000040001 /* ShareInbox.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

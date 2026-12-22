@@ -3,10 +3,11 @@ import SwiftUI
 import AppIntents
 
 /// Home-screen widget + iOS 18 control: one red record button that opens Prime Minutes already recording.
-/// Static (no shared state with the app): Stop stays in the app, as with the in-app Record button.
+/// Static (no shared state with the app). The recording's Live Activity is in RecordLiveActivity.swift.
 @main struct PrimeWidgets: WidgetBundle {
     var body: some Widget {
         RecordWidget()
+        RecordLiveActivity()
         if #available(iOSApplicationExtension 18.0, *) { RecordControl() }
     }
 }

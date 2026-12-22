@@ -586,7 +586,8 @@ struct LiveJobView: View {
                 SessionTranscriptLines(lines: v.lines, noSpeech: false, busy: true, currentId: current, query: "", matchId: nil,
                     tint: { tint($0) }, name: { m.screen.name(max(0, $0)) }, marked: { t, _ in AttributedString(t) },
                     onSeekPlay: seekPlay, onRenameSpeaker: { renamingSpeaker = $0 }, onEditLine: { _, _ in }, onMoveLine: { _ in }, onSeam: { _ in },
-                    lineMenu: { _ in AnyView(EmptyView()) }, canRename: true)
+                    lineMenu: { _ in AnyView(EmptyView()) }, canRename: true,
+                    bookmarked: SessionTranscriptLines.bookmarkedLines(job?.bookmarks, in: v.lines))
             }
         }.padding(.horizontal, Vox.gutter)
         let meta = UiText.dateTime(v.meetingStart ?? v.date, locale: AppLanguage.current.locale) + " · " + Export.mmss(v.seconds)
@@ -596,7 +597,8 @@ struct LiveJobView: View {
                 current: current, match: 0, matchId: nil, jumpTo: nil, firstHitId: nil, resultsOpen: false, hasResults: false,
                 onFollow: { proxy.scrollTo($0, anchor: .center) }),
             sessionId: id, busy: true, playerAvailable: player.available,
-            playerBar: AnyView(PlayerBar(player: player, lanes: v.lines.map { ($0.start, $0.end, tint($0.speaker)) })),
+            playerBar: AnyView(PlayerBar(player: player, lanes: v.lines.map { ($0.start, $0.end, tint($0.speaker), $0.speaker) },
+                speakerName: { m.screen.name(max(0, $0)) }, speakerTint: { tint($0) })),
             header: AnyView(SessionStickyHeader(tab: $tab, speakers: speakers, tint: { tint($0) }, name: { m.screen.name($0) }, meta: meta)))
     }
     var body: some View {
@@ -1191,7 +1193,7 @@ struct LibraryFooter: View {
     /// A start asked for in the queue sheet that needs the size prompt: run once the sheet is gone, so the prompt
     /// is not presented under it (and dropped).
     @State private var afterSheet: (() -> Void)?
-    private var waiting: Int { m.runner.waiting.count }
+    private var waiting: Int { m.runner.waiting.filter { MediaCheck.isWork(corrupt: $0.corrupt) }.count }
     private var plan: (run: [UUID], unpark: Set<UUID>) {
         QueueResume.plan(waiting: m.runner.waiting.map { ($0.id, $0.download != nil || $0.corrupt == true) }, parked: m.runner.parked, failed: Set(m.runner.failed.keys))
     }

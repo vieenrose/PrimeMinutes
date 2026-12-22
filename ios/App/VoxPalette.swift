@@ -23,6 +23,9 @@ enum VoxPalette {
     /// A status pill's wash, over an opaque `raised` backing whatever the row behind (12 % left the error pill at 4.15:1).
     static let pillWash = 0.08
 
+    /// A speaker chip: its solid colour as text on this wash of the same colour.
+    static let chipWash = 0.12
+
     /// Speaker slots 1…8 (no red: red is record / destruction only).
     static let speakers: [Pair] = [
         Pair(0x1D56B8, 0x6E9CF0), // blue

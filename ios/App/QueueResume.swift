@@ -117,4 +117,12 @@ enum MicTap {
     static func usable(sampleRate: Double, channels: UInt32) -> Bool { sampleRate > 0 && channels > 0 }
     /// A route change re-taps a live mic only; an interrupted one is re-tapped when the mic is taken back.
     static func retapsOnRouteChange(interrupted: Bool) -> Bool { !interrupted }
+    /// After a failed re-tap: a few tries while the route settles, until the mic is back or the recording over.
+    @MainActor static func retry(attempts: Int = 5, delay: UInt64 = 2_000_000_000, stillLost: () -> Bool, resume: () -> Void) async {
+        for _ in 0..<attempts {
+            try? await Task.sleep(nanoseconds: delay)
+            guard stillLost() else { return }
+            resume()
+        }
+    }
 }

@@ -904,3 +904,11 @@
 "notif_mic_paused_title" = "錄音已暫停";
 "notif_mic_paused_body" = "通話或其他 App 正在使用麥克風。點一下重新開啟 Prime Minutes 以繼續錄音。";
 "queue_open_failed" = "無法開啟這個錄音，請再試一次。";
+"capture_bookmark" = "標記重點";
+"cd_capture_bookmark" = "標記重點，已標記 %d 處";
+"toast_bookmark" = "已標記重點 %@";
+"cd_bookmarked" = "重點";
+"bookmarks_n" = "重點（%d）";
+"bookmarks_only" = "只看重點";
+"player_skip_silence" = "跳過靜音";
+"queue_paused_battery" = "電量低於 5%，處理已暫停；充電後自動繼續。";

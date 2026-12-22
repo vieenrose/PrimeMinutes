@@ -5,3 +5,16 @@
 "control_record" = "Record";
 "rec_intent_title" = "Record a meeting";
 "rec_intent_desc" = "Opens Prime Minutes and starts recording.";
+"la_recording" = "Recording";
+"la_paused" = "Paused";
+"la_mic_away" = "Microphone in use elsewhere";
+"la_voice" = "Voice detected";
+"la_quiet" = "Quiet";
+"la_summarizing" = "Summarizing";
+"la_step %lld %lld" = "Step %1$lld of 4 · %2$lld%%";
+"la_queued" = "Waiting in queue";
+"la_done" = "Summary ready";
+"la_done_detail" = "Open Prime Minutes to read it";
+"la_stop" = "Stop";
+"la_transcribing" = "Transcribing";
+"la_saved" = "Recording saved";

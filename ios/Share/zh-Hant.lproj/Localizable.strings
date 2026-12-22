@@ -1,0 +1,5 @@
+"share_ext_saving" = "正在存到 Prime Minutes…";
+"share_ext_saved" = "已儲存。開啟 Prime Minutes 即可處理。";
+"share_ext_failed" = "無法儲存這個檔案。";
+"share_ext_done" = "完成";
+"share_ext_partial" = "已儲存 %1$d／%2$d 個檔案，其餘無法複製。請打開 Prime Minutes 處理已儲存的檔案。";

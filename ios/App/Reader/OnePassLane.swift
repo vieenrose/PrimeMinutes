@@ -80,6 +80,11 @@ final class OnePassLane: LineReader {
     /// The meeting's expected length (a file's duration), for the head's length range; nil = live (`liveAssumedS`).
     private let expectedSeconds: Int?
 
+    /// The moments the user marked, in audio seconds (`Bookmarks.promptNote`); none leaves the prompt unchanged.
+    var bookmarks: () -> [Double] = { [] }
+    /// Marks already written into an earlier part.
+    private var noted = 0
+
     /// A one-pass lane writes no notes.
     var journal: [Note] { [] }
 
@@ -143,7 +148,7 @@ final class OnePassLane: LineReader {
     func finish() throws -> OnePassResult {
         guard started else { throw ReaderError(description: "start() first") }
         try flush()
-        if !partLines.isEmpty { try closePart(last: true) }
+        if !partLines.isEmpty { try closePart(last: true, until: .max) }
         events(.state(.summarizing, ctxMax: op.context))
         let minutes = Self.compose(replies.map { ($0.raw, $0.lines) }, card: op)
         let totalParts = max(estimatedParts, replies.count)
@@ -180,14 +185,14 @@ final class OnePassLane: LineReader {
         guard !pending.isEmpty else { return }
         let turn = pending; pending = []
         let n = turn.reduce(0) { $0 + $1.toks.count }
-        if used + n > partLimit && !partLines.isEmpty { try closePart(last: false); try openPart(from: turn[0].line.startS) }
+        if used + n > partLimit && !partLines.isEmpty { try closePart(last: false, until: turn[0].line.startS); try openPart(from: turn[0].line.startS) }
         if used + n <= partLimit {
             try take(turn.map(\.line), turn.flatMap(\.toks))
             return
         }
         // One turn longer than a whole part: line by line, a part ending between two lines of the same speaker.
         for (l, t) in turn {
-            if used + t.count > partLimit && !partLines.isEmpty { try closePart(last: false); try openPart(from: l.startS) }
+            if used + t.count > partLimit && !partLines.isEmpty { try closePart(last: false, until: l.startS); try openPart(from: l.startS) }
             try take([l], Array(t.prefix(max(0, partLimit - used))))
         }
     }
@@ -222,8 +227,14 @@ final class OnePassLane: LineReader {
     }
 
     /// The part's tail, then its reply with the min-length rule; kept raw for `finish`.
-    private func closePart(last: Bool) throws {
+    private func closePart(last: Bool, until: Int) throws {
         try feedSlice()
+        let due = bookmarks().sorted().dropFirst(noted).prefix { $0 < Double(until) }
+        noted += due.count
+        if let note = Bookmarks.promptNote(times: Array(due), lineStarts: partLines.map(\.startS), format: ReaderProtocol.formatTs) {
+            let t = llm.tokenize(note, special: false)
+            if llm.seqLength + t.count + tailToks.count + op.maxTokens <= op.context { try feed(t, "tail") }
+        }
         try feed(tailToks, "tail")
         let minChars = op.minReplyChars(partChars: partLines.map { $0.render() }.joined(separator: "\n").count)
         let k = replies.count + 1, t0 = clock()

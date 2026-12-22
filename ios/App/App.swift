@@ -75,6 +75,12 @@ final class Model: ObservableObject {
         LibraryIndexer.shared.recording = { [weak self] in self?.capture.recording ?? true }
         AskEngine.shared.busy = LibraryIndexer.shared.busy; AskEngine.shared.recording = LibraryIndexer.shared.recording
         downloads.onReady = { [weak runner] in runner?.drain() }
+        for n in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
+            relays.append(NotificationCenter.default.publisher(for: n).receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in MainActor.assumeIsolated { self?.runner.powerChanged() } })
+        }
+        relays.append(objectWillChange.throttle(for: .seconds(1), scheduler: DispatchQueue.main, latest: true)
+            .sink { [weak self] _ in MainActor.assumeIsolated { if let self { LiveActivityController.shared.sync(self) } } })
     }
     func reload() { Task {
         await library.refresh(); await runner.syncQueue()
@@ -117,6 +123,11 @@ struct ContentView: View {
         let hadSheet = showSettings || showAdd || showPodcast || showSubs || showLicenses || picking
         showSettings = false; showAdd = false; showPodcast = false; showSubs = false; showLicenses = false; picking = false
         DispatchQueue.main.asyncAfter(deadline: .now() + (hadSheet ? 0.5 : 0)) { if !m.capture.recording { m.capture.toggleRecord() } }
+    }
+    private func openShared() { m.imports.openShared { a in m.downloads.withModelsToImport(a) } }
+    /// The Live Activity's Stop: only the running recording it names; a bare or stale link does nothing.
+    private func stopFromActivity(_ u: URL) {
+        if m.capture.recording, let id = m.capture.recordingJob, RecordStopLink.token(u) == id.uuidString { m.capture.toggleRecord() }
     }
     var body: some View {
         NavigationStack(path: $path) {
@@ -175,12 +186,14 @@ struct ContentView: View {
             }.preferredColorScheme((Theme(rawValue: theme) ?? .auto).scheme) }
             // A received meeting restores at once (no model needed); plain audio asks for the models first.
             // A YouTube / PeerTube link is no longer imported (removed in 0.55): explained, never fetched.
-            .onOpenURL { u in if RecordEntry.isRecordURL(u) { RecordEntry.request() } else if !u.isFileURL && VideoLinks.isVideoLink(u.absoluteString) { videoLink = true } else { m.imports.open(u) { a in m.downloads.withModelsToImport(a) } } }
+            .onOpenURL { u in if RecordEntry.isRecordURL(u) { RecordEntry.request() } else if ShareInbox.isImportURL(u) { openShared() } else if RecordStopLink.isStop(u) { stopFromActivity(u) } else if !u.isFileURL && VideoLinks.isVideoLink(u.absoluteString) { videoLink = true } else { m.imports.open(u) { a in m.downloads.withModelsToImport(a) } } }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.audio, .mpeg4Audio, UTType(exportedAs: "tw.com.pesi.primeminutes.session")]) { if case .success(let u) = $0 { m.imports.open(u) { a in m.downloads.withModelsToImport(a) } } }
             // Record from outside the app (Siri / Shortcuts / Control Center / widget): the in-app Record button's own path.
             // Never a stop: a request while recording leaves the recording alone. Cold launch: taken once the screen is up.
             .onReceive(NotificationCenter.default.publisher(for: RecordEntry.notification)) { _ in startExternalRecord() }
-            .task { startExternalRecord() }
+            .task { startExternalRecord(); openShared(); LiveActivityController.shared.endOrphans(recording: m.capture.recording) }
+            // Files the share extension left while the app could not be opened from it.
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in openShared() }
             .onReceive(m.imports.$openRequest) { s in guard let s else { return }; m.imports.openRequest = nil; LibraryView.markSeen(s.id); path = [.session(s)] }
             .alert(L("share_dup_title"), isPresented: Binding(get: { m.imports.duplicate != nil }, set: { if !$0 && m.imports.duplicate != nil { m.imports.resolveDuplicate(keepCopy: false) } }), presenting: m.imports.duplicate) { _ in
                 Button(L("share_dup_open")) { m.imports.resolveDuplicate(keepCopy: false) }

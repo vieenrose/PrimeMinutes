@@ -35,6 +35,14 @@ final class WcagContrastTests: XCTestCase {
         check(P.onAccent, P.record, "onAccent on record")
     }
 
+    /// The Live Activity's lock-screen card.
+    func testLiveActivityCard() {
+        for (n, c) in [("text", LiveColors.text), ("secondary", LiveColors.secondary), ("dot", LiveColors.dot)] {
+            XCTAssertGreaterThanOrEqual(ratio(rgb(UInt32(c)), rgb(UInt32(LiveColors.card))), 4.5, n)
+        }
+        XCTAssertGreaterThanOrEqual(ratio(rgb(UInt32(LiveColors.stopText)), rgb(UInt32(LiveColors.dot))), 4.5, "Stop")
+    }
+
     /// The status pills (`VoxPill`): each colour it takes, on its wash over the opaque `raised` backing.
     func testPills() {
         for (n, c) in [("waiting / paused", P.warning), ("failed", P.record), ("processing", P.accent), ("queued", P.ink2)] {
@@ -88,6 +96,16 @@ final class WcagContrastTests: XCTestCase {
                     let wash = zip(rgb(text), rgb(under)).map { $0 * 0.12 + $1 * 0.88 }
                     XCTAssertGreaterThanOrEqual(ratio(rgb(text), wash), 4.5, "speaker \(i + 1) on \(n), \(mode)")
                 }
+            }
+        }
+    }
+
+    /// Speaker filter chips, picked or not: full-strength text on the chip's own wash (a picked one adds a mark and a border).
+    func testSpeakerFilterChips() {
+        for (i, c) in P.speakers.enumerated() {
+            for (mode, t, s) in [("light", c.light, P.raised.light), ("dark", c.dark, P.raised.dark)] {
+                let wash = zip(rgb(t), rgb(s)).map { $0 * P.chipWash + $1 * (1 - P.chipWash) }
+                XCTAssertGreaterThanOrEqual(ratio(rgb(t), wash), 4.5, "speaker chip \(i + 1), \(mode)")
             }
         }
     }

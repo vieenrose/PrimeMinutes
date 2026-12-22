@@ -13,7 +13,8 @@ enum AskSelect {
         var routeMeetings = 2, routeDepth = 16
         /// The reciprocal-rank constant of the passage fusion.
         var rrfK: Float = 60
-        /// The most of `budgetTokens` the notes may take (nil: no cap) — 0.15 keeps the context mostly transcript.
+        /// The most of `budgetTokens` the notes may take while transcript excerpts are wanting it (nil: no cap) — 0.15
+        /// keeps the context mostly transcript.
         var noteShare: Double? = nil
     }
     /// The tokens of an excerpt's header line (`[[k]] title · m:ss`) and spacing.
@@ -34,7 +35,7 @@ enum AskSelect {
 
     /// `prompt`: the text the model reads for an item (speaker labels included): what the budget counts.
     static func select(_ ranked: [Item], _ p: Retrieval, tokens: (String) -> Int, src: Transcripts?, prompt: (Item) -> String = { $0.text }) -> [Item] {
-        var out: [Item] = [], cost: [Int] = [], used = 0, noteUsed = 0
+        var out: [Item] = [], cost: [Int] = [], used = 0, noteUsed = 0, capped: [Item] = []
         let noteCap = p.noteShare.map { Int(Double(p.budgetTokens) * $0) }
         func price(_ x: Item) -> Int { tokens(prompt(x)) + headerTokens }
         /// Puts `x` in place of the items at `olds` (indices into out), if the budget allows.
@@ -62,10 +63,19 @@ enum AskSelect {
             }
             let n = price(c)
             if used + n > p.budgetTokens { continue }
-            if c.a < 0, let noteCap { if noteUsed + n > noteCap { continue }; noteUsed += n }
+            if c.a < 0, let noteCap { if noteUsed + n > noteCap { capped.append(c); continue }; noteUsed += n }
             out.append(c); cost.append(n); used += n
         }
-        guard let src else { return out }
+        /// Second pass: what the transcript excerpts left of the budget goes to the notes the cap skipped.
+        func backfill() -> [Item] {
+            for c in capped where out.count < p.maxExcerpts {
+                let n = price(c)
+                if used + n > p.budgetTokens || out.contains(where: { $0.text == c.text }) { continue }
+                out.append(c); used += n
+            }
+            return out
+        }
+        guard let src else { return backfill() }
         for _ in 0..<p.widen {
             for dir in [1, -1] {
                 for x in out {
@@ -81,7 +91,7 @@ enum AskSelect {
                 }
             }
         }
-        return out
+        return backfill()
     }
 
     /// Meeting routing: the `n` meetings ranked first by reciprocal-rank fusion (k 60) of two meeting scores — the mean

@@ -94,6 +94,19 @@ struct SessionTranscriptLines: View {
     var canRename: Bool? = nil
     /// The speaker-boundary handles: hidden while reading, shown by ⋯ / long press → 調整語者分段.
     var showSeams = false
+    /// Lines holding a 標記重點 moment.
+    var bookmarked: Set<UUID> = []
+    static func bookmarkedLines(_ marks: [Double]?, in lines: [Utterance]) -> Set<UUID> {
+        let starts = lines.map(\.start)
+        return Set((marks ?? []).compactMap { Bookmarks.line($0, starts: starts).map { lines[$0].id } })
+    }
+    /// #A07: the line as shown, with a soft "…" when the next turn cuts it mid-sentence.
+    private func shownText(_ idx: Int) -> AttributedString {
+        let l = lines[idx]
+        var a = marked(l.text, query)
+        if idx + 1 < lines.count, SoftConnector.continues(l.text, end: l.end, nextStart: lines[idx + 1].start) { a.append(AttributedString.softCut) }
+        return a
+    }
     var body: some View {
         // A session with no lines had no guidance at all (the summary tab has one): say why the tab is blank.
         if lines.isEmpty {
@@ -113,8 +126,11 @@ struct SessionTranscriptLines: View {
                 HStack(spacing: TranscriptStyle.headerSpacing) {
                     Button { onRenameSpeaker(l.speaker) } label: { Text(name(l.speaker)).transcriptSpeaker(tint(l.speaker)) }.buttonStyle(.borderless).disabled(!(canRename ?? !busy))
                     Text(Export.mmss(l.start)).transcriptTime()
+                    if bookmarked.contains(l.id) {
+                        Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(Vox.accent).accessibilityLabel(L("cd_bookmarked"))
+                    }
                 }
-                Text(marked(l.text, query)).transcriptText().cjkTypesetting(l.text)
+                Text(shownText(idx)).transcriptText().cjkTypesetting(l.text)
             }
             .id(l.id).padding(.vertical, TranscriptStyle.rowPadding(stack: 8))   // SessionView's LazyVStack spacing
            .padding(.horizontal, Vox.insetTight).frame(maxWidth: .infinity, alignment: .leading)
@@ -126,6 +142,13 @@ struct SessionTranscriptLines: View {
             // The line menu (move/merge) is long-press only, unreachable to VoiceOver: a named action opens the same move.
             .accessibilityAction(named: L("speaker_move_line")) { if !busy { onMoveLine(l.id) } }
         }
+    }
+}
+
+extension AttributedString {
+    /// #A07: display only; never part of the stored or exported text.
+    static var softCut: AttributedString {
+        var dots = AttributedString(" …"); dots.foregroundColor = Vox.ink2; return dots
     }
 }
 
@@ -504,32 +527,51 @@ struct SessionTabPicker: View {
     }
 }
 
-/// The resummary-undo banner over the session: restores the pre-run summary.
-/// Takes the session as a binding so the undo writes through.
-struct SessionResummaryUndo: View {
-    @Binding var session: Session
-    let onUndo: () -> Void
-    let onExpire: () -> Void
-    var body: some View {
-        HStack {
-            Vox.hint(L("resummary_done")); Spacer()
-            Button(L("undo")) { onUndo() }.bold()
-        }.padding(Vox.inset).background(.thinMaterial, in: RoundedRectangle(cornerRadius: Vox.radiusMD)).padding(.horizontal, Vox.gutter).padding(.bottom, 110)
-            .task { try? await Task.sleep(nanoseconds: 8_000_000_000); withAnimation { onExpire() } }
+/// The session's undo banners (re-summarize, speaker edit) as toasts: one at a time, 8 s each.
+struct SessionUndoToasts: ViewModifier {
+    let resummary: Bool
+    let speaker: (id: UUID, message: String)?
+    let busy: Bool
+    let undoResummary: () -> Void
+    let expireResummary: () -> Void
+    let undoSpeaker: () -> Void
+    let expireSpeaker: () -> Void
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .bottom) { ToastHost(blocked: busy ? ["speakerUndo"] : []) }
+            .onChange(of: resummary) { _, on in
+                if on { Toasts.shared.push("resummaryUndo", L("resummary_done"), seconds: 8, actionTitle: L("undo"), action: undoResummary, onExpire: expireResummary) }
+                else { Toasts.shared.dismiss("resummaryUndo") }
+            }
+            .onChange(of: speaker?.id) { _, _ in
+                if let u = speaker { Toasts.shared.push("speakerUndo", u.message, seconds: 8, actionTitle: L("undo"), action: undoSpeaker, onExpire: expireSpeaker) }
+                else { Toasts.shared.dismiss("speakerUndo") }
+            }
+            // Leaving ends the undo window: it expires now, as if its 8 s had run.
+            .onDisappear {
+                Toasts.shared.dismiss("resummaryUndo"); Toasts.shared.dismiss("speakerUndo")
+                if resummary { expireResummary() }
+                if speaker != nil { expireSpeaker() }
+            }
     }
 }
 
-/// The speaker-edit undo banner over the session.
-struct SessionSpeakerUndoBanner: View {
-    let message: String
-    let busy: Bool
-    let onUndo: () -> Void
-    let onExpire: () -> Void
+/// 標記重點 on a saved meeting: jump to a mark, or show only the marked turns.
+struct SessionBookmarkBar: View {
+    let marks: [Double]
+    @Binding var onlyMarked: Bool
+    let jump: (Double) -> Void
     var body: some View {
-        HStack {
-            Vox.hint(message); Spacer()
-            Button(L("undo")) { onUndo() }.bold().disabled(busy)
-        }.padding(Vox.inset).background(.thinMaterial, in: RoundedRectangle(cornerRadius: Vox.radiusMD)).padding(.horizontal, Vox.gutter).padding(.bottom, 110)
+        HStack(spacing: 12) {
+            Menu {
+                ForEach(marks, id: \.self) { t in Button(Export.mmss(t)) { jump(t) } }
+            } label: {
+                Label(L("bookmarks_n", marks.count), systemImage: "bookmark.fill").font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("bookmarkMenu")
+            Spacer()
+            Toggle(L("bookmarks_only"), isOn: $onlyMarked).toggleStyle(.button).font(.subheadline).frame(minHeight: 44)
+        }
     }
 }
 

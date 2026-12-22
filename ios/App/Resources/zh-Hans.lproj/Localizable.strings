@@ -904,3 +904,11 @@
 "notif_mic_paused_title" = "录音已暂停";
 "notif_mic_paused_body" = "通话或其他 App 正在使用麦克风。点按重新打开 Prime Minutes 以继续录音。";
 "queue_open_failed" = "无法打开这个录音，请再试一次。";
+"capture_bookmark" = "标记重点";
+"cd_capture_bookmark" = "标记重点，已标记 %d 处";
+"toast_bookmark" = "已标记重点 %@";
+"cd_bookmarked" = "重点";
+"bookmarks_n" = "重点（%d）";
+"bookmarks_only" = "只看重点";
+"player_skip_silence" = "跳过静音";
+"queue_paused_battery" = "电量低于 5%，处理已暂停；充电后自动继续。";

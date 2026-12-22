@@ -143,6 +143,13 @@ enum AskCite {
         !questionIsEnglish || densePassages.isEmpty || densePassages.filter { $0.contains(where: isHan) }.count * 2 < densePassages.count
     }
 
+    /// Where the keyword list means nothing (`usesKeywords` false), a passage holding one of the question's Latin anchors
+    /// as a whole word ("LiteRT") still does: true for such a passage.
+    static func holdsLatinAnchor(_ question: String, fold: @escaping (String) -> String) -> (String) -> Bool {
+        let want = Set(anchors(question, fold: fold).filter { !$0.contains(where: isHan) })
+        return { text in !want.isEmpty && latinWords(fold(text).lowercased()).contains(where: want.contains) }
+    }
+
     /// The answer's system prompt: the English one says that the excerpts may be Chinese.
     static func systemPrompt(_ base: String, answerKey: String) -> String {
         answerKey == "en" ? base + " The excerpts may be in Chinese or English: answer in English from either, citing their tags." : base
