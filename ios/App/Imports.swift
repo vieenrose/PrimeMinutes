@@ -180,6 +180,7 @@ import AVFoundation
             if Date().timeIntervalSince(m) > maxAge { try? fm.removeItem(at: f) }
         }
         ShareInbox.sweep()   // shared batches (PM-18)
+        ImportStaging.clear()
     }
 
     /// The share extension's batches, each file opened like a received one.
@@ -206,9 +207,13 @@ import AVFoundation
         guard let d = duplicate else { return }
         duplicate = nil
         var shown = d.existing
-        if keepCopy { var s = d.incoming; s.id = UUID(); save(s, from: d.source); shown = s }
+        if keepCopy {
+            var s = d.incoming; s.id = UUID()
+            if let a = s.audio, !ImportStaging.commit(a, to: JobQueue.audioDir) { screen.status = L("import_failed") }   // the source stays: offered again
+            else { save(s, from: d.source); shown = s }
+        }
         else {
-            if let a = d.incoming.audio { try? FileManager.default.removeItem(at: JobQueue.audioDir.appendingPathComponent(a)) }
+            if let a = d.incoming.audio { ImportStaging.discard(a) }
             discard(d.source)
         }
         guard !waitingDuplicates.isEmpty else { openRequest = shown; return }
@@ -230,31 +235,35 @@ import AVFoundation
         let before = screen.status; screen.status = L("status_importing")   // Android: a long share (big file, cloud provider) shows progress
         Task {
             let ok = await Task.detached {
-                Self.reading(url) { (try? FileManager.default.copyItem(at: $0, to: JobQueue.url(j))) != nil } ?? false
+                ImportStaging.prepare()
+                return Self.reading(url) { (try? FileManager.default.copyItem(at: $0, to: ImportStaging.url(j.audio))) != nil } ?? false
             }.value
             if screen.status == L("status_importing") { screen.status = before }
             guard ok else { screen.status = L("import_failed"); return }
-            imported(url, j, plain: plain)
+            await imported(url, j, plain: plain)
         }
     }
-    private func imported(_ url: URL, _ j: Job, plain: Bool) {
-        if !plain, let man0 = SessionFile.read(JobQueue.url(j)), SessionFile.supported(man0) {   // a Prime Minutes meeting: restore it, no model needed
+    private func imported(_ url: URL, _ j: Job, plain: Bool) async {
+        let staged = ImportStaging.url(j.audio)
+        if !plain, let man0 = SessionFile.read(staged), SessionFile.supported(man0) {   // a Prime Minutes meeting: restore it, no model needed
             // The receiver's script (span-gated OpenCC: text already in it is left alone).
             let sc = AppLanguage.current.script, gen = OpenCC.generated(sc), tr = OpenCC.transcript(sc)
             let man = SessionFile.converted(man0, generated: gen.convert, transcript: tr.convert)
             var s = SessionFile.session(man, audio: j.audio)
             if s.title.isEmpty { s.title = url.deletingPathExtension().lastPathComponent }
-            if let t = AVURLAsset(url: JobQueue.url(j)).duration.seconds as Double?, t.isFinite, t > s.seconds { s.seconds = t }
+            if let t = AVURLAsset(url: staged).duration.seconds as Double?, t.isFinite, t > s.seconds { s.seconds = t }
             StatusLog.add("import: meeting \(s.id) v\(man0.primeminutes_version ?? 1), \(s.lines.count) lines")
-            if man0.session_id != nil, let old = library.sessions.first(where: { $0.id == s.id }) {
+            if man0.session_id != nil, let old = await ImportStaging.existing(s.id, persisted: { await self.library.all() }) {
                 let d = Duplicate(incoming: s, existing: old, source: url)
                 if duplicate == nil && !nextDuplicateDue { present(d) } else { waitingDuplicates.append(d) }
                 return
             }
+            guard ImportStaging.commit(j.audio, to: JobQueue.audioDir) else { screen.status = L("import_failed"); return }
             save(s, from: url); openRequest = s; return
         }
+        guard ImportStaging.commit(j.audio, to: JobQueue.audioDir) else { screen.status = L("import_failed"); return }
         // When the meeting took place: the file's own creation date, never the import time (none: the time is left out).
         var j = j; j.captureStart = MediaDate.captureStart(JobQueue.url(j))?.timeIntervalSince1970 ?? -1
-        Task { await runner.queue.add(j); discard(url); runner.drain() }
+        await runner.queue.add(j); discard(url); runner.drain()
     }
 }

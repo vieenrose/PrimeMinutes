@@ -98,3 +98,21 @@ enum ShareInbox {
         return out.sorted { $0.0 < $1.0 }.flatMap(\.1)
     }
 }
+
+/// A received file is copied here first and moves into the library's audio folder only once it is wanted, so a kill
+/// (say, at the duplicate prompt) leaves no unreferenced audio: the whole folder goes at the next launch.
+enum ImportStaging {
+    static var dir: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ImportStaging", isDirectory: true) }
+    static func url(_ name: String, in dir: URL = dir) -> URL { dir.appendingPathComponent(name) }
+    static func prepare(_ dir: URL = dir) { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+    static func commit(_ name: String, from staging: URL = dir, to folder: URL) -> Bool {
+        (try? FileManager.default.moveItem(at: url(name, in: staging), to: folder.appendingPathComponent(name))) != nil
+    }
+    static func discard(_ name: String, in dir: URL = dir) { try? FileManager.default.removeItem(at: url(name, in: dir)) }
+    /// At launch, before any import starts.
+    static func clear(_ dir: URL = dir) { try? FileManager.default.removeItem(at: dir) }
+
+    /// The meeting a received one duplicates. `persisted` reads the disk: the UI's list is still empty when a cold
+    /// launch imports.
+    static func existing<T: Identifiable>(_ id: T.ID, persisted: () async -> [T]) async -> T? { await persisted().first { $0.id == id } }
+}

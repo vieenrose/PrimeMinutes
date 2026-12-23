@@ -191,6 +191,32 @@ final class Wave3Tests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: into.appendingPathComponent("one").path))
     }
 
+    /// A kill at the duplicate prompt: the copy never reached the audio folder and goes at the next launch.
+    func testImportedAudioIsStagedUntilWanted() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: base) }
+        let staging = base.appendingPathComponent("staging"), audio = base.appendingPathComponent("audio")
+        try fm.createDirectory(at: audio, withIntermediateDirectories: true)
+        ImportStaging.prepare(staging)
+        try Data([1]).write(to: ImportStaging.url("kept.m4a", in: staging))
+        try Data([2]).write(to: ImportStaging.url("asked.m4a", in: staging))
+        XCTAssertTrue(ImportStaging.commit("kept.m4a", from: staging, to: audio))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: audio.path), ["kept.m4a"])
+        ImportStaging.clear(staging)
+        XCTAssertFalse(fm.fileExists(atPath: staging.path))
+        XCTAssertFalse(ImportStaging.commit("asked.m4a", from: staging, to: audio))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: audio.path), ["kept.m4a"])
+    }
+
+    func testDuplicateIsLookedUpOnDisk() async {
+        struct M: Identifiable { let id: Int }
+        let found = await ImportStaging.existing(2, persisted: { [M(id: 1), M(id: 2)] })
+        XCTAssertEqual(found?.id, 2)
+        let missing = await ImportStaging.existing(3, persisted: { [M(id: 1)] })
+        XCTAssertNil(missing)
+    }
+
     func testSharedNamesAndTypes() {
         XCTAssertEqual(ShareInbox.safeName("../.x/y:z", fallbackExtension: "m4a"), "y-z.m4a")
         XCTAssertEqual(ShareInbox.unique("a.m4a", taken: ["a.m4a"]), "a 2.m4a")
