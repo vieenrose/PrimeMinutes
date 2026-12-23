@@ -204,9 +204,9 @@ import Network
         let speech: Task<Bool, Never> = Task.detached { [store] in
             guard p.speechBytes > 0 else { return true }
             do {
-                let base = Storage.downloadBytes(.speech)
-                try await self.fetch(.speech, "prefetch speech", onPause: { self.prefetchPaused = $0 }) { d, _ in Task { @MainActor in self.prefetchProgress = Double(d) / Double(max(1, p.total)) } }
-                try await self.fetch(Prefs.asrTarget, "prefetch recognizer", onPause: { self.prefetchPaused = $0 }) { d, _ in Task { @MainActor in self.prefetchProgress = Double(base + d) / Double(max(1, p.total)) } }
+                let asr = Prefs.asrTarget, base = Storage.downloadBytes(.speech), more = Storage.downloadBytes(asr)
+                try await self.fetch(.speech, "prefetch speech", onPause: { self.prefetchPaused = $0 }) { d, t in let got = DownloadPlan.fetched(done: d, total: t, toFetch: base); Task { @MainActor in self.prefetchProgress = Double(got) / Double(max(1, p.total)) } }
+                try await self.fetch(asr, "prefetch recognizer", onPause: { self.prefetchPaused = $0 }) { d, t in let got = DownloadPlan.fetched(done: d, total: t, toFetch: more); Task { @MainActor in self.prefetchProgress = Double(base + got) / Double(max(1, p.total)) } }
                 Self.warmChosenAsr()
                 return true
             }
@@ -215,7 +215,7 @@ import Network
         prefetchSpeech = speech
         prefetchTask = Task.detached { [store] in
             if await speech.value, p.readerBytes > 0 {
-                do { try await self.fetch(reader, "prefetch reader", onPause: { self.prefetchPaused = $0 }) { d, _ in Task { @MainActor in self.prefetchProgress = Double(p.speechBytes + d) / Double(max(1, p.total)) } }; StatusLog.add("prefetch done") }
+                do { try await self.fetch(reader, "prefetch reader", onPause: { self.prefetchPaused = $0 }) { d, t in let got = DownloadPlan.fetched(done: d, total: t, toFetch: p.readerBytes); Task { @MainActor in self.prefetchProgress = Double(p.speechBytes + got) / Double(max(1, p.total)) } }; StatusLog.add("prefetch done") }
                 catch { StatusLog.add("prefetch stopped: \(error)"); await MainActor.run { self.failed("download_failed", error) { self.maybePrefetch() } } }
             }
             await MainActor.run {
