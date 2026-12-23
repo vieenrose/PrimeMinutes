@@ -114,5 +114,26 @@ enum ImportStaging {
 
     /// The meeting a received one duplicates. `persisted` reads the disk: the UI's list is still empty when a cold
     /// launch imports.
-    static func existing<T: Identifiable>(_ id: T.ID, persisted: () async -> [T]) async -> T? { await persisted().first { $0.id == id } }
+    @MainActor static func existing<T: Identifiable>(_ id: T.ID, persisted: () async -> [T]) async -> T? { await persisted().first { $0.id == id } }
+
+    /// Moves the staged audio into `folder` and saves what refers to it. A failure of either leaves no audio behind.
+    @MainActor static func commit(_ name: String?, from staging: URL = dir, to folder: URL, save: () async throws -> Void) async -> Bool {
+        if let name, !commit(name, from: staging, to: folder) { discard(name, in: staging); return false }
+        do { try await save(); return true } catch {
+            if let name { discard(name, in: folder) }
+            return false
+        }
+    }
+}
+
+/// Runs imports' look-up-then-save steps one at a time: two copies of one meeting in a batch must not both find
+/// nothing and save over each other.
+@MainActor final class SerialImports {
+    private var last: Task<Void, Never>?
+    func run(_ body: @escaping @MainActor () async -> Void) async {
+        let previous = last
+        let next = Task { @MainActor in await previous?.value; await body() }
+        last = next
+        await next.value
+    }
 }

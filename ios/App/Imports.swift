@@ -137,6 +137,7 @@ import AVFoundation
     private var nextDuplicateDue = false
     /// Shared files this process is already importing (ShareInbox keys).
     private var offered: Set<String> = []
+    private let serial = SerialImports()
     /// A one-off message for an alert (a file from a newer app).
     @Published var notice: String?
     /// A meeting to show now (a restored one, or the existing one of a duplicate).
@@ -194,34 +195,36 @@ import AVFoundation
 
     /// Our own copy of a received file, once the import is durable.
     private func discard(_ url: URL) { if Self.isInbox(url) { try? FileManager.default.removeItem(at: url) } }
-    /// Removes the source only once the meeting is on disk.
-    private func save(_ s: Session, from source: URL) {
-        Task {
-            do { try await library.store.save(s) } catch { StatusLog.add("import: save failed \(error)"); screen.status = L("import_failed"); return }
-            library.update(s); discard(source)
+    /// The staged audio moves in and its meeting is saved; the source goes only once it is on disk.
+    private func add(_ s: Session, from source: URL) async -> Bool {
+        let store = library.store
+        guard await ImportStaging.commit(s.audio, to: JobQueue.audioDir, save: { try await store.save(s) }) else {
+            StatusLog.add("import: save failed \(s.id)"); screen.status = L("import_failed"); return false
         }
+        library.update(s); discard(source)
+        return true
     }
 
     /// Duplicate answered: open the meeting already here (the received copy goes), or keep the received one too.
     func resolveDuplicate(keepCopy: Bool) {
         guard let d = duplicate else { return }
         duplicate = nil
-        var shown = d.existing
-        if keepCopy {
-            var s = d.incoming; s.id = UUID()
-            if let a = s.audio, !ImportStaging.commit(a, to: JobQueue.audioDir) { screen.status = L("import_failed") }   // the source stays: offered again
-            else { save(s, from: d.source); shown = s }
-        }
-        else {
-            if let a = d.incoming.audio { ImportStaging.discard(a) }
-            discard(d.source)
-        }
-        guard !waitingDuplicates.isEmpty else { openRequest = shown; return }
-        nextDuplicateDue = true
-        // After the alert is gone: one presented while it dismisses is dropped (or answered by its binding).
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self, !self.waitingDuplicates.isEmpty else { return }
-            self.nextDuplicateDue = false; self.present(self.waitingDuplicates.removeFirst())
+        nextDuplicateDue = true   // one arriving while this one is settled waits its turn
+        Task {
+            var shown: Session? = d.existing
+            if keepCopy {
+                var s = d.incoming; s.id = UUID()
+                shown = await add(s, from: d.source) ? s : nil   // failed: nothing opens, the status says why
+            } else {
+                if let a = d.incoming.audio { ImportStaging.discard(a) }
+                discard(d.source)
+            }
+            guard !waitingDuplicates.isEmpty else { nextDuplicateDue = false; if let shown { openRequest = shown }; return }
+            // After the alert is gone: one presented while it dismisses is dropped (or answered by its binding).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self, !self.waitingDuplicates.isEmpty else { return }
+                self.nextDuplicateDue = false; self.present(self.waitingDuplicates.removeFirst())
+            }
         }
     }
 
@@ -240,7 +243,7 @@ import AVFoundation
             }.value
             if screen.status == L("status_importing") { screen.status = before }
             guard ok else { screen.status = L("import_failed"); return }
-            await imported(url, j, plain: plain)
+            await serial.run { await self.imported(url, j, plain: plain) }
         }
     }
     private func imported(_ url: URL, _ j: Job, plain: Bool) async {
@@ -258,12 +261,13 @@ import AVFoundation
                 if duplicate == nil && !nextDuplicateDue { present(d) } else { waitingDuplicates.append(d) }
                 return
             }
-            guard ImportStaging.commit(j.audio, to: JobQueue.audioDir) else { screen.status = L("import_failed"); return }
-            save(s, from: url); openRequest = s; return
+            if await add(s, from: url) { openRequest = s }
+            return
         }
-        guard ImportStaging.commit(j.audio, to: JobQueue.audioDir) else { screen.status = L("import_failed"); return }
         // When the meeting took place: the file's own creation date, never the import time (none: the time is left out).
-        var j = j; j.captureStart = MediaDate.captureStart(JobQueue.url(j))?.timeIntervalSince1970 ?? -1
+        // Read before the move, so nothing slow sits between the audio landing in the folder and the job that names it.
+        var j = j; j.captureStart = MediaDate.captureStart(staged)?.timeIntervalSince1970 ?? -1
+        guard ImportStaging.commit(j.audio, to: JobQueue.audioDir) else { screen.status = L("import_failed"); return }
         await runner.queue.add(j); discard(url); runner.drain()
     }
 }
