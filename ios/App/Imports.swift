@@ -176,10 +176,7 @@ import AVFoundation
     nonisolated static func sweepInbox(maxAge: TimeInterval = 3600) {
         let fm = FileManager.default
         let inbox = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox")
-        for f in (try? fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
-            let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
-            if Date().timeIntervalSince(m) > maxAge { try? fm.removeItem(at: f) }
-        }
+        ShareInbox.sweepReceived(inbox, maxAge: maxAge)
         ShareInbox.sweep()   // shared batches (PM-18)
         ImportStaging.clear()
     }

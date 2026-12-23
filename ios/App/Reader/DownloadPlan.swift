@@ -30,6 +30,11 @@ enum DownloadPlan {
         var speechUpgrade = false
         var blocking: Int64 { (speechUpgrade ? 0 : speechBytes) + (readerUpgrade ? 0 : readerBytes) }
     }
+    /// Bytes actually fetched of a model download whose progress counts `done` over all `total` bytes, when only
+    /// `toFetch` of them were missing (the rest was already there, or linked from another installed model).
+    static func fetched(done: Int64, total: Int64, toFetch: Int64) -> Int64 {
+        min(toFetch, max(0, done - (total - toFetch)))
+    }
     static func pending(speechReady: Bool, speechBytes: Int64, readerReady: Bool, readerBytes: Int64, replacedReady: Bool = false,
                         speechStandIn: Bool = false) -> Pending {
         Pending(speechBytes: speechReady ? 0 : speechBytes, readerBytes: readerReady ? 0 : readerBytes, readerUpgrade: !readerReady && replacedReady,

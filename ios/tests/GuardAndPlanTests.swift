@@ -21,6 +21,10 @@ import Foundation
         check(DownloadPlan.pending(speechReady: true, speechBytes: 500, readerReady: false, readerBytes: 2000).total, 2000, "reader only")
         check(DownloadPlan.decide(.unset, unmetered: true, none), .proceed, "nothing to fetch proceeds")
         // PromptGate: "Later" holds every automatic prompt for the run; a user action still asks.
+        // RC2 over Prime6-3.5GB: embedders (1,775 of 3,672) are linked, not downloaded; the bar counts what is fetched.
+        func got(_ done: Int64) -> Int64 { DownloadPlan.fetched(done: done, total: 3672, toFetch: 1897) }
+        check(got(5), 0, "linked files do not count"); check(got(1775), 0, "linked files done"); check(got(2075), 300, "main graph partly")
+        check(got(3672), 1897, "all fetched"); check(DownloadPlan.fetched(done: 700, total: 2000, toFetch: 2000), 700, "nothing reused")
         var pg = DownloadPlan.PromptGate()
         check(pg.mayAutoPrompt(.unset, both), true, "first launch asks")
         check(pg.mayAutoPrompt(.unset, both), false, "no second prompt while one shows")

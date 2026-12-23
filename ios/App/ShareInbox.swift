@@ -68,6 +68,20 @@ enum ShareInbox {
         return out.sorted { $0.0 < $1.0 }.flatMap(\.1)
     }
 
+    /// When a received file arrived here. A copy keeps the original's modification date (an old recording AirDropped or
+    /// opened in), so its age is counted from when it was added to the folder, else from its last change of any kind.
+    static func arrived(_ u: URL, now: Date = Date()) -> Date {
+        let v = try? u.resourceValues(forKeys: [.addedToDirectoryDateKey, .attributeModificationDateKey, .contentModificationDateKey])
+        return [v?.addedToDirectoryDate, v?.attributeModificationDate, v?.contentModificationDate].compactMap { $0 }.max() ?? now
+    }
+    /// Removes what has been in `dir` for more than `maxAge`.
+    static func sweepReceived(_ dir: URL, now: Date = Date(), maxAge: TimeInterval = 3600) {
+        let fm = FileManager.default
+        for f in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where now.timeIntervalSince(arrived(f, now: now)) > maxAge {
+            try? fm.removeItem(at: f)
+        }
+    }
+
     /// Claimed batches with nothing left to import, or older than `maxAge`.
     static func sweep(_ dir: URL = claimed, now: Date = Date(), maxAge: TimeInterval = 7 * 86_400) {
         let fm = FileManager.default
