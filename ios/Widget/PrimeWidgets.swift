@@ -22,8 +22,8 @@ struct RecordProvider: TimelineProvider {
 struct RecordWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "tw.com.pesi.primeminutes.record", provider: RecordProvider()) { _ in RecordButtonView() }
-            .configurationDisplayName(Text("widget_name"))
-            .description(Text("widget_desc"))
+            .configurationDisplayName(Text("widget_name", bundle: SharedLanguage.bundle()))
+            .description(Text("widget_desc", bundle: SharedLanguage.bundle()))
             .supportedFamilies([.systemSmall])
     }
 }
@@ -38,7 +38,7 @@ struct RecordButtonView: View {
             }
             .frame(width: 84, height: 84)
             .accessibilityHidden(true)
-            Text("widget_record").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+            Text("widget_record", bundle: SharedLanguage.bundle()).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
         }
         .widgetURL(URL(string: "primeminutes://record"))
         .containerBackground(.fill.tertiary, for: .widget)
@@ -51,10 +51,15 @@ struct RecordButtonView: View {
 struct RecordControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "tw.com.pesi.primeminutes.record.control") {
-            ControlWidgetButton(action: StartRecordingIntent()) { Label("control_record", systemImage: "record.circle") }
+            ControlWidgetButton(action: StartRecordingIntent()) { Label(SharedLanguage.text("control_record"), systemImage: "record.circle") }
                 .tint(.red)
         }
-        .displayName("control_name")
-        .description("widget_desc")
+        .displayName(controlText("control_name"))
+        .description(controlText("widget_desc"))
     }
+}
+
+@available(iOSApplicationExtension 18.0, *)
+private func controlText(_ key: String.LocalizationValue) -> LocalizedStringResource {
+    LocalizedStringResource(key, bundle: .atURL(SharedLanguage.bundle().bundleURL))
 }

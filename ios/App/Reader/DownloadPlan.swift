@@ -30,10 +30,16 @@ enum DownloadPlan {
         var speechUpgrade = false
         var blocking: Int64 { (speechUpgrade ? 0 : speechBytes) + (readerUpgrade ? 0 : readerBytes) }
     }
-    /// Bytes actually fetched of a model download whose progress counts `done` over all `total` bytes, when only
-    /// `toFetch` of them were missing (the rest was already there, or linked from another installed model).
-    static func fetched(done: Int64, total: Int64, toFetch: Int64) -> Int64 {
-        min(toFetch, max(0, done - (total - toFetch)))
+    /// Progress of one model download over the files it has to fetch: `here[i]` files (already at their size, or
+    /// lent by an installed model) count in neither number, wherever they sit in the list, so reused bytes can
+    /// never hold the bar at 0 % or make it jump. `got` is what file `file` has so far (its `.part` included).
+    static func progress(sizes: [Int64], here: [Bool], file: Int, got: Int64) -> (done: Int64, total: Int64) {
+        var done: Int64 = 0, total: Int64 = 0
+        for (i, size) in sizes.enumerated() where !here[i] {
+            total += size
+            if i < file { done += size } else if i == file { done += min(got, size) }
+        }
+        return (done, total)
     }
     static func pending(speechReady: Bool, speechBytes: Int64, readerReady: Bool, readerBytes: Int64, replacedReady: Bool = false,
                         speechStandIn: Bool = false) -> Pending {

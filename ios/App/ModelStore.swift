@@ -321,7 +321,8 @@ actor ModelStore {
         return false
     }
 
-    /// Downloads what is missing; `progress` gets (bytes done, bytes total) over the whole model.
+    /// Downloads what is missing; `progress` gets (bytes done, bytes total) over the files to fetch only
+    /// (`DownloadPlan.progress`), not those already there or lent by an installed model.
     func download(_ m: ReaderModel, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
         guard m.pinned else { throw ModelStoreError.unpinned(m.id) }   // placeholder artifacts: nothing to fetch or check against
         let d = dir(m), fm = FileManager.default
@@ -338,7 +339,6 @@ actor ModelStore {
             try? fm.removeItem(at: d.appendingPathComponent(Self.weightCache))
             try? fm.removeItem(at: stamp)
         }
-        let total = m.files.reduce(0) { $0 + $1.size }; var done: Int64 = 0
         // Item 247: refuse before the first byte when the volume cannot hold what is still missing (+ 300 MB margin).
         let missing = m.files.reduce(Int64(0)) { acc, f in
             let p = d.appendingPathComponent(f.name)
@@ -348,10 +348,21 @@ actor ModelStore {
         }
         if missing > 0, let free = try? d.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
            free < missing + (300 << 20) { throw ModelStoreError.insufficientStorage(needed: missing + (300 << 20), free: free) }
-        for f in m.files {
-            let base = done
-            try await fetch(m, f) { got in progress(base + got, total) }
-            done += f.size; progress(done, total)
+        let sizes = m.files.map(\.size)
+        var here = m.files.map { f in
+            (try? fm.attributesOfItem(atPath: d.appendingPathComponent(f.name).path)[.size] as? Int64) == f.size || lender(m, f) != nil
+        }
+        for (i, f) in m.files.enumerated() {
+            // A lender that fails its hash check: the file is fetched after all, and counts from here on.
+            if here[i], (try? fm.attributesOfItem(atPath: d.appendingPathComponent(f.name).path)[.size] as? Int64) != f.size,
+               !reuse(m, f, d.appendingPathComponent(f.name)) { here[i] = false }
+            let plan = here
+            try await fetch(m, f) { got in
+                let p = DownloadPlan.progress(sizes: sizes, here: plan, file: i, got: got)
+                if p.total > 0 { progress(p.done, p.total) }
+            }
+            let p = DownloadPlan.progress(sizes: sizes, here: plan, file: i, got: f.size)
+            if p.total > 0 { progress(p.done, p.total) }
         }
         try m.rev.write(to: stamp, atomically: true, encoding: .utf8)
         BackgroundDownloader.shared.endBridge()
@@ -376,7 +387,7 @@ actor ModelStore {
     private func fetch(_ m: ReaderModel, _ f: ModelFile, progress: @escaping @Sendable (Int64) -> Void) async throws {
         let dest = dir(m).appendingPathComponent(f.name), part = dest.appendingPathExtension("part")
         if let s = try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int64, s == f.size { return }
-        if reuse(m, f, dest) { progress(f.size); return }
+        if reuse(m, f, dest) { return }
         let have = (try? FileManager.default.attributesOfItem(atPath: part.path)[.size] as? Int64) ?? 0
         switch PartPlan.of(have: have, size: f.size) {
         case .verify:
@@ -402,6 +413,15 @@ actor ModelStore {
         if let want = f.sha256, try Self.sha256(part) != want { try? FileManager.default.removeItem(at: part); throw ModelStoreError.hash(f.name) }
         try? FileManager.default.removeItem(at: dest)
         try FileManager.default.moveItem(at: part, to: dest)
+    }
+
+    /// An installed model that has the same file (size and sha256), and that file's name there.
+    private func lender(_ m: ReaderModel, _ f: ModelFile) -> (ReaderModel, ModelFile)? {
+        guard let want = f.sha256 else { return nil }
+        for o in ReaderModel.readers where o.id != m.id && isComplete(o) {
+            if let src = o.files.first(where: { $0.sha256 == want && $0.size == f.size }) { return (o, src) }
+        }
+        return nil
     }
 
     /// The same file (size and sha256) in another installed model's folder (E4B mobile-v2 shares mobile-v1's

@@ -961,7 +961,7 @@ struct SpeakerStats: View {
             VStack(alignment: .leading, spacing: 8) {
             Button { withAnimation { legend.toggle() } } label: {
                 HStack(spacing: 12) {
-                    Text(L("speaker_count", sh.count)).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(sh.count == 1 ? L("speakers_one") : L("speaker_count", sh.count)).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     SpeakerStatsBar(shares: sh, palette: palette)
                     // SF Symbols ship their own VoiceOver names; inside this tap target the chevron is
                     // decoration and only added "Chevron Up" noise after the speaker count.

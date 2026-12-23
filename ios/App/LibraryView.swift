@@ -763,10 +763,13 @@ struct ModelDownloadCard: View {
     /// prefetch's bytes so far; Cancel is neutral (bordered), Resume the accent.
     private func bar(_ title: String, _ done: Int64, _ total: Int64) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title).font(Vox.fontRowTitle).foregroundStyle(Vox.ink)
-                Spacer()
-                Text("\(SizeFormat.bytes(min(done, total))) / \(SizeFormat.bytes(total))").font(Vox.fontMeta.monospacedDigit()).foregroundStyle(Vox.ink2)
+            let name = Text(title).font(Vox.fontRowTitle).foregroundStyle(Vox.ink)
+            // One line always ("1.2 GB / 1.9 GB" never breaks inside a figure): beside the title, else under it.
+            let bytes = Text("\(SizeFormat.bytes(min(done, total))) / \(SizeFormat.bytes(total))").font(Vox.fontMeta.monospacedDigit()).foregroundStyle(Vox.ink2)
+                .lineLimit(1).minimumScaleFactor(0.75)
+            ViewThatFits(in: .horizontal) {
+                HStack { name.lineLimit(1); Spacer(); bytes.fixedSize() }
+                VStack(alignment: .leading, spacing: 2) { name; bytes }
             }
             ProgressView(value: Double(min(done, total)), total: Double(max(1, total))).tint(Vox.accent)
         }.accessibilityElement(children: .combine)
@@ -953,7 +956,7 @@ struct LibraryRow: View {
                     }.font(Vox.fontMeta).foregroundStyle(Vox.ink2)
                     if source == nil && !speakers.isEmpty {
                         speakerDots.padding(.trailing, 4)
-                        Text(L("speakers_n", speakers.count)).font(Vox.fontMeta).foregroundStyle(Vox.ink2)
+                        Text(speakers.count == 1 ? L("speakers_one") : L("speakers_n", speakers.count)).font(Vox.fontMeta).foregroundStyle(Vox.ink2)
                     }
                 }.lineLimit(2)
                 if s.noSpeech { VoxPill(text: L("status_no_speech"), color: Vox.ink2).padding(.top, 2) }

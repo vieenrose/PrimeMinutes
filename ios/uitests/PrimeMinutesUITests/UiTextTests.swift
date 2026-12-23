@@ -37,4 +37,12 @@ final class UiTextTests: XCTestCase {
         let active = try XCTUnwrap(line.components(separatedBy: "phase == .active").last)
         XCTAssertTrue(active.contains("runner.drain()"), line)
     }
+
+    func testAnswerBoldHasNoRawMarkers() {
+        let out = UiText.emphasized(AttributedString("結論：**下週出貨**，負責人 **A**。2 ** 3、**沒收尾"))
+        XCTAssertEqual(String(out.characters), "結論：下週出貨，負責人 A。2 ** 3、**沒收尾")
+        let bold = out.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }.map { String(out[$0.range].characters) }
+        XCTAssertEqual(bold, ["下週出貨", "A"])
+        XCTAssertEqual(String(UiText.emphasized(AttributedString("**a\nb**")).characters), "**a\nb**")
+    }
 }

@@ -704,6 +704,7 @@
 /* Unified redesign (2026-10-30) */
 "meetings_title" = "會議";
 "speakers_n" = "%d 位語者";
+"speakers_one" = "1 位語者";
 "status_failed" = "失敗";
 "download_paused_short" = "已暫停";
 "pill_download_pct" = "下載 %d%%";

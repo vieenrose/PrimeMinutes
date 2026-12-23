@@ -704,6 +704,7 @@
 /* Unified redesign (2026-10-30) */
 "meetings_title" = "Meetings";
 "speakers_n" = "%d speakers";
+"speakers_one" = "1 speaker";
 "status_failed" = "Failed";
 "download_paused_short" = "Paused";
 "pill_download_pct" = "Download %d%%";

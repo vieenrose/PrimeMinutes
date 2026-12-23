@@ -198,15 +198,15 @@ import Network
         }
         prefetchProgress = 0; prefetchTotal = p.total; prefetchSpeechBytes = p.speechBytes
         let reader = Prefs.readerTarget
+        let asr = Prefs.asrTarget, base = Storage.downloadBytes(.speech), more = Storage.downloadBytes(asr)
         StatusLog.add("prefetch \(SizeFormat.bytes(p.total))")
         // Speech first, on its own task: a recording started meanwhile waits for these files only, never
         // for the notes model (two downloads of one file would race on its .part).
         let speech: Task<Bool, Never> = Task.detached { [store] in
             guard p.speechBytes > 0 else { return true }
             do {
-                let asr = Prefs.asrTarget, base = Storage.downloadBytes(.speech), more = Storage.downloadBytes(asr)
-                try await self.fetch(.speech, "prefetch speech", onPause: { self.prefetchPaused = $0 }) { d, t in let got = DownloadPlan.fetched(done: d, total: t, toFetch: base); Task { @MainActor in self.prefetchProgress = Double(got) / Double(max(1, p.total)) } }
-                try await self.fetch(asr, "prefetch recognizer", onPause: { self.prefetchPaused = $0 }) { d, t in let got = DownloadPlan.fetched(done: d, total: t, toFetch: more); Task { @MainActor in self.prefetchProgress = Double(base + got) / Double(max(1, p.total)) } }
+                try await self.fetch(.speech, "prefetch speech", onPause: { self.prefetchPaused = $0 }) { d, _ in Task { @MainActor in self.prefetched(min(d, base), of: p.total) } }
+                try await self.fetch(asr, "prefetch recognizer", onPause: { self.prefetchPaused = $0 }) { d, _ in Task { @MainActor in self.prefetched(base + min(d, more), of: p.total) } }
                 Self.warmChosenAsr()
                 return true
             }
@@ -215,7 +215,7 @@ import Network
         prefetchSpeech = speech
         prefetchTask = Task.detached { [store] in
             if await speech.value, p.readerBytes > 0 {
-                do { try await self.fetch(reader, "prefetch reader", onPause: { self.prefetchPaused = $0 }) { d, t in let got = DownloadPlan.fetched(done: d, total: t, toFetch: p.readerBytes); Task { @MainActor in self.prefetchProgress = Double(p.speechBytes + got) / Double(max(1, p.total)) } }; StatusLog.add("prefetch done") }
+                do { try await self.fetch(reader, "prefetch reader", onPause: { self.prefetchPaused = $0 }) { d, _ in Task { @MainActor in self.prefetched(p.speechBytes + min(d, p.readerBytes), of: p.total) } }; StatusLog.add("prefetch done") }
                 catch { StatusLog.add("prefetch stopped: \(error)"); await MainActor.run { self.failed("download_failed", error) { self.maybePrefetch() } } }
             }
             await MainActor.run {
@@ -225,6 +225,11 @@ import Network
                 self.onReady?()
             }
         }
+    }
+    /// A progress hop that arrives after the prefetch ended or was cancelled away is dropped.
+    private func prefetched(_ got: Int64, of total: Int64) {
+        guard prefetchTask != nil else { return }
+        prefetchProgress = Double(got) / Double(max(1, total))
     }
     /// Ask keeps the Gemma meeting agent (mirroring Android ModelPrefetch.maybeFetchAsk): fetch it in the
     /// background when Ask is on (`!askOnV6`), on Wi-Fi (or any network if allowed), once the summarizer is in.

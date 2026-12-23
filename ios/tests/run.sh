@@ -67,6 +67,9 @@ VOX_RG_VECTORS=$D/golden/restart_guard VOX_MODEL_CARDS=$D/../App/Resources/model
 L10N=$D/../App/Resources; plutil -lint -s $L10N/*.lproj/Localizable.strings
 for l in zh-Hant zh-Hans; do diff <(plutil -convert xml1 -o - $L10N/en.lproj/Localizable.strings | grep -o '<key>[^<]*</key>' | sort) \
   <(plutil -convert xml1 -o - $L10N/$l.lproj/Localizable.strings | grep -o '<key>[^<]*</key>' | sort) > /dev/null || { echo "Localizable.strings: $l keys differ from en"; exit 1; }; done
+for f in $D/../App/Resources/*.lproj/*.strings $D/../Widget/*.lproj/*.strings $D/../Share/*.lproj/*.strings; do
+  dup=$(grep -oE '^"[^"]+"[[:space:]]*=' "$f" | sort | uniq -d); [ -z "$dup" ] || { echo "$f: duplicate keys: $dup"; exit 1; }; done
+if grep '應用程序' $D/../{App/Resources,Widget,Share}/zh-Hant.lproj/*.strings; then echo "zh-Hant: 應用程序 (Taiwan: 應用程式)"; exit 1; fi
 echo "localizations: $(ls -d $L10N/*.lproj | wc -l | tr -d ' ') Localizable.strings valid, keys identical"
 # The extensions' strings (their own bundles): same keys in all three, same glossary as the app.
 for t in Widget Share; do d=$D/../$t; plutil -lint -s $d/*.lproj/Localizable.strings
