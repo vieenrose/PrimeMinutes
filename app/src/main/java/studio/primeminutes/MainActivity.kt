@@ -1901,7 +1901,12 @@ private fun TranscribeScreen(
                     }
                 } else {
                     Text(
-                        if (utterances.isEmpty()) stringResource(if (speechReady) R.string.status_no_speech else R.string.waiting_models_hint)
+                        // Empty is "no speech" only once processed: the same persisted flag as the transcript tab.
+                        if (utterances.isEmpty()) stringResource(when {
+                            meetingEntry?.noSpeech == true -> R.string.status_no_speech
+                            !speechReady -> R.string.waiting_models_hint
+                            else -> R.string.transcript_empty
+                        })
                         else if (!studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)))
                             stringResource(R.string.summary_unsupported_hint, studio.primeminutes.core.models.LlmRegistry.RC2_MIN_RAM_GB)
                         else stringResource(R.string.summary_missing_hint),

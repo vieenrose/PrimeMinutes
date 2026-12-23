@@ -16,6 +16,7 @@ import studio.primeminutes.core.reader.Line
 import studio.primeminutes.core.reader.OnePass
 import studio.primeminutes.core.reader.ReaderProtocol
 import studio.primeminutes.ui.components.WidthClass
+import studio.primeminutes.ui.stackCaptureButtons
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -111,6 +112,15 @@ class Wave3Test {
         )
         assertTrue(SoftSplit.continues(lines(0), 0))
         assertFalse(SoftSplit.continues(lines(1), 0))
+    }
+
+    @Test fun captureButtonsStackOnTheCombinedTextScale() {
+        assertFalse(stackCaptureButtons(1f, 1f))
+        assertFalse(stackCaptureButtons(1.15f, 1f))
+        assertTrue(stackCaptureButtons(1.25f, 1f))
+        assertTrue("the in-app size alone", stackCaptureButtons(1f, 1.3f))
+        assertTrue("neither scale alone is large", stackCaptureButtons(1.15f, 1.15f))
+        assertFalse("a small system font offsets a large app one", stackCaptureButtons(0.85f, 1.3f))
     }
 
     @Test fun launcherShortcutsAreDeclaredAndTranslated() {

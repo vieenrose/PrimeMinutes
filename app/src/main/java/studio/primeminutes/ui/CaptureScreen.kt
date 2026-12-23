@@ -596,7 +596,10 @@ private fun CaptureButtons(
     )
     // Large fonts: beside their icon the side labels wrap one Han character per line, so the icon goes on
     // top and, in portrait, the two buttons get their own row under Stop.
-    val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
+    val stacked = stackCaptureButtons(
+        androidx.compose.ui.platform.LocalDensity.current.fontScale,
+        studio.primeminutes.ui.theme.LocalFontScaleController.current.scale,
+    )
     // ⏭ Next talk — quiet: auto-save this capture, defer its processing, roll into the next one.
     val splitButton: @Composable () -> Unit = {
         OutlinedButton(
@@ -660,6 +663,10 @@ private fun CaptureButtons(
         Box(side.weight(1f), contentAlignment = Alignment.Center) { splitButton() }
     }
 }
+
+/** The system font scale and the app's own text size add up; large text stacks the capture buttons. */
+internal fun stackCaptureButtons(systemFontScale: Float, appFontScale: Float): Boolean =
+    systemFontScale * appFontScale >= 1.25f
 
 /** 標記重點: one tap keeps this moment; the label confirms it for a moment. */
 @Composable

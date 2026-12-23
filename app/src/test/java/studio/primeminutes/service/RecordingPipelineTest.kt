@@ -23,6 +23,9 @@ import org.robolectric.RobolectricTestRunner
 import studio.primeminutes.core.audio.AudioRecorder
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.library.SessionLibrary
+import studio.primeminutes.core.models.DownloadFailure
+import studio.primeminutes.core.models.DownloadFailureReason
+import studio.primeminutes.core.models.ModelManager
 import java.io.File
 
 /** The recording pipeline against a file-fed recorder, a scripted engine and an inert reader. */
@@ -126,6 +129,23 @@ class RecordingPipelineTest {
         val entry = SessionLibrary.list(ctx).single()
         assertEquals(listOf(entry.id), studio.primeminutes.core.library.ProcessingQueue.ids(ctx))
         assertEquals(1, host.of<TranscriptEvent.RecordingSaved>().size)
+    }
+
+    @Test fun withoutSpeechModelsTheRecordingIsQueuedUntranscribed() {
+        val host = FakePipelineHost(ctx, scope)
+        host.onEnsureModels = {
+            throw ModelManager.DownloadFailed(DownloadFailure(DownloadFailureReason.NETWORK), "offline", java.io.IOException())
+        }
+        // No snapshots to wait for: record past the 2 s under which a capture is not kept.
+        val t0 = System.nanoTime()
+        record(defer = false, host = host) { System.nanoTime() - t0 > 2_600_000_000L }
+        val complete = host.of<TranscriptEvent.Complete>().single()
+        assertFalse(complete.transcribed)
+        assertTrue(complete.utterances.isEmpty())
+        val entry = SessionLibrary.list(ctx).single()
+        assertEquals(SessionLibrary.Status.RECORDED, entry.status)
+        assertFalse(entry.noSpeech)
+        assertEquals(listOf(entry.id), studio.primeminutes.core.library.ProcessingQueue.ids(ctx))
     }
 
     @Test fun theNotificationsStopQueuesNothing() {

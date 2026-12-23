@@ -782,7 +782,9 @@ object SessionReducer {
                         ?: str(R.string.status_transcript_lines, merged.size),
                 )
                 // An empty transcript returns WITHOUT summarizing: no SummaryComplete will clear `running`.
-                if (!studio.primeminutes.core.library.SpeechCheck.hasSpeech(merged.map { it.text })) s = s.copy(running = false, status = str(R.string.status_no_speech))
+                // Not transcribed at all (no speech models): it waits in the queue, say so instead.
+                if (!e.transcribed) s = s.copy(running = false, status = str(R.string.waiting_models_hint))
+                else if (!studio.primeminutes.core.library.SpeechCheck.hasSpeech(merged.map { it.text })) s = s.copy(running = false, status = str(R.string.status_no_speech))
             }
             is TranscriptEvent.Title -> {
                 // FILL, never OVERWRITE: a title already on screen (podcast/YouTube name, the library
