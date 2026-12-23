@@ -9,7 +9,7 @@
 		G2 = {isa = PBXGroup; children = (F1, F3, F10); name = Products; sourceTree = "<group>";};
 		F1 /* PrimeMinutes.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PrimeMinutes.app; sourceTree = BUILT_PRODUCTS_DIR;};
 		F2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = ../App/Info.plist; sourceTree = "<group>";};
-		T1 /* PrimeMinutes */ = {isa = PBXNativeTarget; buildConfigurationList = C2; buildPhases = (P1, P2); buildRules = (); dependencies = (D1); name = PrimeMinutes; productName = PrimeMinutes; productReference = F1; productType = "com.apple.product-type.application";};
+		T1 /* PrimeMinutes */ = {isa = PBXNativeTarget; buildConfigurationList = C2; buildPhases = (P1, P2); buildRules = (); dependencies = (D1, D2); name = PrimeMinutes; productName = PrimeMinutes; productReference = F1; productType = "com.apple.product-type.application";};
 		P1 /* Embed prebuilt */ = {isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; files = (); inputPaths = (); name = "Build + embed native bundle"; outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "bash \"$SRCROOT/embed_prebuilt.sh\"\n"; alwaysOutOfDate = 1;};
 		C1 = {isa = XCConfigurationList; buildConfigurations = (B1, B2); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
 		C2 = {isa = XCConfigurationList; buildConfigurations = (B3, B4); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
@@ -41,15 +41,13 @@
 		S1 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BF1, BF2, BF5, BF6, BF7); runOnlyForDeploymentPostprocessing = 0;};
 		R1 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (BF3); runOnlyForDeploymentPostprocessing = 0;};
 		P3 /* The extension's versions = the app's (App Store validation) */ = {isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; files = (); inputPaths = (); name = "Copy app version"; outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "A=\"$SRCROOT/../App/Info.plist\"; P=\"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\nfor k in CFBundleVersion CFBundleShortVersionString; do /usr/libexec/PlistBuddy -c \"Set :$k $(/usr/libexec/PlistBuddy -c \"Print :$k\" \"$A\")\" \"$P\"; done\n"; alwaysOutOfDate = 1;};
-		P2 /* Embed the widget extension */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (BF4); name = "Embed Foundation Extensions"; runOnlyForDeploymentPostprocessing = 0;};
+		P2 /* Embed the widget extension */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (BF4, BF11); name = "Embed Foundation Extensions"; runOnlyForDeploymentPostprocessing = 0;};
 		D1 = {isa = PBXTargetDependency; target = T2; targetProxy = X1;};
 		X1 = {isa = PBXContainerItemProxy; containerPortal = A1; proxyType = 1; remoteGlobalIDString = T2; remoteInfo = PrimeMinutesWidgets;};
 		C3 = {isa = XCConfigurationList; buildConfigurations = (B5, B6); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
 		B5 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_BUNDLE_IDENTIFIER = tw.com.pesi.primeminutes.widgets; PRODUCT_NAME = PrimeMinutesWidgets; INFOPLIST_FILE = ../Widget/Info.plist; GENERATE_INFOPLIST_FILE = NO; CODE_SIGN_STYLE = Automatic; TARGETED_DEVICE_FAMILY = 1; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SKIP_INSTALL = YES; APPLICATION_EXTENSION_API_ONLY = YES; SWIFT_VERSION = 5.0; ENABLE_USER_SCRIPT_SANDBOXING = NO; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");};};
 		B6 = {isa = XCBuildConfiguration; name = Release; buildSettings = {PRODUCT_BUNDLE_IDENTIFIER = tw.com.pesi.primeminutes.widgets; PRODUCT_NAME = PrimeMinutesWidgets; INFOPLIST_FILE = ../Widget/Info.plist; GENERATE_INFOPLIST_FILE = NO; CODE_SIGN_STYLE = Automatic; TARGETED_DEVICE_FAMILY = 1; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SKIP_INSTALL = YES; APPLICATION_EXTENSION_API_ONLY = YES; SWIFT_VERSION = 5.0; ENABLE_USER_SCRIPT_SANDBOXING = NO; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");};};
-		/* Share extension: audio, video and .pmin from other apps into the App Group inbox (ios/Share).
-		   NOT built or embedded while group.tw.com.pesi.primeminutes is unassigned on team QGKL6RDGM3; to re-enable,
-		   see the note at the top of ios/native/build_app.sh. */
+		/* Share extension: audio, video and .pmin from other apps into the App Group inbox (ios/Share). */
 		G4 = {isa = PBXGroup; children = (F11, F12, F13, F14, V2); name = Share; sourceTree = "<group>";};
 		F10 /* PrimeMinutesShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PrimeMinutesShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR;};
 		F11 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShareViewController.swift; path = ../Share/ShareViewController.swift; sourceTree = "<group>";};
