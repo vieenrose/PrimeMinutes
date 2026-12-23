@@ -118,6 +118,26 @@ class SessionReducerTest {
         assertEquals("#${R.string.status_no_speech}", n.state.status)
     }
 
+    @Test fun anUntranscribedRecordingWaitsForTheModelsInsteadOfReportingNoSpeech() {
+        var s = SessionReducer.beginRecording(s0, env).state
+        s = SessionReducer.stop(s, env).state
+        val g = s.sessionGen
+        s = SessionReducer.onEvent(s, env, g, TranscriptEvent.RecordingSaved(entryUri("e1").toString()), null).state
+        s = SessionReducer.onEvent(s, env, g, TranscriptEvent.Complete(emptyList(), transcribed = false), null).state
+        assertFalse(s.running)
+        assertEquals("#${R.string.waiting_models_hint}", s.status)
+    }
+
+    @Test fun aTranscribedRecordingWithNothingHeardReportsNoSpeech() {
+        var s = SessionReducer.beginRecording(s0, env).state
+        s = SessionReducer.stop(s, env).state
+        val g = s.sessionGen
+        s = SessionReducer.onEvent(s, env, g, TranscriptEvent.RecordingSaved(entryUri("e1").toString()), null).state
+        s = SessionReducer.onEvent(s, env, g, TranscriptEvent.Complete(emptyList()), null).state
+        assertFalse(s.running)
+        assertEquals("#${R.string.status_no_speech}", s.status)
+    }
+
     @Test fun titleFillsButNeverOverwrites() {
         var s = SessionReducer.launchAudio(s0, env, Uri.parse("content://x/a.mp3"), "Podcast").state
         s = SessionReducer.onEvent(s, env, s.sessionGen, TranscriptEvent.Title("LLM guess"), null).state

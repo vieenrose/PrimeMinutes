@@ -330,7 +330,7 @@ internal class RecordingPipeline(
                 }
             }
             host.emitEvent(TranscriptEvent.RecordingSaved(Uri.fromFile(savedWav).toString()))
-            host.emitEvent(TranscriptEvent.Complete(tagged, if (deferred) null else diarized?.second))
+            host.emitEvent(TranscriptEvent.Complete(tagged, if (deferred) null else diarized?.second, transcribed = engineReady))
         }
     }
 

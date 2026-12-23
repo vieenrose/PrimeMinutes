@@ -54,6 +54,9 @@ sealed interface TranscriptEvent {
     data class Complete(
         val utterances: List<Utterance>,
         val speakerCount: Int? = null,
+        /** False when the recording was saved without the speech models: empty then means
+         *  "not read yet" (it waits in the queue), not "no speech". */
+        val transcribed: Boolean = true,
     ) : TranscriptEvent
 
     // --- summarization side of the contract ---
