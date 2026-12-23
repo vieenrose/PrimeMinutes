@@ -3,4 +3,5 @@
 <plist version="1.0"><dict>
 <key>com.apple.developer.kernel.increased-memory-limit</key><true/>
 <key>com.apple.developer.kernel.extended-virtual-addressing</key><true/>
+<key>com.apple.security.application-groups</key><array><string>group.tw.com.pesi.primeminutes</string></array>
 </dict></plist>
