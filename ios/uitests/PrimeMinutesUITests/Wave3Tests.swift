@@ -191,10 +191,74 @@ final class Wave3Tests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: into.appendingPathComponent("one").path))
     }
 
+    /// A kill at the duplicate prompt: the copy never reached the audio folder and goes at the next launch.
+    func testImportedAudioIsStagedUntilWanted() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: base) }
+        let staging = base.appendingPathComponent("staging"), audio = base.appendingPathComponent("audio")
+        try fm.createDirectory(at: audio, withIntermediateDirectories: true)
+        ImportStaging.prepare(staging)
+        try Data([1]).write(to: ImportStaging.url("kept.m4a", in: staging))
+        try Data([2]).write(to: ImportStaging.url("asked.m4a", in: staging))
+        XCTAssertTrue(ImportStaging.commit("kept.m4a", from: staging, to: audio))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: audio.path), ["kept.m4a"])
+        ImportStaging.clear(staging)
+        XCTAssertFalse(fm.fileExists(atPath: staging.path))
+        XCTAssertFalse(ImportStaging.commit("asked.m4a", from: staging, to: audio))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: audio.path), ["kept.m4a"])
+    }
+
+    private struct Stored: Codable, Identifiable { let id: Int; var title = "" }
+    private func stored(in dir: URL) -> [Stored] {
+        ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "json" }.compactMap { try? JSONDecoder().decode(Stored.self, from: Data(contentsOf: $0)) }
+    }
+    private func write(_ s: Stored, in dir: URL) throws { try JSONEncoder().encode(s).write(to: dir.appendingPathComponent("\(s.id).json"), options: .atomic) }
+    private func scratch(_ names: String...) throws -> [URL] {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+        return try names.map { let u = base.appendingPathComponent($0, isDirectory: true); try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u }
+    }
+
+    @MainActor func testDuplicateIsLookedUpOnDisk() async throws {
+        let store = try scratch("store")[0]
+        let before = await ImportStaging.existing(2, persisted: { self.stored(in: store) })
+        XCTAssertNil(before)
+        try write(Stored(id: 2, title: "on disk"), in: store)
+        let found = await ImportStaging.existing(2, persisted: { self.stored(in: store) })
+        XCTAssertEqual(found?.title, "on disk")
+    }
+
+    @MainActor func testFailedSaveLeavesNoAudio() async throws {
+        let dirs = try scratch("staging", "audio"), staging = dirs[0], audio = dirs[1]
+        try Data([1]).write(to: ImportStaging.url("a.m4a", in: staging))
+        let saved = await ImportStaging.commit("a.m4a", from: staging, to: audio, save: { throw CocoaError(.fileWriteOutOfSpace) })
+        XCTAssertFalse(saved)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: audio.path), [])
+        let moved = await ImportStaging.commit("gone.m4a", from: staging, to: audio, save: { XCTFail("saved without its audio") })
+        XCTAssertFalse(moved)
+    }
+
+    @MainActor func testTwoCopiesInOneBatchAreSeen() async throws {
+        let store = try scratch("store")[0], serial = SerialImports()
+        var duplicates = 0
+        let one: @MainActor () async -> Void = {
+            if await ImportStaging.existing(7, persisted: { self.stored(in: store) }) != nil { duplicates += 1; return }
+            try? await Task.sleep(nanoseconds: 50_000_000)   // the save takes a while
+            try? self.write(Stored(id: 7), in: store)
+        }
+        async let first: Void = serial.run(one)
+        async let second: Void = serial.run(one)
+        _ = await (first, second)
+        XCTAssertEqual(duplicates, 1)
+    }
+
     func testSharedNamesAndTypes() {
         XCTAssertEqual(ShareInbox.safeName("../.x/y:z", fallbackExtension: "m4a"), "y-z.m4a")
         XCTAssertEqual(ShareInbox.unique("a.m4a", taken: ["a.m4a"]), "a 2.m4a")
         XCTAssertEqual(ShareInbox.mediaType(["public.plain-text", "public.mpeg-4-audio"]), "public.mpeg-4-audio")
         XCTAssertNil(ShareInbox.mediaType(["public.plain-text"]))
+        XCTAssertTrue(ShareInbox.claim(root: nil).isEmpty)   // no App Group entitlement
     }
 }

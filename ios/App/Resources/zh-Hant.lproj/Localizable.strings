@@ -911,4 +911,4 @@
 "bookmarks_n" = "重點（%d）";
 "bookmarks_only" = "只看重點";
 "player_skip_silence" = "跳過靜音";
-"queue_paused_battery" = "電量低於 5%，處理已暫停；充電後自動繼續。";
+"queue_paused_battery" = "電量 5% 以下，處理已暫停；充電後自動繼續。";

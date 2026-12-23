@@ -2,6 +2,12 @@
 # Prime Minutes.app for the iOS simulator without an Xcode project (swiftc + hand-made bundle).
 # DEV=1 keeps the VOX_* test hooks and the Sample button (off in release builds).
 #   build_app.sh [iphonesimulator x86_64]   after build_ios.sh + build_nemo_lib.sh
+# Share extension (0.60.0): off, because App Group group.tw.com.pesi.primeminutes is not assigned on team QGKL6RDGM3.
+# Other apps reach Prime Minutes through CFBundleDocumentTypes instead. This script never builds the .appex (only
+# Xcode does). To turn it back on once the group is assigned:
+#   1. ios/Xcode project.pbxproj: T1 dependencies = (D1, D2); "Embed Foundation Extensions" files = (BF4, BF11)
+#   2. cp ios/Xcode/PrimeMinutes.appgroup.entitlements ios/Xcode/PrimeMinutes.entitlements
+#   3. re-sign with an entitlements file that has the group, and re-sign the .appex with its own entitlements
 set -e
 SDK=${1:-iphonesimulator}; ARCH=${2:-x86_64}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); B=$ROOT/build-ios/$SDK-$ARCH; C=$B/crispasr; A=$ROOT/ios/App

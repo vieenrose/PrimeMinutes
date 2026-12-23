@@ -24,6 +24,14 @@ final class LocalizationBlacklistTests: XCTestCase {
         }
     }
 
+    /// The queue pauses at 5 % too (iOS reports 5 % steps): no "below 5 %".
+    func testBatteryPauseWordingIncludesFivePercent() throws {
+        for (lang, inclusive) in [("en", "5% or less"), ("zh-Hant", "5% 以下"), ("zh-Hans", "5% 以下")] {
+            let value = try XCTUnwrap(try strings(lang)["queue_paused_battery"])
+            XCTAssertTrue(value.contains(inclusive), "\(lang): \(value)")
+        }
+    }
+
     /// The three locales offer the same keys.
     func testLocaleKeyParity() throws {
         let en = Set(try strings("en").keys)

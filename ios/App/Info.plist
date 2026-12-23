@@ -6,8 +6,8 @@
 <key>CFBundleDisplayName</key><string>Prime Minutes</string>
 <key>CFBundleExecutable</key><string>PrimeMinutes</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>47</string>
-<key>CFBundleShortVersionString</key><string>0.59.3</string>
+<key>CFBundleVersion</key><string>48</string>
+<key>CFBundleShortVersionString</key><string>0.60.0</string>
 <key>ITSAppUsesNonExemptEncryption</key><false/>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hant</string><string>zh-Hans</string></array>
@@ -21,7 +21,7 @@
      file is the user's: Imports.open reads it under a coordinated read and copies it, never moves or deletes it.
      No UIFileSharingEnabled / UISupportsDocumentBrowser: Documents stays private, the app is no document browser. -->
 <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>Prime Minutes meeting</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSHandlerRank</key><string>Owner</string><key>LSItemContentTypes</key><array><string>tw.com.pesi.primeminutes.session</string></array></dict><dict><key>CFBundleTypeName</key><string>Audio</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.audio</string><string>public.movie</string></array></dict></array>
+<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>Prime Minutes meeting</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSHandlerRank</key><string>Owner</string><key>LSItemContentTypes</key><array><string>tw.com.pesi.primeminutes.session</string></array></dict><dict><key>CFBundleTypeName</key><string>Audio</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.audio</string><string>public.mpeg-4-audio</string><string>public.mp3</string><string>com.microsoft.waveform-audio</string><string>public.movie</string></array></dict></array>
 <!-- A shared meeting (.pmin, MPEG-4 inside): our own type, so AirDrop hands it to the app and never to an audio player. -->
 <key>UTExportedTypeDeclarations</key><array><dict><key>UTTypeIdentifier</key><string>tw.com.pesi.primeminutes.session</string><key>UTTypeDescription</key><string>Prime Minutes meeting</string><key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array><key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>pmin</string></array><key>public.mime-type</key><array><string>application/vnd.primeminutes.session</string></array></dict></dict></array>
 <key>MinimumOSVersion</key><string>17.0</string>

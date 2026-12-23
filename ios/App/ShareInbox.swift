@@ -98,3 +98,42 @@ enum ShareInbox {
         return out.sorted { $0.0 < $1.0 }.flatMap(\.1)
     }
 }
+
+/// A received file is copied here first and moves into the library's audio folder only once it is wanted, so a kill
+/// (say, at the duplicate prompt) leaves no unreferenced audio: the whole folder goes at the next launch.
+enum ImportStaging {
+    static var dir: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ImportStaging", isDirectory: true) }
+    static func url(_ name: String, in dir: URL = dir) -> URL { dir.appendingPathComponent(name) }
+    static func prepare(_ dir: URL = dir) { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+    static func commit(_ name: String, from staging: URL = dir, to folder: URL) -> Bool {
+        (try? FileManager.default.moveItem(at: url(name, in: staging), to: folder.appendingPathComponent(name))) != nil
+    }
+    static func discard(_ name: String, in dir: URL = dir) { try? FileManager.default.removeItem(at: url(name, in: dir)) }
+    /// At launch, before any import starts.
+    static func clear(_ dir: URL = dir) { try? FileManager.default.removeItem(at: dir) }
+
+    /// The meeting a received one duplicates. `persisted` reads the disk: the UI's list is still empty when a cold
+    /// launch imports.
+    @MainActor static func existing<T: Identifiable>(_ id: T.ID, persisted: () async -> [T]) async -> T? { await persisted().first { $0.id == id } }
+
+    /// Moves the staged audio into `folder` and saves what refers to it. A failure of either leaves no audio behind.
+    @MainActor static func commit(_ name: String?, from staging: URL = dir, to folder: URL, save: () async throws -> Void) async -> Bool {
+        if let name, !commit(name, from: staging, to: folder) { discard(name, in: staging); return false }
+        do { try await save(); return true } catch {
+            if let name { discard(name, in: folder) }
+            return false
+        }
+    }
+}
+
+/// Runs imports' look-up-then-save steps one at a time: two copies of one meeting in a batch must not both find
+/// nothing and save over each other.
+@MainActor final class SerialImports {
+    private var last: Task<Void, Never>?
+    func run(_ body: @escaping @MainActor () async -> Void) async {
+        let previous = last
+        let next = Task { @MainActor in await previous?.value; await body() }
+        last = next
+        await next.value
+    }
+}
