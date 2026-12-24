@@ -117,6 +117,21 @@ class RecordingPipelineTest {
         assertEquals(host.keywordAlerts.begun, host.keywordAlerts.ended)
     }
 
+    /** The service ignores a run that is no longer its current one: the recording must say which it is. */
+    @Test fun aRecordingSignsItsForegroundAndNotificationChanges() = runBlocking {
+        val host = FakePipelineHost(ctx, scope)
+        val me = PipelineRun()
+        val p = pipeline(host)
+        val run = scope.async(RunGen(7) + me) { p.run() }
+        withTimeout(20_000) {
+            while (host.of<TranscriptEvent.UtteranceSnapshot>().size < 3) delay(20)
+            p.requestStop(defer = false)
+            run.await()
+        }
+        assertEquals(listOf(false), host.foreground)
+        assertTrue(host.speakers.size >= 2 && host.speakers.all { it === me })
+    }
+
     @Test fun nextTalkDefersTheSpeakerCount() {
         val host = record(defer = true)
         val complete = host.of<TranscriptEvent.Complete>().single()

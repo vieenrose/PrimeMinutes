@@ -243,10 +243,13 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         override val scope: kotlinx.coroutines.CoroutineScope get() = lifecycleScope
         override val reader: ReaderWorker get() = this@TranscriptionService.reader
         override suspend fun emitEvent(e: TranscriptEvent) = this@TranscriptionService.emitEvent(e)
-        override fun updateNotification(text: String) = this@TranscriptionService.updateNotification(text)
+        override fun updateNotification(run: PipelineRun?, text: String) = showNotification(text, -1, run)
         override fun notifyCaptureStorage(text: String) = this@TranscriptionService.notifyCapture(text)
         // A refusal (the day's dataSync time is used up) must not fail a run whose service is already up.
-        override fun startForegroundTyped(recording: Boolean, text: String) = enterForeground(recording) { text }.isSuccess
+        override fun startForegroundTyped(run: PipelineRun?, recording: Boolean, text: String) =
+            synchronized(this@TranscriptionService) {
+                if (isCurrent(run)) enterForeground(recording) { text }.isSuccess else currentRun != null
+            }
         override fun transcriptFingerprint(cfg: TranscriptionConfig) = this@TranscriptionService.transcriptFingerprint(cfg)
         override fun outputConverter(cfg: TranscriptionConfig) = this@TranscriptionService.outputConverter(cfg)
         override fun transcriptConverter() = this@TranscriptionService.transcriptConverter()
@@ -282,8 +285,16 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
      */
     private fun pipelineBusy(): Boolean = pipelineJob?.isCompleted == false
 
-    /** A run cut short by [windDown], still unwinding: a new start waits for it. */
-    private var windingDown: Job? = null
+    /** Runs superseded or cut short by [windDown], maybe still unwinding: a new start waits for all of them
+     *  (one that was itself waiting ends at once when cancelled, before the run it waited for). */
+    private var windingDown: List<Job> = emptyList()
+
+    /** The run that speaks for the service (see [PipelineRun]); null once wound down. Written under the
+     *  same lock as the foreground state. */
+    @Volatile private var currentRun: PipelineRun? = null
+
+    /** Work outside a pipeline run (the reader, exports, downloads) has no [run]: never held back. */
+    private fun isCurrent(run: PipelineRun?) = run == null || run === currentRun
 
     /** The run the last ACTION_STOP is draining, and that drain (a repeated Stop is ignored meanwhile). */
     private var stopping: Job? = null
@@ -300,16 +311,18 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
 
     /** Emit a UI event stamped with the current coroutine's run generation ([UNTAGGED] outside a job). */
     override suspend fun emitEvent(e: TranscriptEvent) {
-        if (e is TranscriptEvent.Status) phaseStatus = e.message
+        val run = kotlin.coroutines.coroutineContext[PipelineRun]
+        val current = isCurrent(run)
+        if (current && e is TranscriptEvent.Status) phaseStatus = e.message
         // The notification follows the work (it stayed on "Preparing…" through a whole import with the
         // screen off), with the percentage; a download in flight keeps its own line.
-        if (!notifRecording && downloads.isIdle()) when (e) {
-            is TranscriptEvent.Status -> { lastNotifPct = -1; updateNotification(e.message) }
+        if (current && !notifRecording && downloads.isIdle()) when (e) {
+            is TranscriptEvent.Status -> { lastNotifPct = -1; showNotification(e.message, -1, run) }
             is TranscriptEvent.Progress -> {
                 val pct = (e.fraction * 100).toInt().coerceIn(0, 100)
                 val base = phaseStatus
                 if (pct != lastNotifPct && base != null && pct > 0) {
-                    lastNotifPct = pct; showNotification("$base $pct%", pct)
+                    lastNotifPct = pct; showNotification("$base $pct%", pct, run)
                 }
             }
             else -> {}
@@ -430,6 +443,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         if (pipelineJob != null) {
             Log.w(STOP_TAG, "service destroyed under a run that never reached its teardown: run registry cleared")
             pipelineJob = null
+            synchronized(this) { currentRun = null }
             RunRegistry.pipelineEnded()
         }
         super.onDestroy()
@@ -457,14 +471,17 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         // A meeting handed to the reader may not be in the queue (it was being finished right after its talk).
         ProcessingQueue.enqueue(this, reader.heldEntries().map { it.id })
         reader.abortAll()
-        pipelineJob?.let { it.cancel(); windingDown = it }
+        pipelineJob?.let { it.cancel(); windingDown = windingDown.filterNot(Job::isCompleted) + it }
         pipelineJob = null
         notifyPaused()
         RunRegistry.pipelineEnded()
         RunRegistry.takeQueueWanted()   // after pipelineEnded: a request made just before it is dropped too
-        notifRecording = false
-        notifSince = 0L
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        synchronized(this) {
+            currentRun = null
+            notifRecording = false
+            notifSince = 0L
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
     }
 
     /** Storage stopped a recording, or kept one from starting: said where it stays until read. */
@@ -675,7 +692,12 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         }
         // Before anything is touched: Android may refuse (started from the background, or the day's dataSync
         // time used up on Android 15+). Whatever runs goes on; a queue start leaves its meetings queued.
-        if (enterForeground(recording) { getString(R.string.svc_preparing) }.isFailure) {
+        // From here on the run before this one no longer changes the foreground type or the notification.
+        val run = PipelineRun()
+        val entered = synchronized(this) {
+            enterForeground(recording) { getString(R.string.svc_preparing) }.onSuccess { currentRun = run }
+        }
+        if (entered.isFailure) {
             // This start came through startForegroundService(): with a run going on, the service must still be
             // foreground, as it was, or Android kills the process.
             if (pipelineBusy() || reader.readerBusy() || activeExports > 0) satisfyForegroundContract()
@@ -691,7 +713,9 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         }
         if (processQueue) RunRegistry.takeQueueWanted()   // this drain is what was asked for
         recordingPipeline.resetStopFlags()
-        val previousJob = pipelineJob ?: windingDown?.takeIf { !it.isCompleted }
+        windingDown = windingDown.filterNot(Job::isCompleted) + listOfNotNull(pipelineJob)
+        val unwinding = windingDown
+        val previousJob = unwinding.lastOrNull()
         // A foreground import / Resume superseded by this start (not stopped by the user): its meeting
         // goes back to the head of the queue once it has unwound (see SupersedeRequeue). Read on MAIN,
         // before runStarting/pipelineStarted overwrite the registry's run.
@@ -718,7 +742,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         // blocking call that would otherwise ANR the UI (lifecycleScope defaults to Main). RunGen tags
         // every event this job emits with the owning session generation.
         var job: Job? = null
-        job = lifecycleScope.launch(Dispatchers.Default + RunGen(runGen)) {
+        job = lifecycleScope.launch(Dispatchers.Default + RunGen(runGen) + run) {
             // SERIALIZE with the superseded job: wait for its unwinding (cancellation lands only at
             // a suspension point — under a native ASR/LLM loop that is seconds away) to fully
             // finish, finally blocks included, before doing ANY work. Those finallys otherwise run
@@ -729,7 +753,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             // stopped working), and two multi-GB GGUF models resident at once invited a low-memory
             // process kill. join() is cancellable: if THIS job is itself superseded while waiting,
             // it unwinds normally.
-            previousJob?.let { runCatching { it.join() } }
+            unwinding.forEach { runCatching { it.join() } }
             if (requeueSuperseded) SupersedeRequeue.requeue(this@TranscriptionService, importPipeline.unfinished)
             // Re-assert this run's config after the join (a dying drain may have overwritten the
             // shared Holder); a drain loads its own persisted config inside QueueRunner.run.
@@ -1164,11 +1188,12 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         if (models.asrReady(ms)) { studio.primeminutes.core.models.ModelPrefetch.maybeStart(this); return }
         emitDownloadStatus(getString(R.string.svc_downloading_models))
         val gen = currentGen()
+        val run = kotlin.coroutines.coroutineContext[PipelineRun]
         dlBegin("asr", models.asrDownloadBytes(ms))
         try {
-            models.ensureAsrModels(ms) { frac -> reportDownload(gen, "asr", R.string.svc_downloading_models_pct, frac) }
+            models.ensureAsrModels(ms) { frac -> if (isCurrent(run)) reportDownload(gen, "asr", R.string.svc_downloading_models_pct, frac) }
             studio.primeminutes.core.models.ModelPrefetch.dismissError()   // an earlier failure is behind us
-        } finally { dlEnd("asr"); downloadsDone(gen) }
+        } finally { dlEnd("asr"); if (isCurrent(run)) downloadsDone(gen) }
     }
 
     /** Anything transcription-affecting: a pending-transcript sidecar written under other settings
@@ -1296,7 +1321,8 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
     override fun updateNotification(text: String) = showNotification(text, -1)
 
     /** [pct] 0..100 draws the progress bar, -1 none. */
-    @Synchronized private fun showNotification(text: String, pct: Int) {
+    @Synchronized private fun showNotification(text: String, pct: Int, run: PipelineRun? = null) {
+        if (!isCurrent(run)) return
         notifPct = pct
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIF_ID, buildNotification(text))

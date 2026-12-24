@@ -268,7 +268,7 @@ class QueueServiceStartTest {
         val unwinding = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { unwound.await() }   // a native call deaf to it
         }
-        field("windingDown").set(service, unwinding)
+        field("windingDown").set(service, listOf(unwinding))
         ProcessingQueue.enqueue(ctx, listOf("a"))
         service.onStartCommand(queueStart(), 0, 2)
         settle()
@@ -276,6 +276,73 @@ class QueueServiceStartTest {
         unwound.complete(Unit)
         until("then it runs") { ProcessingQueue.size(ctx) == 0 }
     }
+
+    private fun start(action: String?, id: Int) =
+        service.onStartCommand(Intent(ctx, TranscriptionService::class.java).setAction(action), 0, id)
+    private fun currentRun() = field("currentRun").get(service) as PipelineRun?
+    private fun host() = field("pipelineHost").get(service) as PipelineHost
+    private fun shown() = field("notifText").get(service)
+
+    /** A run stuck in a native call deaf to cancellation, until [CompletableJob.complete][kotlinx.coroutines.CompletableJob]. */
+    private fun stuckRun(): kotlinx.coroutines.CompletableJob {
+        val native = kotlinx.coroutines.Job()
+        field("pipelineJob").set(service, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+            .launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { native.join() }
+            })
+        return native
+    }
+
+    @Test fun aSupersededRunLeavesTheNewRecordingsForegroundAlone() = runBlocking {
+        val native = stuckRun()
+        val old = PipelineRun().also { field("currentRun").set(service, it) }
+        start(TranscriptionService.ACTION_RECORD, 1)   // waits for the stuck run
+        assertEquals(listOf(microphone), foreground.types)
+        val text = shown()
+        assertTrue("its talk may still be read: the service is up", host().startForegroundTyped(old, recording = false, text = "late"))
+        host().updateNotification(old, "late")
+        kotlinx.coroutines.withContext(old) { service.emitEvent(studio.primeminutes.core.events.TranscriptEvent.Status("late")) }
+        assertEquals("still a microphone service", listOf(microphone), foreground.types)
+        assertEquals(true, field("notifRecording").get(service)); assertEquals(text, shown())
+        // The current run does change them.
+        assertTrue(host().startForegroundTyped(currentRun(), recording = false, text = "mine"))
+        assertEquals(listOf(microphone, dataSync), foreground.types); assertEquals("mine", shown())
+        service.onTimeout(1, 1)
+        native.complete(); settle()
+    }
+
+    @Test fun aRunCutShortByATimeoutDoesNotBringTheForegroundBack() = runBlocking {
+        val native = stuckRun()
+        start(null, 1)
+        val cut = currentRun()
+        service.onTimeout(1, 1)
+        val (types, text) = foreground.types.toList() to shown()
+        assertFalse("nothing may process: its talk goes to the queue", host().startForegroundTyped(cut, recording = false, text = "late"))
+        host().updateNotification(cut, "late")
+        kotlinx.coroutines.withContext(cut!!) { service.emitEvent(studio.primeminutes.core.events.TranscriptEvent.Status("late")) }
+        assertEquals(types, foreground.types); assertEquals(text, shown())
+        native.complete(); settle()
+    }
+
+    /** [cut] ends the run that waits for the stuck one: the next start must still wait for the stuck one. */
+    private fun thirdRunWaits(cut: () -> Unit) {
+        modelsAtHand()
+        val native = stuckRun()
+        start(null, 1)
+        val second = field("pipelineJob").get(service) as kotlinx.coroutines.Job
+        cut()
+        ProcessingQueue.enqueue(ctx, listOf("a"))   // no such meeting: a drain that runs drops it
+        start(TranscriptionService.ACTION_PROCESS_QUEUE, 3)
+        until("the second run is over") { second.isCompleted }
+        settle()
+        assertEquals("not beside the stuck run", listOf("a"), ProcessingQueue.ids(ctx))
+        native.complete()
+        until("then it runs") { ProcessingQueue.size(ctx) == 0 }
+    }
+    @Test fun aStartAfterTwoTimeoutsWaitsForTheFirstRunToo() = thirdRunWaits {
+        service.onTimeout(1, 1); start(null, 2); service.onTimeout(2, 1)
+    }
+    @Test fun aStartThatSupersedesAWaitingRunWaitsForTheFirstRunToo() = thirdRunWaits {}
 
     @Test fun onlyTheUsersProcessNowForgetsAFailedDownload() {
         modelsAtHand()

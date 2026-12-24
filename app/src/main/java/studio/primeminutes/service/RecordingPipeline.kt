@@ -82,6 +82,7 @@ internal class RecordingPipeline(
             host.emitEvent(TranscriptEvent.Failed(msg))
             return
         }
+        val run = kotlin.coroutines.coroutineContext[PipelineRun]
         val cfg = TranscriptionConfig.Holder.config
         val models = ModelManager(ctx)
         // NOT here: ensureEngineModels(). On a first run it downloads ~275 MB, and the mic used to
@@ -122,7 +123,7 @@ internal class RecordingPipeline(
         RunRegistry.micLive(true)
         // A call takes the mic: the notification says so (the in-app meter is all that showed it).
         val releaseFocus = CaptureGuard.takeFocus(ctx) { lost ->
-            host.updateNotification(ctx.getString(when {
+            host.updateNotification(run, ctx.getString(when {
                 lost -> R.string.svc_paused_mic_in_use
                 !engineReady -> R.string.capture_offline_banner
                 else -> R.string.status_recording
@@ -132,7 +133,7 @@ internal class RecordingPipeline(
         // Set the live-capture status here (the engine no longer emits it), localized; this also
         // restores it after a model-download status was shown above.
         host.emitEvent(TranscriptEvent.Status(ctx.getString(R.string.status_recording)))
-        host.updateNotification(ctx.getString(R.string.status_recording))
+        host.updateNotification(run, ctx.getString(R.string.status_recording))
 
         // Start mic capture IMMEDIATELY, in its own job. The ASR engine below takes ~10 s to
         // construct on slow devices, and the recorder used to start only when the engine first
@@ -213,7 +214,7 @@ internal class RecordingPipeline(
         if (!engineReady) {
             studio.primeminutes.core.models.ModelPrefetch.maybeStart(ctx)
             host.emitEvent(TranscriptEvent.Status(ctx.getString(R.string.capture_offline_banner)))
-            host.updateNotification(ctx.getString(R.string.capture_offline_banner))
+            host.updateNotification(run, ctx.getString(R.string.capture_offline_banner))
             for (chunk in mic) { /* the WAV has it; drained until the capture ends */ }
             deferred = deferRequested
             queueIt = true
@@ -286,7 +287,7 @@ internal class RecordingPipeline(
 
         // Drop the microphone foreground type for the CPU-bound finish. The WAV is already on disk.
         // Refused (the day's processing time is used up): nothing is read now, the queue finishes the meeting later.
-        val mayProcess = host.startForegroundTyped(recording = false, text = ctx.getString(R.string.svc_processing))
+        val mayProcess = host.startForegroundTyped(run, recording = false, text = ctx.getString(R.string.svc_processing))
         if (recorder.totalSamples == 0L) { if (!captureFailed.get()) host.emitEvent(TranscriptEvent.Failed(ctx.getString(R.string.svc_no_audio_recorded))); return }
         val savedWav = libEntry?.wavFile ?: wav
         // From here on the talk is finished: queue it, keep its transcript and hand it to the AI
