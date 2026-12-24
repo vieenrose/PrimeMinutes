@@ -574,6 +574,33 @@ class QueueServiceStartTest {
         assertEquals("$left", emptyList<String>(), ids)
     }
 
+    /** A meeting whose audio is gone (neither recording.wav nor its source): the run fails, says so, and leaves nothing behind. */
+    @Test fun aMeetingWithoutAudioStartedByHandFailsCleanly() {
+        val p = Pipelines()
+        RunRegistry.queueStopped = true
+        val e = meeting(Left.WHOLE).first
+        assertTrue(e.wavFile.delete())
+        val failed = java.util.Collections.synchronizedList(ArrayList<Int>())
+        val listen = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
+            RunRegistry.events.collect { s -> if (s.event is studio.primeminutes.core.events.TranscriptEvent.Failed) failed += s.gen }
+        }
+        try {
+            importFile(e.wavFile, 1)
+            until("the run ends") { !RunRegistry.pipelineActive }; settle()
+        } finally { listen.cancel() }
+        assertEquals("said once, to its own session", listOf(1), failed.toList())
+        assertNull(job()); assertNull(currentRun())
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        assertEquals("still there, alone", listOf(e.id), library().map { it.id })
+        assertFalse("nothing was made up", library().single().wavFile.exists())
+        assertTrue("not queued to fail again", ProcessingQueue.ids(ctx).isEmpty())
+        // The next run is not affected.
+        importFile(importCopy("shared_next"), 2)
+        until("the next one transcribes") { p.engine.fedSamples > 16_000 }
+        val next = job()!!
+        service.onTimeout(2, 1); until("it unwinds") { next.isCompleted }
+    }
+
     @Test fun aStoppedRunThatStillUnwindsDoesNotBringTheForegroundBack() = runBlocking {
         val native = stuckRun()
         start(null, 1)

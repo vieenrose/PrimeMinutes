@@ -131,7 +131,8 @@ internal class QueueRunner(
                     ProcessingQueue.remove(ctx, id)
                 } finally {
                     RunRegistry.queueItem(null)
-                    audioDir.listFiles()?.forEach { if (it.name !in before) runCatching { it.delete() } }
+                    // Only its own: an import shared meanwhile has its copy (shared_*) there too, still to be read.
+                    audioDir.listFiles()?.forEach { if (it.name.startsWith("decoded_") && it.name !in before) runCatching { it.delete() } }
                 }
             }
 

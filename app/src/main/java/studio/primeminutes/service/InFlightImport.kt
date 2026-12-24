@@ -100,7 +100,8 @@ internal class InFlightImport(
      */
     @Synchronized fun save(reason: String): SessionLibrary.Entry? {
         val wav = wav ?: return null
-        val min = WavIo.HEADER + WavIo.SAMPLE_RATE * 2L
+        // A second or less is no meeting, unless it is all there is of one already in the library.
+        val min = if (into != null && decoded) WavIo.HEADER.toLong() else WavIo.HEADER + WavIo.SAMPLE_RATE * 2L
         if (!wav.exists() || wav.length() <= min) {
             Log.i(STOP_TAG, "saveInFlightImport($reason): nothing to save, len=${if (wav.exists()) wav.length() else -1}")
             return null

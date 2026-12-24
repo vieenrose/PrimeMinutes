@@ -73,6 +73,20 @@ class SupersedeRequeueTest {
         assertFalse(SupersedeRequeue.requeueUnread(ctx, null))
     }
 
+    /** A capture recovered after a kill that could not join the library, then superseded: still a recording, of its day. */
+    @Test fun aRecoveredCaptureIsQueuedAsTheRecordingItIs() {
+        val began = 1_760_000_000_000L
+        val wav = testWav(File(File(ctx.filesDir, "audio"), "recording_$began.wav"), 3.0)
+        assertTrue(SupersedeRequeue.requeueUnread(ctx, Uri.fromFile(wav).toString()))
+        assertFalse(wav.exists())
+        val e = SessionLibrary.list(ctx).single()
+        assertEquals(began, e.captureStart)
+        assertEquals(studio.primeminutes.core.library.Provenance.RECORDING, e.source?.kind)
+        assertEquals(3, e.durationSec)
+        assertTrue("its audio needs no decoding", e.wavFile.exists())
+        assertEquals(listOf(e.id), ProcessingQueue.ids(ctx))
+    }
+
     /**
      * Field bug (A53, 2026-10-30): import B while import A transcribes → A was banked "not processed"
      * and never resumed. Superseded (cancelled without a Stop), A's entry is now the run's

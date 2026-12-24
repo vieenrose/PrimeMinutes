@@ -114,6 +114,36 @@ class QueueRunnerTest {
         assertDrainNudged()
     }
 
+    /** An import shared while an item is transcribed has its copy in the same folder as the item's decoded audio:
+     *  the item clears only the latter. */
+    @Test fun anImportThatArrivesDuringAnItemKeepsItsCopy() = runBlocking {
+        val audio = File(ctx.filesDir, "audio").apply { deleteRecursively(); mkdirs() }
+        // Its source only: the item decodes it into audio/, then moves it into the entry.
+        val item = SessionLibrary.promoteImport(ctx, testWav(File(ctx.cacheDir, "src_${n++}.wav"), 2.0), "M")!!
+        ProcessingQueue.enqueue(ctx, listOf(item.id))
+        val copy = File(audio, "shared_1")
+        val own = Collections.synchronizedList(ArrayList<String>())
+        val host = host()
+        host.onEvent = { e ->
+            if (e is TranscriptEvent.UtteranceSnapshot && own.isEmpty()) {
+                own += audio.list()!!.filter { it.startsWith("decoded_") }
+                testWav(copy, 2.0)
+                testWav(File(audio, "decoded_1.wav"), 0.1)   // a work file this item leaves
+            }
+        }
+        val w = worker(host)
+        withTimeout(30_000) { drain(host).await() }
+        assertEquals(listOf(item.id), w.read.toList())
+        assertEquals("the item decoded into the folder", 1, own.size)
+        assertEquals("only the import is left", listOf(copy.name), audio.list()!!.toList())
+        // And it is still a source the queue can process.
+        assertTrue(SupersedeRequeue.requeueUnread(ctx, android.net.Uri.fromFile(copy).toString()))
+        withTimeout(30_000) { drain(host).await() }
+        w.job.cancel()
+        assertEquals(2, w.read.size)
+        assertTrue(host.failedItems.isEmpty()); assertTrue(audio.list()!!.isEmpty())
+    }
+
     @Test fun theDrainWaitsForThePrefetchInsteadOfFetchingTheSameModels() = runBlocking {
         val item = capture(2.0)
         ProcessingQueue.enqueue(ctx, listOf(item.id))

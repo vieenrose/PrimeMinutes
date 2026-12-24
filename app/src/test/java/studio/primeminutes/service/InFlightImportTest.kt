@@ -41,6 +41,19 @@ class InFlightImportTest {
         assertTrue(promoted.isEmpty())
     }
 
+    /** Into a meeting of the library, a whole source counts however short; a prefix or an empty decode does not. */
+    @Test fun aShortSourceIsSavedIntoItsMeetingOnceWhole() {
+        val src = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "shared_${System.nanoTime()}").apply { writeBytes(ByteArray(1000)) }
+        val item = SessionLibrary.promoteImport(ctx, src, "M")!!
+        state = InFlightImport { _, _ -> null }
+        state.begin(growing(1), 1, null, item)
+        assertNull("not decoded to its end", state.save("stop"))
+        assertTrue(SessionLibrary.importSource(item) != null)
+        state.decoded = true
+        assertEquals(item.id, state.save("pipeline")!!.id)
+        assertTrue(item.wavFile.exists())
+    }
+
     @Test fun bankedOnceAtWhatIsOnDisk() {
         val wav = growing(3)
         state.begin(wav, 600)                  // the source is 10 min, 3 s were decoded

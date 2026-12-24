@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import studio.primeminutes.core.audio.ImportRecovery
 import studio.primeminutes.core.audio.MediaDate
+import studio.primeminutes.core.audio.RecordingRecovery
 import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
 import java.io.File
@@ -57,8 +58,10 @@ internal object SupersedeRequeue {
         if (src.name == SessionLibrary.WAV_NAME || src.name == SessionLibrary.IMPORT_SOURCE)
             return requeue(context, src.parentFile?.let { SessionLibrary.byId(context, it.name) })
         if (src.parentFile != File(context.filesDir, "audio")) return false
-        val start = MediaDate.captureStartMs(context, Uri.fromFile(src)) ?: SessionLibrary.UNKNOWN_START
-        val e = SessionLibrary.promoteImport(context, src, title = null, captureStart = start) ?: return false
+        // A recovered capture that could not join the library then is a recording, dated by its name, not a file.
+        val e = (if (src.name.startsWith("recording_")) SessionLibrary.promoteRecording(context, src, RecordingRecovery.seconds(src))
+            else SessionLibrary.promoteImport(context, src, title = null,
+                captureStart = MediaDate.captureStartMs(context, Uri.fromFile(src)) ?: SessionLibrary.UNKNOWN_START)) ?: return false
         if (ImportRecovery.keptPath(context) == src.absolutePath) ImportRecovery.clear(context)
         return requeue(context, e)
     }

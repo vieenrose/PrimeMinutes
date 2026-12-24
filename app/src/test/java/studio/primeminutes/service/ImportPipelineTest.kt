@@ -234,6 +234,25 @@ class ImportPipelineTest {
         ProcessingQueue.clear(ctx)
     }
 
+    /** The one second an import must have to become a meeting does not count for one that already is: with less, it
+     *  stayed "ready to process" after every run. */
+    @Test fun aMeetingOfASecondOrLessStartedByHandIsProcessed() = runBlocking {
+        ProcessingQueue.clear(ctx)
+        val item = downloadedItem(0.8)
+        val host = FakePipelineHost(ctx, scope, durationSec = 0.8)
+        val p = ImportPipeline(host)
+        val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(SessionLibrary.importSource(item)!!).toString()) }
+        withTimeout(20_000) { while (host.reader.readTasks.firstOrNull()?.final?.isCompleted != true && !run.isCompleted) delay(20) }
+        host.reader.readTasks.firstOrNull()?.result?.complete(ReaderWorker.SummaryResult("T", "S"))
+        withTimeout(20_000) { run.await() }
+        val e = SessionLibrary.list(ctx).single()
+        assertEquals(item.id, e.id)
+        assertTrue("the audio is in it", e.wavFile.exists())
+        assertNull("its source is done with", SessionLibrary.importSource(e))
+        assertFalse(e.sourceOnly)
+        ProcessingQueue.clear(ctx)
+    }
+
     @Test fun aStopWhileADownloadedItemDecodesKeepsItResumable() = runBlocking {
         val item = downloadedItem(12.0)
         val host = FakePipelineHost(ctx, scope, ScriptedEngine(blockDelayMs = 5), durationSec = 12.0)
