@@ -128,6 +128,77 @@ class SessionReducerTest {
         assertEquals("#${R.string.waiting_models_hint}", s.status)
     }
 
+    @Test fun aRecordingThatWasNotKeptDoesNotAwaitTheModels() {
+        var s = SessionReducer.beginRecording(s0, env).state
+        s = SessionReducer.stop(s, env).state
+        val done = TranscriptEvent.Complete(emptyList(), transcribed = false, awaitingModels = false)
+        assertEquals("#${R.string.svc_no_audio_recorded}", SessionReducer.onEvent(s, env, s.sessionGen, done, null).state.status)
+        // A microphone error's message stays.
+        val failed = SessionReducer.onEvent(s, env, s.sessionGen, TranscriptEvent.Failed("mic"), null).state
+        assertEquals(failed.status, SessionReducer.onEvent(failed, env, s.sessionGen, done, null).state.status)
+    }
+
+    @Test fun aMeetingTranscribedBehindTheOpenScreenIsReloaded() {
+        var s = SessionReducer.beginRecording(s0, env).state
+        s = SessionReducer.stop(s, env).state
+        val g = s.sessionGen
+        s = SessionReducer.onEvent(s, env, g, TranscriptEvent.RecordingSaved(entryUri("e1").toString()), null).state
+        s = SessionReducer.onEvent(s, env, g, TranscriptEvent.Complete(emptyList(), transcribed = false), null).state
+        val saved = TranscriptEvent.LibrarySaved(entryUri("e1", "session.m4a").toString(), "T")
+        val n = SessionReducer.onEvent(s, env, TranscriptionService.UNTAGGED, saved, null)
+        assertEquals(g, n.effects.one<SessionEffect.ReloadTranscript>().gen)
+        val loaded = SessionReducer.transcriptReloaded(n.state, env, g, opened(listOf(utt(0)))).state
+        assertEquals(1, loaded.utterances.size)
+        assertEquals("sum", loaded.summary)
+        assertFalse(loaded.sessionDirty)
+        // Lines already on screen are never overwritten, nor is another session.
+        val edited = n.state.copy(utterances = listOf(utt(0, "edited")))
+        assertEquals(edited, SessionReducer.transcriptReloaded(edited, env, g, opened(listOf(utt(0)))).state)
+        assertEquals(n.state, SessionReducer.transcriptReloaded(n.state, env, g - 1, opened(listOf(utt(0)))).state)
+        assertTrue(SessionReducer.onEvent(edited, env, TranscriptionService.UNTAGGED, saved, null)
+            .effects.none { it is SessionEffect.ReloadTranscript })
+    }
+
+    private fun opened(lines: List<TranscriptEvent.Utterance>, title: String? = "T") = OpenedSession(
+        entryUri("e1", "session.m4a"),
+        studio.primeminutes.core.session.PrimeMinutesSession.Loaded(
+            File("/data/lib/e1/session.m4a"), lines, emptyMap(), "sum", title, null, null, null, null, recovered = true,
+        ),
+        metaTitle = null, saveUri = null, cover = null,
+    )
+
+    /** A recording stopped without speech models, then transcribed by the queue: the screen as it waits. */
+    private fun waiting(): SessionState {
+        var s = SessionReducer.beginRecording(s0, env).state
+        s = SessionReducer.stop(s, env).state
+        val g = s.sessionGen
+        s = SessionReducer.onEvent(s, env, g, TranscriptEvent.RecordingSaved(entryUri("e1").toString()), null).state
+        return SessionReducer.onEvent(s, env, g, TranscriptEvent.Complete(emptyList(), transcribed = false), null).state
+    }
+
+    @Test fun aSilentRecordingThatWaitedForTheModelsStopsWaiting() {
+        val s = waiting()
+        val saved = TranscriptEvent.LibrarySaved(entryUri("e1", "session.m4a").toString(), "T")
+        assertTrue(SessionReducer.onEvent(s, env, TranscriptionService.UNTAGGED, saved, null)
+            .effects.any { it is SessionEffect.ReloadTranscript })
+        val n = SessionReducer.transcriptReloaded(s, env, s.sessionGen, opened(emptyList())).state
+        assertEquals("#${R.string.status_no_speech}", n.status)
+        assertTrue(n.transcriptReady)
+    }
+
+    @Test fun aRenameWhileWaitingKeepsTheTitleAndStillShowsTheTranscript() {
+        val renamed = SessionReducer.saveTitle(waiting(), "My talk")
+        val saved = TranscriptEvent.LibrarySaved(entryUri("e1", "session.m4a").toString(), "T")
+        assertTrue(SessionReducer.onEvent(renamed, env, TranscriptionService.UNTAGGED, saved, null)
+            .effects.any { it is SessionEffect.ReloadTranscript })
+        val reloaded = SessionReducer.transcriptReloaded(renamed, env, renamed.sessionGen, opened(listOf(utt(0)), "LLM title"))
+        assertEquals(1, reloaded.state.utterances.size)
+        assertEquals("My talk", reloaded.state.title)
+        // Saved at once: the lines it needs to be written with are here now.
+        assertEquals("My talk", reloaded.effects.one<SessionEffect.Persist>().title)
+        assertFalse(reloaded.state.sessionDirty)
+    }
+
     @Test fun aTranscribedRecordingWithNothingHeardReportsNoSpeech() {
         var s = SessionReducer.beginRecording(s0, env).state
         s = SessionReducer.stop(s, env).state

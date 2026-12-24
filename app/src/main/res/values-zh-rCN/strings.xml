@@ -119,9 +119,13 @@
     <string name="status_done">完成</string>
     <string name="status_no_speech">未检测到语音</string>
     <string name="transcript_empty_title">还没有转写文本</string>
-    <string name="transcript_empty">尚无转写文字——处理完成后会显示在这里。</string>
-    <string name="status_transcript_lines">转写文本：%d 行</string>
-    <string name="status_transcript_lines_speakers">转写文本：%1$d 行，%2$d 位说话人</string>
+    <string name="transcript_empty">尚无转写文本——处理完成后会显示在这里。</string>
+    <plurals name="status_transcript_lines">
+        <item quantity="other">转写文本：%d 行</item>
+    </plurals>
+    <plurals name="status_transcript_lines_speakers">
+        <item quantity="other">%1$s，%2$d 位说话人</item>
+    </plurals>
     <string name="status_error">错误：%1$s</string>
     <string name="retry">重试</string>
     <string name="summary_settings_changed">摘要设置已变更，请点“重新摘要”以应用。</string>
@@ -802,7 +806,9 @@
     <string name="pill_ready">可处理</string>
     <string name="pill_failed">失败</string>
     <string name="pill_no_speech">无语音</string>
-    <string name="speakers_count">%1$d 位</string>
+    <plurals name="speakers_count">
+        <item quantity="other">%1$d 位</item>
+    </plurals>
     <string name="action_more">更多动作</string>
     <string name="player_more">更多播放控制</string>
     <string name="player_speed">播放速度 %1$s</string>

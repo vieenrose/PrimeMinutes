@@ -148,7 +148,32 @@ class RecordingPipelineTest {
         assertEquals(listOf(entry.id), studio.primeminutes.core.library.ProcessingQueue.ids(ctx))
     }
 
-    @Test fun theNotificationsStopQueuesNothing() {
+    @Test fun aCaptureTooShortToKeepDoesNotClaimToAwaitTheModels() {
+        val host = FakePipelineHost(ctx, scope)
+        host.onEnsureModels = {
+            throw ModelManager.DownloadFailed(DownloadFailure(DownloadFailureReason.NETWORK), "offline", java.io.IOException())
+        }
+        val t0 = System.nanoTime()
+        record(defer = false, host = host) { System.nanoTime() - t0 > 500_000_000L }
+        assertTrue(SessionLibrary.list(ctx).isEmpty())
+        val complete = host.of<TranscriptEvent.Complete>().single()
+        assertFalse(complete.awaitingModels)
+    }
+
+    @Test fun theNotificationsStopAndSaveQueuesTheTalk() {
+        val i = TranscriptionService.stopAndSaveIntent(ctx)
+        assertEquals(TranscriptionService.ACTION_STOP_RECORDING, i.action)
+        assertTrue(i.getBooleanExtra(TranscriptionService.EXTRA_QUEUE_ON_SAVE, false))
+    }
+
+    /** What the recording notification's button really sends, not just the intent builder. */
+    @Test fun theRecordingNotificationCarriesStopAndSave() {
+        val sent = org.robolectric.Shadows.shadowOf(TranscriptionService.notificationStopAction(ctx, recording = true)).savedIntent
+        assertEquals(TranscriptionService.ACTION_STOP_RECORDING, sent.action)
+        assertTrue(sent.getBooleanExtra(TranscriptionService.EXTRA_QUEUE_ON_SAVE, false))
+    }
+
+    @Test fun aStopWithoutQueueOnSaveQueuesNothing() {
         record(defer = false)
         assertTrue(studio.primeminutes.core.library.ProcessingQueue.ids(ctx).isEmpty())
     }

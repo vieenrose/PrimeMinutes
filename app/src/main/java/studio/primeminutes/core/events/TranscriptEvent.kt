@@ -57,6 +57,9 @@ sealed interface TranscriptEvent {
         /** False when the recording was saved without the speech models: empty then means
          *  "not read yet" (it waits in the queue), not "no speech". */
         val transcribed: Boolean = true,
+        /** Only when not [transcribed]: the recording was kept and waits for the speech models. False for
+         *  a capture too short to keep, or cut by a microphone error (whose message stays). */
+        val awaitingModels: Boolean = true,
     ) : TranscriptEvent
 
     // --- summarization side of the contract ---

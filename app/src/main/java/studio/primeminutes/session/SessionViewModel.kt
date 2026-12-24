@@ -436,6 +436,19 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
     // Coroutine-backed intents
     // ---------------------------------------------------------------------------------------------
 
+    /** What a loaded session file needs beside itself to be shown: entry title, cover, edit flags. */
+    private suspend fun openedSession(uri: Uri, loaded: PrimeMinutesSession.Loaded, saveUri: Uri?): OpenedSession {
+        // A home-screen rename lives only in the entry's meta until the next persist: it must
+        // outrank the (stale) title embedded inside session.m4a.
+        val dir = SessionLibrary.entryDirOf(ctx, uri)
+        val (metaTitle, edits) = withContext(Dispatchers.IO) {
+            dir?.let { SessionLibrary.byId(ctx, it.name)?.title } to studio.primeminutes.core.library.UserEdits.read(dir)
+        }
+        // Bounded decode of the EMBEDDED cover: an opened session is an untrusted file.
+        val cover = loaded.coverJpeg?.let { decodeBoundedBitmap(it, 1024) }
+        return OpenedSession(uri, loaded, metaTitle, saveUri, cover, edits)
+    }
+
     /** Monotonic ticket for [openSessionUri] loads (main-thread only). */
     private var openTicket = 0
 
@@ -477,15 +490,8 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
                 }
                 // Not autosaved itself — but clear any PRIOR autosave so a later kill doesn't resurrect it.
                 SessionAutosave.clear(ctx)
-                // A home-screen rename lives only in the entry's meta until the next persist: it must
-                // outrank the (stale) title embedded inside session.m4a.
-                val metaTitle = SessionLibrary.entryDirOf(ctx, uri)?.let { dir ->
-                    withContext(Dispatchers.IO) { SessionLibrary.byId(ctx, dir.name)?.title }
-                }
-                // Bounded decode of the EMBEDDED cover: an opened session is an untrusted file.
-                val cover = loaded.coverJpeg?.let { decodeBoundedBitmap(it, 1024) }
-                val edits = withContext(Dispatchers.IO) { studio.primeminutes.core.library.UserEdits.read(SessionLibrary.entryDirOf(ctx, uri)) }
-                apply(SessionReducer.sessionOpened(now, env, OpenedSession(uri, loaded, metaTitle, saveUri, cover, edits)))
+                val opened = openedSession(uri, loaded, saveUri)
+                apply(SessionReducer.sessionOpened(now, env, opened))
                 RecentSessions.add(ctx, uri.toString(), loaded.title ?: "", System.currentTimeMillis()); bumpRecents()
             } finally {
                 // Clear only if still the current open — a newer one owns the flag otherwise.
@@ -686,6 +692,12 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
             SessionEffect.PausePlayer -> ui?.pausePlayer()
             SessionEffect.ShowPaused -> ui?.showPaused()
             is SessionEffect.CarryPlayhead -> ui?.carryPlayhead(e.uri)
+            is SessionEffect.ReloadTranscript -> viewModelScope.launch {
+                val file = e.uri.path?.let(::File) ?: return@launch
+                val loaded = runCatching { PrimeMinutesSession.peek(file) }.getOrNull() ?: return@launch
+                val o = openedSession(e.uri, loaded, saveUri = null)
+                apply(SessionReducer.transcriptReloaded(now, env, e.gen, o))
+            }
             is SessionEffect.AgentReset -> { agent.reset(); e.whole?.let { agent.wholeTranscript = it } }
             is SessionEffect.AgentRestore -> agent.restore(e.journal)
             is SessionEffect.AgentApply -> agent.apply(e.event)

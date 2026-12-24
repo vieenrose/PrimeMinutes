@@ -331,22 +331,23 @@ object SessionReducer {
         )
     }
 
-    /** A session file was read: show it (it replaces whatever was open). */
-    fun sessionOpened(state: SessionState, env: SessionEnv, o: OpenedSession): Next = tx(state, env) {
+    /** No lines on screen and nothing of the user's that a reload would replace (a rename is kept). */
+    private fun awaitsTranscript(s: SessionState): Boolean =
+        s.utterances.isEmpty() && !s.running && !s.isRecording && !s.watchingQueue && !s.linesEdited
+
+    /** Everything a session file holds, onto the screen: opening it and reloading it restore the same. */
+    private fun Tx.restore(o: OpenedSession) {
         val loaded = o.loaded
         val title = o.metaTitle ?: loaded.title
         // Restore the structured sections, or clear them: the PREVIOUS session's must not stay.
         val notes = loaded.notes?.let { MeetingNotes.parse(it) }
-        // Or the AI notes journal: rebuild the notes card.
+        // Or the AI notes journal: rebuild the notes card. Reset first: a save falls back to the journal
+        // held by the agent, which must never be the previous meeting's.
+        emit(SessionEffect.AgentReset(whole = null))
         if (notes == null) loaded.notes?.let { emit(SessionEffect.AgentRestore(it)) }
-        emit(SessionEffect.ShowPaused)
         s = s.copy(
-            lastSaveUri = o.saveUri,
             utterances = loaded.utterances, speakerNames = loaded.speakerNames,
-            editingIndex = -1, editingSpeakerId = null,
-            summaryStale = false, transcriptStale = false, transcriptDirty = false,
             summaryEdited = o.edits.summary, linesEdited = o.edits.lines,
-            sessionGen = s.sessionGen + 1,
             title = title, summary = loaded.summary, actionItems = loaded.actionItems, meetingNotes = notes,
             // A saved title is intentional: a sticky edit re-summarize won't overwrite (but not the
             // "No speech detected" a silent run named the entry after).
@@ -357,17 +358,49 @@ object SessionReducer {
                 loaded.asrModelId ?: s.config.asrModelId,
                 loaded.asrBackend ?: s.config.asrBackend,
             ),
-            coverBitmap = o.cover, coverFromSession = o.cover != null, coverEnabled = true,
-            running = false, transcriptReady = true, progress = 0f,
+            coverBitmap = o.cover, coverFromSession = o.cover != null,
+            transcriptReady = true, statusIsError = false,
+            status = if (loaded.utterances.isEmpty()) ""   // the tabs say "no speech" themselves
+                else env.strings.plural(R.plurals.status_session_loaded, loaded.utterances.size, loaded.utterances.size),
+        )
+    }
+
+    /**
+     * The entry [SessionEffect.ReloadTranscript] read, for the session opened as [gen]. A processed
+     * recording with nothing heard reloads too (no lines): the screen must stop waiting for models.
+     * What the user renamed or wrote while waiting stays, and is saved now that there is something to save it with.
+     */
+    fun transcriptReloaded(state: SessionState, env: SessionEnv, gen: Int, o: OpenedSession): Next = tx(state, env) {
+        if (gen != s.sessionGen || !o.loaded.recovered || !awaitsTranscript(s)) return@tx
+        val before = s
+        restore(o)
+        if (before.titleEdited) s = s.copy(title = before.title, titleEdited = true)
+        if (before.summaryEdited) s = s.copy(summary = before.summary, actionItems = before.actionItems, summaryEdited = true)
+        // A cover picked while waiting outranks the file's.
+        if (before.coverBitmap != null && !before.coverFromSession) s = s.copy(coverBitmap = before.coverBitmap, coverFromSession = false)
+        if (o.loaded.utterances.isEmpty()) s = s.copy(status = str(R.string.status_no_speech))
+        persist()   // what was kept is saved now, not after the next AUTO_PERSIST_MS
+    }
+
+    /** A session file was read: show it (it replaces whatever was open). */
+    fun sessionOpened(state: SessionState, env: SessionEnv, o: OpenedSession): Next = tx(state, env) {
+        persist()   // the open meeting's last edit, while the agent still holds its journal
+        emit(SessionEffect.ShowPaused)
+        restore(o)
+        s = s.copy(
+            lastSaveUri = o.saveUri,
+            editingIndex = -1, editingSpeakerId = null,
+            summaryStale = false, transcriptStale = false, transcriptDirty = false,
+            sessionGen = s.sessionGen + 1,
+            coverEnabled = true,
+            running = false, progress = 0f,
             // This path hand-rolls its reset: close the cross-session flags too.
             pendingNextTalk = false, pendingAutoProcess = false, sessionDirty = false,
-            audioUri = Uri.fromFile(loaded.audio),
+            audioUri = Uri.fromFile(o.loaded.audio),
             // A reopened library session keeps its entry binding (derived from the SOURCE uri).
             libraryDir = env.entryDirOf(o.source),
             watchingQueue = false, downloadEntryId = null,
             screen = Screen.Session,
-            status = if (loaded.utterances.isEmpty()) ""   // the tabs say "no speech" themselves
-                else env.strings.plural(R.plurals.status_session_loaded, loaded.utterances.size, loaded.utterances.size),
         )
     }
 
@@ -756,6 +789,7 @@ object SessionReducer {
             // Only while a run is active — a buffered download event just after Stop must not re-stick the UI.
             is TranscriptEvent.DownloadProgress -> if (s.running) s = s.copy(progress = e.fraction, status = e.label)
             is TranscriptEvent.Complete -> {
+                val before = s.status
                 // A defer-stopped recording's terminal event is Complete (no summary phase follows).
                 if (s.deferStopped) s = s.copy(deferStopped = false, running = false)
                 // Preserve in-flight text edits keyed by START TIME, not index: diarization can split
@@ -778,12 +812,18 @@ object SessionReducer {
                 s = s.copy(
                     utterances = merged, editingIndex = -1, editingSpeakerId = null,
                     transcriptReady = true,   // final transcript exists → Re-run becomes available
-                    status = e.speakerCount?.let { str(R.string.status_transcript_lines_speakers, merged.size, it) }
-                        ?: str(R.string.status_transcript_lines, merged.size),
+                    // Two counts, two plurals: the lines phrase goes into the speakers one.
+                    status = env.strings.plural(R.plurals.status_transcript_lines, merged.size, merged.size).let { lines ->
+                        e.speakerCount?.let { env.strings.plural(R.plurals.status_transcript_lines_speakers, it, lines, it) } ?: lines
+                    },
                 )
                 // An empty transcript returns WITHOUT summarizing: no SummaryComplete will clear `running`.
                 // Not transcribed at all (no speech models): it waits in the queue, say so instead.
-                if (!e.transcribed) s = s.copy(running = false, status = str(R.string.waiting_models_hint))
+                if (!e.transcribed) s = s.copy(running = false, status = when {
+                    e.awaitingModels -> str(R.string.waiting_models_hint)
+                    s.statusIsError -> before
+                    else -> str(R.string.svc_no_audio_recorded)
+                })
                 else if (!studio.primeminutes.core.library.SpeechCheck.hasSpeech(merged.map { it.text })) s = s.copy(running = false, status = str(R.string.status_no_speech))
             }
             is TranscriptEvent.Title -> {
@@ -805,6 +845,11 @@ object SessionReducer {
                 if (entryDir != null && s.audioUri?.let { env.entryDirOf(it) } == entryDir) {
                     emit(SessionEffect.CarryPlayhead(savedUri))
                     s = s.copy(audioUri = savedUri)
+                }
+                // The open meeting was transcribed behind this screen (the queue, after an offline
+                // recording): read the saved lines. Only onto an empty, idle transcript, so no edit is lost.
+                if (entryDir != null && entryDir == s.libraryDir && s.screen == Screen.Session && awaitsTranscript(s)) {
+                    emit(SessionEffect.ReloadTranscript(savedUri, s.sessionGen))
                 }
             }
             is TranscriptEvent.Partial -> s = s.copy(summary = if (e.reset) "" else (s.summary ?: "") + e.chunk)

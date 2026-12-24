@@ -389,7 +389,7 @@ fun CaptureAgentNotes(
         partIndex > 1 -> stringResource(R.string.capture_strip_listening_part, partIndex)
         else -> stringResource(R.string.capture_strip_listening)
     }
-    val largeFont = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.25f
+    val largeFont = largeText()
     val openLabel = stringResource(R.string.agent_title)
     studio.primeminutes.ui.components.DockedStrip(
         onClick = onOpen, onClickLabel = openLabel, modifier = modifier,

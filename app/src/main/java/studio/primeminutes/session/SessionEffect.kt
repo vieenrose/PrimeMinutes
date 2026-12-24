@@ -48,6 +48,9 @@ sealed interface SessionEffect {
 
     data object ClearAutosave : SessionEffect
 
+    /** Read the saved transcript of [uri] (a session file) into the session [gen], if it is still empty. */
+    data class ReloadTranscript(val uri: Uri, val gen: Int) : SessionEffect
+
     // --- The player (owned by the screen). ---
     /** Pause a playing track and show it paused. */
     data object PausePlayer : SessionEffect
