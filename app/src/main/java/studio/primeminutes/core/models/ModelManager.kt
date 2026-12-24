@@ -144,8 +144,14 @@ class ModelManager(context: Context) {
         if (asrTargetReady(targetMs)) { reclaimRetired(); onProgress(1f); return@withContext }
         nemoDir.mkdirs()
         val progress = FetchProgress(planned, asrDownloadBytes(targetMs), onProgress)
-        progress.start(listOf(nemoDir, diarGraphDir, hostDir, variantDir(v)).distinct()
-            .sumOf { d -> d.listFiles { f -> f.name.endsWith(PART_SUFFIX) }?.sumOf { it.length() } ?: 0L })
+        // Only the partials this run resumes: a leftover of a set already complete would inflate the start.
+        fun partial(missing: Boolean, dir: File, name: String, bytes: Long) =
+            if (missing) File(dir, name + PART_SUFFIX).length().coerceIn(0L, bytes) else 0L
+        progress.start(
+            partial(!diarHostReady(), nemoDir, HOST_DIAR_FILE, DIAR_HOST.bytes) +
+                partial(!diarGraphReady(), diarGraphDir, DIAR_GRAPH_FILE, DIAR_GRAPH.bytes) +
+                partial(!hostReady(), hostDir, AsrRegistry.HOST.file, AsrRegistry.HOST.bytes) +
+                partial(!variantReady(v), variantDir(v), v.tflite.file, v.tflite.bytes))
         suspend fun fetchSet(dir: File, stamp: String, files: Map<String, Pinned>) {
             dir.mkdirs()
             val marked = beginSet(dir, stamp, files.keys)

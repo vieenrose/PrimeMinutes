@@ -191,12 +191,12 @@ class SessionReducerTest {
         val saved = TranscriptEvent.LibrarySaved(entryUri("e1", "session.m4a").toString(), "T")
         assertTrue(SessionReducer.onEvent(renamed, env, TranscriptionService.UNTAGGED, saved, null)
             .effects.any { it is SessionEffect.ReloadTranscript })
-        val n = SessionReducer.transcriptReloaded(renamed, env, renamed.sessionGen, opened(listOf(utt(0)), "LLM title")).state
-        assertEquals(1, n.utterances.size)
-        assertEquals("My talk", n.title)
-        // Still unsaved: the lines it needs to be written with are here now.
-        val persist = SessionReducer.persistEdits(n, env).effects.one<SessionEffect.Persist>()
-        assertEquals("My talk", persist.title)
+        val reloaded = SessionReducer.transcriptReloaded(renamed, env, renamed.sessionGen, opened(listOf(utt(0)), "LLM title"))
+        assertEquals(1, reloaded.state.utterances.size)
+        assertEquals("My talk", reloaded.state.title)
+        // Saved at once: the lines it needs to be written with are here now.
+        assertEquals("My talk", reloaded.effects.one<SessionEffect.Persist>().title)
+        assertFalse(reloaded.state.sessionDirty)
     }
 
     @Test fun aTranscribedRecordingWithNothingHeardReportsNoSpeech() {

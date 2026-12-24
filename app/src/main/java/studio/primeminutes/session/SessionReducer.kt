@@ -377,6 +377,7 @@ object SessionReducer {
         // A cover picked while waiting outranks the file's.
         if (before.coverBitmap != null && !before.coverFromSession) s = s.copy(coverBitmap = before.coverBitmap, coverFromSession = false)
         if (o.loaded.utterances.isEmpty()) s = s.copy(status = str(R.string.status_no_speech))
+        persist()   // what was kept is saved now, not after the next AUTO_PERSIST_MS
     }
 
     /** A session file was read: show it (it replaces whatever was open). */

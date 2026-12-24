@@ -81,4 +81,25 @@ class ReloadKeepsSavedDataTest {
         assertEquals("backend-used", again.asrBackend)
         assertEquals("llm-used", again.llmModelId)
     }
+
+    /** An old meeting's notes are an AI notes journal: not notes the screen can render, kept all the same. */
+    @Test fun reloadEditSaveKeepsAnOldNotesJournal() = runBlocking {
+        val journal = "{\"v4\":\"journal\"}"
+        val e = entry(SessionLibrary.Content(
+            listOf(TranscriptEvent.Utterance(0, "hello", 0.0, 1.5, 0)), emptyMap(),
+            "sum", null, "Weekly", journal, "asr", "backend", "llm",
+        ))
+        val env = SessionEnv(strings, SessionLibrary.root(ctx))
+        val waiting = SessionReducer.initial(TranscriptionConfig(), strings).copy(screen = Screen.Session, libraryDir = e.dir)
+        val reload = SessionReducer.transcriptReloaded(
+            waiting, env, waiting.sessionGen,
+            OpenedSession(Uri.fromFile(e.sessionFile), PrimeMinutesSession.peek(e.sessionFile)!!, null, null, null),
+        )
+        // What the ViewModel does with the two effects.
+        val agent = studio.primeminutes.ui.AgentUiState()
+        reload.effects.filterIsInstance<SessionEffect.AgentRestore>().forEach { agent.restore(it.journal) }
+        val edited = SessionReducer.saveLineText(reload.state, 0, "hello there")
+        val p = SessionReducer.persistEdits(edited, env).effects.filterIsInstance<SessionEffect.Persist>().single()
+        assertEquals(journal, p.notes ?: agent.journalText())
+    }
 }

@@ -133,21 +133,23 @@ object ModelPrefetch {
             val p = pending(app, asrMs, llm)
             clearResolvedError(app, p)
             if (!DownloadPlan.mayPrefetch(consent(app), unmetered(app), p)) {
-                startAsk { maybeFetchAsk(app) }
+                startAsk { run -> askStep(app, run) }
                 return@launch
             }
             start(app, p, asrMs, llm)
         }
     }
 
-    @Synchronized private fun start(app: Context, p: DownloadPlan.Pending, asrMs: Int, llm: LlmSpec) {
-        if (job?.isActive == true) return
+    /** The one owner of the card while it runs: a standalone Ask fetch stops, this run chains it at the end.
+     *  Null when nothing started (Cancel came while [pending] was being read, or a run is already on). */
+    @Synchronized internal fun start(app: Context, p: DownloadPlan.Pending, asrMs: Int, llm: LlmSpec): Job? {
+        if (cancelledThisRun || job?.isActive == true) return null
+        askJob?.cancel()
         val run = runs.next()
-        job = scope.launch {
+        return scope.launch {
             _error.value = null
             Log.i(TAG, "prefetch ${SizeFormat.bytes(p.total)} (speech ${SizeFormat.bytes(p.speechBytes)}, AI notes ${SizeFormat.bytes(p.readerBytes)})")
             val agg = DownloadAggregate()
-            report(run, 0f, p.total)
             val mm = ModelManager(app)
             if (p.speechBytes > 0) agg.begin("asr", p.speechBytes)
             if (p.readerBytes > 0) agg.begin("llm", p.readerBytes)
@@ -156,6 +158,7 @@ object ModelPrefetch {
                 if (p.speechBytes > 0) parts["asr"] = Part("asr", p.speechBytes, 0f)
                 if (p.readerBytes > 0) parts["llm"] = Part("llm", p.readerBytes, 0f)
             }
+            report(run, 0f, p.total)   // after [parts]: the first card must not show the previous owner's
             var last = 0f
             var attempt = 0
             var asrDone = p.speechBytes <= 0
@@ -166,20 +169,25 @@ object ModelPrefetch {
                 while (true) {
                     try {
                         if (!asrDone) {
-                            mm.ensureAsrModels(asrMs, p.speechBytes) { f -> part(run, "asr", f); last = agg.update("asr", f).first; report(run, last, p.total) }
+                            speechFetch(mm, asrMs, p.speechBytes) { f -> part(run, "asr", f); last = agg.update("asr", f).first; report(run, last, p.total) }
                             agg.end("asr"); asrDone = true; part(run, "asr", 1f)
                         }
                         if (p.readerBytes > 0) {
-                            mm.ensureLlmModel(llm, p.readerBytes) { f -> part(run, "llm", f); last = agg.update("llm", f).first; report(run, last, p.total) }
+                            readerFetch(mm, llm, p.readerBytes) { f -> part(run, "llm", f); last = agg.update("llm", f).first; report(run, last, p.total) }
                             agg.end("llm")
                         }
                         Log.i(TAG, "prefetch done")
-                        maybeFetchAsk(app)
+                        askStep(app, run)
                         break
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        if (mm.isPermanent(e)) { Log.w(TAG, "prefetch stopped: ${e.message}"); fail(run, e, ask = false); break }
+                        if (mm.isPermanent(e)) {
+                            Log.w(TAG, "prefetch stopped: ${e.message}")
+                            fail(run, e, ask = false)
+                            askStep(app, run)   // the Ask fetch this run cancelled is not lost with it
+                            break
+                        }
                         attempt++
                         Log.w(TAG, "prefetch paused ($attempt): ${e.message}")
                         report(run, last, p.total, paused = true)
@@ -200,13 +208,13 @@ object ModelPrefetch {
                 report(run, null, 0L)
                 runs.ifCurrent(run) { synchronized(parts) { parts.clear() } }
             }
-        }
+        }.also { job = it }
     }
 
     /** Ask keeps the Gemma meeting agent (owner decision 2026-12-06): fetch it in the background only when Ask is on,
      *  on Wi-Fi only (or any network if the user allowed it), once the summarizer is in. Not part of [pending]: a
      *  recording never waits for it. Nothing to fetch when Ask runs on the summarizer (`askOnV6`). */
-    private suspend fun maybeFetchAsk(app: Context) {
+    private suspend fun maybeFetchAsk(app: Context, run: Int) {
         val cfg = ConfigStore.load(app)
         if (cancelledThisRun || !cfg.askEnabled || cfg.askOnV6) return
         val c = consent(app)
@@ -214,22 +222,26 @@ object ModelPrefetch {
         val ask = studio.primeminutes.core.ask.AskEngine.askSpec(app)
         val mm = ModelManager(app)
         if (mm.llmReady(ask) || !mm.llmReady(mm.readerSpec(cfg.llmModelId))) return
-        if (mm.llmReady(ask)) return
-        fetchAsk(mm.llmDownloadBytes(ask), ready = { mm.llmReady(ask) }) { onProgress ->
+        fetchAsk(mm.llmDownloadBytes(ask), run, ready = { mm.llmReady(ask) }) { onProgress ->
             Log.i(TAG, "fetching the Ask model ${ask.id}")
             mm.ensureLlmModel(ask, mm.llmDownloadBytes(ask), onProgress)
         }
     }
 
-    @Synchronized internal fun startAsk(block: suspend () -> Unit): Job =
-        askJob?.takeIf { it.isActive } ?: scope.launch { block() }.also { askJob = it }
+    /** A standalone Ask fetch, with a run of its own. Null after Cancel, and while the prefetch runs (it chains Ask). */
+    @Synchronized internal fun startAsk(block: suspend (run: Int) -> Unit): Job? {
+        if (cancelledThisRun || job?.isActive == true) return null
+        askJob?.takeIf { it.isActive }?.let { return it }
+        val run = runs.next()
+        return scope.launch { block(run) }.also { askJob = it }
+    }
 
     /** Item 247: the Ask model shows its progress (a card line of its own) and a failure reaches the UI. */
-    internal suspend fun fetchAsk(bytes: Long, ready: () -> Boolean = { false }, fetch: suspend ((Float) -> Unit) -> Unit) {
+    internal suspend fun fetchAsk(bytes: Long, run: Int, ready: () -> Boolean = { false }, fetch: suspend ((Float) -> Unit) -> Unit) {
         askMutex.withLock {
             if (ready()) return
-            val run = runs.current()
-            synchronized(parts) { parts["ask"] = Part("ask", bytes, 0f) }
+            // The card turns to Ask alone: the total announced is Ask's.
+            runs.ifCurrent(run) { synchronized(parts) { parts.clear(); parts["ask"] = Part("ask", bytes, 0f) } }
             report(run, 0f, bytes)
             try {
                 fetch { f -> part(run, "ask", f); report(run, f, bytes) }
@@ -240,7 +252,7 @@ object ModelPrefetch {
                 Log.w(TAG, "Ask model fetch: ${e.message}")
                 fail(run, e, ask = true)
             } finally {
-                synchronized(parts) { parts.remove("ask") }
+                runs.ifCurrent(run) { synchronized(parts) { parts.remove("ask") } }
                 if (job?.isActive != true) report(run, null, 0L)
             }
         }
@@ -249,8 +261,32 @@ object ModelPrefetch {
 
     /** A run that Cancel or a newer run superseded has no say on the error shown. */
     private fun fail(run: Int, e: Exception, ask: Boolean) = runs.ifCurrent(run) {
+        // The Ask fetch chained after a failed prefetch keeps the prefetch's own failure on screen.
+        if (ask && !errorIsAsk && errorRun == run && _error.value != null) return@ifCurrent
+        errorRun = run
         errorIsAsk = ask
         _error.value = DownloadFailure.of(e)
+    }
+
+    private var errorRun = 0
+
+    // Test seams: what a run downloads.
+    private val defaultSpeech: suspend (ModelManager, Int, Long, (Float) -> Unit) -> Unit =
+        { mm, ms, bytes, progress -> mm.ensureAsrModels(ms, bytes, progress) }
+    private val defaultReader: suspend (ModelManager, LlmSpec, Long, (Float) -> Unit) -> Unit =
+        { mm, llm, bytes, progress -> mm.ensureLlmModel(llm, bytes, progress) }
+    private val defaultAsk: suspend (Context, Int) -> Unit = { app, run -> maybeFetchAsk(app, run) }
+    internal var speechFetch = defaultSpeech
+    internal var readerFetch = defaultReader
+    internal var askStep = defaultAsk
+
+    internal suspend fun resetForTest() {
+        cancel()
+        job?.join(); askJob?.join()
+        job = null; askJob = null
+        cancelledThisRun = false
+        _error.value = null
+        speechFetch = defaultSpeech; readerFetch = defaultReader; askStep = defaultAsk
     }
 
     /** Cancel button: stops the prefetch (the file being fetched starts over next time). */

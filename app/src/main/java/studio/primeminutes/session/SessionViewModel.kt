@@ -436,7 +436,6 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
     // Coroutine-backed intents
     // ---------------------------------------------------------------------------------------------
 
-    /** Monotonic ticket for [openSessionUri] loads (main-thread only). */
     /** What a loaded session file needs beside itself to be shown: entry title, cover, edit flags. */
     private suspend fun openedSession(uri: Uri, loaded: PrimeMinutesSession.Loaded, saveUri: Uri?): OpenedSession {
         // A home-screen rename lives only in the entry's meta until the next persist: it must
@@ -450,6 +449,7 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
         return OpenedSession(uri, loaded, metaTitle, saveUri, cover, edits)
     }
 
+    /** Monotonic ticket for [openSessionUri] loads (main-thread only). */
     private var openTicket = 0
 
     /** Open a session file (a library row, a shared/opened .m4a): recover it, or transcribe plain audio. */
