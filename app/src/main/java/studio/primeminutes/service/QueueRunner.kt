@@ -93,7 +93,7 @@ internal class QueueRunner(
                 if (SessionLibrary.loadPendingTranscript(entry, fingerprint) != null) continue   // resume: ASR already done
                 if (pausedForBattery()) break
                 RunRegistry.queueItem(id)
-                host.updateNotification(ctx.getString(R.string.svc_processing_queue, entry.title ?: SessionLibrary.defaultTitle(ctx, entry.createdAt), ProcessingQueue.size(ctx)))
+                host.updateNotification(kotlin.coroutines.coroutineContext[PipelineRun], ctx.getString(R.string.svc_processing_queue, entry.title ?: SessionLibrary.defaultTitle(ctx, entry.createdAt), ProcessingQueue.size(ctx)))
                 // Track decode temp files this item creates so they're reclaimed per-item (a long
                 // queue would otherwise stack one decoded WAV copy per entry in filesDir/audio).
                 val audioDir = File(ctx.filesDir, "audio")
@@ -165,7 +165,7 @@ internal class QueueRunner(
                 val utterances = SessionLibrary.loadPendingTranscript(entry, fingerprint)
                     ?: continue   // no sidecar (its pass-1 was cut short): leave queued, next outer lap redoes ASR
                 RunRegistry.queueItem(id)
-                host.updateNotification(ctx.getString(R.string.svc_processing_queue, entry.title ?: SessionLibrary.defaultTitle(ctx, entry.createdAt), ProcessingQueue.size(ctx)))
+                host.updateNotification(kotlin.coroutines.coroutineContext[PipelineRun], ctx.getString(R.string.svc_processing_queue, entry.title ?: SessionLibrary.defaultTitle(ctx, entry.createdAt), ProcessingQueue.size(ctx)))
                 try {
                     val task = host.reader.ReadTask(TranscriptionService.QUEUE_GEN, host.outputConverter(cfgRead), withTitle = true, entry = entry)
                     task.complete(utterances)

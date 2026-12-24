@@ -206,11 +206,13 @@ internal class ImportPipeline(private val host: PipelineHost) {
         }.flowOn(Dispatchers.IO)
 
 
+        kotlin.coroutines.coroutineContext[PipelineRun]?.sourceTaken = true
         // Publish the work WAV so ACTION_STOP can bank it even when this coroutine never unwinds.
         // Only for a foreground import that does not already own a library entry — a re-run of a
         // library capture is durable already, and the queue drain owns its own row.
         if (foreground && existing == null) {
-            inFlight.begin(wav, totalDurationSec.toInt(), importCopy, intoEntry)
+            inFlight.begin(wav, totalDurationSec.toInt(), importCopy, intoEntry,
+                kotlin.coroutines.coroutineContext[RunGen]?.gen ?: TranscriptionService.UNTAGGED)
         } else if (foreground && summarizeAfter && existing != null) {
             // A Resume or re-run of a library entry: the entry is durable already, but what this run
             // transcribes is not — Stop banks its checkpoint into the entry too (InFlightImport.owner).

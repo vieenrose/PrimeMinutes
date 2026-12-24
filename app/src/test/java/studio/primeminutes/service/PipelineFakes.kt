@@ -75,6 +75,10 @@ internal class ScriptedEngine(
 ) : LiveAsrEngine {
     override var speakerCount: Int? = null
     @Volatile var closed = false
+    /** Runs on the engine's thread as it closes: block here for a native call deaf to cancellation. */
+    @Volatile var onClose: () -> Unit = {}
+    /** Runs once the audio is over, before the final pass. */
+    @Volatile var onFinal: suspend () -> Unit = {}
     @Volatile var fedSamples = 0L
 
     private fun utts(sec: Double) = (0 until (sec / perSec).toInt()).map { i ->
@@ -89,12 +93,13 @@ internal class ScriptedEngine(
             val u = utts(fedSamples / 16_000.0)
             if (u.size > last) { last = u.size; emit(TranscriptEvent.UtteranceSnapshot(u, stable = u.size - 1)) }
         }
+        onFinal()
         val final = utts(fedSamples / 16_000.0)
         speakerCount = speakers
         emit(TranscriptEvent.UtteranceSnapshot(final, stable = final.size))
     }
 
-    override fun close() { closed = true }
+    override fun close() { closed = true; onClose() }
 }
 
 /** Records what the pipelines ask of the service. */
@@ -118,12 +123,15 @@ internal class FakePipelineHost(
     @Volatile var onEvent: (TranscriptEvent) -> Unit = {}
 
     override suspend fun emitEvent(e: TranscriptEvent) { events += e; onEvent(e) }
-    override fun updateNotification(text: String) {}
+    /** The run each foreground or notification change came from. */
+    val speakers: MutableList<PipelineRun?> = Collections.synchronizedList(ArrayList())
+    override fun updateNotification(run: PipelineRun?, text: String) { speakers += run }
     val storageNotices: MutableList<String> = Collections.synchronizedList(ArrayList())
     override fun notifyCaptureStorage(text: String) { storageNotices += text }
     /** Android refuses the data-sync foreground (the day's budget is used up). */
     @Volatile var refuseProcessing = false
-    override fun startForegroundTyped(recording: Boolean, text: String): Boolean {
+    override fun startForegroundTyped(run: PipelineRun?, recording: Boolean, text: String): Boolean {
+        speakers += run
         foreground += recording
         return recording || !refuseProcessing
     }

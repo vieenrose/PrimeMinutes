@@ -45,17 +45,6 @@ class SupersedeRequeueTest {
     private fun importCopy(seconds: Double) =
         testWav(File(File(ctx.filesDir, "audio"), "shared_${System.nanoTime()}"), seconds)
 
-    private fun run(kind: RunRegistry.Kind) = RunRegistry.Run(kind = kind, gen = 3)
-
-    @Test fun onlyAnUnstoppedForegroundFileRunIsRequeued() {
-        assertTrue(SupersedeRequeue.applies(run(RunRegistry.Kind.IMPORT), prevActive = true, userStopped = false))
-        assertFalse("the user stopped it", SupersedeRequeue.applies(run(RunRegistry.Kind.IMPORT), true, userStopped = true))
-        assertFalse("already over", SupersedeRequeue.applies(run(RunRegistry.Kind.IMPORT), prevActive = false, userStopped = false))
-        assertFalse("a drain keeps its own items queued", SupersedeRequeue.applies(run(RunRegistry.Kind.QUEUE), true, false))
-        assertFalse(SupersedeRequeue.applies(run(RunRegistry.Kind.RECORDING), true, false))
-        assertFalse(SupersedeRequeue.applies(null, true, false))
-    }
-
     @Test fun enqueueFrontPutsTheItemFirstOnce() {
         ProcessingQueue.enqueue(ctx, listOf("b", "c", "a"))
         ProcessingQueue.enqueueFront(ctx, "a")
@@ -68,6 +57,20 @@ class SupersedeRequeueTest {
         e.dir.deleteRecursively()
         assertFalse("deleted meanwhile", SupersedeRequeue.requeue(ctx, e))
         assertTrue(ProcessingQueue.ids(ctx).isEmpty())
+    }
+
+    /** Superseded before it read anything: a copy joins the library, a library meeting is just requeued. */
+    @Test fun anImportThatNeverReadItsSourceIsQueued() {
+        val copy = importCopy(2.0)
+        assertTrue(SupersedeRequeue.requeueUnread(ctx, Uri.fromFile(copy).toString()))
+        assertFalse(copy.exists())
+        val waiting = SessionLibrary.list(ctx).single()
+        assertNotNull(SessionLibrary.importSource(waiting))
+        assertTrue(SupersedeRequeue.requeueUnread(ctx, Uri.fromFile(SessionLibrary.importSource(waiting)!!).toString()))
+        assertEquals("no second meeting", listOf(waiting.id), SessionLibrary.list(ctx).map { it.id })
+        assertEquals(listOf(waiting.id), ProcessingQueue.ids(ctx))
+        assertFalse("gone meanwhile", SupersedeRequeue.requeueUnread(ctx, Uri.fromFile(copy).toString()))
+        assertFalse(SupersedeRequeue.requeueUnread(ctx, null))
     }
 
     /**
