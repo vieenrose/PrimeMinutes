@@ -58,11 +58,19 @@ class FetchProgressTest {
         assertEquals(1f, seen.last(), 0f)
     }
 
-    @Test fun aRestartedFileNeverMovesTheBarBack() {
+    /** A failed SHA-256 downloads the file again: the bar says so instead of sitting near 100 %. */
+    @Test fun aRestartedFileRestartsItsBar() {
         val seen = mutableListOf<Float>()
         val p = FetchProgress(0L, 100L, seen::add)
         p.file(100L, 0.5f); p.file(100L, 0.25f); p.file(100L, 2f)
-        assertEquals(listOf(0.5f, 0.5f, 1f), seen)
+        assertEquals(listOf(0.5f, 0.25f, 1f), seen)
+    }
+
+    @Test fun aResumedDownloadStartsAtWhatIsOnDisk() = runBlocking {
+        val seen = mutableListOf<Float>()
+        provisionFiles(mapOf("m" to 100L), 0L, reuse = { false }, fetch = { _, _ -> }, onProgress = { seen += it },
+            partial = { 60L })
+        assertEquals(0.6f, seen.first(), 0.001f)
     }
 
     @Test fun aLateCallbackOfAnOlderRunIsDropped() {

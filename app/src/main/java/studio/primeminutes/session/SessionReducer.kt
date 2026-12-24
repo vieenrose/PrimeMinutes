@@ -331,38 +331,21 @@ object SessionReducer {
         )
     }
 
+    /** No lines on screen and nothing of the user's that a reload would replace (a rename is kept). */
     private fun awaitsTranscript(s: SessionState): Boolean =
-        s.utterances.isEmpty() && !s.running && !s.isRecording && !s.watchingQueue && !s.sessionDirty
+        s.utterances.isEmpty() && !s.running && !s.isRecording && !s.watchingQueue && !s.linesEdited
 
-    /** The lines [SessionEffect.ReloadTranscript] read, for the session opened as [gen]. */
-    fun transcriptReloaded(
-        state: SessionState, env: SessionEnv, gen: Int, utterances: List<TranscriptEvent.Utterance>,
-        speakerNames: Map<Int, SpeakerName>, summary: String?, title: String?,
-    ): Next = tx(state, env) {
-        if (gen != s.sessionGen || utterances.isEmpty() || !awaitsTranscript(s)) return@tx
-        s = s.copy(
-            utterances = utterances, speakerNames = speakerNames, summary = s.summary ?: summary,
-            title = s.title?.takeIf { s.titleEdited } ?: title ?: s.title, transcriptReady = true,
-            status = env.strings.plural(R.plurals.status_session_loaded, utterances.size, utterances.size),
-        )
-    }
-
-    /** A session file was read: show it (it replaces whatever was open). */
-    fun sessionOpened(state: SessionState, env: SessionEnv, o: OpenedSession): Next = tx(state, env) {
+    /** Everything a session file holds, onto the screen: opening it and reloading it restore the same. */
+    private fun Tx.restore(o: OpenedSession) {
         val loaded = o.loaded
         val title = o.metaTitle ?: loaded.title
         // Restore the structured sections, or clear them: the PREVIOUS session's must not stay.
         val notes = loaded.notes?.let { MeetingNotes.parse(it) }
         // Or the AI notes journal: rebuild the notes card.
         if (notes == null) loaded.notes?.let { emit(SessionEffect.AgentRestore(it)) }
-        emit(SessionEffect.ShowPaused)
         s = s.copy(
-            lastSaveUri = o.saveUri,
             utterances = loaded.utterances, speakerNames = loaded.speakerNames,
-            editingIndex = -1, editingSpeakerId = null,
-            summaryStale = false, transcriptStale = false, transcriptDirty = false,
             summaryEdited = o.edits.summary, linesEdited = o.edits.lines,
-            sessionGen = s.sessionGen + 1,
             title = title, summary = loaded.summary, actionItems = loaded.actionItems, meetingNotes = notes,
             // A saved title is intentional: a sticky edit re-summarize won't overwrite (but not the
             // "No speech detected" a silent run named the entry after).
@@ -373,17 +356,47 @@ object SessionReducer {
                 loaded.asrModelId ?: s.config.asrModelId,
                 loaded.asrBackend ?: s.config.asrBackend,
             ),
-            coverBitmap = o.cover, coverFromSession = o.cover != null, coverEnabled = true,
-            running = false, transcriptReady = true, progress = 0f,
+            coverBitmap = o.cover, coverFromSession = o.cover != null,
+            transcriptReady = true, statusIsError = false,
+            status = if (loaded.utterances.isEmpty()) ""   // the tabs say "no speech" themselves
+                else env.strings.plural(R.plurals.status_session_loaded, loaded.utterances.size, loaded.utterances.size),
+        )
+    }
+
+    /**
+     * The entry [SessionEffect.ReloadTranscript] read, for the session opened as [gen]. A processed
+     * recording with nothing heard reloads too (no lines): the screen must stop waiting for models.
+     * What the user renamed or wrote while waiting stays, and is saved now that there is something to save it with.
+     */
+    fun transcriptReloaded(state: SessionState, env: SessionEnv, gen: Int, o: OpenedSession): Next = tx(state, env) {
+        if (gen != s.sessionGen || !o.loaded.recovered || !awaitsTranscript(s)) return@tx
+        val before = s
+        restore(o)
+        if (before.titleEdited) s = s.copy(title = before.title, titleEdited = true)
+        if (before.summaryEdited) s = s.copy(summary = before.summary, actionItems = before.actionItems, summaryEdited = true)
+        // A cover picked while waiting outranks the file's.
+        if (before.coverBitmap != null && !before.coverFromSession) s = s.copy(coverBitmap = before.coverBitmap, coverFromSession = false)
+        if (o.loaded.utterances.isEmpty()) s = s.copy(status = str(R.string.status_no_speech))
+    }
+
+    /** A session file was read: show it (it replaces whatever was open). */
+    fun sessionOpened(state: SessionState, env: SessionEnv, o: OpenedSession): Next = tx(state, env) {
+        emit(SessionEffect.ShowPaused)
+        restore(o)
+        s = s.copy(
+            lastSaveUri = o.saveUri,
+            editingIndex = -1, editingSpeakerId = null,
+            summaryStale = false, transcriptStale = false, transcriptDirty = false,
+            sessionGen = s.sessionGen + 1,
+            coverEnabled = true,
+            running = false, progress = 0f,
             // This path hand-rolls its reset: close the cross-session flags too.
             pendingNextTalk = false, pendingAutoProcess = false, sessionDirty = false,
-            audioUri = Uri.fromFile(loaded.audio),
+            audioUri = Uri.fromFile(o.loaded.audio),
             // A reopened library session keeps its entry binding (derived from the SOURCE uri).
             libraryDir = env.entryDirOf(o.source),
             watchingQueue = false, downloadEntryId = null,
             screen = Screen.Session,
-            status = if (loaded.utterances.isEmpty()) ""   // the tabs say "no speech" themselves
-                else env.strings.plural(R.plurals.status_session_loaded, loaded.utterances.size, loaded.utterances.size),
         )
     }
 
@@ -795,8 +808,10 @@ object SessionReducer {
                 s = s.copy(
                     utterances = merged, editingIndex = -1, editingSpeakerId = null,
                     transcriptReady = true,   // final transcript exists → Re-run becomes available
-                    status = e.speakerCount?.let { env.strings.plural(R.plurals.status_transcript_lines_speakers, it, merged.size, it) }
-                        ?: str(R.string.status_transcript_lines, merged.size),
+                    // Two counts, two plurals: the lines phrase goes into the speakers one.
+                    status = env.strings.plural(R.plurals.status_transcript_lines, merged.size, merged.size).let { lines ->
+                        e.speakerCount?.let { env.strings.plural(R.plurals.status_transcript_lines_speakers, it, lines, it) } ?: lines
+                    },
                 )
                 // An empty transcript returns WITHOUT summarizing: no SummaryComplete will clear `running`.
                 // Not transcribed at all (no speech models): it waits in the queue, say so instead.

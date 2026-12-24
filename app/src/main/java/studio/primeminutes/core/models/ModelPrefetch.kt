@@ -29,6 +29,8 @@ object ModelPrefetch {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
+    /** The Ask model fetch started when there is nothing to prefetch: tracked, so Cancel stops it too. */
+    private var askJob: Job? = null
     /** A running prefetch: the fraction done and the bytes it fetches in all. */
     /** One model of the download (speech = ASR + diarization, or the AI notes reader) and how far it is. */
     data class Part(val kind: String, val bytes: Long, val fraction: Float)
@@ -58,7 +60,7 @@ object ModelPrefetch {
     /** Bumped by every new run and by Cancel: a late callback of an older one changes nothing. */
     private val runs = ProgressGate()
     private fun part(run: Int, kind: String, f: Float) = runs.ifCurrent(run) {
-        synchronized(parts) { parts[kind]?.let { parts[kind] = it.copy(fraction = maxOf(it.fraction, f.coerceIn(0f, 1f))) } }
+        synchronized(parts) { parts[kind]?.let { parts[kind] = it.copy(fraction = f.coerceIn(0f, 1f)) } }
     }
     private fun report(run: Int, f: Float?, total: Long, paused: Boolean = false) = runs.ifCurrent(run) {
         _progress.value = f
@@ -131,7 +133,7 @@ object ModelPrefetch {
             val p = pending(app, asrMs, llm)
             clearResolvedError(app, p)
             if (!DownloadPlan.mayPrefetch(consent(app), unmetered(app), p)) {
-                maybeFetchAsk(app)
+                startAsk { maybeFetchAsk(app) }
                 return@launch
             }
             start(app, p, asrMs, llm)
@@ -164,11 +166,11 @@ object ModelPrefetch {
                 while (true) {
                     try {
                         if (!asrDone) {
-                            mm.ensureAsrModels(asrMs, p.speechBytes) { f -> part(run, "asr", f); last = maxOf(last, agg.update("asr", f).first); report(run, last, p.total) }
+                            mm.ensureAsrModels(asrMs, p.speechBytes) { f -> part(run, "asr", f); last = agg.update("asr", f).first; report(run, last, p.total) }
                             agg.end("asr"); asrDone = true; part(run, "asr", 1f)
                         }
                         if (p.readerBytes > 0) {
-                            mm.ensureLlmModel(llm, p.readerBytes) { f -> part(run, "llm", f); last = maxOf(last, agg.update("llm", f).first); report(run, last, p.total) }
+                            mm.ensureLlmModel(llm, p.readerBytes) { f -> part(run, "llm", f); last = agg.update("llm", f).first; report(run, last, p.total) }
                             agg.end("llm")
                         }
                         Log.i(TAG, "prefetch done")
@@ -177,7 +179,7 @@ object ModelPrefetch {
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        if (mm.isPermanent(e)) { Log.w(TAG, "prefetch stopped: ${e.message}"); errorIsAsk = false; _error.value = DownloadFailure.of(e); break }
+                        if (mm.isPermanent(e)) { Log.w(TAG, "prefetch stopped: ${e.message}"); fail(run, e, ask = false); break }
                         attempt++
                         Log.w(TAG, "prefetch paused ($attempt): ${e.message}")
                         report(run, last, p.total, paused = true)
@@ -196,6 +198,7 @@ object ModelPrefetch {
                 throw e
             } finally {
                 report(run, null, 0L)
+                runs.ifCurrent(run) { synchronized(parts) { parts.clear() } }
             }
         }
     }
@@ -211,23 +214,31 @@ object ModelPrefetch {
         val ask = studio.primeminutes.core.ask.AskEngine.askSpec(app)
         val mm = ModelManager(app)
         if (mm.llmReady(ask) || !mm.llmReady(mm.readerSpec(cfg.llmModelId))) return
-        askMutex.withLock {
-            if (mm.llmReady(ask)) return
+        if (mm.llmReady(ask)) return
+        fetchAsk(mm.llmDownloadBytes(ask), ready = { mm.llmReady(ask) }) { onProgress ->
             Log.i(TAG, "fetching the Ask model ${ask.id}")
-            // Item 247: the Ask model shows its progress (a card line of its own) and a failure reaches the UI.
+            mm.ensureLlmModel(ask, mm.llmDownloadBytes(ask), onProgress)
+        }
+    }
+
+    @Synchronized internal fun startAsk(block: suspend () -> Unit): Job =
+        askJob?.takeIf { it.isActive } ?: scope.launch { block() }.also { askJob = it }
+
+    /** Item 247: the Ask model shows its progress (a card line of its own) and a failure reaches the UI. */
+    internal suspend fun fetchAsk(bytes: Long, ready: () -> Boolean = { false }, fetch: suspend ((Float) -> Unit) -> Unit) {
+        askMutex.withLock {
+            if (ready()) return
             val run = runs.current()
-            val bytes = mm.llmDownloadBytes(ask)
             synchronized(parts) { parts["ask"] = Part("ask", bytes, 0f) }
             report(run, 0f, bytes)
             try {
-                mm.ensureLlmModel(ask, bytes) { f -> part(run, "ask", f); report(run, f, bytes) }
+                fetch { f -> part(run, "ask", f); report(run, f, bytes) }
                 part(run, "ask", 1f)
-                if (errorIsAsk) _error.value = null
+                runs.ifCurrent(run) { if (errorIsAsk) _error.value = null }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Ask model fetch: ${e.message}")
-                errorIsAsk = true
-                _error.value = DownloadFailure.of(e)
+                fail(run, e, ask = true)
             } finally {
                 synchronized(parts) { parts.remove("ask") }
                 if (job?.isActive != true) report(run, null, 0L)
@@ -236,11 +247,19 @@ object ModelPrefetch {
     }
     private val askMutex = kotlinx.coroutines.sync.Mutex()
 
+    /** A run that Cancel or a newer run superseded has no say on the error shown. */
+    private fun fail(run: Int, e: Exception, ask: Boolean) = runs.ifCurrent(run) {
+        errorIsAsk = ask
+        _error.value = DownloadFailure.of(e)
+    }
+
     /** Cancel button: stops the prefetch (the file being fetched starts over next time). */
     @Synchronized fun cancel() {
         cancelledThisRun = true
         job?.cancel()
+        askJob?.cancel()
         report(runs.next(), null, 0L)
+        synchronized(parts) { parts.clear() }
     }
 
     /** Re-checks on every network change: "Wi-Fi only" starts as soon as the phone joins Wi-Fi.

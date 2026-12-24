@@ -166,6 +166,13 @@ class RecordingPipelineTest {
         assertTrue(i.getBooleanExtra(TranscriptionService.EXTRA_QUEUE_ON_SAVE, false))
     }
 
+    /** What the recording notification's button really sends, not just the intent builder. */
+    @Test fun theRecordingNotificationCarriesStopAndSave() {
+        val sent = org.robolectric.Shadows.shadowOf(TranscriptionService.notificationStopAction(ctx, recording = true)).savedIntent
+        assertEquals(TranscriptionService.ACTION_STOP_RECORDING, sent.action)
+        assertTrue(sent.getBooleanExtra(TranscriptionService.EXTRA_QUEUE_ON_SAVE, false))
+    }
+
     @Test fun aStopWithoutQueueOnSaveQueuesNothing() {
         record(defer = false)
         assertTrue(studio.primeminutes.core.library.ProcessingQueue.ids(ctx).isEmpty())

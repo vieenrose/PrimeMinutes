@@ -144,7 +144,8 @@ class ModelManager(context: Context) {
         if (asrTargetReady(targetMs)) { reclaimRetired(); onProgress(1f); return@withContext }
         nemoDir.mkdirs()
         val progress = FetchProgress(planned, asrDownloadBytes(targetMs), onProgress)
-        progress.start()
+        progress.start(listOf(nemoDir, diarGraphDir, hostDir, variantDir(v)).distinct()
+            .sumOf { d -> d.listFiles { f -> f.name.endsWith(PART_SUFFIX) }?.sumOf { it.length() } ?: 0L })
         suspend fun fetchSet(dir: File, stamp: String, files: Map<String, Pinned>) {
             dir.mkdirs()
             val marked = beginSet(dir, stamp, files.keys)
@@ -394,6 +395,7 @@ class ModelManager(context: Context) {
             },
             fetch = { rel, report -> download("${spec.revision}/$rel", File(dir, rel), spec.files.getValue(rel).second, report) },
             onProgress = onProgress,
+            partial = { rel -> File(dir, rel + PART_SUFFIX).length() },
         )
         endSet(dir, spec.revision)
         check(llmReady(spec)) { "${spec.displayName} files missing after provisioning" }

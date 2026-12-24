@@ -97,6 +97,13 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             Intent(context, TranscriptionService::class.java).setAction(ACTION_STOP_RECORDING).putExtra(EXTRA_QUEUE_ON_SAVE, true)
         const val ACTION_STOP = "studio.primeminutes.STOP"
 
+        /** What the notification's stop button sends: "Stop & save" while [recording], else "Stop". */
+        internal fun notificationStopAction(context: android.content.Context, recording: Boolean): PendingIntent {
+            val flags = PendingIntent.FLAG_IMMUTABLE
+            return if (recording) PendingIntent.getService(context, 2, stopAndSaveIntent(context), flags or PendingIntent.FLAG_UPDATE_CURRENT)
+            else PendingIntent.getService(context, 1, Intent(context, TranscriptionService::class.java).setAction(ACTION_STOP), flags)
+        }
+
         /** How long a Stop waits for the pipeline's teardown (the library save) before stopping the
          *  service regardless. Generous: the save is a file rename, but the coroutine first has to
          *  unwind out of a native ASR call that only checks cancellation between chunks. */
@@ -1227,9 +1234,6 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         val openPi = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags,
         )
-        val stopPi = PendingIntent.getService(
-            this, 1, Intent(this, TranscriptionService::class.java).setAction(ACTION_STOP), flags,
-        )
         val b = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Prime Minutes")
             .setContentText(text)
@@ -1246,12 +1250,8 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         // While recording, one action, the capture screen's own "Stop & save": capture ends, the
         // talk is saved and processed. (A cancelling "Stop" here ended the run behind the app's
         // back: the capture screen kept counting with nothing recording.) Once processing, "Stop".
-        if (notifRecording) {
-            val finishPi = PendingIntent.getService(this, 2, stopAndSaveIntent(this), flags or PendingIntent.FLAG_UPDATE_CURRENT)
-            b.addAction(R.drawable.ic_tile_stop, getString(R.string.capture_stop), finishPi)
-        } else {
-            b.addAction(R.drawable.ic_tile_stop, getString(R.string.stop_resumable), stopPi)
-        }
+        b.addAction(R.drawable.ic_tile_stop, getString(if (notifRecording) R.string.capture_stop else R.string.stop_resumable),
+            notificationStopAction(this, notifRecording))
         return b.build()
     }
 }
