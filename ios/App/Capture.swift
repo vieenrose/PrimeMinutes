@@ -46,7 +46,7 @@ import AVFoundation
     private var interruptObs: NSObjectProtocol?, activeObs: NSObjectProtocol?, backgroundObs: NSObjectProtocol?
     /// Set from the tap until the recorder exists: a second tap during the permission prompt or the
     /// model download started a second recorder and a second job.
-    private var startingRecord = false
+    private(set) var startingRecord = false
     func toggleRecord() {
         watchInterruptions()
         if recording { recorder?.stop(); recorder = nil; liveBuffer?.close(); liveBuffer = nil; recording = false; screen.status = L("stopping"); return }

@@ -365,7 +365,6 @@ actor ModelStore {
             if p.total > 0 { progress(p.done, p.total) }
         }
         try m.rev.write(to: stamp, atomically: true, encoding: .utf8)
-        BackgroundDownloader.shared.endBridge()
     }
 
     /// The GPU graph's path when it is fully there.
@@ -594,8 +593,8 @@ final class Chunked: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private var id = UIBackgroundTaskIdentifier.invalid
     /// iOS took the time back before `end()`: the app was about to be suspended in the middle of the work.
     private(set) var expired = false
-    init(_ name: String) {
-        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in MainActor.assumeIsolated { self?.expired = true; self?.end() } }   // called on the main thread
+    init(_ name: String, onExpiry: @escaping @MainActor () -> Void = {}) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in MainActor.assumeIsolated { self?.expired = true; onExpiry(); self?.end() } }   // called on the main thread
     }
     func end() { if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid } }
 }

@@ -13,7 +13,7 @@ import WidgetKit
     init() { BackgroundWork.register() }
     var body: some Scene {
         WindowGroup { ContentView().hapticFeedback().modifier(TextSize(steps: Prefs.typeSizeSteps(textSize))) }
-            .onChange(of: phase) { if phase == .background { BackgroundWork.schedule(); BackgroundWork.scheduleRefresh() } else if phase == .active { PeopleStore.shared.syncContacts(); Model.shared.runner.drain() } }   // drain: jobs the system stopped in the background go on
+            .onChange(of: phase) { if phase == .background { BackgroundWork.schedule(); BackgroundWork.scheduleRefresh() } else if phase == .active { ModelsReadyRun.shared.opened(); PeopleStore.shared.syncContacts(); Model.shared.runner.drain() } }   // drain: jobs the system stopped in the background go on
     }
 }
 
@@ -161,7 +161,7 @@ struct ContentView: View {
                 func state() -> String { "target=\(Prefs.asrLatency) runnable=\(Prefs.asrRunnable?.latencyMs ?? -1) legacy=\(Prefs.legacyAsrReady) targetReady=\(ModelDownloads.speechTargetReady)" }
                 var o = "before " + state() + "\n"
                 if Dev.env["VOX_ASRCHECK"] == "fetch", !ModelDownloads.speechTargetReady {
-                    let t0 = Date(); do { try await ModelStore().download(Prefs.asrTarget) { _, _ in }; o += "fetched \(Int(Date().timeIntervalSince(t0))) s\n" } catch { o += "fetch error \(error)\n" }
+                    let t0 = Date(); do { try await ModelStore().download(Prefs.asrTarget) { _, _ in }; o += "fetched \(Int(Date().timeIntervalSince(t0))) s\n" } catch { o += "fetch error \(error)\n" }; BackgroundDownloader.shared.endBridge()
                     o += "after fetch " + state() + "\n"
                 }
                 if let pcm = loadWav(Bundle.main.path(forResource: "sample", ofType: "wav") ?? ""), let e = ModelDownloads.nemoEngine() {

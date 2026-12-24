@@ -10,6 +10,8 @@ import os
 enum BackgroundWork {
     static let id = "tw.com.pesi.primeminutes.queue"
     @MainActor static weak var model: Model?
+    /// The processing windows iOS has open for the queue (their task ids).
+    @MainActor static var windows: Set<String> = []
     static func register() {
         #if VOX_DEV
         Task { @MainActor in DevProbes.start() }
@@ -20,12 +22,17 @@ enum BackgroundWork {
             nonisolated(unsafe) let task = task
             StatusLog.add("trace background task started")
             // Out of time: checkpoint the running job and leave it queued (not parked), or iOS kills the app mid-run.
-            task.expirationHandler = { StatusLog.add("trace background task expired"); Task { @MainActor in Model.shared.runner.yieldToSystem() }; schedule() }
+            task.expirationHandler = { StatusLog.add("trace background task expired"); Task { @MainActor in windows.remove(id); Model.shared.runner.yieldToSystem() }; schedule() }
             Task { @MainActor in
                 // A background launch has no UI, so no ContentView ever built the model: use the shared one (it used to be
                 // nil here, and the task ended at once with the queue untouched).
                 let m = Model.shared; model = m
-                m.runner.drain(); await m.runner.drainTask?.value
+                windows.insert(id)
+                // An attempt under way (ModelsReadyRun) only transcribes: it ends first, then the queue runs in full.
+                if ModelsReadyRun.shared.attempting { await m.runner.drainTask?.value }
+                if windows.contains(id) { m.runner.drain(); await m.runner.drainTask?.value }
+                windows.remove(id)
+                await ModelsReadyRun.shared.settle()
                 task.setTaskCompleted(success: true)
             }
         }
@@ -71,15 +78,18 @@ enum BackgroundWork {
             StatusLog.add("trace continued task started")
             task.progress.totalUnitCount = 1000
             // The system takes the time back (user cancel, load): checkpoint the job and leave it queued.
-            task.expirationHandler = { StatusLog.add("trace continued task expired"); Task { @MainActor in Model.shared.runner.yieldToSystem() } }
+            task.expirationHandler = { StatusLog.add("trace continued task expired"); Task { @MainActor in windows.remove(id); Model.shared.runner.yieldToSystem() } }
             Task { @MainActor in
                 let m = Model.shared
+                windows.insert(id)
                 while m.runner.isDraining && m.runner.drainCount == drain {
                     task.progress.completedUnitCount = Int64(min(max(m.runner.jobProgress, 0), 1) * 1000)
                     task.updateTitle(L("bg_task_title"), subtitle: m.screen.status)
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                 }
                 task.progress.completedUnitCount = 1000
+                windows.remove(id)
+                await ModelsReadyRun.shared.settle()
                 StatusLog.add("trace continued task done")
                 task.setTaskCompleted(success: true)
             }
@@ -101,6 +111,76 @@ enum BackgroundWork {
             r.requiresNetworkConnectivity = false; r.requiresExternalPower = false
             do { try BGTaskScheduler.shared.submit(r) } catch { StatusLog.add("trace background schedule failed: \(error)") }
         }
+    }
+}
+
+/// The models a waiting meeting needs have just landed and the app is in the background. iOS is asked for a processing
+/// window, which comes when it likes; meanwhile the meeting is transcribed for the seconds an app gets after a
+/// background download. What is left stays queued, and one notification says that opening the app finishes it.
+@MainActor final class ModelsReadyRun {
+    static let shared = ModelsReadyRun()
+    private var grace: BackgroundGrace?
+    private(set) var attempting = false
+    private var tried = false
+    /// The attempt leaves the summary out: loading its model and writing do not fit in that time, and a reading cut short
+    /// starts over, while the transcript is kept (Checkpoint).
+    var transcribesOnly: Bool { attempting && BackgroundWork.windows.isEmpty && inBackground }
+    private var inBackground: Bool { UIApplication.shared.applicationState == .background }
+
+    /// Awaited while the download still holds its background time, so the app is not suspended in between.
+    func landed() async {
+        guard grace == nil, inBackground else { return }
+        let runner = Model.shared.runner
+        let g = BackgroundGrace("models ready") { if ModelsReadyRun.shared.transcribesOnly { runner.yieldToSystem() } }
+        grace = g; tried = false
+        let step = await step()
+        StatusLog.add("trace models ready in the background: \(step)")
+        tried = true
+        guard step == .attempt else { g.end(); grace = nil; return }
+        attempting = true
+        BackgroundWork.schedule()
+        runner.drain()
+        Task {
+            let cpu = Self.cpuSeconds()
+            var yielded = false
+            while runner.isDraining, !g.expired, transcribesOnly {
+                let left = min(UIApplication.shared.backgroundTimeRemaining, 999), used = Self.cpuSeconds() - cpu
+                if !yielded, ModelsReadyPlan.mustYield(secondsLeft: left, cpuSeconds: used) {
+                    yielded = true
+                    StatusLog.add("trace models ready attempt over: \(Int(left)) s left, \(Int(used)) s of CPU")
+                    runner.yieldToSystem()
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            await settle()
+            attempting = false; g.end(); grace = nil
+        }
+    }
+
+    /// After an attempt or a processing window: the notification when a meeting still waits, its removal when none does.
+    func settle() async {
+        switch await step() {
+        case .notify:
+            tried = false   // once per landing
+            StatusLog.add("trace models ready: notified")
+            await Notifier.modelsReady()
+            if !inBackground { Notifier.modelsReadyDone() }   // opened meanwhile
+        case .withdraw: opened()
+        case .attempt, .leave: break
+        }
+    }
+    /// The app is back in front (its queue runs by itself).
+    func opened() { tried = false; Notifier.modelsReadyDone() }
+
+    private func step() async -> ModelsReadyPlan.Step {
+        let m = Model.shared, may = await Notifier.authorized(), work = await m.runner.hasWork()
+        return ModelsReadyPlan.step(.init(inBackground: inBackground, modelsReady: m.downloads.pending.blocking == 0, work: work,
+                                          recording: m.capture.recording || m.capture.startingRecord || m.capture.recordingJob != nil || m.runner.liveJob != nil,
+                                          batteryLow: Power.mustPause, windowOpen: !BackgroundWork.windows.isEmpty, tried: tried, mayNotify: may))
+    }
+    private static func cpuSeconds() -> Double {
+        var u = rusage(); getrusage(RUSAGE_SELF, &u)
+        return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
     }
 }
 

@@ -38,6 +38,36 @@ struct StopReason {
     mutating func user() { yielding = false }
     /// Read once per finished job.
     mutating func take() -> Bool { defer { yielding = false }; return yielding }
+    /// Read once before a job begins: a yield asked for while none was running holds it back, unless the app is in front again.
+    mutating func takeBeforeJob(inBackground: Bool) -> Bool { take() && inBackground }
+}
+
+/// The models a waiting meeting needs have landed with the app in the background: what to do about it, asked when they
+/// land, again when the attempt is over, and when the app is back in front.
+enum ModelsReadyPlan {
+    /// `attempt`: process now, on the few seconds iOS grants. `notify`: tell the user to open the app.
+    /// `withdraw`: that notification has nothing left to say. `leave`: neither now.
+    enum Step { case attempt, notify, withdraw, leave }
+    struct State {
+        var inBackground = true, modelsReady = true
+        /// A queued meeting that opening the app would process (not a stopped, failed or corrupt one).
+        var work = true
+        var recording = false, batteryLow = false
+        /// iOS already gave the queue a longer window (BGProcessingTask, or iOS 26's continued task).
+        var windowOpen = false
+        var tried = false
+        /// Permission given earlier: it is never asked for here.
+        var mayNotify = true
+    }
+    static func step(_ s: State) -> Step {
+        guard s.inBackground, s.work else { return .withdraw }
+        guard s.modelsReady, !s.recording, !s.batteryLow, !s.windowOpen else { return .leave }
+        if !s.tried { return .attempt }
+        return s.mayNotify ? .notify : .leave
+    }
+    /// The attempt stops before iOS takes the time back (the job needs a moment to reach its checkpoint), and before the
+    /// processor time that gets a background app killed (80 % of one core over a minute, 48 s).
+    static func mustYield(secondsLeft: Double, cpuSeconds: Double) -> Bool { secondsLeft < 10 || cpuSeconds > 35 }
 }
 
 /// A start the user asked for, and what the size prompt's answer runs.

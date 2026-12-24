@@ -127,8 +127,12 @@ import Network
     /// The queue may have something to do again (a download finished, consent or the network changed).
     var onReady: (() -> Void)?
 
+    /// Started by the first screen, or without one when iOS relaunches the app for a finished transfer.
+    private(set) var started = false
     /// Network watch + the first-launch prompt (or the prefetch the user already agreed to).
     func start() {
+        guard !started else { return }
+        started = true
         Storage.reclaimReplaced()   // a migration that finished (the new model already loads): the old files go
         monitor.pathUpdateHandler = { [weak self] path in
             let un = path.status == .satisfied && !path.isExpensive && !path.isConstrained
@@ -275,8 +279,11 @@ import Network
     /// One model download that pauses through a suspension or a lost network and resumes from its `.part`
     /// (DownloadResumer); throws only for a cancel or a permanent error.
     nonisolated func fetch(_ m: ReaderModel, _ name: String, onPause: @escaping @MainActor (Bool) -> Void, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
-        let store = self.store
+        let store = self.store, blocked = await pending.blocking > 0
         try await DownloadResumer.shared.run(name, onPause: onPause) { try await store.download(m, progress: progress) }
+        // The last file a waiting meeting needed. The download's own background time ends only after that.
+        if blocked, await pending.blocking == 0 { await ModelsReadyRun.shared.landed() }
+        BackgroundDownloader.shared.endBridge()
     }
     /// Run downloads (a recording, an import, the notes model) say "Paused" in the status line while they wait.
     func pausedStatus(_ on: Bool) { if on { screen.status = L("download_paused") } }
