@@ -13,7 +13,7 @@ import WidgetKit
     init() { BackgroundWork.register() }
     var body: some Scene {
         WindowGroup { ContentView().hapticFeedback().modifier(TextSize(steps: Prefs.typeSizeSteps(textSize))) }
-            .onChange(of: phase) { if phase == .background { BackgroundWork.schedule(); BackgroundWork.scheduleRefresh() } else if phase == .active { ModelsReadyRun.shared.opened(); PeopleStore.shared.syncContacts(); Model.shared.runner.drain() } }   // drain: jobs the system stopped in the background go on
+            .onChange(of: phase) { if phase == .background { Model.shared.runner.wentAway(); BackgroundWork.schedule(); BackgroundWork.scheduleRefresh() } else if phase == .active { ModelsReadyRun.shared.opened(); PeopleStore.shared.syncContacts(); Model.shared.runner.cameToFront() } }
     }
 }
 
@@ -75,7 +75,7 @@ final class Model: ObservableObject {
         LibraryIndexer.shared.busy = { [weak self] in self.map { $0.runner.activeJob != nil || $0.capture.recording } ?? true }
         LibraryIndexer.shared.recording = { [weak self] in self?.capture.recording ?? true }
         AskEngine.shared.busy = LibraryIndexer.shared.busy; AskEngine.shared.recording = LibraryIndexer.shared.recording
-        downloads.onReady = { [weak runner] in if ModelsReadyRun.shared.mayDrain { runner?.drain() } }
+        downloads.onReady = { [weak runner] in if ModelsReadyRun.shared.mayDrain { runner?.startByItself() } }
         for n in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
             relays.append(NotificationCenter.default.publisher(for: n).receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in MainActor.assumeIsolated { self?.runner.powerChanged() } })

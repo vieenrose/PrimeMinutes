@@ -35,7 +35,7 @@ final class UiTextTests: XCTestCase {
         let app = try String(contentsOf: url, encoding: .utf8)
         let line = try XCTUnwrap(app.components(separatedBy: "\n").first { $0.contains(".onChange(of: phase)") })
         let active = try XCTUnwrap(line.components(separatedBy: "phase == .active").last)
-        XCTAssertTrue(active.contains("runner.drain()"), line)
+        XCTAssertTrue(active.contains("runner.cameToFront()"), line)
     }
 
     func testAnswerBoldHasNoRawMarkers() {

@@ -156,25 +156,113 @@ enum ModelsReadyPlan {
     }
 }
 
-/// The speech model, once its files are here. A stop asked for during the download wins: nothing is loaded for a run
-/// that ends at its first chunk.
+/// What keeps the queue from starting by itself between two passes, and what is said meanwhile.
+/// - A low battery, until the charger is back.
+/// - A Cancel (the end of a continued task): until the user starts the queue or a processing window opens, or until the
+///   app comes back from the background. Closing Notification Center (inactive, then active) is not coming back.
+struct QueueHold {
+    private(set) var battery = false, cancelled = false
+    private var away = false
+    mutating func batteryLow() { battery = true }
+    /// True when the low battery had paused the queue.
+    mutating func charged() -> Bool { defer { battery = false }; return battery }
+    /// A job opens: whatever the battery had paused is over, even if no charger was reported.
+    mutating func opened() { battery = false }
+    mutating func cancel() { cancelled = true }
+    /// The queue is started, whoever asked: nothing holds it any more.
+    mutating func started() { cancelled = false }
+    mutating func wentAway() { away = true }
+    mutating func cameToFront() { if away { cancelled = false }; away = false }
+    /// The status of a job that was stopped and stays queued.
+    var keptStatus: String { battery ? "queue_paused_battery" : "status_stopped" }
+    /// Whether a continued task that ends shows its bar full: not when the queue is only paused.
+    func showsDone(expired: Bool) -> Bool { !expired && !battery }
+}
+
+/// Waits for `work`, but not after a stop: nil then, and the task `work` runs in is cancelled. What must go on without the
+/// waiter (a download) runs in a task of its own.
+enum StopWait {
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var used = false
+        var taken: Bool { lock.lock(); defer { lock.unlock() }; return used }
+        func take() -> Bool { lock.lock(); defer { lock.unlock() }; defer { used = true }; return !used }
+    }
+    static func value<T>(stopped: @escaping () -> Bool, _ work: @escaping () async -> T) async -> T? {
+        await withCheckedContinuation { (c: CheckedContinuation<T?, Never>) in
+            let once = Once()
+            let task = Task { let v = await work(); if once.take() { c.resume(returning: v) } }
+            Task {
+                while !once.taken {
+                    if stopped() { if once.take() { task.cancel(); c.resume(returning: nil) }; return }
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+            }
+        }
+    }
+}
+
+/// One transfer per model, whoever asks for it: a second caller joins the one under way, since two would write the same
+/// partial file. Each caller waits for itself: cancelled, it returns at once and hears no more of the transfer.
+@MainActor final class SharedDownloads {
+    struct Report: Sendable {
+        let progress: @MainActor @Sendable (Int64, Int64) -> Void, paused: @MainActor @Sendable (Bool) -> Void
+    }
+    @MainActor private final class Transfer {
+        var waiters: [UUID: (report: Report, end: CheckedContinuation<Void, Error>)] = [:], task: Task<Void, Never>?, dropped = false
+    }
+    private var running: [String: Transfer] = [:]
+    /// `keep`: the transfer goes on without this caller (a run that stops: cancelled, it loses what it has not handed over
+    /// yet). Otherwise it is cancelled with its last caller. `work` tells the callers through the report it is given.
+    func join(_ key: String, keep: Bool, _ report: Report, _ work: @escaping @Sendable (Report) async throws -> Void) async throws {
+        while let old = running[key], old.dropped { await old.task?.value }   // being cancelled: it leaves the file first
+        try Task.checkCancellation()
+        let t = running[key] ?? start(key, work), me = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { t.waiters[me] = (report, $0) }
+        } onCancel: { Task { @MainActor in self.leave(t, me, keep) } }
+    }
+    private func start(_ key: String, _ work: @escaping @Sendable (Report) async throws -> Void) -> Transfer {
+        let t = Transfer()
+        running[key] = t
+        let all = Report(progress: { d, n in t.waiters.values.forEach { $0.report.progress(d, n) } }, paused: { p in t.waiters.values.forEach { $0.report.paused(p) } })
+        t.task = Task {
+            let end: Result<Void, Error>
+            do { try await work(all); end = .success(()) } catch { end = .failure(error) }
+            running[key] = nil
+            let w = t.waiters; t.waiters = [:]
+            w.values.forEach { $0.end.resume(with: end) }
+        }
+        return t
+    }
+    private func leave(_ t: Transfer, _ who: UUID, _ keep: Bool) {
+        guard let w = t.waiters.removeValue(forKey: who) else { return }   // it ended first
+        if !keep, t.waiters.isEmpty { t.dropped = true; t.task?.cancel() }
+        w.end.resume(throwing: CancellationError())
+    }
+}
+
+/// The speech model, once its files are here. A stop asked for during the download wins, without waiting for its end:
+/// nothing is loaded for a run that ends at its first chunk.
 enum SpeechLoad<Engine> {
     case loaded(Engine), failed, stopped
-    static func run(download: () async -> Bool, stopped: () -> Bool, load: () -> Engine?) async -> Self {
-        let ready = await download()
+    static func run(download: @escaping () async -> Bool, stopped: @escaping () -> Bool, load: () -> Engine?) async -> Self {
+        let ready = await StopWait.value(stopped: stopped, download) ?? false
         if stopped() { return .stopped }
         guard ready, let engine = load() else { return .failed }
         return .loaded(engine)
     }
 }
 
-/// The notes model's files, waited for or downloaded when missing. A stop starts neither, and wins over a failed download.
+/// The notes model's files, waited for or downloaded when missing. A stop starts neither, does not wait for
+/// their end, and wins over a failed download.
 enum NotesDownload {
     case ready, stopped, failed(Error)
-    static func run(missing: () async -> Bool, stopped: () -> Bool, wait: () async -> Void, fetch: () async throws -> Void) async -> Self {
-        if await missing(), !stopped() { await wait() }
+    static func run(missing: () async -> Bool, stopped: @escaping () -> Bool, wait: @escaping () async -> Void, fetch: @escaping () async throws -> Void) async -> Self {
+        if await missing(), !stopped() { await StopWait.value(stopped: stopped, wait) }
         if await missing(), !stopped() {
-            do { try await fetch() } catch { return stopped() ? .stopped : .failed(error) }
+            let failure = await StopWait.value(stopped: stopped) { () -> Error? in do { try await fetch(); return nil } catch { return error } }
+            if let error = failure ?? nil { return stopped() ? .stopped : .failed(error) }
         }
         return stopped() ? .stopped : .ready
     }
@@ -244,9 +332,11 @@ final class ExpirySignal: @unchecked Sendable {
         return processing.remove(id) == nil
     }
     /// Its expiry stops the queue, unless a continued task covers it or the app is in front: this window then goes alone.
+    /// With the queue already stopping it goes when that is done, like the others waiting for it: let go now, they would
+    /// ask for a start too early to be heard.
     func processingExpired<Q: WindowedQueue>(_ id: String, _ q: Q) {
         processing.remove(id)
-        if continued.isEmpty, !q.appState.front { q.yieldToSystem() } else { q.letWindowsGo() }
+        if continued.isEmpty, !q.appState.front { q.yieldToSystem() } else if !q.yielding { q.letWindowsGo() }
     }
     /// A continued task's: follows the queue until it is done, a newer task has started, or this one expired (true), which
     /// cancels the Swift task this runs in. `tick` shows the progress and waits.
@@ -274,13 +364,14 @@ struct ContinuedAsk {
 
 /// A start the user asked for, and what the size prompt's answer runs.
 enum QueueStart {
-    /// Models missing: the prompt first, with the drain as what agreeing runs.
-    @MainActor static func start(blocked: Bool, ask: (@escaping () -> Void) -> Void, drain: @escaping () -> Void) {
-        if blocked { ask(drain) } else { drain() }
+    /// Models missing: the prompt first, with the drain as what agreeing runs. "Wi-Fi only" runs it too (`keepsAction`):
+    /// the jobs only wait for their models, but the start asked for ends the hold a Cancel had left (`QueueHold`).
+    @MainActor static func start(blocked: Bool, ask: (_ action: @escaping () -> Void, _ keepsAction: Bool) -> Void, drain: @escaping () -> Void) {
+        if blocked { ask(drain, true) } else { drain() }
     }
     /// After "Download now" / "Wi-Fi only": the download starts, then the waiting run or else the queue. Waiting for
-    /// Wi-Fi runs nothing: the network watch starts the queue once it is there. `keepsAction` (a file import): the
-    /// action only puts the file on the queue, so it runs even while waiting.
+    /// Wi-Fi runs nothing: the network watch starts the queue once it is there. `keepsAction` (a file import, a start of
+    /// the queue): the action downloads nothing by itself, so it runs even while waiting.
     @MainActor static func answered(waitsForWifi: Bool, keepsAction: Bool = false, prefetch: () -> Void, action: (() -> Void)?, ready: () -> Void) {
         guard !waitsForWifi else { if keepsAction { action?() }; return }
         prefetch()

@@ -56,7 +56,7 @@ import XCTest
         for entry in ["Process now", "Process all"] {
             let f = Fake(["a"])
             var blocked = true, prompt: (() -> Void)?, downloads = 0
-            QueueStart.start(blocked: blocked, ask: { prompt = $0 }) { f.drain() }
+            QueueStart.start(blocked: blocked, ask: { action, _ in prompt = action }) { f.drain() }
             XCTAssertNotNil(prompt, "\(entry): the size prompt is shown"); XCTAssertEqual(f.passes, 0)
             blocked = false      // "Download now"
             QueueStart.answered(waitsForWifi: false, prefetch: { downloads += 1 }, action: prompt, ready: { XCTFail("the action runs the queue") })

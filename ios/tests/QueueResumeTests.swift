@@ -82,6 +82,127 @@ import Foundation
                             (await run("never"), "wait fetch ready"), (await run("never", missing: false), "ready"), (await run("start", missing: false), "stopped")] {
             check(got == want, "notes model: \(got), expected \(want)")
         }
+        // The error and the stop come together: whichever is seen first, it is a stop.
+        for _ in 0..<200 { let got = await run("fetch", fails: true); check(got == "wait fetch stopped", "notes model, error with a stop: \(got)") }
+    }
+    /// A stop does not wait for the end of a download, which goes on: the next run joins it, and only a run that waits
+    /// shows its progress.
+    @MainActor static func stopDuringDownload() async {
+        struct Failed: Error {}
+        final class Transfer: @unchecked Sendable { var starts = 0, ended = 0, cancelled = false, go = false, fails = false }
+        let x = Transfer(), runs = SharedDownloads()
+        @Sendable func transfer() async throws {
+            x.starts += 1
+            for _ in 0..<1000 where !x.go { do { try await Task.sleep(nanoseconds: 5_000_000) } catch { x.cancelled = true; break } }
+            if x.cancelled { await Task.detached { try? await Task.sleep(nanoseconds: 50_000_000) }.value }   // letting go of the file takes a moment
+            x.ended += 1
+            if x.fails { throw Failed() }
+        }
+        var shown: [String: Int64] = [:], all: SharedDownloads.Report?
+        func join(_ key: String, keep: Bool = true, as who: String = "run") async throws {
+            try await runs.join(key, keep: keep, .init(progress: { d, _ in shown[who] = d }, paused: { _ in })) { report in
+                await MainActor.run { all = report }
+                try await transfer()
+            }
+        }
+        /// Who hears of the transfer now.
+        func heard() -> [String] { shown = [:]; all?.progress(1, 2); return shown.keys.sorted() }
+        func until(_ what: String, _ ok: () -> Bool) async { for _ in 0..<600 where !ok() { try? await Task.sleep(nanoseconds: 5_000_000) }; check(ok(), what) }
+        var stop = false
+        // The speech model, then the notes model: stopped while the transfer is under way.
+        let speech = Task { await SpeechLoad<Int>.run(download: { do { try await join("m"); return true } catch { return false } }, stopped: { stop }, load: { 1 }) }
+        await until("the download starts") { x.starts == 1 }
+        check(heard() == ["run"], "a run waits: progress is shown")
+        stop = true
+        if case .stopped = await speech.value {} else { check(false, "speech: stopped") }
+        check(x.ended == 0, "speech: the stop does not wait for the download")
+        await until("speech: nobody waits any more, no progress is shown") { heard() == [] }
+        stop = false
+        func notes() -> Task<NotesDownload, Never> {
+            Task { await NotesDownload.run(missing: { x.ended == 0 }, stopped: { stop }, wait: {}, fetch: { try await join("m") }) }
+        }
+        var n = notes()
+        await until("the next run waits for the same download") { heard() == ["run"] }
+        stop = true
+        if case .stopped = await n.value {} else { check(false, "notes: stopped") }
+        check(x.ended == 0 && !x.cancelled, "notes: the stop neither waits for the download nor cancels it")
+        stop = false; n = notes()
+        await until("a third run waits") { heard() == ["run"] }
+        x.go = true
+        if case .ready = await n.value {} else { check(false, "the download that went on serves the next run") }
+        check(x.starts == 1 && x.ended == 1 && !x.cancelled, "one transfer in all: \(x.starts) started")
+        check(heard() == [], "over: nothing to show")
+        // A stop during the wait for the prefetch: the wait is left, no download starts.
+        stop = false; x.ended = 0; x.go = false
+        let prefetch = Task { for _ in 0..<600 where !x.go { try? await Task.sleep(nanoseconds: 5_000_000) }; x.ended += 1 }
+        Task { try? await Task.sleep(nanoseconds: 50_000_000); stop = true }
+        if case .stopped = await NotesDownload.run(missing: { true }, stopped: { stop }, wait: { await prefetch.value }, fetch: { check(false, "a download after the stop") }) {} else { check(false, "prefetch: stopped") }
+        check(x.ended == 0, "the stop does not wait for the prefetch")
+        x.go = true
+        // What waited is told, so that it starts nothing once the prefetch is over.
+        var told: Bool?
+        stop = true; let gate = Task { try? await Task.sleep(nanoseconds: 300_000_000) }
+        _ = await StopWait.value(stopped: { stop }) { await gate.value; told = Task.isCancelled }
+        await until("the waiter is told") { told != nil }
+        check(told == true, "the waiter is cancelled by the stop")
+        // A failed download is over: the next run starts another.
+        x.fails = true; x.starts = 0
+        for _ in 0..<2 { do { try await join("m"); check(false, "the error is lost") } catch {} }
+        check(x.starts == 2, "a failed download is not joined: \(x.starts)")
+        // A caller that is cancelled returns at once, with a cancel: the failure that comes later is not its own.
+        x.starts = 0; x.ended = 0; x.go = false
+        var ends: [String: String] = [:]
+        func caller(_ who: String, keep: Bool) -> Task<Void, Never> {
+            Task { do { try await join("m", keep: keep, as: who); ends[who] = "done" } catch { ends[who] = error is CancellationError ? "cancelled" : "failed" } }
+        }
+        let run = caller("run", keep: true), prefetch2 = caller("prefetch", keep: false)
+        await until("the prefetch joins the run's download") { heard() == ["prefetch", "run"] }
+        run.cancel()
+        await until("the stopped run returns") { ends["run"] != nil }
+        check(ends["run"] == "cancelled" && x.ended == 0 && heard() == ["prefetch"], "before the end of the download: \(ends)")
+        x.go = true; await prefetch2.value
+        check(ends == ["run": "cancelled", "prefetch": "failed"] && x.starts == 1, "one transfer, and its failure is told to who waits: \(ends), \(x.starts)")
+        // Cancel on the prefetch card: the transfer goes on for the run that waits, and ends when nobody does.
+        x.fails = false; x.starts = 0; x.ended = 0; x.go = false; ends = [:]
+        var card = caller("prefetch", keep: false); let waiting = caller("run", keep: true)
+        await until("both wait") { heard() == ["prefetch", "run"] }
+        card.cancel(); await card.value
+        check(!x.cancelled && heard() == ["run"], "the run still waits for it")
+        waiting.cancel(); await waiting.value
+        check(!x.cancelled, "a stop never cancels it")
+        card = caller("prefetch", keep: false)
+        await until("shown again") { heard() == ["prefetch"] }
+        card.cancel(); let next = caller("next", keep: true)
+        await until("cancelled: another one starts") { x.starts == 2 }
+        check(x.cancelled && x.ended == 1, "only once the first has let go of the file: \(x.ended)")
+        x.go = true; await next.value
+        check(ends == ["run": "cancelled", "prefetch": "cancelled", "next": "done"], "\(ends)")
+    }
+    /// What holds the queue back between two passes.
+    @MainActor static func queueHold() {
+        var h = QueueHold()
+        h.cancel(); h.cameToFront(); check(h.cancelled, "Notification Center closed: the Cancel holds")
+        h.wentAway(); check(h.cancelled, "leaving the app is not coming back")
+        h.cameToFront(); check(!h.cancelled, "back from the background: the queue goes on")
+        h.cancel(); h.cameToFront(); check(h.cancelled, "the next Cancel holds as the first did")
+        h.started(); check(!h.cancelled, "started by the user")
+        h.wentAway(); h.cancel(); h.cameToFront(); check(!h.cancelled, "cancelled in the background, then opened: goes on")
+        check(h.keptStatus == "status_stopped" && h.showsDone(expired: false) && !h.showsDone(expired: true), "stopped, not by the battery")
+        check(!h.charged(), "the battery had paused nothing: nothing to start")
+        h.batteryLow(); h.opened()
+        check(h.keptStatus == "status_stopped" && !h.charged(), "a job runs: the battery holds nothing any more")
+        // Models missing, on mobile data: Process all, then "Wi-Fi only". The queue starts once Wi-Fi is there.
+        h.cancel()
+        var request: (action: () -> Void, keeps: Bool)?
+        QueueStart.start(blocked: true, ask: { request = ($0, $1) }, drain: { h.started() })
+        check(h.cancelled, "not answered yet (Later leaves the queue as it was)")
+        QueueStart.answered(waitsForWifi: true, keepsAction: request!.keeps, prefetch: { check(false, "no download on mobile data") }, action: request!.action, ready: {})
+        check(!h.cancelled, "asked for by the user: the Cancel no longer holds")
+        h.batteryLow()
+        check(h.keptStatus == "queue_paused_battery", "the job the battery stopped says so")
+        check(!h.showsDone(expired: false), "paused by the battery: not 100 %")
+        check(h.charged() && !h.charged(), "the charger starts the queue once")
+        check(h.keptStatus == "status_stopped" && h.showsDone(expired: false), "charged")
     }
     /// iOS may take a window back before its work begins: the work never starts, and the task is completed at once, without
     /// the main actor. Later, the work is told. The handler is set before the work can complete the task.
@@ -138,6 +259,7 @@ import Foundation
         let pace: Int, act: (Bench) async -> Void
         var appState: AppState, batteryLow = false, onPass: (Bench) -> Void = { _ in }
         let reasons = QueueStops(), windows = OpenWindows()
+        var hold = QueueHold()
         lazy var gate = DrainGate { [unowned self] in self.appState.front }
         var queue: [Int], failing: Set<Int> = [], parked: Set<Int> = [], failed: Set<Int> = [], active: Int?, flag = false
         var log: [String] = [], passes = 0, runs = 0, asked = 0
@@ -151,12 +273,12 @@ import Foundation
         var isDraining: Bool { gate.running }
         var yielding: Bool { reasons.windowOver }
         var cancelled: Bool { reasons.cancelled }
-        func drain() { gate.start(pass: { self.passes += 1; self.onPass(self); return await self.reasons.pass(self) }, finished: { self.reasons.reset() }) }
+        func drain() { hold.started(); gate.start(pass: { self.passes += 1; self.onPass(self); return await self.reasons.pass(self) }, finished: { self.reasons.reset() }) }
         func passEnd() async { await gate.passEnd() }
         func letWindowsGo() { gate.releaseWaiters() }
         func yieldToSystem() { end(cancel: false) }
         func continuedEnded() { end(cancel: true); gate.forgetRequest(); asked += 1 }
-        func end(cancel: Bool) { guard isDraining else { return }; reasons.windowEnded(cancel: cancel); if active != nil { flag = true } }
+        func end(cancel: Bool) { guard isDraining else { return }; reasons.windowEnded(cancel: cancel); if cancel { hold.cancel() }; if active != nil { flag = true } }
         // As BackgroundWork.
         func process(_ id: String) { open.insert(id); Task { self.done(id, await self.windows.process(id, self, attempting: false)) } }
         func follow(_ id: String) { open.insert(id); followers[id] = Task { self.done(id, await self.windows.follow(id, self) { await Task.yield() }) } }
@@ -182,8 +304,8 @@ import Foundation
             case .charged: batteryLow = false
             }
         }
-        /// A download that lands, or the app back in front.
-        func start() { queue += [3, 4]; drain() }
+        /// The user's, or by itself: a download that lands, Notification Center closed.
+        func start(byItself: Bool = false) { queue += [3, 4]; if !byItself || !hold.cancelled { drain() } }
 
         func moment(_ m: Moment) async { if m == at, !fired { fired = true; await act(self) } }
         func nextJob() async -> Int? {
@@ -195,6 +317,9 @@ import Foundation
         func openJob(_ j: Int) async -> QueueOpening<Int> { active = j; reasons.jobOpened(); await moment(.opening); return .opened(j) }
         func runJob(_ j: Int, _ o: Int) async {
             flag = false; log.append("\(j)"); await moment(.running); await turns()
+            // A window let go comes back through the thread pool, which a busy Mac delays, while these jobs last microseconds:
+            // it gets 50 ms before a second run counts. One that is really held is still there after them.
+            for _ in 0..<50 where expiredAt.contains(where: { open.contains($0.key) && runs > $0.value }) { try? await Task.sleep(nanoseconds: 1_000_000) }
             runs += 1
             if flag { log.append("cut") } else if !failing.contains(j) { queue.removeAll { $0 == j } }   // else saved
         }
@@ -221,13 +346,13 @@ import Foundation
     /// both jobs are still queued. That each expired window completes in time is checked by the bench.
     @MainActor static func stopTable() async {
         typealias M = Bench.Moment; typealias S = Bench.Stop
-        enum Start { case none, before, after }
+        enum Start { case none, before, after, byItself }
         func row(_ m: M, _ s: [S], active: String, else other: String, start: Start = .none) async {
             for app in [AppState.active, .inactive, .background] { for pace in paces {
                 let b = Bench(m, app, pace: pace) { b in
                     if start == .before { b.start() }
                     for x in s { await b.stop(x) }
-                    if start == .after { b.start() }
+                    if start == .after { b.start() } else if start == .byItself { b.start(byItself: true) }
                 }
                 if s.contains(.window) { b.process("p") } else { b.drain() }
                 if s.contains(.cancel) { b.follow("c") }
@@ -237,7 +362,7 @@ import Foundation
                 check(b.asked == (s.contains(.cancel) ? 1 : 0), "a continued task that expired asks for the next window")
             } }
         }
-        func row(_ m: M, _ s: [S], _ all: String) async { await row(m, s, active: all, else: all) }
+        func row(_ m: M, _ s: [S], _ all: String, start: Start = .none) async { await row(m, s, active: all, else: all, start: start) }
         // The user: the job is parked, the queue goes on. Nothing to park once it is saved.
         await row(.opening, [.user], "2 | parked 1")
         await row(.running, [.user], "1 cut 2 | parked 1")
@@ -290,6 +415,11 @@ import Foundation
         await row(.running, [.cancel], active: "1 cut 1 2 3 4", else: "1 cut | waits 1 2 3 4", start: .after)
         await row(.afterLast, [.cancel], active: "1 3 4", else: "1 | waits 3 4", start: .after)
         await row(.leaving, [.cancel], active: "1 3 4", else: "1 | waits 3 4", start: .after)
+        // One nobody asked for: only after the processing window. After a Cancel the queue waits for the user.
+        await row(.running, [.window], active: "1 2 3 4", else: "1 cut | waits 1 2 3 4", start: .byItself)
+        await row(.opening, [.cancel], "| waits 1 2 3 4", start: .byItself)
+        await row(.running, [.cancel], "1 cut | waits 1 2 3 4", start: .byItself)
+        await row(.afterLast, [.cancel], "1 | waits 3 4", start: .byItself)
         // One asked for before the Cancel does not undo it.
         await row(.running, [.cancel], active: "1 cut | waits 1 2 3 4", else: "1 cut | waits 1 2 3 4", start: .before)
     }
@@ -313,6 +443,11 @@ import Foundation
         await run("a second window", .running, .background, "1 cut 1 2", closed: ["p expired", "p2"], open: p) { await $0.expire("p"); $0.process("p2") }
         await run("a second window, expired too", .running, .background, "1 cut | waits 1 2", closed: ["p expired", "p2 expired"], open: p) { b in
             await b.expire("p"); b.process("p2"); Task { await b.expire("p2") }
+        }
+        // It expires while the queue is still stopping for the first: the continued task that waits for that stop is not woken
+        // before it, or its start is lost and the queue stays idle in an open window.
+        await run("a second window, expired under a new continued task", .running, .background, "1 cut 1 2", closed: ["p expired", "p2 expired", "c"], open: p) { b in
+            await b.expire("p"); b.follow("c"); b.process("p2"); await Task.yield(); await Task.yield(); await b.expire("p2")
         }
         await run("a window after a Cancel", .running, .background, "1 cut 1 2", closed: ["c expired", "p"], open: c) { await $0.expire("c"); $0.process("p") }
         await run("a continued task", .running, .background, "1 cut 1 2", closed: ["p expired", "c"], open: p) { await $0.expire("p"); $0.follow("c") }
@@ -360,6 +495,8 @@ import Foundation
         await passEnd()
         await speechLoad()
         await notesDownload()
+        await stopDuringDownload()
+        queueHold()
         await windowExpiry()
         continuedAsk()
         await releasedInFront()
