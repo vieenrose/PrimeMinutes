@@ -99,6 +99,27 @@ object RunRegistry {
     val exportsInFlight: Int get() = _jobs.value.exportsInFlight
     val busy: Boolean get() = _jobs.value.busy
 
+    // --- The queue start asked for without the UI ([QueueStarter]) ---
+
+    /** A queue start that is being asked for; [MODELS_IN]: because the models have arrived. */
+    enum class QueueWanted { NO, YES, MODELS_IN }
+
+    private val queueWanted = java.util.concurrent.atomic.AtomicReference(QueueWanted.NO)
+
+    /** A queue start was asked for. Whoever takes it starts the drain: the asker, or the run that is ending.
+     *  "The models are in" stays true when a later request does not say it. */
+    fun wantQueue(modelsIn: Boolean) {
+        val asked = if (modelsIn) QueueWanted.MODELS_IN else QueueWanted.YES
+        queueWanted.updateAndGet { maxOf(it, asked) }
+    }
+
+    /** Takes that request, if there is one: exactly one caller gets it. */
+    fun takeQueueWanted(): QueueWanted = queueWanted.getAndSet(QueueWanted.NO)
+
+    /** The user stopped the queue: nothing restarts it by itself until the user queues a meeting, taps Process
+     *  now, or asks for the models. */
+    @Volatile var queueStopped = false
+
     // --- Publishing (the service and its reader worker) ---
 
     /** A start command is about to launch a new job: it supersedes whatever ran before. */
@@ -252,6 +273,7 @@ object RunRegistry {
     /** Tests only: a clean registry. */
     internal fun resetForTest() {
         _jobs.value = Jobs()
+        queueWanted.set(QueueWanted.NO); queueStopped = false
         synchronized(eventLock) {
             seq = 0; logs.clear(); queueLog = ArrayList(); queueLogItem = null; highestGen = -1
         }

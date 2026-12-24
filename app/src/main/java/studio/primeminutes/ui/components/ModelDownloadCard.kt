@@ -52,7 +52,7 @@ fun ModelDownloadCard(status: ModelPrefetch.Status, onCancel: () -> Unit, modifi
                 color = pal.Slate200, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
-            if (status.paused) TextButton(onClick = { ModelPrefetch.resumeNow() }) { Text(stringResource(R.string.dl_resume)) }
+            if (status.paused) TextButton(onClick = { ModelPrefetch.resumeNow(userAsked = true) }) { Text(stringResource(R.string.dl_resume)) }
             TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
         }
         // Redesign: one line + bar per model (speech, AI notes), then the overall state below.

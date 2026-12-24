@@ -14,6 +14,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -129,6 +130,27 @@ class RecordingPipelineTest {
         val entry = SessionLibrary.list(ctx).single()
         assertEquals(listOf(entry.id), studio.primeminutes.core.library.ProcessingQueue.ids(ctx))
         assertEquals(1, host.of<TranscriptEvent.RecordingSaved>().size)
+    }
+
+    @Test fun aMeetingSavedForProcessingLiftsAnEarlierStopOfTheQueue() {
+        RunRegistry.queueStopped = true
+        record(defer = true)
+        assertTrue("nothing was asked for", RunRegistry.queueStopped)
+        record(defer = true, queueOnSave = true)
+        assertFalse(RunRegistry.queueStopped)
+    }
+
+    /** The day's processing time is used up: nothing is read as a microphone service, nothing is lost. */
+    @Test fun whenProcessingIsRefusedTheMeetingIsSavedWithItsTranscriptAndQueued() {
+        val host = record(defer = false, host = FakePipelineHost(ctx, scope).apply { refuseProcessing = true })
+        val entry = SessionLibrary.list(ctx).single()
+        assertTrue(entry.wavFile.exists())
+        assertEquals(listOf(entry.id), studio.primeminutes.core.library.ProcessingQueue.ids(ctx))
+        assertNotNull(SessionLibrary.loadPendingTranscript(entry, FakePipelineHost.FP))
+        assertTrue("not handed to the reader", host.reader.readTasks.none { it.entry != null })
+        assertNull(host.reader.liveReader)
+        assertEquals(1, host.of<TranscriptEvent.RecordingSaved>().size)
+        assertEquals(1, host.of<TranscriptEvent.Complete>().size)
     }
 
     @Test fun withoutSpeechModelsTheRecordingIsQueuedUntranscribed() {

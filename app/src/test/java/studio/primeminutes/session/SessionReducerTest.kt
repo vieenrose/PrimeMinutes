@@ -51,6 +51,33 @@ class SessionReducerTest {
         assertTrue(SessionEffect.PausePlayer in n.effects)
     }
 
+    @Test fun anUntitledMeetingIsRenamedFromTheNameItIsListedUnder() {
+        assertEquals("Recording 24 Dec", SessionReducer.titleToEdit(s0.copy(title = null), "Recording 24 Dec"))
+        assertEquals("Recording 24 Dec", SessionReducer.titleToEdit(s0.copy(title = " "), "Recording 24 Dec"))
+        assertEquals("Budget", SessionReducer.titleToEdit(s0.copy(title = "Budget"), "Recording 24 Dec"))
+        assertNull("no meeting", SessionReducer.titleToEdit(s0.copy(title = null), null))
+        assertNull("still running", SessionReducer.titleToEdit(s0.copy(title = "Budget", running = true), "x"))
+    }
+
+    /** The run writes the title when it ends: an editor opened during it would be closed or overwritten. */
+    @Test fun theTitleEditorDoesNotOpenDuringARun() {
+        val running = s0.copy(title = "Budget", running = true)
+        assertFalse(SessionReducer.editTitle(running, "Budget").editingTitle)
+        assertFalse(SessionReducer.editTitle(running.copy(editingTitle = true, titleStart = "x"), null).editingTitle)
+    }
+
+    @Test fun aRunThatStartsClosesTheTitleEditorAndABlankNameChangesNothing() {
+        val editing = SessionReducer.editTitle(s0.copy(title = null), "Recording 24 Dec")
+        assertTrue(editing.editingTitle); assertEquals("Recording 24 Dec", editing.titleStart)
+        val run = SessionReducer.launchAudio(editing, env, entryUri("20261014-175615")).state
+        assertFalse(run.editingTitle); assertNull(run.titleStart)
+        val blank = SessionReducer.saveTitle(editing, "  ")
+        assertFalse(blank.editingTitle)
+        assertNull(blank.title); assertFalse(blank.titleEdited); assertFalse(blank.sessionDirty)
+        val saved = SessionReducer.saveTitle(editing, "Budget")
+        assertEquals("Budget", saved.title); assertFalse(saved.editingTitle); assertNull(saved.titleStart)
+    }
+
     @Test fun launchingALibraryCaptureBindsItsEntry() {
         val n = SessionReducer.launchAudio(s0, env, entryUri("20261014-175615"))
         assertEquals(File(root, "20261014-175615"), n.state.libraryDir)

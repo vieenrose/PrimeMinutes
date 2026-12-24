@@ -950,6 +950,7 @@
     <string name="shortcut_search_short">Search</string>
     <string name="shortcut_search_long">Search meetings</string>
     <string name="svc_paused_battery">Paused: battery below 5%. Charge the phone, then resume.</string>
+    <string name="svc_models_ready_open">The models are ready. Open the app to process the waiting meetings.</string>
     <string name="bookmark_add">Bookmark</string>
     <string name="bookmark_done">Marked %1$s</string>
     <string name="bookmark_marked">Bookmarked</string>

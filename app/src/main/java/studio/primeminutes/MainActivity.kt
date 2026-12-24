@@ -30,6 +30,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
 import studio.primeminutes.session.Screen
+import studio.primeminutes.session.SessionReducer
 import studio.primeminutes.session.SessionUi
 import studio.primeminutes.session.SessionViewModel
 import studio.primeminutes.service.RunRegistry
@@ -1086,7 +1087,7 @@ private fun TranscribeScreen(
         speechReady = speech
         modelsReady = all
         val idle = !s.running && !s.isRecording
-        if (arrived && idle && queued > 0) onProcessQueue()
+        if (arrived && idle && queued > 0) studio.primeminutes.service.QueueStarter.start(context, modelsIn = all)
         // The first look is the launch's: its own prompt below covers it.
         if (seenQueued < 0) seenQueued = queued
         else if (idle && !all && queued > seenQueued && dlAsk == null) {
@@ -1106,6 +1107,7 @@ private fun TranscribeScreen(
             ProcessingQueue.enqueue(context, ids())
             ProcessingQueue.size(context)
         }
+        RunRegistry.queueStopped = false   // queued by the user
         vm.bumpRecents()
         // With the speech model already here, the transcript need not wait for the summary model.
         if (speechReady) onProcessQueue()
@@ -1252,9 +1254,9 @@ private fun TranscribeScreen(
         // restart the drain. Runs even when a recording was recovered above: the queue's ⋮ menu has
         // no "start" action, so returning early stranded every queued item.
         // (An import just resumed above owns the pipeline; the queue follows it.)
-        if (!importStarted && !RunRegistry.pipelineActive &&
-            withContext(Dispatchers.IO) { ProcessingQueue.size(context) } > 0
-        ) onProcessQueue()
+        // The Activity recreated in the same process comes here too: a queue the user stopped stays stopped.
+        if (!importStarted && !RunRegistry.pipelineActive)
+            withContext(Dispatchers.IO) { studio.primeminutes.service.QueueStarter.start(context, modelsIn = false) }
     }
     LaunchedEffect(dlAsk != null) { onDownloadPrompt(dlAsk != null) }
     var wasRecording by rememberSaveable { mutableStateOf(false) }
@@ -1575,6 +1577,10 @@ private fun TranscribeScreen(
     val meetingEntry by produceState<SessionLibrary.Entry?>(null, s.libraryDir, s.recentsVersion) {
         value = s.libraryDir?.let { d -> withContext(Dispatchers.IO) { SessionLibrary.byId(context, d.name) } }
     }
+    // An untitled meeting is renamed from the name it is listed under.
+    val titleToEdit = SessionReducer.titleToEdit(s, meetingEntry?.let { it.title ?: SessionLibrary.defaultTitle(context, it.createdAt) })
+    // What is typed in the title editor, kept across the portrait / two-pane layouts (the editor moves).
+    val titleDraft = rememberSaveable(s.editingTitle, s.titleStart) { arrayOf(s.titleStart) }
     // Below the RAM gate the entry stays: tapping it says why Ask is missing and offers the transcript search.
     val askMeetingAvailable = s.config.askEnabled && (askModelReady || !summarizes) && meetingEntry != null && utterances.isNotEmpty()
     fun pickResult(r: studio.primeminutes.core.embed.MeetingSearch.Result) {
@@ -1825,7 +1831,7 @@ private fun TranscribeScreen(
                 doneMeta = s.summaryRunMeta,
             )
             // Portrait: the title is in the top bar; the card only appears to edit it.
-            s.title?.takeIf { twoPane || s.editingTitle }?.let { t ->
+            (if (s.editingTitle) titleDraft[0] else s.title?.takeIf { it.isNotBlank() && twoPane })?.let { t ->
                 val useCrossfade = studio.primeminutes.ui.theme.EinkPolicy.motionAllowed(pal) && !s.editingTitle
                 if (useCrossfade) {
                     androidx.compose.animation.Crossfade(
@@ -1834,15 +1840,15 @@ private fun TranscribeScreen(
                         label = "title_crossfade",
                     ) { animTitle ->
                         TitleCard(animTitle, llmDisplay, s.editingTitle,
-                            onBeginEdit = { vm.editTitle(true) },
+                            onBeginEdit = { titleToEdit?.let(vm::editTitle) },
                             onSave = { vm.saveTitle(it) },
-                            onCancel = { vm.editTitle(false) })
+                            onCancel = { vm.editTitle(null) }, onText = { titleDraft[0] = it })
                     }
                 } else {
                     TitleCard(t, llmDisplay, s.editingTitle,
-                        onBeginEdit = { vm.editTitle(true) },
+                        onBeginEdit = { titleToEdit?.let(vm::editTitle) },
                         onSave = { vm.saveTitle(it) },
-                        onCancel = { vm.editTitle(false) })
+                        onCancel = { vm.editTitle(null) }, onText = { titleDraft[0] = it })
                 }
             }
             // Copy feedback: the snackbar is easy to miss on a long transcript, so the moment the text
@@ -2336,8 +2342,8 @@ private fun TranscribeScreen(
                 cover = null,   // no per-session art (the generated identicon was removed)
                 // The title lives in the top bar on every tab (tap it to edit); the two-pane overview
                 // carries its own title card, so the bar stays blank there.
-                title = if (twoPane && !s.title.isNullOrBlank()) "" else refs(s.title, screen = true) ?: entryTitle,
-                onTitleClick = if (!twoPane && !s.title.isNullOrBlank() && !s.running) ({ sessTab = 0; vm.editTitle(true) }) else null,
+                title = if (twoPane && (!s.title.isNullOrBlank() || s.editingTitle)) "" else refs(s.title?.takeIf { it.isNotBlank() }, screen = true) ?: entryTitle,
+                onTitleClick = if (!twoPane && titleToEdit != null) ({ sessTab = 0; vm.editTitle(titleToEdit ?: s.title) }) else null,
                 status = s.status,
                 running = s.running,
                 progress = s.progress,
@@ -2386,7 +2392,7 @@ private fun TranscribeScreen(
                 scrollBehavior = sessionBarScroll,
                 // Redesign: the title sits in the content header (portrait); ⋯ gains rename, copy/edit summary, delete.
                 showTitle = twoPane,
-                onRename = if (!s.title.isNullOrBlank() && !s.running) ({ vm.editTitle(true) }) else null,
+                onRename = if (titleToEdit != null) ({ vm.editTitle(titleToEdit ?: s.title) }) else null,
                 onCopySummary = if (s.summary != null && !s.editingSummary) ({ copySummary() }) else null,
                 onEditSummary = if (s.summary != null && !s.running && !s.editingSummary) ({ sessTab = 0; vm.editSummary(true) }) else null,
                 onDelete = meetingEntry?.takeIf { !s.running }?.let { e -> { vm.deleteEntries(listOf(e)); vm.leaveToStudio() } },
@@ -2541,16 +2547,18 @@ private fun TranscribeScreen(
                 // Portrait: Summary · Transcript tabs — each job gets a shallow room
                 // instead of one long scroll (Prime Minutes 2.0).
                 // Redesign: the header (title, meta, speaker chips) over the segmented 摘要 / 筆記 n / 逐字稿.
-                if (s.editingTitle && s.title != null) TitleCard(s.title!!, llmDisplay, true,
-                    onBeginEdit = {}, onSave = { vm.saveTitle(it) }, onCancel = { vm.editTitle(false) })
+                val editedTitle = if (s.editingTitle) titleDraft[0] else null
+                if (editedTitle != null) TitleCard(editedTitle, llmDisplay, true,
+                    onBeginEdit = {}, onSave = { vm.saveTitle(it) }, onCancel = { vm.editTitle(null) },
+                    onText = { titleDraft[0] = it })
                 else MeetingHeader(
-                    title = refs(s.title, screen = true) ?: meetingEntry?.let { it.title ?: SessionLibrary.defaultTitle(context, it.createdAt) } ?: "",
+                    title = refs(s.title?.takeIf { it.isNotBlank() }, screen = true) ?: meetingEntry?.let { it.title ?: SessionLibrary.defaultTitle(context, it.createdAt) } ?: "",
                     meta = listOfNotNull(
                         meetingEntry?.let { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, configuration.locales[0]).format(java.util.Date(SessionLibrary.meetingStart(it) ?: it.createdAt)) },
                         (durationMs.takeIf { it > 0 } ?: meetingEntry?.durationSec?.times(1000))?.takeIf { it > 0 }?.let { fmtMs(it) },
                     ).joinToString(" · "),
                     speakers = speakerIds.map { it to speakerLabel(it) },
-                    onTitleClick = if (!s.title.isNullOrBlank() && !s.running) ({ vm.editTitle(true) }) else null,
+                    onTitleClick = if (titleToEdit != null) ({ vm.editTitle(titleToEdit ?: s.title) }) else null,
                     onNameSpeakers = speakerIds.takeIf { ids -> !s.running && ids.isNotEmpty() && ids.all { s.speakerNames[it] == null } }
                         ?.let { ids -> { vm.beginSpeakerEdit(ids.first(), -1) } },
                 )

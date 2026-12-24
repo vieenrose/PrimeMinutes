@@ -33,8 +33,9 @@ internal interface PipelineHost {
     /** A lasting notification about a recording storage stopped or refused. */
     fun notifyCaptureStorage(text: String)
     fun updateNotification(text: String)
-    /** Start/refresh the foreground service: microphone type while recording, else data sync. */
-    fun startForegroundTyped(recording: Boolean, text: String)
+    /** Start/refresh the foreground service: microphone type while recording, else data sync. False when
+     *  Android refused it: the service then keeps the type it had. */
+    fun startForegroundTyped(recording: Boolean, text: String): Boolean
     fun transcriptFingerprint(cfg: TranscriptionConfig): String
     /** OpenCC for generated text (summary, title, actions). */
     fun outputConverter(cfg: TranscriptionConfig): OpenCcConverter?

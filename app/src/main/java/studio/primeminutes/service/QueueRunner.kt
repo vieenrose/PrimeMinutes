@@ -8,10 +8,13 @@ import android.util.Log
 import kotlinx.coroutines.CancellationException
 import studio.primeminutes.R
 import studio.primeminutes.core.audio.UndecodableMediaException
+import studio.primeminutes.core.config.ConfigStore
 import studio.primeminutes.core.config.TranscriptionConfig
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
+import studio.primeminutes.core.models.LlmRegistry
+import studio.primeminutes.core.models.ModelPrefetch
 import studio.primeminutes.core.models.isModelUnavailable
 import java.io.File
 
@@ -48,7 +51,8 @@ internal class QueueRunner(
         // after ⏹). Load the persisted settings so target language / script conversion / model
         // choices apply to queue items exactly like foreground runs. (Regression: queue transcripts
         // ignored the user's zh-Hant target and came out simplified with default-locale summaries.)
-        TranscriptionConfig.Holder.config = studio.primeminutes.core.config.ConfigStore.load(ctx)
+        TranscriptionConfig.Holder.config = ConfigStore.load(ctx)
+        QueueStarter.clearNotice(ctx)   // "open the app": it runs, resumed after another run included
         // NOTE: queueDraining is main-owned — set in onStartCommand / the resume hop, cleared in
         // the teardown hop — so the main-thread guard can never race a Default-thread write. (The
         // old set-it-here had a window: a second ACTION_PROCESS_QUEUE arriving before this line ran
@@ -59,9 +63,6 @@ internal class QueueRunner(
         // item (~10s each on Boox), still never co-residing the ASR models with the LLM. Between
         // the passes each item's transcript is durable in a library sidecar, so a process kill
         // resumes summarize-only. The outer loop catches items enqueued mid-drain.
-        val cfgAll = TranscriptionConfig.Holder.config
-        // Anything transcription-affecting invalidates a leftover sidecar from an older drain.
-        val fingerprint = host.transcriptFingerprint(cfgAll)
         var lastLap: List<String>? = null
         while (true) {
             val ids = ProcessingQueue.ids(ctx)
@@ -72,6 +73,14 @@ internal class QueueRunner(
             lastLap = ids
             // Missing models that may not be fetched now (no consent, offline): the items wait.
             val models = studio.primeminutes.core.models.ModelManager(ctx)
+            // Being fetched by the prefetch: wait for it here rather than fetch them a second time.
+            if (!ModelPrefetch.awaitModels(ctx) { models.asrReady(ConfigStore.load(ctx).asrLatencyMs) }) break
+            RunRegistry.takeQueueWanted()   // "the models are in": this drain has them
+            // Read after the wait, which can last a whole download: the settings may have changed meanwhile.
+            val cfgAll = ConfigStore.load(ctx)
+            TranscriptionConfig.Holder.config = cfgAll
+            // Anything transcription-affecting invalidates a leftover sidecar from an older drain.
+            val fingerprint = host.transcriptFingerprint(cfgAll)
             if (!host.speechModelReachable(models, cfgAll.asrLatencyMs)) break
 
             // --- Pass 1: ASR + diarization per item; transcript → sidecar; item stays queued. ---
@@ -132,6 +141,18 @@ internal class QueueRunner(
             // abortQueueRead): the item stays queued with its sidecar, so Resume is reader-only. ---
             val toSummarize = ProcessingQueue.ids(ctx)
             if (toSummarize.isEmpty()) continue
+            // Too little memory for a summary: there is no reader to wait for.
+            val summarizes = LlmRegistry.summarizerSupported(ConfigStore.totalMem(ctx))
+            val readerReady = { !summarizes || models.llmReady(models.readerSpec(ConfigStore.load(ctx).llmModelId)) }
+            if (!readerReady()) {
+                if (!ModelPrefetch.awaitModels(ctx, readerReady)) break
+                RunRegistry.takeQueueWanted()
+            }
+            // Read again whether it waited or not: pass 1 can last hours.
+            val cfgRead = ConfigStore.load(ctx)
+            TranscriptionConfig.Holder.config = cfgRead
+            // Another recognizer or script chosen meanwhile: these transcripts are redone, like at any new drain.
+            if (host.transcriptFingerprint(cfgRead) != fingerprint) { lastLap = null; continue }
             if (!host.readerReachable(models)) break
             var modelUnavailable = false
             var powerPaused = false
@@ -146,7 +167,7 @@ internal class QueueRunner(
                 RunRegistry.queueItem(id)
                 host.updateNotification(ctx.getString(R.string.svc_processing_queue, entry.title ?: SessionLibrary.defaultTitle(ctx, entry.createdAt), ProcessingQueue.size(ctx)))
                 try {
-                    val task = host.reader.ReadTask(TranscriptionService.QUEUE_GEN, host.outputConverter(cfgAll), withTitle = true, entry = entry)
+                    val task = host.reader.ReadTask(TranscriptionService.QUEUE_GEN, host.outputConverter(cfgRead), withTitle = true, entry = entry)
                     task.complete(utterances)
                     runCatching { host.reader.awaitRead(host.reader.submitRead(task)) }
                         .onFailure {

@@ -23,12 +23,17 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import studio.primeminutes.core.config.ConfigStore
+import studio.primeminutes.core.config.TranscriptionConfig
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
 import studio.primeminutes.core.models.DownloadFailure
 import studio.primeminutes.core.models.DownloadFailureReason
+import studio.primeminutes.core.models.DownloadPlan
+import studio.primeminutes.core.models.LlmRegistry
 import studio.primeminutes.core.models.ModelManager
+import studio.primeminutes.core.models.ModelPrefetch
 import java.io.File
 import java.util.Collections
 
@@ -107,6 +112,109 @@ class QueueRunnerTest {
         assertTrue(ProcessingQueue.ids(ctx).isEmpty())
         assertTrue(host.failedItems.isEmpty())
         assertDrainNudged()
+    }
+
+    @Test fun theDrainWaitsForThePrefetchInsteadOfFetchingTheSameModels() = runBlocking {
+        val item = capture(2.0)
+        ProcessingQueue.enqueue(ctx, listOf(item.id))
+        val go = kotlinx.coroutines.CompletableDeferred<Unit>()
+        ModelPrefetch.resetForTest()
+        try {
+            ModelPrefetch.startQueue = { _, _ -> }
+            ModelPrefetch.askStep = { _, _ -> }
+            ModelPrefetch.speechFetch = { _, _, _, _ -> go.await() }
+            ModelPrefetch.start(ctx, DownloadPlan.Pending(100L, 0L), 480, LlmRegistry.byId("prime6-v2-rc2"))
+            val host = host()
+            val w = worker(host)
+            val run = drain(host)
+            delay(1_500)
+            assertEquals("nothing runs before the models are in", 0, host.enginesCreated)
+            assertTrue(run.isActive)
+            go.complete(Unit)
+            withTimeout(20_000) { run.await() }
+            w.job.cancel()
+            assertEquals(listOf(item.id), w.read)
+        } finally { ModelPrefetch.resetForTest() }
+    }
+
+    private fun phoneWith(gib: Double) = org.robolectric.Shadows.shadowOf(ctx.getSystemService(android.app.ActivityManager::class.java))
+        .setMemoryInfo(android.app.ActivityManager.MemoryInfo().apply { totalMem = (gib * (1L shl 30)).toLong() })
+
+    /** One queued meeting, transcribed; [duringAsr] is what the prefetch does meanwhile. */
+    private fun drainWhile(duringAsr: () -> Unit): Pair<SessionLibrary.Entry, List<String>> = runBlocking {
+        val item = capture(2.0)
+        ProcessingQueue.enqueue(ctx, listOf(item.id))
+        ModelPrefetch.resetForTest()
+        try {
+            ModelPrefetch.startQueue = { _, _ -> }
+            ModelPrefetch.askStep = { _, _ -> }
+            val host = host()
+            host.onEnsureModels = duringAsr
+            val w = worker(host)
+            withTimeout(20_000) { drain(host).await() }
+            w.job.cancel()
+            item to w.read.toList()
+        } finally { ModelPrefetch.resetForTest() }
+    }
+
+    /** Below the RAM gate there is no reader: pass 2 (which saves the transcript) waits for no download. */
+    @Test fun aPhoneWithoutTheSummarizerWaitsForNoReader() {
+        phoneWith(4.0)
+        val (item, read) = drainWhile {
+            ModelPrefetch.speechFetch = { _, _, _, _ -> kotlinx.coroutines.awaitCancellation() }
+            ModelPrefetch.start(ctx, DownloadPlan.Pending(100L, 0L), 480, LlmRegistry.byId("prime6-v2-rc2"))
+        }
+        assertEquals(listOf(item.id), read)
+    }
+
+    /** Pass 1 can last hours: what was chosen meanwhile counts for the notes, even with no download to wait for. */
+    @Test fun settingsChangedDuringPassOneCountWithoutAnyWait() {
+        phoneWith(4.0)
+        val before = ConfigStore.load(ctx)
+        try {
+            val (item, read) = drainWhile { ConfigStore.save(ctx, before.copy(speakerDelaySec = 27)) }
+            assertEquals(listOf(item.id), read)
+            assertEquals(27, TranscriptionConfig.Holder.config.speakerDelaySec)
+        } finally { ConfigStore.save(ctx, before) }
+    }
+
+    /** Only the speech model could be had: the transcript is kept, the meeting waits for its notes. */
+    @Test fun aReaderThatIsGoneKeepsTheTranscriptAndTheMeetingQueued() {
+        phoneWith(8.0)
+        val (item, read) = drainWhile {
+            ModelPrefetch.readerFetch = { _, _, _, _ -> throw ModelManager.ModelNotFound("gone") }
+            runBlocking { ModelPrefetch.start(ctx, DownloadPlan.Pending(0L, 100L), ConfigStore.load(ctx).asrLatencyMs, LlmRegistry.byId("prime6-v2-rc2"))!!.join() }
+        }
+        assertTrue("no second download by the queue", read.isEmpty())
+        assertEquals(listOf(item.id), ProcessingQueue.ids(ctx))
+        assertNotNull(SessionLibrary.peekPendingTranscript(item))
+    }
+
+    @Test fun settingsChangedDuringTheWaitCountAndTheNoticeGoes() = runBlocking {
+        val item = capture(2.0)
+        ProcessingQueue.enqueue(ctx, listOf(item.id))
+        val before = ConfigStore.load(ctx)
+        val go = kotlinx.coroutines.CompletableDeferred<Unit>()
+        QueueStarter.refused(ctx, modelsIn = true)
+        val shade = org.robolectric.Shadows.shadowOf(ctx.getSystemService(android.app.NotificationManager::class.java))
+        assertNotNull(shade.getNotification(4211))
+        ModelPrefetch.resetForTest()
+        try {
+            ModelPrefetch.startQueue = { _, _ -> }
+            ModelPrefetch.askStep = { _, _ -> }
+            ModelPrefetch.speechFetch = { _, _, _, _ -> go.await() }
+            ModelPrefetch.start(ctx, DownloadPlan.Pending(100L, 0L), 480, LlmRegistry.byId("prime6-v2-rc2"))
+            val host = host()
+            val w = worker(host)
+            val run = drain(host)
+            delay(500)
+            assertNull(shade.getNotification(4211))
+            ConfigStore.save(ctx, before.copy(speakerDelaySec = 27))
+            go.complete(Unit)
+            withTimeout(20_000) { run.await() }
+            w.job.cancel()
+            assertEquals(27, TranscriptionConfig.Holder.config.speakerDelaySec)
+        } finally { ModelPrefetch.resetForTest(); ConfigStore.save(ctx, before) }
     }
 
     @Test fun aFailedItemIsDroppedAndTheQueueGoesOn() = runBlocking {

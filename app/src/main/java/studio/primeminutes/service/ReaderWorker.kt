@@ -154,6 +154,9 @@ internal class ReaderWorker(private val host: Host) {
 
     fun readerBusy(): Boolean = synchronized(readLock) { readTasks.isNotEmpty() }
 
+    /** The library meetings this worker still has to finish. */
+    fun heldEntries(): List<SessionLibrary.Entry> = synchronized(readLock) { readTasks.mapNotNull { it.entry } }
+
     /** Publish the held tasks' generations to [RunRegistry] (call under [readLock], after a change). */
     private fun publishTasks() = RunRegistry.readerTasks(readTasks.map { it.gen })
 

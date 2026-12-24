@@ -117,6 +117,8 @@ data class SessionState(
     /** The line whose chip was tapped: only that one turns into the name field. */
     val editingSpeakerLine: Int = -1,
     val editingTitle: Boolean = false,
+    /** What the title editor opened with (the entry's provisional name for an untitled meeting). */
+    val titleStart: String? = null,
     val editingSummary: Boolean = false,
     val editingActions: Boolean = false,
     // --- Cover / export / open. ---

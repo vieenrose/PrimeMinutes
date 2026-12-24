@@ -32,6 +32,21 @@ internal fun stringlessContext(base: Context): Context = object : android.conten
     override fun getApplicationContext(): Context = this
 }
 
+/** A service whose foreground Android refuses for some types, as for the microphone from the background, or for
+ *  data sync once the day's budget is used up. */
+@org.robolectric.annotation.Implements(android.app.Service::class)
+class PickyForeground : org.robolectric.shadows.ShadowService() {
+    val refused: MutableSet<Int> = java.util.Collections.synchronizedSet(HashSet())
+    /** The types it became foreground with, in order. */
+    val types: MutableList<Int> = Collections.synchronizedList(ArrayList())
+    @org.robolectric.annotation.Implementation
+    public override fun startForeground(id: Int, notification: android.app.Notification?, foregroundServiceType: Int) {
+        if (foregroundServiceType in refused) throw IllegalStateException("foreground type $foregroundServiceType refused")
+        super.startForeground(id, notification, foregroundServiceType)
+        types += foregroundServiceType
+    }
+}
+
 /** A [ReaderWorker] that queues tasks but never reads them: its loop is launched on a dead scope. */
 internal fun inertReader(ctx: Context) = ReaderWorker(object : ReaderWorker.Host {
     override val context = ctx
@@ -106,7 +121,12 @@ internal class FakePipelineHost(
     override fun updateNotification(text: String) {}
     val storageNotices: MutableList<String> = Collections.synchronizedList(ArrayList())
     override fun notifyCaptureStorage(text: String) { storageNotices += text }
-    override fun startForegroundTyped(recording: Boolean, text: String) { foreground += recording }
+    /** Android refuses the data-sync foreground (the day's budget is used up). */
+    @Volatile var refuseProcessing = false
+    override fun startForegroundTyped(recording: Boolean, text: String): Boolean {
+        foreground += recording
+        return recording || !refuseProcessing
+    }
     override fun transcriptFingerprint(cfg: TranscriptionConfig) = FP
     override fun outputConverter(cfg: TranscriptionConfig): OpenCcConverter? = null
     override fun transcriptConverter(): OpenCcConverter? = null

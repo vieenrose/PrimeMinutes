@@ -185,7 +185,7 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
             val dir = src?.let(env::entryDirOf)
             // A stop already asked of this recording: its capture is winding down.
             val stopping = jobs.captureStop?.takeIf { recording && it.gen == gen }
-            s = s.copy(
+            s = SessionReducer.editTitle(s, null).copy(
                 sessionGen = gen, running = true, transcriptReady = false, progress = 0f,
                 status = strings.str(if (recording && stopping == null) R.string.status_recording else R.string.status_starting),
                 audioUri = src, libraryDir = dir, recordingRun = recording || dir != null,
@@ -411,7 +411,7 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
     fun saveTitle(t: String) = update { SessionReducer.saveTitle(it, t) }
     fun saveSummary(t: String) = update { SessionReducer.saveSummary(it, t) }
     fun saveActions(t: String) = update { SessionReducer.saveActions(it, t) }
-    fun editTitle(on: Boolean) = update { it.copy(editingTitle = on) }
+    fun editTitle(start: String?) = update { SessionReducer.editTitle(it, start) }
     fun editSummary(on: Boolean) = update { it.copy(editingSummary = on) }
     fun editActions(on: Boolean) = update { it.copy(editingActions = on) }
 
@@ -705,6 +705,7 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
             is SessionEffect.QueueAgentApply -> queueAgent.apply(e.event)
             is SessionEffect.EnqueueAndStart -> viewModelScope.launch {
                 withContext(Dispatchers.IO) { ProcessingQueue.enqueue(ctx, e.ids) }
+                studio.primeminutes.service.RunRegistry.queueStopped = false   // asked for by the user
                 // Starting the drain supersedes the single service job: fine for library-backed runs
                 // (their audio is saved) but it would DESTROY a foreground import's progress — so only
                 // enqueue then; the service resumes the queue when the import completes.
