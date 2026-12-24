@@ -92,6 +92,8 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         const val EXTRA_QUEUE_ON_SAVE = "queue_on_save"
         /** ACTION_PROCESS_QUEUE: do nothing when any run is active (see [QueueStarter]). */
         const val EXTRA_ONLY_IF_IDLE = "only_if_idle"
+        /** With [EXTRA_ONLY_IF_IDLE]: the models are in, so a refused start is worth a notice. */
+        const val EXTRA_MODELS_IN = "models_in"
 
         /** The recording notification's "Stop & save": like the screen's and the widget's, it queues the
          *  talk, so a silent one gets its confirming pass. */
@@ -243,8 +245,8 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         override suspend fun emitEvent(e: TranscriptEvent) = this@TranscriptionService.emitEvent(e)
         override fun updateNotification(text: String) = this@TranscriptionService.updateNotification(text)
         override fun notifyCaptureStorage(text: String) = this@TranscriptionService.notifyCapture(text)
-        override fun startForegroundTyped(recording: Boolean, text: String) =
-            this@TranscriptionService.startForegroundTyped(recording, text)
+        // A refusal (the day's dataSync time is used up) must not fail a run whose service is already up.
+        override fun startForegroundTyped(recording: Boolean, text: String) { enterForeground(recording) { text } }
         override fun transcriptFingerprint(cfg: TranscriptionConfig) = this@TranscriptionService.transcriptFingerprint(cfg)
         override fun outputConverter(cfg: TranscriptionConfig) = this@TranscriptionService.outputConverter(cfg)
         override fun transcriptConverter() = this@TranscriptionService.transcriptConverter()
@@ -395,10 +397,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         if (!micOk) {
             // Arrived through startForegroundService(): be foreground (not as a microphone) before bowing out.
             runCatching { startForegroundTyped(recording = false, text = getString(R.string.svc_preparing)) }
-            if (!pipelineBusy() && !reader.readerBusy() && activeExports == 0) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf(lastStartId)
-            }
+            stopIfIdle()
             studio.primeminutes.entry.RecordEntry.refresh(this)
             // Start it from the app instead (its record button asks for the mic when needed). The
             // system may refuse to bring the app forward from here; the tile then opens it itself.
@@ -444,6 +443,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
     override fun onTimeout(startId: Int, fgsType: Int) {
         reader.abortAll()
         pipelineJob?.cancel()
+        RunRegistry.takeQueueWanted()   // the items stay queued, but nothing restarts them from here
         notifyPaused()
         RunRegistry.pipelineEnded()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -542,7 +542,12 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
                 // the item stays queued and paused with its transcript, and Resume reads it again
                 // without redoing ASR. A finished recording being read keeps going (stopAbortsRead).
                 reader.readCurrent?.takeIf { stopAbortsRead(it.gen, it.entry != null, queueStop = false) }?.let(reader::abortRead)
-                if (RunRegistry.queueDraining) reader.abortQueueRead()
+                if (RunRegistry.queueDraining) {
+                    // The user's word on the queue: models arriving later do not restart it.
+                    RunRegistry.queueStopped = true
+                    RunRegistry.takeQueueWanted()
+                    reader.abortQueueRead()
+                }
                 // CANCEL, THEN WAIT, THEN STOP. `cancel()` only REQUESTS cancellation and returns
                 // immediately; calling stopSelf() straight after destroyed the service — and with it
                 // lifecycleScope — before the cancelled pipeline coroutine was ever scheduled again,
@@ -631,13 +636,35 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         // Only while that run is really alive: a stopped run whose job never finished unwinding left
         // these flags up, and every later "Process now" was ignored — the row stayed "Queued".
         // A start nobody asked for on screen (QueueStarter) gives way to any run, an import included.
-        val yields = RunRegistry.queueDraining || RunRegistry.recordingJobActive ||
-            intent?.getBooleanExtra(EXTRA_ONLY_IF_IDLE, false) == true
+        val onlyIfIdle = intent?.getBooleanExtra(EXTRA_ONLY_IF_IDLE, false) == true
+        if (processQueue && !onlyIfIdle) RunRegistry.queueStopped = false   // the user wants the queue again
+        val yields = RunRegistry.queueDraining || RunRegistry.recordingJobActive || onlyIfIdle
         if (processQueue && yields && pipelineJob?.isActive == true) {
+            // That run may be past its last look at the queue: its teardown takes this request.
+            RunRegistry.wantQueue()
             satisfyForegroundContract()
             return START_NOT_STICKY
         }
-        if (processQueue) QueueStarter.clearNotice(this)
+        // Stopped by the user while this start was on its way.
+        if (processQueue && onlyIfIdle && RunRegistry.queueStopped) {
+            satisfyForegroundContract()
+            stopIfIdle()
+            return START_NOT_STICKY
+        }
+        // Before anything is touched: Android may refuse (started from the background, or the day's dataSync
+        // time used up on Android 15+). Whatever runs goes on; a queue start leaves its meetings queued.
+        if (enterForeground(recording) { getString(R.string.svc_preparing) }.isFailure) {
+            if (processQueue) QueueStarter.refused(this, modelsIn = intent?.getBooleanExtra(EXTRA_MODELS_IN, false) == true)
+            else {
+                if (summarizeOnly) pendingSummarize.take(intent)
+                // The screen that started it must not stay "in progress".
+                events.tryEmit((intent?.getIntExtra(EXTRA_RUN_GEN, UNTAGGED) ?: UNTAGGED) to
+                    TranscriptEvent.Failed(getString(if (recording) R.string.mic_capture_failed else R.string.svc_paused_time_limit)))
+            }
+            stopIfIdle()
+            return START_NOT_STICKY
+        }
+        if (processQueue) RunRegistry.takeQueueWanted()   // this drain is what was asked for
         recordingPipeline.resetStopFlags()
         val previousJob = pipelineJob
         // A foreground import / Resume superseded by this start (not stopped by the user): its meeting
@@ -655,7 +682,6 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         // shared Holder from its own thread, and without a per-run snapshot it could clobber the
         // config the UI just staged for this run. The job re-asserts the snapshot after the join.
         val cfgSnapshot = TranscriptionConfig.Holder.config
-        startForegroundTyped(recording, getString(R.string.svc_preparing))
         val uri = intent?.getStringExtra(EXTRA_AUDIO_URI)
         // The re-summarize request rides pendingSummarize (Binder-limit safe), under this intent's ticket.
         val summarizeReq = if (summarizeOnly) pendingSummarize.take(intent) else null
@@ -749,7 +775,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
                     val r = !processQueue && pipelineJob === job && job?.isCancelled == false &&
                         ProcessingQueue.size(this@TranscriptionService) > 0
                     // The resumed drain must be guarded like a plain one — flag flips on MAIN.
-                    if (r) RunRegistry.queueResumed()
+                    if (r) { RunRegistry.queueStopped = false; RunRegistry.queueResumed(); micOver() }
                     r
                 }
                 if (resumeQueue) {
@@ -766,10 +792,12 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
                         // export — the last export's own tail stops it. stopSelf(lastStartId): a stop
                         // must never bring the service down under a newer, already-accepted start.
                         // …and for the AI notes worker, which outlives runs: it stops the service itself.
-                        if (activeExports == 0 && !reader.readerBusy()) {
-                            stopForeground(STOP_FOREGROUND_REMOVE)
-                            stopSelf(lastStartId)
-                        }
+                        micOver()
+                        // A queue start asked for while this run was ending (see QueueStarter): it is ours to do.
+                        if (RunRegistry.takeQueueWanted() && !RunRegistry.queueStopped && ProcessingQueue.size(this@TranscriptionService) > 0)
+                            onStartCommand(Intent(this@TranscriptionService, TranscriptionService::class.java)
+                                .setAction(ACTION_PROCESS_QUEUE).putExtra(EXTRA_ONLY_IF_IDLE, true), 0, lastStartId)
+                        else stopIfIdle()
                     }
                 }
             }
@@ -822,7 +850,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
     private fun runImportDownload() {
         val dl = studio.primeminutes.online.ImportDownloads
         if (dl.job?.isActive == true) { dl.resumeNow(); satisfyForegroundContract(); return }
-        startForegroundTyped(recording = notifRecording, getString(R.string.dl_downloading))
+        enterForeground(notifRecording) { getString(R.string.dl_downloading) }
         activeExports++
         dl.job = lifecycleScope.launch(Dispatchers.IO) {
             try {
@@ -942,7 +970,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
      * IO job under the shared foreground, so quitting the app can't stop the rebuild midway.
      */
     private fun runPersist(req: PersistRequest) {
-        startForegroundTyped(recording = notifRecording, getString(R.string.exporting))
+        enterForeground(notifRecording) { getString(R.string.exporting) }   // refused: the save still goes on
         activeExports++
         lifecycleScope.launch(Dispatchers.IO) {
             // One rebuild of an entry at a time: a finished re-summarize's own save and the
@@ -973,7 +1001,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         // Preserve the current foreground-service TYPE: an export during a live recording must not
         // swap MICROPHONE for DATA_SYNC — Android would cut the mic once the app backgrounds,
         // silencing the rest of the capture.
-        startForegroundTyped(recording = notifRecording, getString(R.string.exporting))
+        enterForeground(notifRecording) { getString(R.string.exporting) }
         activeExports++
         lifecycleScope.launch(Dispatchers.IO) {
             val done = runCatching {
@@ -1181,7 +1209,34 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
 
     /** Start/refresh the FGS with the right type: microphone while recording, else data-sync. */
     private fun startForegroundTyped(recording: Boolean, text: String) {
+        val wasRecording = notifRecording
+        try { goForeground(recording, text) } catch (t: Throwable) { notifRecording = wasRecording; throw t }
         acquireWakeLock()   // keep the CPU awake for this run even if the screen turns off
+    }
+
+    /** [startForegroundTyped] where Android may refuse it (from the background, or the day's dataSync time
+     *  used up): logged, and the caller decides. No wake lock is taken then. */
+    private fun enterForeground(recording: Boolean, text: () -> String): Result<Unit> =
+        runCatching { startForegroundTyped(recording, text()) }
+            .onFailure { Log.w(STOP_TAG, "foreground refused (recording=$recording)", it) }
+
+    /** Nothing of this service runs any more: it goes. */
+    private fun stopIfIdle() {
+        if (pipelineBusy() || reader.readerBusy() || activeExports > 0) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(lastStartId)
+    }
+
+    /** A recording is over, however it ended: what goes on in this service does not hold the microphone. */
+    private fun micOver() {
+        if (!notifRecording) return
+        notifRecording = false
+        notifSince = 0L
+        if (RunRegistry.queueDraining || reader.readerBusy() || activeExports > 0)
+            enterForeground(recording = false) { getString(R.string.svc_processing) }
+    }
+
+    private fun goForeground(recording: Boolean, text: String) {
         if (notifSince == 0L || recording != notifRecording) notifSince = System.currentTimeMillis()
         notifPct = -1
         notifRecording = recording
@@ -1229,7 +1284,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
      * (same FGS type + last-shown text) so a running job's live progress isn't disturbed.
      */
     private fun satisfyForegroundContract() {
-        startForegroundTyped(recording = notifRecording, text = notifText.ifEmpty { getString(R.string.exporting) })
+        enterForeground(notifRecording) { notifText.ifEmpty { getString(R.string.exporting) } }
     }
 
     private fun buildNotification(text: String): Notification {

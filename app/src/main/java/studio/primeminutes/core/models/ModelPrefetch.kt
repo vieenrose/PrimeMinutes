@@ -70,20 +70,28 @@ object ModelPrefetch {
     /** The speech engine or the reader is being fetched (false again before the Ask model chained after them). */
     private val fetching = MutableStateFlow(false)
     /**
-     * The queue drain waits here for the running prefetch instead of fetching the same files itself. True: go on
-     * (models in, nothing being fetched, or it failed for good). False: the user cancelled it, or it is paused
-     * with no network the user agreed to; the drain ends, and starts again when the models are in.
+     * The queue drain waits here for the prefetch instead of fetching the same files itself. True: go on (models
+     * in, or there is nothing to prefetch). False: it is paused (whatever the network says: the drain must not
+     * keep the service up for it), the user cancelled it, or it failed for good; the drain ends, and is started
+     * again when the download goes on or the models are in.
      */
     suspend fun awaitModels(context: Context, ready: () -> Boolean): Boolean {
+        if (ready()) return true
+        if (failedForGood()) return false
+        // At app start the queue can be here before the prefetch has looked at the files: let it decide first.
+        if (!fetching.value) maybeStart(context)?.join()
         var waited = false
         while (fetching.value) {
             if (ready()) return true
             waited = true
-            if (_status.value?.paused == true && !mayDownload(context)) return false
+            if (_status.value?.paused == true) return false
             kotlinx.coroutines.withTimeoutOrNull(1_000) { fetching.first { !it } }
         }
-        return !(waited && cancelledThisRun)
+        if (ready()) return true
+        return !failedForGood() && !(waited && cancelledThisRun)
     }
+    /** The speech engine or the reader cannot be had (gone, disk full): the error card says so, with Retry. */
+    private fun failedForGood() = _error.value != null && !errorIsAsk
     /** Wakes a paused prefetch: network back, the app back in front, or the Resume button. */
     private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     /** Resume button (and app/network events): a paused prefetch tries again now. */
@@ -138,12 +146,13 @@ object ModelPrefetch {
     }
 
     /** Starts the background prefetch when the user's consent covers the current network. [userAsked]:
-     *  the user just agreed (download prompt), which lifts an earlier Cancel. */
-    fun maybeStart(context: Context, userAsked: Boolean = false) {
+     *  the user just agreed (download prompt), which lifts an earlier Cancel. The job returned ends once it is
+     *  decided whether to fetch, not with the fetch; null after a Cancel. */
+    fun maybeStart(context: Context, userAsked: Boolean = false): Job? {
         val app = context.applicationContext
         if (userAsked) cancelledThisRun = false
-        if (cancelledThisRun) return
-        scope.launch {
+        if (cancelledThisRun) return null
+        return scope.launch {
             // One reading of the choices: the sizes announced and the files fetched are the same models.
             val cfg = ConfigStore.load(app)
             val asrMs = cfg.asrLatencyMs
@@ -181,25 +190,34 @@ object ModelPrefetch {
             var last = 0f
             var attempt = 0
             var asrDone = p.speechBytes <= 0
-            // Meetings already wait: the drain starts now, while the app is on screen and may start it.
-            startQueue(app, false)
+            // A drain that gave up while it was paused starts again once bytes come in, not at every new try.
+            var resumed = false
+            // The first report of a try is only what is already on disk.
+            var onDisk: Float? = null
+            fun moving(f: Float) {
+                if (!resumed) return
+                val from = onDisk
+                if (from == null) onDisk = f else if (f != from) { resumed = false; kickQueue(app, false) }
+            }
             try {
+                // Meetings already wait: the drain starts now, while the app is on screen and may start it.
+                kickQueue(app, false)
                 // A lost network, the phone asleep, a server hiccup: the prefetch PAUSES (the card says so, with
                 // Resume) and continues from the partial files when the network is back, the app returns, Resume
                 // is tapped, or after a backoff. Only Cancel or a permanent error (gone, disk full) ends it.
                 while (true) {
                     try {
                         if (!asrDone) {
-                            speechFetch(mm, asrMs, p.speechBytes) { f -> part(run, "asr", f); last = agg.update("asr", f).first; report(run, last, p.total) }
+                            speechFetch(mm, asrMs, p.speechBytes) { f -> moving(f); part(run, "asr", f); last = agg.update("asr", f).first; report(run, last, p.total) }
                             agg.end("asr"); asrDone = true; part(run, "asr", 1f)
                         }
                         if (p.readerBytes > 0) {
-                            readerFetch(mm, llm, p.readerBytes) { f -> part(run, "llm", f); last = agg.update("llm", f).first; report(run, last, p.total) }
+                            readerFetch(mm, llm, p.readerBytes) { f -> moving(f); part(run, "llm", f); last = agg.update("llm", f).first; report(run, last, p.total) }
                             agg.end("llm")
                         }
                         Log.i(TAG, "prefetch done")
                         runs.ifCurrent(run) { fetching.value = false }
-                        startQueue(app, true)
+                        kickQueue(app, true)
                         askStep(app, run)
                         break
                     } catch (e: kotlinx.coroutines.CancellationException) {
@@ -209,7 +227,9 @@ object ModelPrefetch {
                             Log.w(TAG, "prefetch stopped: ${e.message}")
                             fail(run, e, ask = false)
                             runs.ifCurrent(run) { fetching.value = false }
-                            if (asrDone && p.speechBytes > 0) startQueue(app, true)   // transcribing needs no reader
+                            // Transcribing needs no reader: the transcript is kept with the meeting, which stays
+                            // queued for its notes. Not "the models are ready": the error card says what is missing.
+                            if (asrDone && p.speechBytes > 0) kickQueue(app, false)
                             askStep(app, run)   // the Ask fetch this run cancelled is not lost with it
                             break
                         }
@@ -224,7 +244,7 @@ object ModelPrefetch {
                         } while (!mayDownload(app))
                         report(run, last, p.total)
                         Log.i(TAG, "prefetch resumes")
-                        startQueue(app, false)   // a drain that gave up while it was paused
+                        resumed = true; onDisk = null
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -312,6 +332,10 @@ object ModelPrefetch {
     private val defaultStartQueue: (Context, Boolean) -> Unit =
         { app, modelsIn -> studio.primeminutes.service.QueueStarter.start(app, modelsIn) }
     internal var startQueue = defaultStartQueue
+    /** The queue's start is no reason for the download to stop. */
+    private fun kickQueue(app: Context, modelsIn: Boolean) {
+        runCatching { startQueue(app, modelsIn) }.onFailure { Log.w(TAG, "could not start the queue", it) }
+    }
 
     internal suspend fun resetForTest() {
         cancel()

@@ -99,6 +99,19 @@ object RunRegistry {
     val exportsInFlight: Int get() = _jobs.value.exportsInFlight
     val busy: Boolean get() = _jobs.value.busy
 
+    // --- The queue start asked for without the UI ([QueueStarter]) ---
+
+    private val queueWanted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** A queue start was asked for. Whoever takes it starts the drain: the asker, or the run that is ending. */
+    fun wantQueue() = queueWanted.set(true)
+
+    /** Takes that request, if there is one: exactly one caller gets it. */
+    fun takeQueueWanted(): Boolean = queueWanted.getAndSet(false)
+
+    /** The user stopped the queue: nothing restarts it by itself until the user starts something again. */
+    @Volatile var queueStopped = false
+
     // --- Publishing (the service and its reader worker) ---
 
     /** A start command is about to launch a new job: it supersedes whatever ran before. */
@@ -252,6 +265,7 @@ object RunRegistry {
     /** Tests only: a clean registry. */
     internal fun resetForTest() {
         _jobs.value = Jobs()
+        queueWanted.set(false); queueStopped = false
         synchronized(eventLock) {
             seq = 0; logs.clear(); queueLog = ArrayList(); queueLogItem = null; highestGen = -1
         }

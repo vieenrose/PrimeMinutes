@@ -64,10 +64,13 @@ class ServiceTeardownTest {
                     started.complete(Unit)
                     try { kotlinx.coroutines.awaitCancellation() } catch (_: Throwable) {}
                     val tail: suspend () -> Unit = { withContext(NonCancellable + main) { tornDown = true } }
+                    // The first hop lasts a moment, like the real one behind a busy main thread: one that is
+                    // over before its caller even suspends comes back without the cancellation check.
+                    val first: suspend () -> Unit = { withContext(NonCancellable + main) { kotlinx.coroutines.delay(50) } }
                     if (withFinally) {
-                        try { withContext(NonCancellable + main) { } } finally { tail() }
+                        try { first() } finally { tail() }
                     } else {
-                        withContext(NonCancellable + main) { }
+                        first()
                         tail()
                     }
                 }

@@ -22,17 +22,28 @@ internal object QueueStarter {
     private const val NOTICE_ID = 4211
 
     fun start(context: Context, modelsIn: Boolean) {
-        // Whatever runs goes on with the queue at its end; the service checks again on its main thread.
-        if (RunRegistry.pipelineActive || ProcessingQueue.size(context) == 0) return
+        if (RunRegistry.queueStopped || ProcessingQueue.size(context) == 0) return
+        // Asked first, checked after: a run that is ending either still counts as active here, and its teardown
+        // takes the request, or it is over and the request is ours. Never lost, never started twice.
+        RunRegistry.wantQueue()
+        if (RunRegistry.pipelineActive || !RunRegistry.takeQueueWanted()) return
         try {
             startService(context, Intent(context, TranscriptionService::class.java)
                 .setAction(TranscriptionService.ACTION_PROCESS_QUEUE)
-                .putExtra(TranscriptionService.EXTRA_ONLY_IF_IDLE, true))
+                .putExtra(TranscriptionService.EXTRA_ONLY_IF_IDLE, true)
+                .putExtra(TranscriptionService.EXTRA_MODELS_IN, modelsIn))
             Log.i(TAG, "queue started without the UI (models in: $modelsIn)")
         } catch (e: IllegalStateException) {   // ForegroundServiceStartNotAllowedException (API 31+)
-            Log.w(TAG, "queue start refused from the background (models in: $modelsIn)")
-            if (modelsIn) postOpenAppNotice(context, NOTICE_ID, context.getString(R.string.svc_models_ready_open))
+            refused(context, modelsIn)
+        } catch (e: SecurityException) {
+            refused(context, modelsIn)
         }
+    }
+
+    /** Android refused the start, here or once in the service: the meetings stay queued. */
+    fun refused(context: Context, modelsIn: Boolean) {
+        Log.w(TAG, "queue start refused (models in: $modelsIn)")
+        if (modelsIn) postOpenAppNotice(context, NOTICE_ID, context.getString(R.string.svc_models_ready_open))
     }
 
     /** The queue runs: the "open the app" notification has nothing left to say. */

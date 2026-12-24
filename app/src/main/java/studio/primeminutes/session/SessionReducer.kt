@@ -114,7 +114,7 @@ object SessionReducer {
             utterances = emptyList(), speakerNames = emptyMap(), editingIndex = -1, editingSpeakerId = null,
             liveStable = 0, carry = null,
             sessionModels = null,   // a new run is made with the current settings
-            editingTitle = false, editingSummary = false, editingActions = false,
+            editingTitle = false, titleStart = null, editingSummary = false, editingActions = false,
             // Every non-recording run through here SUPERSEDES the service job, so a backgrounded
             // capture is genuinely over; beginRecording re-sets isRecording right after.
             isRecording = false, micLevel = 0f,
@@ -293,7 +293,7 @@ object SessionReducer {
         s = s.copy(
             utterances = s.queueUtterances.ifEmpty { pendingTranscript.orEmpty() },
             speakerNames = emptyMap(), editingIndex = -1, editingSpeakerId = null,
-            editingTitle = false, editingSummary = false, editingActions = false,
+            editingTitle = false, titleStart = null, editingSummary = false, editingActions = false,
             title = s.queueTitle, summary = s.queueSummary, actionItems = null, meetingNotes = null,
             searchActive = false, searchQuery = "",
             coverEnabled = true, coverBitmap = null, coverFromSession = false, lastSaveUri = null,
@@ -319,7 +319,7 @@ object SessionReducer {
         emit(SessionEffect.ShowPaused)
         s = s.copy(
             utterances = emptyList(), speakerNames = emptyMap(), editingIndex = -1, editingSpeakerId = null,
-            editingTitle = false, editingSummary = false, editingActions = false,
+            editingTitle = false, titleStart = null, editingSummary = false, editingActions = false,
             title = entry.title, summary = null, actionItems = null, meetingNotes = null,
             searchActive = false, searchQuery = "",
             coverEnabled = true, coverBitmap = null, coverFromSession = false, lastSaveUri = null,
@@ -480,7 +480,7 @@ object SessionReducer {
             meetingNotes = null,
         )
         if (regenerateTitle) s = s.copy(title = null, titleEdited = false)
-        s = s.copy(running = true, progress = 0f, status = str(R.string.status_starting))   // transcript persists
+        s = editTitle(s, null).copy(running = true, progress = 0f, status = str(R.string.status_starting))   // transcript persists
         emit(SessionEffect.StartSummarize(
             studio.primeminutes.core.llm.TranscriptFormat.format(s.utterances, s.speakerNames.mapValues { it.value.name }),
             withTitle = regenerateTitle, gen = s.sessionGen, save = save,
@@ -645,8 +645,12 @@ object SessionReducer {
     fun titleToEdit(s: SessionState, entryName: String?): String? =
         if (s.running) null else s.title?.takeIf { it.isNotBlank() } ?: entryName
 
+    /** Opens the title editor with [start] in it; null closes it. */
+    fun editTitle(s: SessionState, start: String?): SessionState = s.copy(editingTitle = start != null, titleStart = start)
+
     fun saveTitle(s: SessionState, title: String) =
-        s.copy(title = title, editingTitle = false, titleEdited = true, editSeq = s.editSeq + 1, sessionDirty = true)
+        if (title.isBlank()) editTitle(s, null)   // no name typed: the meeting keeps the one it has
+        else editTitle(s, null).copy(title = title, titleEdited = true, editSeq = s.editSeq + 1, sessionDirty = true)
 
     fun saveSummary(s: SessionState, summary: String) =
         if (summary == s.summary) s.copy(editingSummary = false)

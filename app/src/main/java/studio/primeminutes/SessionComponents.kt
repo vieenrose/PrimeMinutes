@@ -315,12 +315,12 @@ internal fun TranscriptPipelineNote(asr: String, diarization: String) {
 @Composable
 internal fun TitleCard(
     title: String, llm: String, isEditing: Boolean,
-    onBeginEdit: () -> Unit, onSave: (String) -> Unit, onCancel: () -> Unit,
+    onBeginEdit: () -> Unit, onSave: (String) -> Unit, onCancel: () -> Unit, onText: (String) -> Unit = {},
 ) {
     val pal = LocalPrimeMinutesPalette.current
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         if (isEditing) {
-            UtteranceTextEditor(initial = title, onSave = onSave, onCancel = onCancel, minLines = 1)
+            UtteranceTextEditor(initial = title, onSave = onSave, onCancel = onCancel, minLines = 1, onText = onText)
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1003,14 +1003,14 @@ internal fun TranscriptSpeakerChip(label: String, speaker: Int, playing: Boolean
 private const val INLINE_CHIP = "speakerChip"
 
 @Composable
-internal fun UtteranceTextEditor(initial: String, onSave: (String) -> Unit, onCancel: () -> Unit, minLines: Int = 2) {
+internal fun UtteranceTextEditor(initial: String, onSave: (String) -> Unit, onCancel: () -> Unit, minLines: Int = 2, onText: (String) -> Unit = {}) {
     var text by remember(initial) { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Column(Modifier.fillMaxWidth().padding(top = Spacing.xs)) {
         OutlinedTextField(
             value = text,
-            onValueChange = { text = it },
+            onValueChange = { text = it; onText(it) },
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
             textStyle = MaterialTheme.typography.bodyMedium,
             colors = primeMinutesTextFieldColors(),

@@ -59,6 +59,18 @@ class SessionReducerTest {
         assertNull("still running", SessionReducer.titleToEdit(s0.copy(title = "Budget", running = true), "x"))
     }
 
+    @Test fun aRunThatStartsClosesTheTitleEditorAndABlankNameChangesNothing() {
+        val editing = SessionReducer.editTitle(s0.copy(title = null), "Recording 24 Dec")
+        assertTrue(editing.editingTitle); assertEquals("Recording 24 Dec", editing.titleStart)
+        val run = SessionReducer.launchAudio(editing, env, entryUri("20261014-175615")).state
+        assertFalse(run.editingTitle); assertNull(run.titleStart)
+        val blank = SessionReducer.saveTitle(editing, "  ")
+        assertFalse(blank.editingTitle)
+        assertNull(blank.title); assertFalse(blank.titleEdited); assertFalse(blank.sessionDirty)
+        val saved = SessionReducer.saveTitle(editing, "Budget")
+        assertEquals("Budget", saved.title); assertFalse(saved.editingTitle); assertNull(saved.titleStart)
+    }
+
     @Test fun launchingALibraryCaptureBindsItsEntry() {
         val n = SessionReducer.launchAudio(s0, env, entryUri("20261014-175615"))
         assertEquals(File(root, "20261014-175615"), n.state.libraryDir)

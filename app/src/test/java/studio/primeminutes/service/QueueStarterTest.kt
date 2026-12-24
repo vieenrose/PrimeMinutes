@@ -63,6 +63,25 @@ class QueueStarterTest {
         assertEquals(1, notices())
         QueueStarter.clearNotice(ctx)
         assertEquals(0, notices())
+        QueueStarter.startService = { _, _ -> throw SecurityException("no") }
+        QueueStarter.start(ctx, modelsIn = true)
+        assertEquals(1, notices())
+    }
+
+    @Test fun aStartAskedForBesideARunIsKeptForItsTeardown() {
+        ProcessingQueue.enqueue(ctx, listOf("a"))
+        RunRegistry.runStarting(recording = false, queue = true)
+        RunRegistry.pipelineStarted(RunRegistry.Run(RunRegistry.Kind.QUEUE, TranscriptionService.QUEUE_GEN, null, 1L))
+        QueueStarter.start(ctx, modelsIn = true)
+        assertTrue(started.isEmpty())
+        assertTrue(RunRegistry.takeQueueWanted())
+    }
+
+    @Test fun modelsArrivingDoNotRestartAQueueTheUserStopped() {
+        ProcessingQueue.enqueue(ctx, listOf("a"))
+        RunRegistry.queueStopped = true
+        QueueStarter.start(ctx, modelsIn = true)
+        assertTrue(started.isEmpty())
     }
 
     /** The app reopened (or an import begun) between the check above and the service's main thread. */
