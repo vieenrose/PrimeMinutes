@@ -43,6 +43,10 @@ import Foundation
         run(2, 50); run(2, 600)
         check(shown, [100, 400, 450, 450, 1_000], "never back, ends at 100 %")
         check(DownloadPlan.withinRun(600, of: 1_200, planned: 1_000), 500, "a lender that failed: scaled")
+        // The same, then a pause once the 200 bytes that were to be lent are fetched: the bar goes on, never freezes.
+        var lost = DownloadPlan.RunProgress(planned: 1_000)
+        check([lost.at(100, of: 1_200), lost.at(600, of: 1_200)], [83, 500], "a lender that failed: scaled to the planned bytes")
+        check([lost.at(0, of: 600), lost.at(60, of: 600), lost.at(600, of: 600)], [500, 550, 1_000], "resumed after it: goes on from the same place")
         var pg = DownloadPlan.PromptGate()
         check(pg.mayAutoPrompt(.unset, both), true, "first launch asks")
         check(pg.mayAutoPrompt(.unset, both), false, "no second prompt while one shows")

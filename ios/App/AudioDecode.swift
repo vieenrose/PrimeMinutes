@@ -154,6 +154,16 @@ enum MediaImport {
         return nil
     }
 
+    /// `attempt` until it gives something. A failure while the app was `interrupted` (iOS took the background time back)
+    /// says nothing about the file: it is tried again once `foreground` returns. Any other failure is final (nil).
+    @MainActor static func retrying<T>(interrupted: @MainActor () -> Bool, foreground: @MainActor () async -> Void, _ attempt: @MainActor () async -> T?) async -> T? {
+        while true {
+            if let done = await attempt() { return done }
+            guard interrupted() else { return nil }
+            await foreground()
+        }
+    }
+
     /// The audio of any file with an audio track as AAC in an MPEG-4 container at `dest`
     /// (AVAssetExportPresetAppleM4A). `progress` gets 0…1; a cancelled Task cancels the encode and returns false,
     /// and a failed encode leaves nothing at `dest`.

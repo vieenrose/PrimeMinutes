@@ -49,6 +49,17 @@ enum DownloadPlan {
         if remaining > planned { return Int64(Double(min(done, remaining)) / Double(remaining) * Double(planned)) }
         return min(planned, planned - remaining + done)
     }
+    /// One model's progress across the pauses of a prefetch. When a lent file failed its check, the runs have more to
+    /// fetch than planned; `need` keeps that size, so a run resumed after the pause goes on from where the bar stood.
+    struct RunProgress: Equatable {
+        let planned: Int64
+        private var need: Int64 = 0
+        init(planned: Int64) { self.planned = planned }
+        mutating func at(_ done: Int64, of remaining: Int64) -> Int64 {
+            need = max(need, remaining, planned)
+            return withinRun(withinRun(done, of: remaining, planned: need), of: need, planned: planned)
+        }
+    }
     static func pending(speechReady: Bool, speechBytes: Int64, readerReady: Bool, readerBytes: Int64, replacedReady: Bool = false,
                         speechStandIn: Bool = false) -> Pending {
         Pending(speechBytes: speechReady ? 0 : speechBytes, readerBytes: readerReady ? 0 : readerBytes, readerUpgrade: !readerReady && replacedReady,

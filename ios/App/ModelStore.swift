@@ -592,8 +592,10 @@ final class Chunked: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 /// short download completes and a long one gets its `.part` written up to the suspension.
 @MainActor final class BackgroundGrace {
     private var id = UIBackgroundTaskIdentifier.invalid
+    /// iOS took the time back before `end()`: the app was about to be suspended in the middle of the work.
+    private(set) var expired = false
     init(_ name: String) {
-        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in MainActor.assumeIsolated { self?.end() } }   // called on the main thread
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in MainActor.assumeIsolated { self?.expired = true; self?.end() } }   // called on the main thread
     }
     func end() { if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid } }
 }

@@ -42,7 +42,7 @@ enum StatusLog { static func add(_ s: String) {} }
         guard w.status == .completed else { throw w.error! }
     }
 
-    static func main() async throws {
+    @MainActor static func main() async throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("media-import-\(UUID().uuidString)")
         let sources = dir.appendingPathComponent("sources"), staging = dir.appendingPathComponent("staging")
@@ -75,6 +75,16 @@ enum StatusLog { static func add(_ s: String) {} }
         try Data([1, 2, 3]).write(to: staging.appendingPathComponent("broken.ogg"))
         let broken = await MediaImport.prepare("broken.ogg", in: staging)
         check(broken == nil && staged().isEmpty, "unreadable file: refused, staging empty")
+
+        // The background time ran out during the first two attempts (the export fails): both are tried again in front.
+        var tries = 0, waits = 0, cut = true
+        let late = await MediaImport.retrying(interrupted: { cut }, foreground: { waits += 1; if waits == 2 { cut = false } }) { () -> String? in
+            tries += 1; return tries == 3 ? "ok" : nil }
+        check(late == "ok" && tries == 3 && waits == 2, "interrupted import: tried again, got \(late ?? "nil") after \(tries)")
+        // A bad file fails once in front: no second try, no endless "importing".
+        tries = 0; waits = 0
+        let bad = await MediaImport.retrying(interrupted: { false }, foreground: { waits += 1 }) { () -> String? in tries += 1; return nil }
+        check(bad == nil && tries == 1 && waits == 0, "failure in front: final")
 
         if failures > 0 { print("media-import: \(failures) failed"); exit(1) }
         print("media-import: all passed")
