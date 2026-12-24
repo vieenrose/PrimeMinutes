@@ -241,7 +241,10 @@ object ModelPrefetch {
         askMutex.withLock {
             if (ready()) return
             // The card turns to Ask alone: the total announced is Ask's.
-            runs.ifCurrent(run) { synchronized(parts) { parts.clear(); parts["ask"] = Part("ask", bytes, 0f) } }
+            runs.ifCurrent(run) {
+                if (errorIsAsk) _error.value = null   // a retry under way does not show the last failure
+                synchronized(parts) { parts.clear(); parts["ask"] = Part("ask", bytes, 0f) }
+            }
             report(run, 0f, bytes)
             try {
                 fetch { f -> part(run, "ask", f); report(run, f, bytes) }

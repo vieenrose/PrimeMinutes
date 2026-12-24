@@ -8,5 +8,6 @@
 - A meeting open on screen reloads its transcript when the background queue finishes it.
 - Large-text layouts take both the system font scale and the in-app text size into account.
 - English: "1 speaker" instead of "1 speakers".
+- Editing a meeting opened after an older one no longer saves the older meeting's AI notes into its file (and so no longer shares them).
 
 Summary and speech models are unchanged. Install the APK over the existing app; meetings and models are kept.

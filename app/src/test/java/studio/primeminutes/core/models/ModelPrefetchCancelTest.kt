@@ -91,6 +91,15 @@ class ModelPrefetchCancelTest {
         assertEquals(listOf("asr"), ModelPrefetch.status.value!!.parts.map { it.kind })
     }
 
+    @Test fun anAskRetryDoesNotShowTheLastFailureWhileItDownloads() = runBlocking {
+        ModelPrefetch.startAsk { run -> ModelPrefetch.fetchAsk(50L, run) { _ -> throw java.io.IOException("drop") } }!!.join()
+        assertNotNull(ModelPrefetch.error.value)
+        val started = CompletableDeferred<Unit>()
+        startWaitingAsk(started)
+        withTimeout(5_000) { started.await() }
+        assertNull(ModelPrefetch.error.value)
+    }
+
     @Test fun aPermanentFailureStillChainsTheAskFetchItCancelled() = runBlocking {
         ModelPrefetch.speechFetch = { _, _, _, _ -> throw ModelManager.ModelNotFound("gone") }
         ModelPrefetch.askStep = { _, run -> ModelPrefetch.fetchAsk(50L, run) { _ -> throw java.io.IOException("ask") } }

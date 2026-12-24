@@ -54,6 +54,66 @@ class ReloadKeepsSavedDataTest {
         return e
     }
 
+    /** Opening a meeting, running its effects in order as the ViewModel does; returns the state and the saves. */
+    private fun open(
+        state: SessionState, env: SessionEnv, agent: studio.primeminutes.ui.AgentUiState, e: SessionLibrary.Entry,
+    ): Pair<SessionState, List<Pair<String, String?>>> = runBlocking {
+        val o = OpenedSession(Uri.fromFile(e.sessionFile), PrimeMinutesSession.peek(e.sessionFile)!!, null, null, null)
+        val next = SessionReducer.sessionOpened(state, env, o)
+        val saves = mutableListOf<Pair<String, String?>>()
+        next.effects.forEach {
+            when (it) {
+                is SessionEffect.AgentReset -> agent.reset()
+                is SessionEffect.AgentRestore -> agent.restore(it.journal)
+                is SessionEffect.Persist -> saves += it.entryId to (it.notes ?: agent.journalText())
+                else -> {}
+            }
+        }
+        next.state to saves
+    }
+
+    private fun meeting(n: String?) = entry(SessionLibrary.Content(
+        listOf(TranscriptEvent.Utterance(0, "hello", 0.0, 1.5, 0)), emptyMap(),
+        "sum", null, "Weekly", n, "asr", "backend", "llm",
+    ))
+
+    /** What the ViewModel would write for an edit of the open meeting. */
+    private fun editedNotes(state: SessionState, env: SessionEnv, agent: studio.primeminutes.ui.AgentUiState): String? {
+        val p = SessionReducer.persistEdits(SessionReducer.saveLineText(state, 0, "hello there"), env)
+            .effects.filterIsInstance<SessionEffect.Persist>().single()
+        return p.notes ?: agent.journalText()
+    }
+
+    @Test fun anotherMeetingNeverGetsTheJournalOfThePreviousOne() {
+        val journal = "{\"v4\":\"journal\"}"
+        val a = meeting(journal)
+        val b = meeting(null)
+        val c = meeting(notes)
+        val env = SessionEnv(strings, SessionLibrary.root(ctx))
+        val agent = studio.primeminutes.ui.AgentUiState()
+        val s0 = SessionReducer.initial(TranscriptionConfig(), strings)
+
+        val (onA, _) = open(s0, env, agent, a)
+        val (onB, _) = open(onA, env, agent, b)
+        assertEquals(null, editedNotes(onB, env, agent))
+        val (onC, _) = open(onA, env, agent, c)
+        assertEquals(null, agent.journalText())
+        assertEquals(notes, editedNotes(onC, env, agent))
+    }
+
+    /** An edit of A not yet saved when B opens is saved then, with A's journal. */
+    @Test fun anUnsavedEditKeepsItsJournalWhenAnotherMeetingOpens() {
+        val journal = "{\"v4\":\"journal\"}"
+        val a = meeting(journal)
+        val b = meeting(null)
+        val env = SessionEnv(strings, SessionLibrary.root(ctx))
+        val agent = studio.primeminutes.ui.AgentUiState()
+        val (onA, _) = open(SessionReducer.initial(TranscriptionConfig(), strings), env, agent, a)
+        val (onB, saves) = open(SessionReducer.saveLineText(onA, 0, "hello there"), env, agent, b)
+        assertEquals(listOf(a.id to journal), saves)
+        assertEquals(b.id, onB.libraryDir?.name)
+    }
+
     @Test fun reloadEditSaveReopen() = runBlocking {
         val e = entry(SessionLibrary.Content(
             listOf(TranscriptEvent.Utterance(0, "hello", 0.0, 1.5, 0)), emptyMap(),

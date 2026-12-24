@@ -341,7 +341,9 @@ object SessionReducer {
         val title = o.metaTitle ?: loaded.title
         // Restore the structured sections, or clear them: the PREVIOUS session's must not stay.
         val notes = loaded.notes?.let { MeetingNotes.parse(it) }
-        // Or the AI notes journal: rebuild the notes card.
+        // Or the AI notes journal: rebuild the notes card. Reset first: a save falls back to the journal
+        // held by the agent, which must never be the previous meeting's.
+        emit(SessionEffect.AgentReset(whole = null))
         if (notes == null) loaded.notes?.let { emit(SessionEffect.AgentRestore(it)) }
         s = s.copy(
             utterances = loaded.utterances, speakerNames = loaded.speakerNames,
@@ -382,6 +384,7 @@ object SessionReducer {
 
     /** A session file was read: show it (it replaces whatever was open). */
     fun sessionOpened(state: SessionState, env: SessionEnv, o: OpenedSession): Next = tx(state, env) {
+        persist()   // the open meeting's last edit, while the agent still holds its journal
         emit(SessionEffect.ShowPaused)
         restore(o)
         s = s.copy(
