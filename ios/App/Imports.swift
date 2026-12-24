@@ -234,13 +234,21 @@ import AVFoundation
         let j = Job(audio: UUID().uuidString + "." + SessionFile.storedExtension(url.pathExtension))
         let before = screen.status; screen.status = L("status_importing")   // Android: a long share (big file, cloud provider) shows progress
         Task {
+            var j = j
+            let name = j.audio
             let ok = await Task.detached {
                 ImportStaging.prepare()
-                return Self.reading(url) { (try? FileManager.default.copyItem(at: $0, to: ImportStaging.url(j.audio))) != nil } ?? false
+                return Self.reading(url) { (try? FileManager.default.copyItem(at: $0, to: ImportStaging.url(name))) != nil } ?? false
             }.value
+            if ok, plain, (try? AVAudioFile(forReading: ImportStaging.url(name))) == nil {
+                // A QuickTime video (.mov) is read by neither the decoder nor the player: keep its audio track only.
+                let audio = UUID().uuidString + ".m4a"
+                if await SessionFile.encodeM4A(ImportStaging.url(name), to: ImportStaging.url(audio)) { ImportStaging.discard(name); j.audio = audio }
+            }
             if screen.status == L("status_importing") { screen.status = before }
             guard ok else { screen.status = L("import_failed"); return }
-            await serial.run { await self.imported(url, j, plain: plain) }
+            let job = j
+            await serial.run { await self.imported(url, job, plain: plain) }
         }
     }
     private func imported(_ url: URL, _ j: Job, plain: Bool) async {
