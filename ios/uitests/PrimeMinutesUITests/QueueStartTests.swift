@@ -77,15 +77,6 @@ import XCTest
         XCTAssertEqual(f.passes, 1); XCTAssertFalse(f.gate.running)
     }
 
-    func testTheUsersStopBeatsTheSystemYieldInEitherOrder() {
-        var a = StopReason()
-        XCTAssertTrue(a.system(alreadyStopping: false)); a.user(); XCTAssertFalse(a.take())
-        var b = StopReason()
-        b.user(); XCTAssertFalse(b.system(alreadyStopping: true)); XCTAssertFalse(b.take())
-        var c = StopReason()
-        XCTAssertTrue(c.system(alreadyStopping: false)); XCTAssertTrue(c.take()); XCTAssertFalse(c.take())
-    }
-
     /// Wi-Fi only on mobile data: a pending import is still taken into the queue, nothing downloads.
     func testWifiOnlyKeepsAPendingImport() {
         var imported = 0
