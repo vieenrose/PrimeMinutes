@@ -21,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import studio.primeminutes.core.events.TranscriptEvent
+import studio.primeminutes.core.library.Bookmarks
 import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
 import java.io.File
@@ -71,6 +72,22 @@ class SupersedeRequeueTest {
         assertEquals(listOf(waiting.id), ProcessingQueue.ids(ctx))
         assertFalse("gone meanwhile", SupersedeRequeue.requeueUnread(ctx, Uri.fromFile(copy).toString()))
         assertFalse(SupersedeRequeue.requeueUnread(ctx, null))
+    }
+
+    /** A capture recovered after a kill that could not join the library, then superseded: still a recording, of its day. */
+    @Test fun aRecoveredCaptureIsQueuedAsTheRecordingItIs() {
+        val began = 1_760_000_000_000L
+        val wav = testWav(File(File(ctx.filesDir, "audio"), "recording_$began.wav"), 3.0)
+        Bookmarks.save(Bookmarks.sidecar(wav), listOf(1.5))
+        assertTrue(SupersedeRequeue.requeueUnread(ctx, Uri.fromFile(wav).toString()))
+        assertFalse(wav.exists())
+        val e = SessionLibrary.list(ctx).single()
+        assertEquals(began, e.captureStart)
+        assertEquals(studio.primeminutes.core.library.Provenance.RECORDING, e.source?.kind)
+        assertEquals(3, e.durationSec)
+        assertEquals("its marks came along", listOf(1.5), Bookmarks.of(e.dir))
+        assertTrue("its audio needs no decoding", e.wavFile.exists())
+        assertEquals(listOf(e.id), ProcessingQueue.ids(ctx))
     }
 
     /**

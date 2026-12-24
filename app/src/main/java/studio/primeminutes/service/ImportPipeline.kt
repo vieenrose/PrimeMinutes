@@ -201,7 +201,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
                 send(block.copyOfRange(from, len))
             }
             decodedAll.set(true)
-            inFlight.decoded = true
+            inFlight.decodedToEnd(wav)
             srcFile?.let { SessionLibrary.clearDecodeStrike(ctx, it) }
         }.flowOn(Dispatchers.IO)
 
@@ -251,7 +251,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
             // that stopped being true the moment this wrapper itself became suspend.
             val len = if (wav.exists()) wav.length() else -1L
             Log.i("primeminutes-promote", "promoteImport foreground=$foreground existing=${existing?.id} " +
-                "entry=${entry?.id} wavExists=${wav.exists()} wavLen=$len min=${WavIo.HEADER + WavIo.SAMPLE_RATE * 2L}")
+                "entry=${entry?.id} wavExists=${wav.exists()} wavLen=$len")
             if (!foreground || existing != null || entry != null) return@withContext
             // Shared one-shot with the stop handler: on a normal finish this saves, and after an
             // abort it is already done and returns null (harmlessly) — whoever gets there first.

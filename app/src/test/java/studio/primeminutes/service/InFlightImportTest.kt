@@ -41,6 +41,39 @@ class InFlightImportTest {
         assertTrue(promoted.isEmpty())
     }
 
+    /** Into a meeting of the library, a whole source counts however short; a prefix or an empty decode does not. */
+    @Test fun aShortSourceIsSavedIntoItsMeetingOnceWhole() {
+        val src = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "shared_${System.nanoTime()}").apply { writeBytes(ByteArray(1000)) }
+        val item = SessionLibrary.promoteImport(ctx, src, "M")!!
+        state = InFlightImport { _, _ -> null }
+        state.begin(growing(1), 1, null, item)
+        assertNull("not decoded to its end", state.save("stop"))
+        assertTrue(SessionLibrary.importSource(item) != null)
+        state.decodedToEnd(state.wav!!)
+        assertEquals(item.id, state.save("pipeline")!!.id)
+        assertTrue(item.wavFile.exists())
+    }
+
+    /** A first second of a long meeting, stopped: [then] happens, and it must still not replace the meeting's source. */
+    private fun aFirstSecondNeverReplacesTheSource(probed: Int = 3600, then: (File) -> Unit) {
+        val src = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "shared_${System.nanoTime()}").apply { writeBytes(ByteArray(1000)) }
+        val item = SessionLibrary.promoteImport(ctx, src, "M")!!
+        val wav = growing(1)
+        state.begin(wav, probed, null, item)
+        assertNull(state.save("stop"))
+        then(wav)
+        assertNull(state.bankOnStop())
+        assertTrue(!item.wavFile.exists()); assertEquals(1000L, SessionLibrary.importSource(item)!!.length())
+    }
+    @Test fun theEndOfAnotherDecodeDoesNotCountForAStoppedImport() =
+        aFirstSecondNeverReplacesTheSource(probed = 0) { state.decodedToEnd(growing(5)) }
+    @Test fun aSourceThatEndsLongBeforeItsLengthIsKept() = aFirstSecondNeverReplacesTheSource { state.decodedToEnd(it) }
+    @Test fun nothingOfAnImportIsLeftOnceItsAsrIsOver() = aFirstSecondNeverReplacesTheSource {
+        state.decodedToEnd(it)
+        state.endAsr {}
+        assertNull(state.wav); assertNull(state.into); assertNull(state.source); assertTrue(!state.decoded)
+    }
+
     @Test fun bankedOnceAtWhatIsOnDisk() {
         val wav = growing(3)
         state.begin(wav, 600)                  // the source is 10 min, 3 s were decoded
