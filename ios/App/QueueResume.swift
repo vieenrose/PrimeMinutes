@@ -156,25 +156,87 @@ enum ModelsReadyPlan {
     }
 }
 
-/// The speech model, once its files are here. A stop asked for during the download wins: nothing is loaded for a run
-/// that ends at its first chunk.
+/// What keeps the queue from starting by itself between two passes, and what is said meanwhile.
+/// - A low battery, until the charger is back.
+/// - A Cancel (the end of a continued task): until the user starts the queue or a processing window opens, or until the
+///   app comes back from the background. Closing Notification Center (inactive, then active) is not coming back.
+struct QueueHold {
+    private(set) var battery = false, cancelled = false
+    private var away = false
+    mutating func batteryLow() { battery = true }
+    /// True when the low battery had paused the queue.
+    mutating func charged() -> Bool { defer { battery = false }; return battery }
+    mutating func cancel() { cancelled = true }
+    /// The queue is started, whoever asked: nothing holds it any more.
+    mutating func started() { cancelled = false }
+    mutating func wentAway() { away = true }
+    mutating func cameToFront() { if away { cancelled = false }; away = false }
+    /// The status of a job that was stopped and stays queued.
+    var keptStatus: String { battery ? "queue_paused_battery" : "status_stopped" }
+    /// Whether a continued task that ends shows its bar full: not when the queue is only paused.
+    func showsDone(expired: Bool) -> Bool { !expired && !battery }
+}
+
+/// Waits for `work`, but not after a stop: nil then, and the task `work` runs in is cancelled. What must go on without the
+/// waiter (a download) runs in a task of its own.
+enum StopWait {
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var used = false
+        var taken: Bool { lock.lock(); defer { lock.unlock() }; return used }
+        func take() -> Bool { lock.lock(); defer { lock.unlock() }; defer { used = true }; return !used }
+    }
+    static func value<T>(stopped: @escaping () -> Bool, _ work: @escaping () async -> T) async -> T? {
+        await withCheckedContinuation { (c: CheckedContinuation<T?, Never>) in
+            let once = Once()
+            let task = Task { let v = await work(); if once.take() { c.resume(returning: v) } }
+            Task {
+                while !once.taken {
+                    if stopped() { if once.take() { task.cancel(); c.resume(returning: nil) }; return }
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+            }
+        }
+    }
+}
+
+/// The downloads a run asked for, each in a task of its own: a run that stops leaves it going (cancelled, a transfer loses
+/// what it has not handed over yet), and the next run joins it instead of starting a second one on the same file.
+@MainActor final class RunDownloads {
+    private var running: [String: Task<Void, Error>] = [:], watchers: [String: UUID] = [:]
+    /// A run waits for it: its progress is worth a status line.
+    func watched(_ key: String) -> Bool { watchers[key] != nil }
+    func join(_ key: String, _ work: @escaping @Sendable () async throws -> Void) async throws {
+        let me = UUID(); watchers[key] = me
+        defer { leave(key, me) }
+        let task = running[key] ?? Task { defer { running[key] = nil }; try await work() }
+        running[key] = task
+        try await withTaskCancellationHandler { try await task.value } onCancel: { Task { @MainActor in self.leave(key, me) } }
+    }
+    private func leave(_ key: String, _ who: UUID) { if watchers[key] == who { watchers[key] = nil } }
+}
+
+/// The speech model, once its files are here. A stop asked for during the download wins, without waiting for its end:
+/// nothing is loaded for a run that ends at its first chunk.
 enum SpeechLoad<Engine> {
     case loaded(Engine), failed, stopped
-    static func run(download: () async -> Bool, stopped: () -> Bool, load: () -> Engine?) async -> Self {
-        let ready = await download()
+    static func run(download: @escaping () async -> Bool, stopped: @escaping () -> Bool, load: () -> Engine?) async -> Self {
+        let ready = await StopWait.value(stopped: stopped, download) ?? false
         if stopped() { return .stopped }
         guard ready, let engine = load() else { return .failed }
         return .loaded(engine)
     }
 }
 
-/// The notes model's files, waited for or downloaded when missing. A stop starts neither, and wins over a failed download.
+/// The notes model's files, waited for or downloaded when missing. A stop starts neither, does not wait for
+/// their end, and wins over a failed download.
 enum NotesDownload {
     case ready, stopped, failed(Error)
-    static func run(missing: () async -> Bool, stopped: () -> Bool, wait: () async -> Void, fetch: () async throws -> Void) async -> Self {
-        if await missing(), !stopped() { await wait() }
+    static func run(missing: () async -> Bool, stopped: @escaping () -> Bool, wait: @escaping () async -> Void, fetch: @escaping () async throws -> Void) async -> Self {
+        if await missing(), !stopped() { await StopWait.value(stopped: stopped, wait) }
         if await missing(), !stopped() {
-            do { try await fetch() } catch { return stopped() ? .stopped : .failed(error) }
+            let failure = await StopWait.value(stopped: stopped) { () -> Error? in do { try await fetch(); return nil } catch { return error } }
+            if let error = failure ?? nil { return stopped() ? .stopped : .failed(error) }
         }
         return stopped() ? .stopped : .ready
     }
@@ -244,9 +306,11 @@ final class ExpirySignal: @unchecked Sendable {
         return processing.remove(id) == nil
     }
     /// Its expiry stops the queue, unless a continued task covers it or the app is in front: this window then goes alone.
+    /// With the queue already stopping it goes when that is done, like the others waiting for it: let go now, they would
+    /// ask for a start too early to be heard.
     func processingExpired<Q: WindowedQueue>(_ id: String, _ q: Q) {
         processing.remove(id)
-        if continued.isEmpty, !q.appState.front { q.yieldToSystem() } else { q.letWindowsGo() }
+        if continued.isEmpty, !q.appState.front { q.yieldToSystem() } else if !q.yielding { q.letWindowsGo() }
     }
     /// A continued task's: follows the queue until it is done, a newer task has started, or this one expired (true), which
     /// cancels the Swift task this runs in. `tick` shows the progress and waits.

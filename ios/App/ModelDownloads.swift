@@ -302,6 +302,19 @@ import Network
         if speechOnly { _ = await prefetchSpeech?.value } else { await prefetchTask?.value }
     }
 
+    /// What runs download for themselves, when the prefetch did not. `cancelPrefetch` does not touch it, nor a Stop.
+    private let runDownloads = RunDownloads()
+    /// Only while a run waits: after a Stop the status line is not this download's.
+    private func runStatus(_ key: String, _ text: String?) { if let text, runDownloads.watched(key) { screen.status = text } }
+    /// The notes model, for the run that needs it now.
+    func fetchForRun(_ m: ReaderModel) async throws {
+        try await runDownloads.join(m.id) {
+            try await self.fetch(m, "reader", onPause: { self.runStatus(m.id, $0 ? L("download_paused") : nil) }) { d, t in
+                Task { @MainActor in self.runStatus(m.id, L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t))) }
+            }
+        }
+    }
+
     func downloadSpeech() async -> Bool {
         if Dev.env["VOX_BASE"] != nil { return true }
         // A stand-in (another latency, the pre-variant recognizer, the f190 diarizer) runs while the chosen files are
@@ -309,9 +322,16 @@ import Network
         if Self.speechRunnable { if !Self.speechTargetReady { maybePrefetch() }; return true }
         await awaitPrefetch(speechOnly: true)
         if Self.speechRunnable { return true }
+        guard !Task.isCancelled else { return false }   // the run stopped during the prefetch: it starts no download
         do {
-            try await fetch(.speech, "speech", onPause: { self.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_speech", SizeFormat.bytes(d), SizeFormat.bytes(t)) } }
-            try await fetch(Prefs.asrTarget, "recognizer", onPause: { self.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_speech", SizeFormat.bytes(d), SizeFormat.bytes(t)) } }
+            let asr = Prefs.asrTarget, key = "speech \(asr.id)"
+            try await runDownloads.join(key) {
+                for (m, name) in [(ReaderModel.speech, "speech"), (asr, "recognizer")] {
+                    try await self.fetch(m, name, onPause: { self.runStatus(key, $0 ? L("download_paused") : nil) }) { d, t in
+                        Task { @MainActor in self.runStatus(key, L("download_speech", SizeFormat.bytes(d), SizeFormat.bytes(t))) }
+                    }
+                }
+            }
             return true
         } catch { failed("download_failed", error) { Task { if await self.downloadSpeech() { self.onReady?() } } }; return false }
     }

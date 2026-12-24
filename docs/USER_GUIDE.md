@@ -397,7 +397,7 @@ iPhone 17e，Prime4。搜尋在輸入時先比對關鍵字，一兩秒後補上�
 ## 附錄 C. 運作方式
 
 - **聽寫**：[nemo-x-asr-diarizer](https://github.com/vieenrose/nemo-x-asr-diarizer.cpp)：語音辨識（X-ASR）與語者分離（Nemotron-3）在同一條時間軸上的串流引擎，以 C 介面接到 Swift；換人的位置會對齊語者分離偵測到的起點（不重疊時）。
-- **主題摘要**：Prime6 v2（RC2，取代 Prime6‑2GB 與 Prime6‑3.5GB；只在 RAM 6 GB 以上的 iPhone 提供，4 GB 機型只轉錄），在 LiteRT 上執行（[自訂引擎](https://github.com/vieenrose/LiteRT-LM/tree/mobile-fused-attention)，`CLiteRTLM.xcframework`），停下後讀完整場逐字稿（過長時依上下文分段），寫出附 `[m:ss]` 時間引用的主題摘要與 36 字以內的標題。Prime8 仍是未發布的 scaffold（模型卡與 brief 流程已就位，但未固定版本、不提供下載），不在目前的摘要模型選項中。
+- **主題摘要**：Prime6 v2（RC2，取代 Prime6‑2GB 與 Prime6‑3.5GB；只在 RAM 6 GB 以上的 iPhone 提供，4 GB 機型只轉錄），在 LiteRT 上執行（[自訂引擎](https://github.com/vieenrose/LiteRT-LM/tree/mobile-fused-attention)，`CLiteRTLM.xcframework`），停下後讀完整場逐字稿（過長時依上下文分段），寫出附 `[m:ss]` 時間引用的主題摘要與 26 字以內的標題。Prime8 仍是未發布的 scaffold（模型卡與 brief 流程已就位，但未固定版本、不提供下載），不在目前的摘要模型選項中。
 - **搜尋與提問**：[EmbeddingGemma 2 270M](https://huggingface.co/Luigi/primeminutes-embed-litert)（LiteRT，動態 int8）把每段逐字稿與摘要轉成向量，查詢時與關鍵字比對的結果融合（RRF）；「提問」先找出最相關的兩場會議，把分數最高的段落交給提問模型作答：6 GB 以上且已下載時用 Prime4，否則用 E2B（Prime6 摘要模型僅在內部開關開啟時才用於提問）。
 - **辨識聲音**：[CAM++ zh-en](https://huggingface.co/Luigi/primeminutes-speaker-litert)（3D-Speaker）在 CPU 上執行（約 8 分鐘的會議約 3 秒），只在沒有錄音、轉錄或摘要時，且電量高於 20% 或充電中才在背景計算。
 

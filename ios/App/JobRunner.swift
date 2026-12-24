@@ -40,6 +40,7 @@ import os
     /// returns at once instead of letting the job finish and save.
     private var readerCancel: (() -> Void)?
     private let stops = QueueStops()
+    private(set) var hold = QueueHold()
     /// The queue is stopping because its window ended.
     var yielding: Bool { stops.windowOver }
     var cancelled: Bool { stops.cancelled }
@@ -50,16 +51,16 @@ import os
     private func windowEnded(cancel: Bool) {
         // Between two jobs, or while one is being opened, the pass sees it before the next `process`.
         guard isDraining, liveJob == nil else { return }
-        stops.windowEnded(cancel: cancel)
+        stops.windowEnded(cancel: cancel); if cancel { hold.cancel() }
         if activeJob != nil { StopFlag.on = true; readerCancel?() }
     }
     /// A queued job that a drain would process.
     func hasWork() async -> Bool { await queue.first(excluding: parked.union(recordingJob.map { [$0] } ?? [])) != nil }
     /// PM-25: the battery or charger changed. Under 5 % unplugged the queued job stops at its checkpoint.
-    private var batteryPaused = false
+    /// Back on power, it starts again only where the app keeps running: in the background, in the window it asked for.
     func powerChanged() {
         if Power.mustPause { if activeJob != nil && liveJob == nil { batteryPause(); stops.batteryStop(); StopFlag.on = true; readerCancel?() } }
-        else if batteryPaused { batteryPaused = false; drain() }
+        else if hold.charged(), ModelsReadyRun.shared.mayDrain { startByItself() }
     }
     func resume(_ j: Job) { guard j.corrupt != true else { return }; parked.remove(j.id); failed[j.id] = nil; startQueue() }
     /// The queue bar's "Process all": stopped (parked) jobs are released, then the queue drains (no relaunch needed).
@@ -196,7 +197,7 @@ import os
                 guard summarize, Dev.env["VOX_READER_DIR"] == nil else { return false }
                 return !(await self.downloads.store.isComplete(rm))
             }, stopped: { StopFlag.on }, wait: { await self.downloads.awaitPrefetch(speechOnly: false) }, fetch: {
-                try await self.downloads.fetch(rm, "reader", onPause: { self.downloads.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } }
+                try await self.downloads.fetchForRun(rm)
             }) {
             case .ready: break
             case .failed(let error): await MainActor.run { self.screen.status = L("download_failed", (error as? ModelStoreError)?.description ?? error.localizedDescription) }; return
@@ -516,9 +517,15 @@ import os
             var d = reached; d[id] = p; keepReached(d)
         }
     }
+    /// A start nobody asked for (the app in front, a download that ended, the charger): not after a Cancel (`QueueHold`).
+    func startByItself() { if !hold.cancelled { drain() } }
+    func wentAway() { hold.wentAway() }
+    /// Jobs the system stopped in the background go on.
+    func cameToFront() { hold.cameToFront(); startByItself() }
     /// Processes every queued job in order (also at launch: recordings cut short by a kill are picked up here).
     func drain() {
         guard liveJob == nil else { return }
+        hold.started()
         gate.start(pass: { [weak self] in await self?.drainPass() ?? false }, finished: { [weak self] in
             self?.stops.reset()
             UIApplication.shared.isIdleTimerDisabled = self?.capture?.recording == true
@@ -540,7 +547,7 @@ extension JobRunner: QueueSteps, WindowedQueue {
     var appState: AppState { Self.appState }
     var batteryLow: Bool { Power.mustPause }
     /// PM-25: stays queued, charging drains again. Suspended by then, the app needs a window to be woken.
-    func batteryPause() { batteryPaused = true; screen.status = L("queue_paused_battery"); if !appState.front { BackgroundWork.schedule() } }
+    func batteryPause() { hold.batteryLow(); screen.status = L(hold.keptStatus); if !appState.front { BackgroundWork.schedule() } }
     func letWindowsGo() { gate.releaseWaiters() }
     func nextJob() async -> Job? { await queue.first(excluding: parked.union(recordingJob.map { [$0] } ?? [])) }
     /// Its file can be read (`Opened`: how long it is), and it is shown as the active one.
@@ -580,7 +587,7 @@ extension JobRunner: QueueSteps, WindowedQueue {
         switch end {
         case .stopped: if queued { parked.insert(job.id); screen.status = L("status_stopped") }
         case .kept:
-            if queued, !recording { screen.status = L("status_stopped") }   // not its last progress; a job that starts now shows its own
+            if queued, !recording { screen.status = L(hold.keptStatus) }   // not its last progress; a job that starts now shows its own
             StatusLog.add("trace queue stopped by the system or the battery: \(job.id) \(queued ? "stays queued" : "saved")")
         // Failed run (still queued: a saved one leaves the queue): parked with its error and a Retry (Android), never
         // looped on — whatever sits ahead of it (a parked job, a promoted one).

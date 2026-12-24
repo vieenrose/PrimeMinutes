@@ -51,14 +51,18 @@ enum BackgroundWork {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshId, using: nil) { task in
             nonisolated(unsafe) let task = task
             StatusLog.add("trace sub refresh task started")
-            let work = Task { @MainActor in await BackgroundCheck.run() }
-            // Out of time: stop between two feeds (the one in flight is cancelled; nothing half-written).
-            task.expirationHandler = { StatusLog.add("trace sub refresh task expired"); work.cancel() }
-            Task { @MainActor in
-                _ = await work.value
+            // Out of time: stop between two feeds (the one in flight is cancelled; nothing half-written). Before the check has
+            // begun, the next one is asked for and the task completed in the handler itself, like the processing window.
+            let expiry = ExpirySignal()
+            WindowStart.run(setExpiration: { expire in
+                task.expirationHandler = { StatusLog.add("trace sub refresh task expired"); expiry.expire(); expire() }
+            }, work: {
+                let check = Task { @MainActor in await BackgroundCheck.run() }
+                expiry.onExpiry { check.cancel() }
+                _ = await check.value
                 scheduleRefresh()   // the next one, before saying done
-                task.setTaskCompleted(success: !work.isCancelled)
-            }
+                task.setTaskCompleted(success: !check.isCancelled)
+            }, expired: {}, missed: { submitRefresh(); task.setTaskCompleted(success: false) })
         }
     }
     /// Asks for the next refresh (about 6 h out) while the setting is on and a subscription is not paused; else
@@ -67,6 +71,9 @@ enum BackgroundWork {
         guard BackgroundCheckLogic.shouldSchedule(enabled: BackgroundCheck.enabled, subs: SubscriptionStore.shared.subs) else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: refreshId); return
         }
+        submitRefresh()
+    }
+    private static func submitRefresh() {
         let r = BGAppRefreshTaskRequest(identifier: refreshId)
         r.earliestBeginDate = Date().addingTimeInterval(BackgroundCheckLogic.interval)
         do { try BGTaskScheduler.shared.submit(r) } catch { StatusLog.add("trace sub refresh schedule failed: \(error)") }
@@ -99,7 +106,7 @@ enum BackgroundWork {
             expiry.onExpiry { follow.cancel() }
             Task { @MainActor in
                 let expired = await follow.value
-                if !expired { task.progress.completedUnitCount = 1000 }
+                if Model.shared.runner.hold.showsDone(expired: expired) { task.progress.completedUnitCount = 1000 }
                 StatusLog.add("trace continued task done")
                 await finish(task, expired: expired)
             }
@@ -148,12 +155,12 @@ enum BackgroundWork {
         grace = g; tried = false
         let step = await step()
         // Asked after the awaits: the time may have run out during them.
-        let may = ModelsReadyPlan.mayAttempt(expired: g.expired, secondsLeft: Self.secondsLeft)
-        StatusLog.add("trace models ready in the background: \(step)\(may ? "" : ", no time left")")
+        let may = !runner.hold.cancelled && ModelsReadyPlan.mayAttempt(expired: g.expired, secondsLeft: Self.secondsLeft)
+        StatusLog.add("trace models ready in the background: \(step)\(may ? "" : ", not now")")
         tried = true
         guard step == .attempt else { g.end(); grace = nil; return }
         BackgroundWork.schedule()
-        // No time for an attempt. A job already open and waiting for these files is still an attempt: it has to be stopped.
+        // No time for an attempt, or the queue was cancelled. A job already open and waiting for these files is still an attempt: it has to be stopped.
         guard may || runner.isDraining else { await settle(); g.end(); grace = nil; return }
         attempting = true
         if may { runner.drain() } else { runner.yieldToSystem() }

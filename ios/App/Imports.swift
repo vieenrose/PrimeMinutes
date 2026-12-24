@@ -110,7 +110,7 @@ import AVFoundation
                 StatusLog.add("podcast item \(j.id) downloaded")
                 // DEV (library check on a shared phone): keep the downloaded episode unprocessed, no model run.
                 if Dev.env["VOX_UNQUEUE_DL"] != nil { runner.unqueue(now); continue }
-                await runner.queue.update(now); await runner.syncQueue(); runner.drain()
+                await runner.queue.update(now); await runner.syncQueue(); runner.startByItself()
             case .failure(let e):
                 // A cancel without a delete (cannot happen today) leaves it to resume at the next launch.
                 if e is CancellationError { await runner.syncQueue(); return }
