@@ -94,6 +94,27 @@ enum ModelsReadyPlan {
     }
 }
 
+/// The speech model, once its files are here. A stop asked for during the download wins: nothing is loaded for a run
+/// that ends at its first chunk.
+enum SpeechLoad<Engine> {
+    case loaded(Engine), failed, stopped
+    static func run(download: () async -> Bool, stopped: () -> Bool, load: () -> Engine?) async -> Self {
+        let ready = await download()
+        if stopped() { return .stopped }
+        guard ready, let engine = load() else { return .failed }
+        return .loaded(engine)
+    }
+}
+
+/// A processing window's work and its expiration, both on the main actor. The work is queued before iOS can call the
+/// handler: an expiry in the first instant would otherwise close the window before it was marked open, for good.
+enum WindowStart {
+    static func run(setExpiration: (@escaping @Sendable () -> Void) -> Void, work: @escaping @MainActor @Sendable () async -> Void, expired: @escaping @MainActor @Sendable () -> Void) {
+        Task { @MainActor in await work() }
+        setExpiration { Task { @MainActor in expired() } }
+    }
+}
+
 /// A start the user asked for, and what the size prompt's answer runs.
 enum QueueStart {
     /// Models missing: the prompt first, with the drain as what agreeing runs.

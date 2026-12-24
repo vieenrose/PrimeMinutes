@@ -61,6 +61,28 @@ import Foundation
         check(ended, "does not wait for the restarted queue")
         release[1].resume(); await gate.task?.value
     }
+    /// A stop asked for while the speech model downloads: the model is not loaded.
+    static func speechLoad() async {
+        for ready in [true, false] {
+            var stop = false, loads = 0
+            let r = await SpeechLoad<Int>.run(download: { stop = true; return ready }, stopped: { stop }, load: { loads += 1; return 1 })
+            guard case .stopped = r, loads == 0 else { check(false, "stopped during the download (ready: \(ready)): nothing is loaded, no error"); return }
+        }
+        var loads = 0
+        if case .loaded(7) = await SpeechLoad<Int>.run(download: { true }, stopped: { false }, load: { 7 }) {} else { check(false, "no stop: the model is loaded") }
+        if case .failed = await SpeechLoad<Int>.run(download: { false }, stopped: { false }, load: { loads += 1; return 7 }), loads == 0 {} else { check(false, "download failed") }
+        if case .failed = await SpeechLoad<Int>.run(download: { true }, stopped: { false }, load: { nil }) {} else { check(false, "load failed") }
+    }
+    /// iOS may take a window back the moment the handler is set: it is still opened first, then closed.
+    @MainActor static func windowExpiresAtOnce() async {
+        var windows: Set<String> = [], order: [String] = []
+        // Off the main actor, as BGTaskScheduler calls it.
+        await Task.detached {
+            WindowStart.run(setExpiration: { $0() }, work: { windows.insert("w"); order.append("work") }, expired: { windows.remove("w"); order.append("expired") })
+        }.value
+        for _ in 0..<200 where order.count < 2 { try? await Task.sleep(nanoseconds: 5_000_000) }
+        check(order == ["work", "expired"] && windows.isEmpty, "an expired window is not left open: \(order)")
+    }
     static func main() async {
         let a = UUID(), b = UUID(), c = UUID(), d = UUID()
         let w = [(id: a, downloading: false), (id: b, downloading: false), (id: c, downloading: true), (id: d, downloading: false)]
@@ -74,6 +96,8 @@ import Foundation
         modelsReady()
         await attempt()
         await passEnd()
+        await speechLoad()
+        await windowExpiresAtOnce()
         print("QueueResumeTests PASS")
     }
 }

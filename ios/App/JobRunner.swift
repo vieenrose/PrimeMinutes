@@ -172,10 +172,14 @@ import os
         let marks = marks ?? BookmarkSet(job?.bookmarks ?? [])
         await Task.detached {
             let cached = resume != nil ? nil : job.flatMap { Checkpoint.load($0.id) }   // transcript done by an earlier attempt: only the reader is left
-            let speechReady = cached != nil ? true : await self.downloads.downloadSpeech()
-            guard speechReady else { await MainActor.run { self.screen.status = L("load_failed") }; return }
-            let eng = cached != nil ? nil : ModelDownloads.nemoEngine()
-            if cached == nil && eng == nil { await MainActor.run { self.screen.status = L("load_failed") }; return }
+            let eng: NemoEngine?
+            if cached != nil { eng = nil } else {
+                switch await SpeechLoad.run(download: { await self.downloads.downloadSpeech() }, stopped: { StopFlag.on }, load: { ModelDownloads.nemoEngine() }) {
+                case .loaded(let e): eng = e
+                case .failed: await MainActor.run { self.screen.status = L("load_failed") }; return
+                case .stopped: StatusLog.add("trace stop: before the speech model was loaded"); return   // `drainPass` parks or keeps the job
+                }
+            }
             let rm = Prefs.readerForLoad()
             // RC2 is the only summarizer, from the 6 GB class (owner decision 2026-12-20, no smaller fallback): below it the
             // meeting is transcribed only — nothing is downloaded nor loaded, a no-op session stands in for the lane.
@@ -186,6 +190,7 @@ import os
                 do { try await self.downloads.fetch(rm, "reader", onPause: { self.downloads.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } } }
                 catch { await MainActor.run { self.screen.status = L("download_failed", (error as? ModelStoreError)?.description ?? error.localizedDescription) }; return }
             }
+            if StopFlag.on { StatusLog.add("trace stop: before the notes model was loaded"); return }   // asked for during the wait above
             // On the few seconds after a background download, the transcript only (ModelsReadyRun): the job yields once it is saved.
             let transcriptOnly = await MainActor.run { summarize && job != nil && !live && ModelsReadyRun.shared.transcribesOnly }
             if transcriptOnly && cached != nil { await MainActor.run { self.yieldToSystem() }; return }

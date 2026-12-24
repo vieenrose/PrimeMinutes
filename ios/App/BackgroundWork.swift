@@ -18,12 +18,12 @@ enum BackgroundWork {
         #endif
         registerRefresh()
         BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
-            // Handed to the main actor below and not touched here after that (BGTask is not Sendable).
+            // Handed to the main actor below; here only its expiration handler is set (BGTask is not Sendable).
             nonisolated(unsafe) let task = task
             StatusLog.add("trace background task started")
-            // Out of time: checkpoint the running job and leave it queued (not parked), or iOS kills the app mid-run.
-            task.expirationHandler = { StatusLog.add("trace background task expired"); Task { @MainActor in windows.remove(id); Model.shared.runner.yieldToSystem() }; schedule() }
-            Task { @MainActor in
+            WindowStart.run(setExpiration: { expire in
+                task.expirationHandler = { StatusLog.add("trace background task expired"); expire(); schedule() }
+            }, work: {
                 // A background launch has no UI, so no ContentView ever built the model: use the shared one (it used to be
                 // nil here, and the task ended at once with the queue untouched).
                 let m = Model.shared; model = m
@@ -34,7 +34,10 @@ enum BackgroundWork {
                 // Expired: only the running job's stop is waited for, not a queue that goes on because the app is back in front.
                 while windows.contains(id), m.runner.isDraining { await m.runner.passEnd() }
                 await finish(task, id, expired: !windows.contains(id))
-            }
+            }, expired: {
+                // Out of time: checkpoint the running job and leave it queued (not parked), or iOS kills the app mid-run.
+                windows.remove(id); Model.shared.runner.yieldToSystem()
+            })
         }
     }
     /// Tells iOS the window is over. An expired one says so at once: the time left is iOS's, and overrunning it kills the
@@ -94,8 +97,13 @@ enum BackgroundWork {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)   // cut short by the expiration
                 }
             }
-            // The system takes the time back (user cancel, load): checkpoint the job and leave it queued.
-            task.expirationHandler = { StatusLog.add("trace continued task expired"); Task { @MainActor in windows.remove(id); Model.shared.runner.yieldToSystem(); progress.cancel() } }
+            // The system takes the time back (user cancel, load): checkpoint the job and leave it queued. A later drain,
+            // started while this task was ending, has its own task and goes on.
+            task.expirationHandler = { StatusLog.add("trace continued task expired"); Task { @MainActor in
+                windows.remove(id)
+                if Model.shared.runner.drainCount == drain { Model.shared.runner.yieldToSystem() }
+                progress.cancel()
+            } }
             Task { @MainActor in
                 await progress.value
                 let runner = Model.shared.runner, expired = !windows.contains(id)
