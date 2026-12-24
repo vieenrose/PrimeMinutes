@@ -28,7 +28,10 @@ import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
 import studio.primeminutes.core.models.DownloadFailure
 import studio.primeminutes.core.models.DownloadFailureReason
+import studio.primeminutes.core.models.DownloadPlan
+import studio.primeminutes.core.models.LlmRegistry
 import studio.primeminutes.core.models.ModelManager
+import studio.primeminutes.core.models.ModelPrefetch
 import java.io.File
 import java.util.Collections
 
@@ -107,6 +110,29 @@ class QueueRunnerTest {
         assertTrue(ProcessingQueue.ids(ctx).isEmpty())
         assertTrue(host.failedItems.isEmpty())
         assertDrainNudged()
+    }
+
+    @Test fun theDrainWaitsForThePrefetchInsteadOfFetchingTheSameModels() = runBlocking {
+        val item = capture(2.0)
+        ProcessingQueue.enqueue(ctx, listOf(item.id))
+        val go = kotlinx.coroutines.CompletableDeferred<Unit>()
+        ModelPrefetch.resetForTest()
+        try {
+            ModelPrefetch.startQueue = { _, _ -> }
+            ModelPrefetch.askStep = { _, _ -> }
+            ModelPrefetch.speechFetch = { _, _, _, _ -> go.await() }
+            ModelPrefetch.start(ctx, DownloadPlan.Pending(100L, 0L), 480, LlmRegistry.byId("prime6-v2-rc2"))
+            val host = host()
+            val w = worker(host)
+            val run = drain(host)
+            delay(1_500)
+            assertEquals("nothing runs before the models are in", 0, host.enginesCreated)
+            assertTrue(run.isActive)
+            go.complete(Unit)
+            withTimeout(20_000) { run.await() }
+            w.job.cancel()
+            assertEquals(listOf(item.id), w.read)
+        } finally { ModelPrefetch.resetForTest() }
     }
 
     @Test fun aFailedItemIsDroppedAndTheQueueGoesOn() = runBlocking {

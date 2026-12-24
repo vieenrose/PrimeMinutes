@@ -640,6 +640,11 @@ object SessionReducer {
         if (s.sessionGen == gen && !s.running && s.utterances === after && (!s.summary.isNullOrBlank() || s.actionItems != null))
             s.copy(transcriptDirty = true) else s
 
+    /** What the title editor starts from: the title, else [entryName] (the provisional name a library
+     *  meeting without a title is listed under). Null: nothing to rename (a run goes on, or no meeting). */
+    fun titleToEdit(s: SessionState, entryName: String?): String? =
+        if (s.running) null else s.title?.takeIf { it.isNotBlank() } ?: entryName
+
     fun saveTitle(s: SessionState, title: String) =
         s.copy(title = title, editingTitle = false, titleEdited = true, editSeq = s.editSeq + 1, sessionDirty = true)
 

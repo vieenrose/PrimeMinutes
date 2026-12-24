@@ -933,6 +933,7 @@
     <string name="shortcut_search_short">搜索会议</string>
     <string name="shortcut_search_long">搜索会议记录</string>
     <string name="svc_paused_battery">电量低于 5%，已暂停。充电后即可继续。</string>
+    <string name="svc_models_ready_open">模型已就绪。打开 App 即可处理等待中的会议。</string>
     <string name="bookmark_add">标记重点</string>
     <string name="bookmark_done">已标记 %1$s</string>
     <string name="bookmark_marked">已标记重点</string>

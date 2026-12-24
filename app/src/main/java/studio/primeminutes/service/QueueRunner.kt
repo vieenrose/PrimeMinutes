@@ -12,6 +12,7 @@ import studio.primeminutes.core.config.TranscriptionConfig
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
+import studio.primeminutes.core.models.ModelPrefetch
 import studio.primeminutes.core.models.isModelUnavailable
 import java.io.File
 
@@ -72,6 +73,8 @@ internal class QueueRunner(
             lastLap = ids
             // Missing models that may not be fetched now (no consent, offline): the items wait.
             val models = studio.primeminutes.core.models.ModelManager(ctx)
+            // Being fetched by the prefetch: wait for it here rather than fetch them a second time.
+            if (!ModelPrefetch.awaitModels(ctx) { models.asrReady(cfgAll.asrLatencyMs) }) break
             if (!host.speechModelReachable(models, cfgAll.asrLatencyMs)) break
 
             // --- Pass 1: ASR + diarization per item; transcript → sidecar; item stays queued. ---
@@ -132,6 +135,7 @@ internal class QueueRunner(
             // abortQueueRead): the item stays queued with its sidecar, so Resume is reader-only. ---
             val toSummarize = ProcessingQueue.ids(ctx)
             if (toSummarize.isEmpty()) continue
+            if (!ModelPrefetch.awaitModels(ctx) { models.llmReady(models.readerSpec(cfgAll.llmModelId)) }) break
             if (!host.readerReachable(models)) break
             var modelUnavailable = false
             var powerPaused = false

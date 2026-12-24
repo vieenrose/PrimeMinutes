@@ -90,6 +90,8 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         /** ACTION_STOP_RECORDING(_DEFER) from the session screen: queue the capture once it is saved
          *  (the service does it, so it happens even if that screen is gone by then). */
         const val EXTRA_QUEUE_ON_SAVE = "queue_on_save"
+        /** ACTION_PROCESS_QUEUE: do nothing when any run is active (see [QueueStarter]). */
+        const val EXTRA_ONLY_IF_IDLE = "only_if_idle"
 
         /** The recording notification's "Stop & save": like the screen's and the widget's, it queues the
          *  talk, so a silent one gets its confirming pass. */
@@ -628,10 +630,14 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         // guard cannot race them.
         // Only while that run is really alive: a stopped run whose job never finished unwinding left
         // these flags up, and every later "Process now" was ignored — the row stayed "Queued".
-        if (processQueue && (RunRegistry.queueDraining || RunRegistry.recordingJobActive) && pipelineJob?.isActive == true) {
+        // A start nobody asked for on screen (QueueStarter) gives way to any run, an import included.
+        val yields = RunRegistry.queueDraining || RunRegistry.recordingJobActive ||
+            intent?.getBooleanExtra(EXTRA_ONLY_IF_IDLE, false) == true
+        if (processQueue && yields && pipelineJob?.isActive == true) {
             satisfyForegroundContract()
             return START_NOT_STICKY
         }
+        if (processQueue) QueueStarter.clearNotice(this)
         recordingPipeline.resetStopFlags()
         val previousJob = pipelineJob
         // A foreground import / Resume superseded by this start (not stopped by the user): its meeting
