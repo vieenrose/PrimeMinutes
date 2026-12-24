@@ -23,10 +23,10 @@
 
 | | 怎麼裝 | 需求 | 掃碼 |
 |---|---|---|:---:|
-| **Android** | 到 [Releases](https://github.com/vieenrose/PrimeMinutes/releases/latest) 下載 APK，App 每天會自動檢查新版 | Android 8.0 以上；RAM 5 GB 以上（8 GB 以上最順） | <img src="docs/screenshots/qr-android.png" width="100" alt="Android 下載 QR code"> |
+| **Android** | 到 [Releases](https://github.com/vieenrose/PrimeMinutes/releases/latest) 下載 APK，App 每天會自動檢查新版 | Android 8.0 以上、約 2019 年後的處理器（ARMv8.2）；摘要需 RAM 8 GB 以上（系統回報 7 GiB） | <img src="docs/screenshots/qr-android.png" width="100" alt="Android 下載 QR code"> |
 | **iPhone** | 先裝 TestFlight，再開啟[公開測試連結](https://testflight.apple.com/join/saH9YxEA) | iOS 17.0 以上；RAM 4 GB 以上（摘要需 6 GB 以上） | <img src="docs/screenshots/qr-ios.png" width="100" alt="iOS TestFlight QR code"> |
 
-第一次開啟會先下載模型（摘要模型 Prime6 v2，約 3.7 GB，只在 RAM 6 GB 以上的機型提供；4 GB 機型只轉錄、不產生摘要；可設定只用 Wi‑Fi；開啟「向會議提問」時另載 Prime4 / E2B）。iPhone 更新由 TestFlight 負責。
+第一次開啟會先下載模型。摘要模型是 [Prime6 v2 RC2](https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/tree/main/v2-rc2)（約 3.7 GB），也是目前唯一的摘要模型，只在 Android RAM 7 GiB 以上、iPhone RAM 6 GB 以上的機型提供；較小的機型照樣轉錄，只是沒有摘要和提問。可設定只用 Wi‑Fi。開啟「向會議提問」時另外下載提問用的 E2B 模型（機型上已有 Prime4 且記憶體足夠時改用 Prime4）。iPhone 更新由 TestFlight 負責。
 
 RAM 4 GB 以上的機型（iOS 17 以上）：
 
@@ -46,14 +46,18 @@ RAM 4 GB 以上的機型（iOS 17 以上）：
 | **搜尋和提問** | **認得說話的人** | **逐字稿隨手修正** |
 | <img src="docs/screenshots/meeting-search-ask.gif" width="220" alt="搜尋與提問"> | <img src="docs/screenshots/people-voice-suggestion.png" width="220" alt="辨識聲音建議名字"> | <img src="docs/screenshots/11-transcript.png" width="220" alt="逐字稿"> |
 
-- **一鍵開始錄音**：對 Siri 說「用 Prime Minutes 錄音」，或用控制中心、鎖定畫面、動作按鈕、主畫面小工具，直接打開錄音室開錄。
 - **邊錄邊出字**：說完話大約兩秒，文字就上螢幕，還標好是誰說的。
-- **主題摘要與精簡標題**：停下後由 Prime6 讀完整場逐字稿（過長時依上下文分段讀寫），寫出附 `[m:ss]` 時間引用的主題摘要與 36 字以內的標題。
+- **一鍵開始錄音**：對 Siri 說「用 Prime Minutes 錄音」，或用控制中心、鎖定畫面、動作按鈕、主畫面小工具，直接打開錄音室開錄。
+- **沒下載模型也能錄**：先錄下來，模型下載好再轉錄。
+- **錄音中找字和提醒**：即時逐字稿可以搜尋；設定名字或關鍵字，有人提到就提醒（在手機上比對）。
+- **主題摘要與精簡標題**：停下後由 Prime6 v2 RC2 讀完整場逐字稿（過長時分段讀寫），寫出附 `[m:ss]` 出處的主題摘要與 26 字以內的標題。Android 版在錄音時就開始閱讀。
 - **摘要點了就聽原話**：每個時間點都能直接播放，播放器上方同時跳出那幾句原話，對照原本怎麼說；文字、說話者、換人位置都能修正，也能復原。
-- **搜尋和提問**：用意思找遍所有會議，直接問問題，回答會附上出處。
-- **合集**：同一個專案的會議收進一個合集（例如「尾牙籌備」），可以只針對這幾場提問；標題開頭一樣的會議，App 會主動問要不要建成合集。
+- **標記重點和聽重點**：錄音中按「標記重點」；播放時可以跳過靜音、點一位語者讓其他人變淡。
+- **搜尋和提問**：用意思找遍所有會議，直接問問題，回答會附上出處（提問的記憶體需求同摘要）。
+- **合集**：同一個專案的會議收進一個合集（例如「尾牙籌備」），可以只針對這幾場提問；相似的會議，App 會主動問要不要建成合集。
 - **認得說話的人**：名字用手機聯絡人，跨會議通用；開啟「辨識聲音」後，下次開會會建議名字（選用）。
-- **匯入和分享**：匯入音訊、影片、iCloud Drive 等雲端硬碟的檔案或 Podcast；用 AirDrop、電子郵件分享成 PDF、Word，或整場會議 `.pmin`，iPhone 和 Android 互相打得開。
+- **匯入和分享**：匯入音訊、影片、雲端硬碟的檔案或 Podcast；分享成 PDF、Word，或整場會議 `.pmin`，Android 和 iPhone 互相打得開。在其他 App 按分享，也能把音訊、影片或 `.pmin` 送進 Prime Minutes（下次打開 App 時匯入）。
+- **背景處理與即時動態**：切到背景時，iOS 26 以上會繼續處理佇列；較舊版本等系統安排的背景時段，或下次打開時接著做。錄音與摘要進度顯示在鎖定畫面和動態島。
 
 ## 隱私與離線
 
@@ -61,6 +65,12 @@ RAM 4 GB 以上的機型（iOS 17 以上）：
 - 只有下載模型和檢查 Podcast 新集數會連網；不登入帳號，也不上傳雲端。
 - 「辨識聲音」預設關閉，聲音資料不會匯出或備份，隨時可以刪除。幫別人命名前請先取得同意。
 - 匯入或分享的內容由你自己負責；Podcast 等線上內容請確認你有權轉錄，從這類來源分享時預設不附音訊。
+
+## 已知限制
+
+- 摘要有時和原話不完全一致，重要內容請點時間出處核對（[#10](https://github.com/vieenrose/PrimeMinutes/issues/10)）。
+- 摘要模型用繁體中文會議訓練和量測；英文會議的摘要以中文撰寫（[#11](https://github.com/vieenrose/PrimeMinutes/issues/11)）。
+- 下一代摘要模型 Prime8 仍在開發中。
 
 ## 相關連結
 
