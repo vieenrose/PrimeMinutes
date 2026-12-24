@@ -253,6 +253,36 @@ class ImportPipelineTest {
         ProcessingQueue.clear(ctx)
     }
 
+    /** A meeting stopped in its first second, then a Stop while the queue is on another one: the end of that other
+     *  decode must not turn the first second into the whole meeting. */
+    @Test fun aStopOnTheQueueLeavesTheMeetingStoppedBeforeItAlone() = runBlocking {
+        val audio = File(ctx.filesDir, "audio").apply { deleteRecursively(); mkdirs() }
+        val item = downloadedItem(12.0)
+        val host = FakePipelineHost(ctx, scope)   // the length of the source is not known
+        host.decodeDelayMs = 300
+        val p = ImportPipeline(host)
+        val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(SessionLibrary.importSource(item)!!).toString()) }
+        withTimeout(20_000) { while (host.decoded.isEmpty()) delay(5) }
+        delay(500)   // a block or two of 0.128 s
+        assertNull(p.inFlight.bankOnStop())
+        run.cancelAndJoin()
+        val first = audio.listFiles()!!.single().length()
+        assertTrue("some audio, a second at most: $first", first > 44 && first <= 32_044)
+
+        val other = downloadedItem(4.0, "Episode 8")
+        host.decodeDelayMs = 0
+        withTimeout(20_000) {
+            scope.async(RunGen(TranscriptionService.QUEUE_GEN)) {
+                p.run(Uri.fromFile(SessionLibrary.importSource(other)!!).toString(), summarizeAfter = false)
+            }.await()
+        }
+        assertTrue("the queue decoded the other one", other.wavFile.exists())
+        assertNull(p.inFlight.bankOnStop())
+        val kept = SessionLibrary.byId(ctx, item.id)!!
+        assertTrue("still all to do", kept.sourceOnly)
+        assertNotNull(SessionLibrary.importSource(kept))
+    }
+
     @Test fun aStopWhileADownloadedItemDecodesKeepsItResumable() = runBlocking {
         val item = downloadedItem(12.0)
         val host = FakePipelineHost(ctx, scope, ScriptedEngine(blockDelayMs = 5), durationSec = 12.0)

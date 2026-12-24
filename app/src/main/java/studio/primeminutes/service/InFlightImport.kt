@@ -81,12 +81,18 @@ internal class InFlightImport(
         checkpoint = null
     }
 
+    /** The decoder reached the end of the source it writes to [file]. Every run decodes, the queue's too: it counts
+     *  only for the import whose WAV that is, never for one an earlier run left here. */
+    @Synchronized fun decodedToEnd(file: File) { if (file == wav) decoded = true }
+
     /**
      * The ASR phase is over (the pipeline's `finally`): [write] saves its final progress, and the
      * checkpoint retires in the same section, so a Stop during the reading that follows cannot bank the
-     * older, partial checkpoint over it.
+     * older, partial checkpoint over it. The audio was saved just before, or never will be: a Stop on a
+     * later run must not find it.
      */
     @Synchronized fun endAsr(write: () -> Unit) {
+        wav = null; source = null; into = null; decoded = false
         checkpoint = null
         owner = null
         write()
@@ -100,8 +106,9 @@ internal class InFlightImport(
      */
     @Synchronized fun save(reason: String): SessionLibrary.Entry? {
         val wav = wav ?: return null
-        // A second or less is no meeting, unless it is all there is of one already in the library.
-        val min = if (into != null && decoded) WavIo.HEADER.toLong() else WavIo.HEADER + WavIo.SAMPLE_RATE * 2L
+        // A second or less is no meeting, unless it is all there is of one already in the library: decoded to
+        // the end, from a source not known to be longer (a damaged one can end early).
+        val min = if (into != null && decoded && durationSec <= 1) WavIo.HEADER.toLong() else WavIo.HEADER + WavIo.SAMPLE_RATE * 2L
         if (!wav.exists() || wav.length() <= min) {
             Log.i(STOP_TAG, "saveInFlightImport($reason): nothing to save, len=${if (wav.exists()) wav.length() else -1}")
             return null
