@@ -1,14 +1,19 @@
 package studio.primeminutes.service
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
+import studio.primeminutes.core.audio.ImportRecovery
+import studio.primeminutes.core.audio.MediaDate
 import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
+import java.io.File
 
 /**
  * A meeting being processed in the foreground (an import, a Resume) when a new file is imported:
  * the new import supersedes it (one pipeline at a time), its audio and frozen transcript are banked
  * into its library entry as before, and the entry goes back to the HEAD of the [ProcessingQueue].
+ * The superseded run does it itself once it has unwound ([PipelineRun.superseded]).
  * The service resumes the queue after the new import ends, so the interrupted meeting is processed
  * next, automatically — it used to stay "not processed" until the user noticed. The queue is the
  * persistent one, so the requeue also survives a process kill.
@@ -18,16 +23,27 @@ import studio.primeminutes.core.library.SessionLibrary
  * already durable in the library — the queue is built for exactly that kind of item.
  */
 internal object SupersedeRequeue {
-    /** Whether the run being superseded is one whose meeting must come back: a foreground file run the user did not stop. */
-    fun applies(prev: RunRegistry.Run?, prevActive: Boolean, userStopped: Boolean): Boolean =
-        prev != null && prevActive && !userStopped && prev.kind == RunRegistry.Kind.IMPORT
-
     /** Requeue [entry] at the head of the queue unless it is finished or gone; true when queued. */
     fun requeue(context: Context, entry: SessionLibrary.Entry?): Boolean {
         val e = entry?.let { SessionLibrary.byId(context, it.id) } ?: return false
-        if (e.status == SessionLibrary.Status.DONE || !e.wavFile.exists()) return false
+        if (e.status == SessionLibrary.Status.DONE || (!e.wavFile.exists() && SessionLibrary.importSource(e) == null)) return false
         ProcessingQueue.enqueueFront(context, e.id)
         Log.i(STOP_TAG, "superseded run: ${e.id} back at the head of the queue")
         return true
+    }
+
+    /**
+     * An import superseded before it read its source [uri] (it was waiting for the run before it, or for the
+     * models): the meeting it is about is requeued, or the import copy joins the library and waits there.
+     */
+    fun requeueUnread(context: Context, uri: String?): Boolean {
+        val src = uri?.let(Uri::parse)?.takeIf { it.scheme == "file" }?.path?.let(::File)?.takeIf(File::isFile) ?: return false
+        if (src.name == SessionLibrary.WAV_NAME || src.name == SessionLibrary.IMPORT_SOURCE)
+            return requeue(context, src.parentFile?.let { SessionLibrary.byId(context, it.name) })
+        if (src.parentFile != File(context.filesDir, "audio")) return false
+        val start = MediaDate.captureStartMs(context, Uri.fromFile(src)) ?: SessionLibrary.UNKNOWN_START
+        val e = SessionLibrary.promoteImport(context, src, title = null, captureStart = start) ?: return false
+        if (ImportRecovery.keptPath(context) == src.absolutePath) ImportRecovery.clear(context)
+        return requeue(context, e)
     }
 }

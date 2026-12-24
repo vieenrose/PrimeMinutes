@@ -46,8 +46,8 @@ internal class RecordingPipeline(
     // Held so a stop request can end the capture promptly (the recorder polls it per block).
     @Volatile var stopRequested = false
         private set
-    // "Next talk": when the graceful stop above was requested with DEFER semantics — skip
-    // diarization + summary, auto-save the capture as RECORDED, and return immediately.
+    // "Next talk": the graceful stop above, with the next capture to follow at once. The talk is saved,
+    // read and summarized like any other; only the speaker count is left out of its Complete event.
     @Volatile var deferRequested = false
         private set
     // The screen's ⏹ Stop & save / ⏭ Next talk: queue the capture once it is saved — done here, not
@@ -111,6 +111,7 @@ internal class RecordingPipeline(
         // finishing — the run must keep the defer decision it stopped under.
         var deferred = false
         var queueIt = false
+        var unstopQueue = false   // the same, for queueOnSave
         // Resume checkpoint inputs (see ImportPipeline): frozen prefix length, and whether live ASR ended cleanly.
         var frozenCount = 0
         var asrEnded = false
@@ -218,6 +219,7 @@ internal class RecordingPipeline(
             for (chunk in mic) { /* the WAV has it; drained until the capture ends */ }
             deferred = deferRequested
             queueIt = true
+            unstopQueue = queueOnSave
             withContext(Dispatchers.IO) { WavNormalizer.normalizeInPlace(wav) }
         } else {
         host.emitEvent(TranscriptEvent.Status(ctx.getString(R.string.status_recording)))
@@ -241,7 +243,8 @@ internal class RecordingPipeline(
                 }
             deferred = deferRequested   // capture just ended — freeze this run's defer decision
             // No summary model to be had yet: the queue writes the summary once it is there.
-            queueIt = queueOnSave || live == null
+            unstopQueue = queueOnSave
+            queueIt = unstopQueue || live == null
             // Playback-volume normalization for the capture: a too-quiet recording is fixed in
             // the WAV itself (players can only attenuate, never amplify). Imported files don't
             // need this — their work WAV was already normalized at decode.
@@ -282,6 +285,8 @@ internal class RecordingPipeline(
                     if (keep.isNotEmpty()) SessionLibrary.saveProgress(saved, SessionLibrary.Progress(
                         host.transcriptFingerprint(cfg), keep, keep.last().endSec, false, ""))
                 }
+                // Superseded: the cancel may land before the hand-over below, so the talk is queued here.
+                if (run?.superseded == true && saved != null) ProcessingQueue.enqueue(ctx, listOf(saved.id))
             }
         }
 
@@ -302,7 +307,7 @@ internal class RecordingPipeline(
             // The capture is safe: queue it as a safety net (the worker finishes it below; the service
             // resumes the queue afterwards and drops the item if it is DONE by then).
             if (queueIt || !mayProcess) libEntry?.let { e -> withContext(Dispatchers.IO) { ProcessingQueue.enqueue(ctx, listOf(e.id)) } }
-            if (queueOnSave) RunRegistry.queueStopped = false   // the user wants this meeting processed
+            if (unstopQueue) RunRegistry.queueStopped = false   // the user wants this meeting processed
 
             // The live pass already transcribed and tagged this talk with the same engine the queue
             // would run; keep it as the item's pending transcript so the queue skips re-recognition

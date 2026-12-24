@@ -36,7 +36,7 @@ internal interface PipelineHost {
     fun updateNotification(run: PipelineRun?, text: String)
     /** Start/refresh the foreground service: microphone type while recording, else data sync. False when
      *  Android refused it: the service then keeps the type it had. A [run] that is no longer the current one
-     *  changes nothing: true when a newer run holds the foreground, false when the service was wound down. */
+     *  changes nothing, and may not process either: false. */
     fun startForegroundTyped(run: PipelineRun?, recording: Boolean, text: String): Boolean
     fun transcriptFingerprint(cfg: TranscriptionConfig): String
     /** OpenCC for generated text (summary, title, actions). */

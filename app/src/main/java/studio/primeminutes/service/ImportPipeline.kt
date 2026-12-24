@@ -206,6 +206,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
         }.flowOn(Dispatchers.IO)
 
 
+        kotlin.coroutines.coroutineContext[PipelineRun]?.sourceTaken = true
         // Publish the work WAV so ACTION_STOP can bank it even when this coroutine never unwinds.
         // Only for a foreground import that does not already own a library entry — a re-run of a
         // library capture is durable already, and the queue drain owns its own row.

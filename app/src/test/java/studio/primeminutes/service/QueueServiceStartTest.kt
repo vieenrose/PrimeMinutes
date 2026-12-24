@@ -299,7 +299,7 @@ class QueueServiceStartTest {
         start(TranscriptionService.ACTION_RECORD, 1)   // waits for the stuck run
         assertEquals(listOf(microphone), foreground.types)
         val text = shown()
-        assertTrue("its talk may still be read: the service is up", host().startForegroundTyped(old, recording = false, text = "late"))
+        assertFalse("its talk goes to the queue", host().startForegroundTyped(old, recording = false, text = "late"))
         host().updateNotification(old, "late")
         kotlinx.coroutines.withContext(old) { service.emitEvent(studio.primeminutes.core.events.TranscriptEvent.Status("late")) }
         assertEquals("still a microphone service", listOf(microphone), foreground.types)
@@ -333,8 +333,8 @@ class QueueServiceStartTest {
         cut()
         ProcessingQueue.enqueue(ctx, listOf("a"))   // no such meeting: a drain that runs drops it
         start(TranscriptionService.ACTION_PROCESS_QUEUE, 3)
-        until("the second run is over") { second.isCompleted }
         settle()
+        assertTrue("cut short", second.isCancelled)
         assertEquals("not beside the stuck run", listOf("a"), ProcessingQueue.ids(ctx))
         native.complete()
         until("then it runs") { ProcessingQueue.size(ctx) == 0 }
@@ -343,6 +343,182 @@ class QueueServiceStartTest {
         service.onTimeout(1, 1); start(null, 2); service.onTimeout(2, 1)
     }
     @Test fun aStartThatSupersedesAWaitingRunWaitsForTheFirstRunToo() = thirdRunWaits {}
+
+    /** The service's pipelines, on test files, a scripted engine and a reader that never reads. */
+    private inner class Pipelines(val engine: ScriptedEngine = ScriptedEngine(blockDelayMs = 30)) {
+        /** Runs that reached their model check. */
+        val begun = java.util.concurrent.atomic.AtomicInteger()
+        var onModels: () -> Unit = {}
+        val idle = inertReader(ctx)
+        private val real: PipelineHost = this@QueueServiceStartTest.host()
+        private val fake = FakePipelineHost(ctx, real.scope, engine, durationSec = 6.0)
+        val host: PipelineHost = object : PipelineHost by real {
+            override val reader = idle
+            override suspend fun ensureEngineModels(models: studio.primeminutes.core.models.ModelManager) { begun.incrementAndGet(); onModels() }
+            override fun createEngine(models: studio.primeminutes.core.models.ModelManager) = fake.createEngine(models)
+            override fun probeDurationSec(uri: android.net.Uri) = 6.0
+            override fun decodeToWav16k(uri: android.net.Uri, dest: java.io.File, onChunk: (FloatArray, Int) -> Unit) = fake.decodeToWav16k(uri, dest, onChunk)
+            override fun speechModelReachable(models: studio.primeminutes.core.models.ModelManager, latencyMs: Int) = true
+            override fun readerReachable(models: studio.primeminutes.core.models.ModelManager) = true
+            override val keywordAlerts = RecordingAlerts()
+        }
+        val recording = RecordingPipeline(host) {
+            studio.primeminutes.core.audio.AudioRecorder(feed = testWav(java.io.File(ctx.cacheDir, "feed.wav"), 2.5))
+        }
+        init {
+            studio.primeminutes.core.library.SessionLibrary.root(ctx).deleteRecursively()
+            field("importPipeline").set(service, ImportPipeline(host))
+            field("recordingPipeline").set(service, recording)
+        }
+    }
+    private fun library() = studio.primeminutes.core.library.SessionLibrary.list(ctx)
+    private fun importCopy(name: String) = testWav(java.io.File(java.io.File(ctx.filesDir, "audio"), name), 6.0)
+    private fun importFile(f: java.io.File, id: Int) = service.onStartCommand(Intent(ctx, TranscriptionService::class.java)
+        .putExtra(TranscriptionService.EXTRA_AUDIO_URI, android.net.Uri.fromFile(f).toString())
+        .putExtra(TranscriptionService.EXTRA_RUN_GEN, id), 0, id)
+    private fun job() = field("pipelineJob").get(service) as kotlinx.coroutines.Job?
+
+    /** Import A transcribes, import B supersedes it and waits; [then] happens while A, cancelled, is still held
+     *  in its native engine. Both are over on return. */
+    private fun twoImports(then: (a: kotlinx.coroutines.Job, b: kotlinx.coroutines.Job, copyB: java.io.File) -> Unit): Pipelines {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val held = java.util.concurrent.atomic.AtomicBoolean()
+        val p = Pipelines(ScriptedEngine(blockDelayMs = 60).apply { onClose = { held.set(true); gate.await() } })
+        RunRegistry.queueStopped = true   // the queue is only looked at, not drained
+        try {
+            importFile(importCopy("shared_a"), 1)
+            until("A transcribes") { p.engine.fedSamples > 16_000 }
+            val a = job()!!
+            val copyB = importCopy("shared_b")
+            importFile(copyB, 2)
+            val b = job()!!
+            until("A is held") { held.get() }
+            then(a, b, copyB)
+            settle()
+            assertFalse(a.isCompleted)
+            assertFalse("B, though cancelled, waits for A", b.isCompleted)
+            gate.countDown()
+            until("both are over") { a.isCompleted && b.isCompleted }
+        } finally { gate.countDown() }
+        return p
+    }
+
+    @Test fun threeImportsInARowLoseNone() {
+        val p = twoImports { _, _, _ -> importFile(importCopy("shared_c"), 3) }
+        until("C runs") { p.begun.get() == 2 }   // A and C: B did no work
+        val ids = ProcessingQueue.ids(ctx)
+        assertEquals("A and B, once each: $ids", 2, ids.toSet().size); assertEquals(2, ids.size)
+        assertTrue(library().map { it.id }.containsAll(ids))
+        val c = job()!!
+        service.onTimeout(3, 1)
+        until("C unwinds") { c.isCompleted }
+    }
+
+    @Test fun aStoppedSecondImportDoesNotTakeTheFirstOneWithIt() {
+        lateinit var second: java.io.File
+        val p = twoImports { _, _, copyB -> second = copyB; start(TranscriptionService.ACTION_STOP, 3) }
+        until("the service stops") { shadowOf(service).isStoppedBySelf }
+        assertEquals("B did no work", 1, p.begun.get())
+        assertTrue("B was stopped, not superseded", second.exists())
+        assertEquals(listOf(library().single().id), ProcessingQueue.ids(ctx))
+        assertFalse(RunRegistry.pipelineActive); assertNull(job())
+    }
+
+    /** The second start waits for a stuck run when the third comes: it opens no microphone, and still ends properly. */
+    @Test fun aWaitingRecordingThatIsSupersededNeverOpensTheMicrophone() {
+        val p = Pipelines()
+        val native = stuckRun()
+        start(TranscriptionService.ACTION_RECORD, 1)
+        val second = job()!!
+        start(TranscriptionService.ACTION_RECORD, 2)
+        settle()
+        assertFalse("it still waits", second.isCompleted)
+        start(TranscriptionService.ACTION_STOP, 3)
+        settle()
+        native.complete()
+        until("the runs end") { second.isCompleted && !RunRegistry.pipelineActive }
+        assertEquals(0, p.begun.get()); assertTrue(library().isEmpty())
+        assertNull(currentRun())
+    }
+
+    /** Stop & save from the notification asks for no queue: a start that follows at once must not lose the talk. */
+    @Test fun aSupersededRecordingWaitsInTheQueue() {
+        val p = Pipelines()
+        RunRegistry.queueStopped = true
+        start(TranscriptionService.ACTION_RECORD, 1)
+        until("it transcribes") { p.engine.fedSamples > 32_000 }
+        val first = job()!!
+        val held = java.util.concurrent.atomic.AtomicBoolean()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        p.engine.onClose = { held.set(true); gate.await() }
+        start(TranscriptionService.ACTION_STOP_RECORDING, 2)
+        until("the capture is over") { held.get() }
+        start(TranscriptionService.ACTION_RECORD, 3)
+        gate.countDown()
+        until("the first one is over") { first.isCompleted }
+        assertEquals(listOf(library().single().id), ProcessingQueue.ids(ctx))
+        service.onTimeout(3, 1); settle()
+    }
+
+    @Test fun aStoppedRunThatStillUnwindsDoesNotBringTheForegroundBack() = runBlocking {
+        val native = stuckRun()
+        start(null, 1)
+        val stopped = currentRun()!!
+        field("phaseStatus").set(service, "Transcribing")
+        start(TranscriptionService.ACTION_STOP, 2)
+        val (types, text) = foreground.types.toList() to shown()
+        assertFalse(host().startForegroundTyped(stopped, recording = false, text = "late"))
+        host().updateNotification(stopped, "late")
+        kotlinx.coroutines.withContext(stopped) { service.emitEvent(studio.primeminutes.core.events.TranscriptEvent.Status("late")) }
+        assertEquals(types, foreground.types); assertEquals(text, shown())
+        assertNull(field("phaseStatus").get(service))
+        native.complete(); settle()
+    }
+
+    @Test fun aRunThatEndsNormallySpeaksForNobodyAndLetsTheQueueGoOn() = runBlocking {
+        modelsAtHand()
+        start(null, 1)
+        val run = currentRun()!!
+        ProcessingQueue.enqueue(ctx, listOf("a"))   // no such meeting: a drain drops it
+        until("the run ends") { !RunRegistry.pipelineActive }
+        assertEquals("the queue went on", 0, ProcessingQueue.size(ctx))
+        assertNull(currentRun())
+        val types = foreground.types.toList()
+        assertFalse(host().startForegroundTyped(run, recording = false, text = "late"))
+        assertEquals(types, foreground.types)
+        // The reader has no run: it still speaks.
+        service.updateNotification("Summarizing")
+        assertEquals("Summarizing", shown())
+    }
+
+    @Test fun aNewRunDoesNotInheritThePhaseOfTheOneBefore() {
+        val native = stuckRun()
+        field("phaseStatus").set(service, "Transcribing"); field("lastNotifPct").set(service, 42)
+        start(TranscriptionService.ACTION_RECORD, 1)
+        assertNull(field("phaseStatus").get(service)); assertEquals(-1, field("lastNotifPct").get(service))
+        service.onTimeout(1, 1); native.complete(); settle()
+    }
+
+    /** A superseded run's download ends last, after the reader's beside it painted the percentage of both. */
+    @Test fun aSupersededRunsDownloadDoesNotLeaveItsPercentageUp() {
+        val native = stuckRun()
+        val old = PipelineRun().also { field("currentRun").set(service, it) }
+        start(TranscriptionService.ACTION_RECORD, 1)
+        service.dlBegin("llm", 100L)
+        service.reportDownload(TranscriptionService.UNTAGGED, "llm", studio.primeminutes.R.string.svc_downloading_models_pct, 1f)
+        val painted = shown()
+        service.dlEnd("llm")
+        // Cancelled before the first byte: only the end of its download matters here.
+        runBlocking {
+            launch(old) {
+                coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+                host().ensureEngineModels(studio.primeminutes.core.models.ModelManager(ctx))
+            }.join()
+        }
+        assertFalse("the percentage is gone", painted == shown())
+        assertEquals("#${studio.primeminutes.R.string.status_recording}", shown())
+        service.onTimeout(1, 1); native.complete(); settle()
+    }
 
     @Test fun onlyTheUsersProcessNowForgetsAFailedDownload() {
         modelsAtHand()

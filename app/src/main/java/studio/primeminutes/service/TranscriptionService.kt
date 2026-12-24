@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.first
@@ -248,7 +249,8 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         // A refusal (the day's dataSync time is used up) must not fail a run whose service is already up.
         override fun startForegroundTyped(run: PipelineRun?, recording: Boolean, text: String) =
             synchronized(this@TranscriptionService) {
-                if (isCurrent(run)) enterForeground(recording) { text }.isSuccess else currentRun != null
+                // A phase ends here (the capture): its status is not the next one's.
+                isCurrent(run) && enterForeground(recording) { text }.onSuccess { if (run != null) resetPhase() }.isSuccess
             }
         override fun transcriptFingerprint(cfg: TranscriptionConfig) = this@TranscriptionService.transcriptFingerprint(cfg)
         override fun outputConverter(cfg: TranscriptionConfig) = this@TranscriptionService.outputConverter(cfg)
@@ -313,7 +315,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
     override suspend fun emitEvent(e: TranscriptEvent) {
         val run = kotlin.coroutines.coroutineContext[PipelineRun]
         val current = isCurrent(run)
-        if (current && e is TranscriptEvent.Status) phaseStatus = e.message
+        if (e is TranscriptEvent.Status) synchronized(this) { if (isCurrent(run)) phaseStatus = e.message }
         // The notification follows the work (it stayed on "Preparing…" through a whole import with the
         // screen off), with the percentage; a download in flight keeps its own line.
         if (current && !notifRecording && downloads.isIdle()) when (e) {
@@ -333,6 +335,11 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
     /** The last status of the actual work (transcribing, summarizing…), never a download's. */
     @Volatile private var phaseStatus: String? = null
     @Volatile private var lastNotifPct = -1
+    /** Another run speaks from now on, or none. Under the lock of [currentRun]. */
+    private fun resetPhase() { phaseStatus = null; lastNotifPct = -1 }
+
+    /** What the notification says when no download does. */
+    private fun phaseLine() = phaseStatus ?: getString(if (notifRecording) R.string.status_recording else R.string.svc_processing)
 
     /** A download's own status line; it must not become the one we return to afterwards. */
     override suspend fun emitDownloadStatus(text: String) {
@@ -346,9 +353,15 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
      */
     override fun downloadsDone(gen: Int) {
         if (!downloads.isIdle()) return
-        val text = phaseStatus ?: getString(R.string.svc_processing)
+        val text = phaseLine()
         updateNotification(text)
         events.tryEmit(gen to TranscriptEvent.Status(text))
+    }
+
+    /** The last download of a burst was a superseded run's: it has no word to say, but its percentage, still
+     *  shown by the downloads beside it, must not stay up. */
+    @Synchronized private fun releaseDownloadLine() {
+        if (downloads.isIdle() && notifText == downloadLine && (currentRun != null || reader.readerBusy())) updateNotification(phaseLine())
     }
 
     // Whether the current foreground notification should show the "Finish recording" action.
@@ -359,6 +372,8 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
     @Volatile private var notifText = ""
     // Last reported download percent, so reportDownload() throttles to integer-percent changes.
     @Volatile private var lastDlPct = -1
+    /** The last line [reportDownload] put on the notification. */
+    @Volatile private var downloadLine: String? = null
 
     // Held for the lifetime of the foreground service (acquired at every startForegroundTyped, released
     // in onDestroy). A foreground service keeps the PROCESS alive but does NOT keep the CPU awake with
@@ -478,6 +493,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         RunRegistry.takeQueueWanted()   // after pipelineEnded: a request made just before it is dropped too
         synchronized(this) {
             currentRun = null
+            resetPhase()
             notifRecording = false
             notifSince = 0L
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -543,6 +559,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         lastDlPct = pct
         // One line for several downloads, the specific one when it is alone.
         val text = getString(if (shared) R.string.svc_downloading_models_pct else msgRes, pct)
+        downloadLine = text
         updateNotification(text)
         // Tagged with the run's gen (callers capture it via currentGen()): QUEUE_GEN downloads
         // drive the Studio row's bar/label, and a superseded run's late events get dropped.
@@ -611,6 +628,8 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
                     events.tryEmit(runGen!! to TranscriptEvent.RecordingSaved(Uri.fromFile(e.wavFile).toString()))
                 }
                 stopping = job
+                // Still unwinding, it speaks for nobody: it must not bring back the foreground dropped below.
+                synchronized(this) { currentRun = null; resetPhase() }
                 stopDrain = lifecycleScope.launch {
                     val t0 = System.currentTimeMillis()
                     // NonCancellable: the wait must not end because the service is being destroyed under
@@ -694,8 +713,10 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         // time used up on Android 15+). Whatever runs goes on; a queue start leaves its meetings queued.
         // From here on the run before this one no longer changes the foreground type or the notification.
         val run = PipelineRun()
+        var previousRun: PipelineRun? = null   // none after a Stop or a timeout
         val entered = synchronized(this) {
-            enterForeground(recording) { getString(R.string.svc_preparing) }.onSuccess { currentRun = run }
+            enterForeground(recording) { getString(R.string.svc_preparing) }
+                .onSuccess { previousRun = currentRun; currentRun = run; resetPhase() }
         }
         if (entered.isFailure) {
             // This start came through startForegroundService(): with a run going on, the service must still be
@@ -716,11 +737,9 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         windingDown = windingDown.filterNot(Job::isCompleted) + listOfNotNull(pipelineJob)
         val unwinding = windingDown
         val previousJob = unwinding.lastOrNull()
-        // A foreground import / Resume superseded by this start (not stopped by the user): its meeting
-        // goes back to the head of the queue once it has unwound (see SupersedeRequeue). Read on MAIN,
-        // before runStarting/pipelineStarted overwrite the registry's run.
-        val requeueSuperseded = SupersedeRequeue.applies(
-            RunRegistry.jobs.value.pipeline, previousJob?.isActive == true, stopping === previousJob)
+        // Superseded by this start (not stopped by the user): what it was working on goes to the queue
+        // once it has unwound (see SupersedeRequeue). Said before the cancel below.
+        if (previousJob?.isActive == true) previousRun?.superseded = true
         // The reader is no longer superseded with the run: it finishes its meeting. Only a device too
         // small for both models makes it give way to a recording.
         if (recording) reader.readerYieldForRecording()
@@ -741,6 +760,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         // Run the whole pipeline off the main thread — the MediaCodec decode is a long
         // blocking call that would otherwise ANR the UI (lifecycleScope defaults to Main). RunGen tags
         // every event this job emits with the owning session generation.
+        val importing = !recording && !summarizeOnly && !processQueue
         var job: Job? = null
         job = lifecycleScope.launch(Dispatchers.Default + RunGen(runGen) + run) {
             // SERIALIZE with the superseded job: wait for its unwinding (cancellation lands only at
@@ -751,10 +771,12 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             // superseded recording's finally cleared the NEW recording's crash-recovery marker and
             // recordingActive, its `activeReader = null` deregistered the new run's engine (Stop
             // stopped working), and two multi-GB GGUF models resident at once invited a low-memory
-            // process kill. join() is cancellable: if THIS job is itself superseded while waiting,
-            // it unwinds normally.
-            unwinding.forEach { runCatching { it.join() } }
-            if (requeueSuperseded) SupersedeRequeue.requeue(this@TranscriptionService, importPipeline.unfinished)
+            // process kill. A job cancelled while it waits still waits to the end (its teardown must not
+            // come before the other's save), then does no work.
+            var importBegan = false
+            try {
+            withContext(NonCancellable) { unwinding.forEach { it.join() } }
+            ensureActive()
             // Re-assert this run's config after the join (a dying drain may have overwritten the
             // shared Holder); a drain loads its own persisted config inside QueueRunner.run.
             if (!processQueue) TranscriptionConfig.Holder.config = cfgSnapshot
@@ -777,7 +799,11 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
                     }
                     processQueue -> queueRunner.run()
                     recording -> recordingPipeline.run()
-                    else -> importPipeline.run(uri)
+                    else -> {
+                        importPipeline.unfinished = null   // an earlier import's
+                        importBegan = true
+                        importPipeline.run(uri)
+                    }
                 }
             }
                 .onFailure { e ->
@@ -797,8 +823,8 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             // recording/import, or items enqueued DURING a foreground import (the UI defers the
             // drain start to protect the unsaved import; without this resume those rows would sit
             // "Queued" forever). Never after a plain queue start — that IS the drain. Enqueued
-            // means the user asked: ⏭ deferral enqueues nothing, so back-to-back recording days
-            // stay processing-free until the user asks. A user-cancelled job (Stop) skips this
+            // means it is to be processed (⏭ Next talk queues its talk too, see EXTRA_QUEUE_ON_SAVE),
+            // unless the user stopped the queue. A user-cancelled job (Stop) skips this
             // naturally: QueueRunner.run aborts at its first suspension inside the cancelled coroutine.
             //
             // BOTH end-of-job decisions below hop to the MAIN thread (NonCancellable: they must
@@ -817,25 +843,31 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             // teardown never ran — the registry kept the stopped run "running" for the life of the
             // process: an open screen stayed "in progress", the engines counted as busy. Seen on
             // the Note10+ (no teardown after "drain finished … jobCompleted=true").
-            try {
-                val resumeQueue = withContext(NonCancellable + Dispatchers.Main) {
-                    // A stopped/superseded run never resumes the queue (its result would be thrown
-                    // away on the way back, after flipping the registry to a drain that never runs).
-                    val r = !processQueue && pipelineJob === job && job?.isCancelled == false &&
-                        !RunRegistry.queueStopped && ProcessingQueue.size(this@TranscriptionService) > 0
-                    // The resumed drain must be guarded like a plain one — flag flips on MAIN.
-                    if (r) RunRegistry.queueResumed()
-                    r && micOver()
-                }
-                if (resumeQueue) {
-                    runCatching { withContext(RunGen(QUEUE_GEN)) { queueRunner.run() } }
-                }
+            val resumeQueue = withContext(NonCancellable + Dispatchers.Main) {
+                // A stopped/superseded run never resumes the queue (its result would be thrown
+                // away on the way back, after flipping the registry to a drain that never runs).
+                val r = !processQueue && pipelineJob === job && job?.isCancelled == false &&
+                    !RunRegistry.queueStopped && ProcessingQueue.size(this@TranscriptionService) > 0
+                // The resumed drain must be guarded like a plain one — flag flips on MAIN.
+                if (r) RunRegistry.queueResumed()
+                r && micOver()
+            }
+            if (resumeQueue) {
+                runCatching { withContext(RunGen(QUEUE_GEN)) { queueRunner.run() } }
+            }
             } finally {
+                if (importing && run.superseded) runCatching {
+                    if (importBegan) SupersedeRequeue.requeue(this@TranscriptionService, importPipeline.unfinished)
+                    // Not when the newer run is about the same file.
+                    if (!run.sourceTaken && RunRegistry.jobs.value.pipeline?.audioUri != uri)
+                        SupersedeRequeue.requeueUnread(this@TranscriptionService, uri)
+                }.onFailure { Log.w(STOP_TAG, "superseded import not requeued", it) }
                 // Only tear down if still the active job — a newer run may have superseded this one.
                 withContext(NonCancellable + Dispatchers.Main) {
                     if (pipelineJob === job) {
                         // Done with it (the rest of this hop is the job's last step): nothing waits on it any more.
                         pipelineJob = null
+                        synchronized(this@TranscriptionService) { if (currentRun === run) currentRun = null }
                         RunRegistry.pipelineEnded()
                         // Leave the service (and its foreground notification) up for an in-flight
                         // export — the last export's own tail stops it. stopSelf(lastStartId): a stop
@@ -1193,7 +1225,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         try {
             models.ensureAsrModels(ms) { frac -> if (isCurrent(run)) reportDownload(gen, "asr", R.string.svc_downloading_models_pct, frac) }
             studio.primeminutes.core.models.ModelPrefetch.dismissError()   // an earlier failure is behind us
-        } finally { dlEnd("asr"); if (isCurrent(run)) downloadsDone(gen) }
+        } finally { dlEnd("asr"); if (isCurrent(run)) downloadsDone(gen) else releaseDownloadLine() }
     }
 
     /** Anything transcription-affecting: a pending-transcript sidecar written under other settings
@@ -1290,8 +1322,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
     private fun micOver(): Boolean {
         if (!notifRecording) return true
         if (!RunRegistry.queueDraining && !reader.readerBusy() && activeExports == 0) {
-            notifRecording = false
-            notifSince = 0L
+            synchronized(this) { notifRecording = false; notifSince = 0L }
             return true
         }
         if (enterForeground(recording = false) { getString(R.string.svc_processing) }.isSuccess) return true

@@ -215,6 +215,49 @@ class RecordingPipelineTest {
         assertTrue(studio.primeminutes.core.library.ProcessingQueue.ids(ctx).isEmpty())
     }
 
+    /** The next start cancels a stopped recording in its final pass: the hand-over never comes, the queue has it. */
+    private fun cancelledInTheFinalPass(superseded: Boolean): List<String> = runBlocking {
+        val inFinal = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val engine = ScriptedEngine().apply { onFinal = { inFinal.complete(Unit); kotlinx.coroutines.awaitCancellation() } }
+        val host = FakePipelineHost(ctx, scope, engine)
+        val me = PipelineRun()
+        val p = pipeline(host)
+        val run = scope.async(RunGen(7) + me) { p.run() }
+        withTimeout(20_000) {
+            while (host.of<TranscriptEvent.UtteranceSnapshot>().size < 4) delay(20)
+            p.requestStop(defer = false)
+            inFinal.await()
+            me.superseded = superseded
+            run.cancelAndJoin()
+        }
+        studio.primeminutes.core.library.ProcessingQueue.ids(ctx)
+    }
+    @Test fun aRecordingSupersededInItsFinalPassIsQueued() =
+        assertEquals(cancelledInTheFinalPass(superseded = true), listOf(SessionLibrary.list(ctx).single().id))
+    @Test fun aRecordingStoppedInItsFinalPassIsOnlySaved() {
+        assertTrue(cancelledInTheFinalPass(superseded = false).isEmpty())
+        assertEquals(1, SessionLibrary.list(ctx).size)
+    }
+
+    /** The next start clears the flags while this run still finishes: it keeps what it was asked. */
+    @Test fun aStartRightAfterTheCaptureDoesNotUndoItsQueueRequest() {
+        RunRegistry.queueStopped = true
+        val engine = ScriptedEngine()
+        val host = FakePipelineHost(ctx, scope, engine)
+        val p = pipeline(host)
+        engine.onClose = { p.resetStopFlags() }
+        runBlocking {
+            val run = scope.async(RunGen(7)) { p.run() }
+            withTimeout(20_000) {
+                while (host.of<TranscriptEvent.UtteranceSnapshot>().size < 3) delay(20)
+                p.requestStop(defer = true, queueOnSave = true)
+                run.await()
+            }
+        }
+        assertEquals(listOf(SessionLibrary.list(ctx).single().id), studio.primeminutes.core.library.ProcessingQueue.ids(ctx))
+        assertFalse(RunRegistry.queueStopped)
+    }
+
     @Test fun aNewStartClearsTheStopFlags() {
         val p = RecordingPipeline(FakePipelineHost(ctx, scope))
         p.requestStop(defer = true, queueOnSave = true)
