@@ -74,7 +74,17 @@ class QueueStarterTest {
         RunRegistry.pipelineStarted(RunRegistry.Run(RunRegistry.Kind.QUEUE, TranscriptionService.QUEUE_GEN, null, 1L))
         QueueStarter.start(ctx, modelsIn = true)
         assertTrue(started.isEmpty())
-        assertTrue(RunRegistry.takeQueueWanted())
+        QueueStarter.start(ctx, modelsIn = false)
+        assertEquals("still \"the models are in\"", RunRegistry.QueueWanted.MODELS_IN, RunRegistry.takeQueueWanted())
+        assertEquals(RunRegistry.QueueWanted.NO, RunRegistry.takeQueueWanted())
+    }
+
+    /** A request that no teardown took (its run ended first) rides on the next start. */
+    @Test fun aRememberedModelsInRidesOnTheNextStart() {
+        ProcessingQueue.enqueue(ctx, listOf("a"))
+        RunRegistry.wantQueue(modelsIn = true)
+        QueueStarter.start(ctx, modelsIn = false)
+        assertTrue(started.single().getBooleanExtra(TranscriptionService.EXTRA_MODELS_IN, false))
     }
 
     @Test fun modelsArrivingDoNotRestartAQueueTheUserStopped() {

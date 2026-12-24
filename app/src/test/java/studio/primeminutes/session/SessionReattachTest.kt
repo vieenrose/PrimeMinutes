@@ -239,4 +239,18 @@ class SessionReattachTest {
         assertEquals("sum", vm.now.summary)
         assertEquals("#${studio.primeminutes.R.string.status_done}", vm.now.status)
     }
+
+    /** The user stopped the queue, then queues another meeting: the queue runs again. */
+    @Test fun aMeetingTheUserQueuesLiftsTheStopOfTheQueue() {
+        RunRegistry.queueStopped = true
+        val vm = newScreen()
+        ShadowLooper.idleMainLooper()
+        assertTrue("a new screen does not", RunRegistry.queueStopped)
+        try {
+            vm.enqueueAndStart(listOf("a"))
+            val end = System.currentTimeMillis() + 5_000
+            while (RunRegistry.queueStopped && System.currentTimeMillis() < end) { ShadowLooper.idleMainLooper(); Thread.sleep(10) }
+            assertFalse(RunRegistry.queueStopped)
+        } finally { studio.primeminutes.core.library.ProcessingQueue.clear(app) }
+    }
 }

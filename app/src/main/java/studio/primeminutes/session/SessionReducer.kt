@@ -645,8 +645,8 @@ object SessionReducer {
     fun titleToEdit(s: SessionState, entryName: String?): String? =
         if (s.running) null else s.title?.takeIf { it.isNotBlank() } ?: entryName
 
-    /** Opens the title editor with [start] in it; null closes it. */
-    fun editTitle(s: SessionState, start: String?): SessionState = s.copy(editingTitle = start != null, titleStart = start)
+    /** Opens the title editor with [start] in it (never during a run, which writes the title); null closes it. */
+    fun editTitle(s: SessionState, start: String?): SessionState = if (start != null && s.running) s else s.copy(editingTitle = start != null, titleStart = start)
 
     fun saveTitle(s: SessionState, title: String) =
         if (title.isBlank()) editTitle(s, null)   // no name typed: the meeting keeps the one it has

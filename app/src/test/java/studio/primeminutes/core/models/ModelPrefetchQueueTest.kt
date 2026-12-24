@@ -10,11 +10,14 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import studio.primeminutes.core.config.ConfigStore
 import java.util.Collections
 
 /** The prefetch starts the waiting meetings itself: no screen has to be there when the models arrive. */
@@ -36,7 +39,7 @@ class ModelPrefetchQueueTest {
         ModelPrefetch.setConsent(app, DownloadPlan.Consent.UNSET)
     }
 
-    private fun fetchAll() = ModelPrefetch.start(app, DownloadPlan.Pending(100L, 200L), 480, llm)!!
+    private fun fetchAll() = ModelPrefetch.start(app, DownloadPlan.Pending(100L, 200L), ConfigStore.load(app).asrLatencyMs, llm)!!
 
     @Test fun theQueueStartsWithTheFetchAndAgainOnceTheModelsAreInBeforeTheAskModel() = runBlocking {
         withTimeout(5_000) { fetchAll().join() }
@@ -50,6 +53,51 @@ class ModelPrefetchQueueTest {
         assertEquals(listOf("queue:false", "speech", "queue:false", "ask"), log)
         assertFalse("no second download by the queue", withTimeout(5_000) { ModelPrefetch.awaitModels(app) { false } })
         assertTrue("what is there is used", ModelPrefetch.awaitModels(app) { true })
+    }
+
+    private fun readerGone() = runBlocking {
+        wifiWithConsent(app)
+        ModelPrefetch.readerFetch = { _, _, _, _ -> throw ModelManager.ModelNotFound("gone") }
+        withTimeout(5_000) { ModelPrefetch.start(app, DownloadPlan.Pending(100L, 200L), ConfigStore.load(app).asrLatencyMs, llm)!!.join() }
+        ModelPrefetch.readerFetch = { _, _, _, _ -> log += "reader" }
+        log.clear()
+        assertFalse(withTimeout(5_000) { ModelPrefetch.awaitModels(app) { false } })
+        assertTrue("not fetched again by itself", log.isEmpty())
+    }
+
+    /** Space was freed, the file is back: Process now tries again. */
+    @Test fun processNowTriesAFailedDownloadAgain() = runBlocking {
+        readerGone()
+        ModelPrefetch.retryFailed()
+        assertNotNull("the card stays until the new try", ModelPrefetch.error.value)
+        assertTrue(withTimeout(5_000) { ModelPrefetch.awaitModels(app) { false } })
+        assertTrue("reader" in log)
+        assertNull(ModelPrefetch.error.value)
+    }
+
+    @Test fun anotherModelIsNotHeldBackByAnOldFailure() = runBlocking {
+        val before = ConfigStore.load(app)
+        try {
+            readerGone()
+            ConfigStore.save(app, before.copy(asrLatencyMs = if (before.asrLatencyMs == 480) 960 else 480))
+            assertTrue(withTimeout(5_000) { ModelPrefetch.awaitModels(app) { false } })
+            assertTrue("reader" in log)
+        } finally { ConfigStore.save(app, before) }
+    }
+
+    /** Download and Resume are the user's; the network and the app coming back are not. */
+    @Test fun askingForTheModelsLiftsAStopOfTheQueue() = runBlocking {
+        val registry = studio.primeminutes.service.RunRegistry
+        try {
+            registry.queueStopped = true
+            ModelPrefetch.resumeNow(); ModelPrefetch.maybeStart(app)?.join()
+            assertTrue(registry.queueStopped)
+            ModelPrefetch.resumeNow(userAsked = true)
+            assertFalse(registry.queueStopped)
+            registry.queueStopped = true
+            ModelPrefetch.maybeStart(app, userAsked = true)?.join()
+            assertFalse(registry.queueStopped)
+        } finally { registry.queueStopped = false }
     }
 
     /** The network may well be up: the server is not. The drain (and its wake lock) must not stay for that. */

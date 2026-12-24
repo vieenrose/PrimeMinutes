@@ -59,6 +59,13 @@ class SessionReducerTest {
         assertNull("still running", SessionReducer.titleToEdit(s0.copy(title = "Budget", running = true), "x"))
     }
 
+    /** The run writes the title when it ends: an editor opened during it would be closed or overwritten. */
+    @Test fun theTitleEditorDoesNotOpenDuringARun() {
+        val running = s0.copy(title = "Budget", running = true)
+        assertFalse(SessionReducer.editTitle(running, "Budget").editingTitle)
+        assertFalse(SessionReducer.editTitle(running.copy(editingTitle = true, titleStart = "x"), null).editingTitle)
+    }
+
     @Test fun aRunThatStartsClosesTheTitleEditorAndABlankNameChangesNothing() {
         val editing = SessionReducer.editTitle(s0.copy(title = null), "Recording 24 Dec")
         assertTrue(editing.editingTitle); assertEquals("Recording 24 Dec", editing.titleStart)

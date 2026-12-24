@@ -705,6 +705,7 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
             is SessionEffect.QueueAgentApply -> queueAgent.apply(e.event)
             is SessionEffect.EnqueueAndStart -> viewModelScope.launch {
                 withContext(Dispatchers.IO) { ProcessingQueue.enqueue(ctx, e.ids) }
+                studio.primeminutes.service.RunRegistry.queueStopped = false   // asked for by the user
                 // Starting the drain supersedes the single service job: fine for library-backed runs
                 // (their audio is saved) but it would DESTROY a foreground import's progress — so only
                 // enqueue then; the service resumes the queue when the import completes.

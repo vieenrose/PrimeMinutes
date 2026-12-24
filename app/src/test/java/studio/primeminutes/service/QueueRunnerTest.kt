@@ -167,12 +167,23 @@ class QueueRunnerTest {
         assertEquals(listOf(item.id), read)
     }
 
+    /** Pass 1 can last hours: what was chosen meanwhile counts for the notes, even with no download to wait for. */
+    @Test fun settingsChangedDuringPassOneCountWithoutAnyWait() {
+        phoneWith(4.0)
+        val before = ConfigStore.load(ctx)
+        try {
+            val (item, read) = drainWhile { ConfigStore.save(ctx, before.copy(speakerDelaySec = 27)) }
+            assertEquals(listOf(item.id), read)
+            assertEquals(27, TranscriptionConfig.Holder.config.speakerDelaySec)
+        } finally { ConfigStore.save(ctx, before) }
+    }
+
     /** Only the speech model could be had: the transcript is kept, the meeting waits for its notes. */
     @Test fun aReaderThatIsGoneKeepsTheTranscriptAndTheMeetingQueued() {
         phoneWith(8.0)
         val (item, read) = drainWhile {
             ModelPrefetch.readerFetch = { _, _, _, _ -> throw ModelManager.ModelNotFound("gone") }
-            runBlocking { ModelPrefetch.start(ctx, DownloadPlan.Pending(0L, 100L), 480, LlmRegistry.byId("prime6-v2-rc2"))!!.join() }
+            runBlocking { ModelPrefetch.start(ctx, DownloadPlan.Pending(0L, 100L), ConfigStore.load(ctx).asrLatencyMs, LlmRegistry.byId("prime6-v2-rc2"))!!.join() }
         }
         assertTrue("no second download by the queue", read.isEmpty())
         assertEquals(listOf(item.id), ProcessingQueue.ids(ctx))

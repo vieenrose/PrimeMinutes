@@ -144,15 +144,15 @@ internal class QueueRunner(
             // Too little memory for a summary: there is no reader to wait for.
             val summarizes = LlmRegistry.summarizerSupported(ConfigStore.totalMem(ctx))
             val readerReady = { !summarizes || models.llmReady(models.readerSpec(ConfigStore.load(ctx).llmModelId)) }
-            var cfgRead = cfgAll
             if (!readerReady()) {
                 if (!ModelPrefetch.awaitModels(ctx, readerReady)) break
                 RunRegistry.takeQueueWanted()
-                cfgRead = ConfigStore.load(ctx)
-                TranscriptionConfig.Holder.config = cfgRead
-                // Another recognizer or script chosen during the wait: these transcripts are redone, like at any new drain.
-                if (host.transcriptFingerprint(cfgRead) != fingerprint) { lastLap = null; continue }
             }
+            // Read again whether it waited or not: pass 1 can last hours.
+            val cfgRead = ConfigStore.load(ctx)
+            TranscriptionConfig.Holder.config = cfgRead
+            // Another recognizer or script chosen meanwhile: these transcripts are redone, like at any new drain.
+            if (host.transcriptFingerprint(cfgRead) != fingerprint) { lastLap = null; continue }
             if (!host.readerReachable(models)) break
             var modelUnavailable = false
             var powerPaused = false

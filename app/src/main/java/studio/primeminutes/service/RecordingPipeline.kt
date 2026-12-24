@@ -285,7 +285,8 @@ internal class RecordingPipeline(
         }
 
         // Drop the microphone foreground type for the CPU-bound finish. The WAV is already on disk.
-        host.startForegroundTyped(recording = false, text = ctx.getString(R.string.svc_processing))
+        // Refused (the day's processing time is used up): nothing is read now, the queue finishes the meeting later.
+        val mayProcess = host.startForegroundTyped(recording = false, text = ctx.getString(R.string.svc_processing))
         if (recorder.totalSamples == 0L) { if (!captureFailed.get()) host.emitEvent(TranscriptEvent.Failed(ctx.getString(R.string.svc_no_audio_recorded))); return }
         val savedWav = libEntry?.wavFile ?: wav
         // From here on the talk is finished: queue it, keep its transcript and hand it to the AI
@@ -299,7 +300,8 @@ internal class RecordingPipeline(
         withContext(NonCancellable) {
             // The capture is safe: queue it as a safety net (the worker finishes it below; the service
             // resumes the queue afterwards and drops the item if it is DONE by then).
-            if (queueIt) libEntry?.let { e -> withContext(Dispatchers.IO) { ProcessingQueue.enqueue(ctx, listOf(e.id)) } }
+            if (queueIt || !mayProcess) libEntry?.let { e -> withContext(Dispatchers.IO) { ProcessingQueue.enqueue(ctx, listOf(e.id)) } }
+            if (queueOnSave) RunRegistry.queueStopped = false   // the user wants this meeting processed
 
             // The live pass already transcribed and tagged this talk with the same engine the queue
             // would run; keep it as the item's pending transcript so the queue skips re-recognition
@@ -322,7 +324,7 @@ internal class RecordingPipeline(
             // summary. The WAV is complete, so "Re-transcribe" can redo it on request.
             if (live != null) {
                 // Nothing was recognized without the models: the queue reads it later.
-                if (captureFailed.get() || !engineReady) host.reader.closeLive(live)
+                if (captureFailed.get() || !engineReady || !mayProcess) host.reader.closeLive(live)
                 else {
                     libEntry?.let(live::attachEntry) ?: run { live.entry = libEntry }
                     live.complete(tagged.toList())

@@ -77,7 +77,7 @@ object ModelPrefetch {
      */
     suspend fun awaitModels(context: Context, ready: () -> Boolean): Boolean {
         if (ready()) return true
-        if (failedForGood()) return false
+        if (failedForGood(context)) return false
         // At app start the queue can be here before the prefetch has looked at the files: let it decide first.
         if (!fetching.value) maybeStart(context)?.join()
         var waited = false
@@ -88,14 +88,22 @@ object ModelPrefetch {
             kotlinx.coroutines.withTimeoutOrNull(1_000) { fetching.first { !it } }
         }
         if (ready()) return true
-        return !failedForGood() && !(waited && cancelledThisRun)
+        return !failedForGood(context) && !(waited && cancelledThisRun)
     }
     /** The speech engine or the reader cannot be had (gone, disk full): the error card says so, with Retry. */
-    private fun failedForGood() = _error.value != null && !errorIsAsk
+    private fun failedForGood(context: Context) = _error.value != null && !errorIsAsk && failedSpec == specOf(ConfigStore.load(context))
+    /** The models that failure is about: another choice in Settings is not held back by it. */
+    @Volatile private var failedSpec: Pair<Int, String>? = null
+    private fun specOf(cfg: studio.primeminutes.core.config.TranscriptionConfig) = cfg.asrLatencyMs to LlmRegistry.byId(cfg.llmModelId).id
+    /** Process now: a failure is tried again (space was freed, the file is back). Its card stays until then. */
+    fun retryFailed() { failedSpec = null }
     /** Wakes a paused prefetch: network back, the app back in front, or the Resume button. */
     private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
-    /** Resume button (and app/network events): a paused prefetch tries again now. */
-    fun resumeNow() { wake.trySend(Unit) }
+    /** Resume button ([userAsked]; app and network events too): a paused prefetch tries again now. */
+    fun resumeNow(userAsked: Boolean = false) {
+        if (userAsked) studio.primeminutes.service.RunRegistry.queueStopped = false
+        wake.trySend(Unit)
+    }
     /** Cancel on the progress card: no automatic restart (network change) until the app restarts or the
      *  user agrees again; a recording or an import still fetches what it needs. */
     @Volatile private var cancelledThisRun = false
@@ -150,7 +158,10 @@ object ModelPrefetch {
      *  decided whether to fetch, not with the fetch; null after a Cancel. */
     fun maybeStart(context: Context, userAsked: Boolean = false): Job? {
         val app = context.applicationContext
-        if (userAsked) cancelledThisRun = false
+        if (userAsked) {
+            cancelledThisRun = false
+            studio.primeminutes.service.RunRegistry.queueStopped = false   // the queue follows its models again
+        }
         if (cancelledThisRun) return null
         return scope.launch {
             // One reading of the choices: the sizes announced and the files fetched are the same models.
@@ -225,7 +236,7 @@ object ModelPrefetch {
                     } catch (e: Exception) {
                         if (mm.isPermanent(e)) {
                             Log.w(TAG, "prefetch stopped: ${e.message}")
-                            fail(run, e, ask = false)
+                            fail(run, e, ask = false, spec = asrMs to llm.id)
                             runs.ifCurrent(run) { fetching.value = false }
                             // Transcribing needs no reader: the transcript is kept with the meeting, which stays
                             // queued for its notes. Not "the models are ready": the error card says what is missing.
@@ -309,11 +320,12 @@ object ModelPrefetch {
     private val askMutex = kotlinx.coroutines.sync.Mutex()
 
     /** A run that Cancel or a newer run superseded has no say on the error shown. */
-    private fun fail(run: Int, e: Exception, ask: Boolean) = runs.ifCurrent(run) {
+    private fun fail(run: Int, e: Exception, ask: Boolean, spec: Pair<Int, String>? = null) = runs.ifCurrent(run) {
         // The Ask fetch chained after a failed prefetch keeps the prefetch's own failure on screen.
         if (ask && !errorIsAsk && errorRun == run && _error.value != null) return@ifCurrent
         errorRun = run
         errorIsAsk = ask
+        failedSpec = spec
         _error.value = DownloadFailure.of(e)
     }
 
@@ -342,7 +354,7 @@ object ModelPrefetch {
         job?.join(); askJob?.join()
         job = null; askJob = null
         cancelledThisRun = false
-        _error.value = null
+        _error.value = null; failedSpec = null
         speechFetch = defaultSpeech; readerFetch = defaultReader; askStep = defaultAsk
         startQueue = defaultStartQueue
     }

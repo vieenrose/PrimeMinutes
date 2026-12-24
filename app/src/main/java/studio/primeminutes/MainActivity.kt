@@ -1087,7 +1087,7 @@ private fun TranscribeScreen(
         speechReady = speech
         modelsReady = all
         val idle = !s.running && !s.isRecording
-        if (arrived && idle && queued > 0 && !studio.primeminutes.service.RunRegistry.queueStopped) onProcessQueue()
+        if (arrived && idle && queued > 0) studio.primeminutes.service.QueueStarter.start(context, modelsIn = all)
         // The first look is the launch's: its own prompt below covers it.
         if (seenQueued < 0) seenQueued = queued
         else if (idle && !all && queued > seenQueued && dlAsk == null) {
@@ -1107,6 +1107,7 @@ private fun TranscribeScreen(
             ProcessingQueue.enqueue(context, ids())
             ProcessingQueue.size(context)
         }
+        RunRegistry.queueStopped = false   // queued by the user
         vm.bumpRecents()
         // With the speech model already here, the transcript need not wait for the summary model.
         if (speechReady) onProcessQueue()
@@ -1253,9 +1254,9 @@ private fun TranscribeScreen(
         // restart the drain. Runs even when a recording was recovered above: the queue's ⋮ menu has
         // no "start" action, so returning early stranded every queued item.
         // (An import just resumed above owns the pipeline; the queue follows it.)
-        if (!importStarted && !RunRegistry.pipelineActive &&
-            withContext(Dispatchers.IO) { ProcessingQueue.size(context) } > 0
-        ) onProcessQueue()
+        // The Activity recreated in the same process comes here too: a queue the user stopped stays stopped.
+        if (!importStarted && !RunRegistry.pipelineActive)
+            withContext(Dispatchers.IO) { studio.primeminutes.service.QueueStarter.start(context, modelsIn = false) }
     }
     LaunchedEffect(dlAsk != null) { onDownloadPrompt(dlAsk != null) }
     var wasRecording by rememberSaveable { mutableStateOf(false) }
@@ -1579,7 +1580,7 @@ private fun TranscribeScreen(
     // An untitled meeting is renamed from the name it is listed under.
     val titleToEdit = SessionReducer.titleToEdit(s, meetingEntry?.let { it.title ?: SessionLibrary.defaultTitle(context, it.createdAt) })
     // What is typed in the title editor, kept across the portrait / two-pane layouts (the editor moves).
-    val titleDraft = remember(s.editingTitle, s.titleStart) { arrayOf(s.titleStart) }
+    val titleDraft = rememberSaveable(s.editingTitle, s.titleStart) { arrayOf(s.titleStart) }
     // Below the RAM gate the entry stays: tapping it says why Ask is missing and offers the transcript search.
     val askMeetingAvailable = s.config.askEnabled && (askModelReady || !summarizes) && meetingEntry != null && utterances.isNotEmpty()
     fun pickResult(r: studio.primeminutes.core.embed.MeetingSearch.Result) {
@@ -1839,13 +1840,13 @@ private fun TranscribeScreen(
                         label = "title_crossfade",
                     ) { animTitle ->
                         TitleCard(animTitle, llmDisplay, s.editingTitle,
-                            onBeginEdit = { vm.editTitle(titleToEdit ?: s.title) },
+                            onBeginEdit = { titleToEdit?.let(vm::editTitle) },
                             onSave = { vm.saveTitle(it) },
                             onCancel = { vm.editTitle(null) }, onText = { titleDraft[0] = it })
                     }
                 } else {
                     TitleCard(t, llmDisplay, s.editingTitle,
-                        onBeginEdit = { vm.editTitle(titleToEdit ?: s.title) },
+                        onBeginEdit = { titleToEdit?.let(vm::editTitle) },
                         onSave = { vm.saveTitle(it) },
                         onCancel = { vm.editTitle(null) }, onText = { titleDraft[0] = it })
                 }
