@@ -82,6 +82,8 @@ import Foundation
                             (await run("never"), "wait fetch ready"), (await run("never", missing: false), "ready"), (await run("start", missing: false), "stopped")] {
             check(got == want, "notes model: \(got), expected \(want)")
         }
+        // The error and the stop come together: whichever is seen first, it is a stop.
+        for _ in 0..<200 { let got = await run("fetch", fails: true); check(got == "wait fetch stopped", "notes model, error with a stop: \(got)") }
     }
     /// A stop does not wait for the end of a download, which goes on: the next run joins it, and only a run that waits
     /// shows its progress.
@@ -268,6 +270,9 @@ import Foundation
         func openJob(_ j: Int) async -> QueueOpening<Int> { active = j; reasons.jobOpened(); await moment(.opening); return .opened(j) }
         func runJob(_ j: Int, _ o: Int) async {
             flag = false; log.append("\(j)"); await moment(.running); await turns()
+            // A window let go comes back through the thread pool, which a busy Mac delays, while these jobs last microseconds:
+            // it gets 50 ms before a second run counts. One that is really held is still there after them.
+            for _ in 0..<50 where expiredAt.contains(where: { open.contains($0.key) && runs > $0.value }) { try? await Task.sleep(nanoseconds: 1_000_000) }
             runs += 1
             if flag { log.append("cut") } else if !failing.contains(j) { queue.removeAll { $0 == j } }   // else saved
         }
