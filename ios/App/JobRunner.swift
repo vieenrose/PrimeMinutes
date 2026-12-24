@@ -185,12 +185,17 @@ import os
             // meeting is transcribed only — nothing is downloaded nor loaded, a no-op session stands in for the lane.
             let summarize = Prefs.summarizerSupported
             // Wait for the prefetch only when it holds the reader files this run needs (not for a speech-model update).
-            if summarize, Dev.env["VOX_READER_DIR"] == nil, !(await self.downloads.store.isComplete(rm)) { await self.downloads.awaitPrefetch(speechOnly: false) }
-            if summarize, Dev.env["VOX_READER_DIR"] == nil, !(await self.downloads.store.isComplete(rm)) {   // like Android: the notes model downloads on first use
-                do { try await self.downloads.fetch(rm, "reader", onPause: { self.downloads.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } } }
-                catch { await MainActor.run { self.screen.status = L("download_failed", (error as? ModelStoreError)?.description ?? error.localizedDescription) }; return }
+            // Then like Android: the notes model downloads on first use.
+            switch await NotesDownload.run(missing: {
+                guard summarize, Dev.env["VOX_READER_DIR"] == nil else { return false }
+                return !(await self.downloads.store.isComplete(rm))
+            }, stopped: { StopFlag.on }, wait: { await self.downloads.awaitPrefetch(speechOnly: false) }, fetch: {
+                try await self.downloads.fetch(rm, "reader", onPause: { self.downloads.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } }
+            }) {
+            case .ready: break
+            case .failed(let error): await MainActor.run { self.screen.status = L("download_failed", (error as? ModelStoreError)?.description ?? error.localizedDescription) }; return
+            case .stopped: StatusLog.add("trace stop: before the notes model was loaded"); return
             }
-            if StopFlag.on { StatusLog.add("trace stop: before the notes model was loaded"); return }   // asked for during the wait above
             // On the few seconds after a background download, the transcript only (ModelsReadyRun): the job yields once it is saved.
             let transcriptOnly = await MainActor.run { summarize && job != nil && !live && ModelsReadyRun.shared.transcribesOnly }
             if transcriptOnly && cached != nil { await MainActor.run { self.yieldToSystem() }; return }
@@ -479,7 +484,7 @@ import os
 
     // MARK: processing queue
     private let gate = DrainGate { UIApplication.shared.applicationState == .active }
-    /// One continued-processing task per drain, asked for when its first job starts.
+    /// One continued-processing task per pass, asked for when its first job starts.
     private var continuedSubmitted = false
     /// Sessions being re-summarized, as they were: names carried over, and Android's "New summary ready · Undo".
     private var resummarized: [UUID: Session] = [:]
@@ -498,9 +503,6 @@ import os
     var isDraining: Bool { gate.running }
     /// Returns once the running job has stopped or the queue is done (`DrainGate.passEnd`).
     func passEnd() async { await gate.passEnd() }
-    /// Counts drains: a continued-processing task follows the drain it was asked for, not a later one (it polls once a
-    /// second, and a drain started within that second kept the old task alive next to the new one's).
-    private(set) var drainCount = 0
     /// The running job's progress, 0…1: transcription up to 0.8, then the reading.
     @Published var jobProgress = 0.0 {
         didSet {
@@ -520,7 +522,7 @@ import os
     /// One run through the queue; true when it stopped because the system took the background time back.
     private func drainPass() async -> Bool {
         guard liveJob == nil else { return false }
-        drainCount += 1; continuedSubmitted = false
+        continuedSubmitted = false
         UIApplication.shared.isIdleTimerDisabled = true   // iOS suspends a locked app: stay awake while the queue works (Android: wake lock)
         if UIApplication.shared.applicationState != .background { Notifier.requestPermission() }   // stands down in scripted runs (Dev.quiet): no permission prompt over the UI
         while let job = await queue.first(excluding: parked.union(recordingJob.map { [$0] } ?? [])) {
@@ -535,7 +537,7 @@ import os
                 continue
             }
             let left = await queue.workCount; pending = left; activeJob = job.id; jobProgress = 0; await syncQueue()
-            if !continuedSubmitted { continuedSubmitted = true; BackgroundWork.continueInBackground(drain: drainCount) }
+            if !continuedSubmitted { continuedSubmitted = true; BackgroundWork.continueInBackground() }
             if left > 1 { screen.status = L("queue_n", left) }
             let skipper = SilenceSkipper()
             // A complete transcript (ASR had ended, killed while reading) means the reader alone (process() restores it);
@@ -547,10 +549,12 @@ import os
             let enroll = partial.map { SeamEnrollment.plan($0.lines, offset: from) } ?? .none(from)
             if !enroll.clips.isEmpty { StatusLog.add("trace resume enrollment: \(enroll.clips.count) clips, \(Int(enroll.length)) s") }
             // The time was taken back before the job began: `process` would clear the stop. Back in front meanwhile: it runs.
+            let yieldAsked = stopReason.yielding
             if stopReason.takeBeforeJob(inBackground: UIApplication.shared.applicationState == .background) {
                 StopFlag.on = false; activeJob = nil; await syncQueue()
                 StatusLog.add("trace queue yielded to the system before \(job.id)"); return true
             }
+            if yieldAsked { gate.releaseWaiters() }   // an expired window must not wait for a queue that goes on in front
             await process(seconds: secs, job: job, skipper: skipper, resume: partial, offset: from, enroll: enroll) { sink in try AudioPrep.stream(url, skipper: skipper, from: from, clips: enroll.clips, onChunk: sink) }
             // A stop while reading leaves the job queued like one during transcription; one after the archive finds it gone.
             let stopped = StopFlag.on, yielded = stopReason.take(), queued = await queue.contains(job.id)

@@ -20,6 +20,9 @@ import Foundation
         await withCheckedContinuation { passWaiters.append($0) }
     }
 
+    /// The stop the waiters count on is not coming (the queue goes on in front): they are let go now.
+    func releaseWaiters() { let w = passWaiters; passWaiters = []; w.forEach { $0.resume() } }
+
     /// `pass` runs the queue once and returns true when it stopped because it yielded to the system. After a yield the
     /// queue restarts only if a start was asked for meanwhile AND the app is in front (never a spin in the background).
     func start(pass: @escaping @MainActor () async -> Bool, finished: @escaping @MainActor () -> Void) {
@@ -29,7 +32,7 @@ import Foundation
             var yielded = false
             repeat {
                 again = false; yielded = await pass()
-                let w = passWaiters; passWaiters = []; w.forEach { $0.resume() }
+                releaseWaiters()
             } while again && (!yielded || appIsActive())
             running = false; again = false
             finished()
@@ -106,13 +109,47 @@ enum SpeechLoad<Engine> {
     }
 }
 
-/// A processing window's work and its expiration, both on the main actor. The work is queued before iOS can call the
-/// handler: an expiry in the first instant would otherwise close the window before it was marked open, for good.
-enum WindowStart {
-    static func run(setExpiration: (@escaping @Sendable () -> Void) -> Void, work: @escaping @MainActor @Sendable () async -> Void, expired: @escaping @MainActor @Sendable () -> Void) {
-        Task { @MainActor in await work() }
-        setExpiration { Task { @MainActor in expired() } }
+/// The notes model's files, waited for or downloaded when missing. A stop starts neither, and wins over a failed download.
+enum NotesDownload {
+    case ready, stopped, failed(Error)
+    static func run(missing: () async -> Bool, stopped: () -> Bool, wait: () async -> Void, fetch: () async throws -> Void) async -> Self {
+        if await missing(), !stopped() { await wait() }
+        if await missing(), !stopped() {
+            do { try await fetch() } catch { return stopped() ? .stopped : .failed(error) }
+        }
+        return stopped() ? .stopped : .ready
     }
+}
+
+/// A processing window's work and its expiration, both on the main actor. iOS may take the window back before the work
+/// begins: the work is then skipped for good, and only `missed` runs.
+enum WindowStart {
+    private final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var begun = false, over = false
+        /// False when the window is already over.
+        func begin() -> Bool { lock.lock(); defer { lock.unlock() }; begun = !over; return begun }
+        /// True when the work had begun.
+        func expire() -> Bool { lock.lock(); defer { lock.unlock() }; over = true; return begun }
+    }
+    static func run(setExpiration: (@escaping @Sendable () -> Void) -> Void, work: @escaping @MainActor @Sendable () async -> Void,
+                    expired: @escaping @MainActor @Sendable () -> Void, missed: @escaping @MainActor @Sendable () async -> Void) {
+        let gate = Gate()
+        Task { @MainActor in if gate.begin() { await work() } else { await missed() } }
+        setExpiration { if gate.expire() { Task { @MainActor in expired() } } }
+    }
+}
+
+/// The iOS 26 continued tasks that have started and not ended, oldest first. The newest is in charge of the queue,
+/// whichever pass it was asked for: a task that was refused, failed or never started is not here, so the one before it
+/// stays in charge (a later pass, begun in the background, has no task of its own).
+struct ContinuedWindows {
+    private var open: [String] = []
+    mutating func started(_ id: String) { open.append(id) }
+    /// Whether this task goes on: the queue runs and no newer task has taken over.
+    func covers(_ id: String, draining: Bool) -> Bool { draining && open.last == id }
+    /// Returns true when no task is left: if this one expired, the running job must stop.
+    mutating func ended(_ id: String) -> Bool { open.removeAll { $0 == id }; return open.isEmpty }
 }
 
 /// A start the user asked for, and what the size prompt's answer runs.

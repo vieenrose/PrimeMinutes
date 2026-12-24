@@ -73,15 +73,66 @@ import Foundation
         if case .failed = await SpeechLoad<Int>.run(download: { false }, stopped: { false }, load: { loads += 1; return 7 }), loads == 0 {} else { check(false, "download failed") }
         if case .failed = await SpeechLoad<Int>.run(download: { true }, stopped: { false }, load: { nil }) {} else { check(false, "load failed") }
     }
-    /// iOS may take a window back the moment the handler is set: it is still opened first, then closed.
-    @MainActor static func windowExpiresAtOnce() async {
-        var windows: Set<String> = [], order: [String] = []
+    /// The notes model: a stop starts neither the wait nor the download, and wins over a failed download.
+    static func notesDownload() async {
+        struct Failed: Error {}
+        /// Runs with a stop asked for at `stopAt` ("start", "wait", "fetch" or never); returns the steps taken and the outcome.
+        func run(_ stopAt: String, missing: Bool = true, fails: Bool = false) async -> String {
+            var stop = stopAt == "start", here = !missing, steps: [String] = []
+            let r = await NotesDownload.run(missing: { !here }, stopped: { stop }, wait: { steps.append("wait"); if stopAt == "wait" { stop = true } },
+                                            fetch: { steps.append("fetch"); if stopAt == "fetch" { stop = true }; if fails { throw Failed() }; here = true })
+            switch r { case .ready: steps.append("ready"); case .stopped: steps.append("stopped"); case .failed: steps.append("failed") }
+            return steps.joined(separator: " ")
+        }
+        for (got, want) in [(await run("start"), "stopped"), (await run("wait"), "wait stopped"), (await run("fetch"), "wait fetch stopped"),
+                            (await run("fetch", fails: true), "wait fetch stopped"), (await run("never", fails: true), "wait fetch failed"),
+                            (await run("never"), "wait fetch ready"), (await run("never", missing: false), "ready"), (await run("start", missing: false), "stopped")] {
+            check(got == want, "notes model: \(got), expected \(want)")
+        }
+    }
+    /// iOS may take a window back before its work begins: the work never starts. Later, the work is told.
+    @MainActor static func windowExpiry() async {
+        func settle() async { for _ in 0..<200 { await Task.yield() } }
+        var order: [String] = []
         // Off the main actor, as BGTaskScheduler calls it.
         await Task.detached {
-            WindowStart.run(setExpiration: { $0() }, work: { windows.insert("w"); order.append("work") }, expired: { windows.remove("w"); order.append("expired") })
+            WindowStart.run(setExpiration: { $0() }, work: { order.append("work") }, expired: { order.append("expired") }, missed: { order.append("missed") })
         }.value
-        for _ in 0..<200 where order.count < 2 { try? await Task.sleep(nanoseconds: 5_000_000) }
-        check(order == ["work", "expired"] && windows.isEmpty, "an expired window is not left open: \(order)")
+        for _ in 0..<200 where order.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        await settle(); check(order == ["missed"], "expired before it began: only `missed` runs: \(order)")
+        order = []; var expire: (@Sendable () -> Void)?
+        WindowStart.run(setExpiration: { expire = $0 }, work: { order.append("work") }, expired: { order.append("expired") }, missed: { order.append("missed") })
+        await settle(); expire?(); await settle()
+        check(order == ["work", "expired"], "expired while it works: \(order)")
+    }
+    /// Which continued task is in charge, through the three cases of the PR #88 review.
+    static func continuedWindows() {
+        // A later pass begins in the background, or within the second the old task sleeps, or its own task is refused or
+        // never starts: nothing new has started, so the old task goes on, and its expiry stops the run.
+        var w = ContinuedWindows(); w.started("a")
+        check(w.covers("a", draining: true), "a later pass without a task of its own is covered by the open one")
+        check(w.ended("a"), "and stops when that one expires")
+        // The later pass has its own task: the old one ends, and its expiry stops nothing.
+        w = ContinuedWindows(); w.started("a"); w.started("b")
+        check(!w.covers("a", draining: true) && w.covers("b", draining: true), "a started task takes over")
+        check(!w.ended("a"), "the old one's expiry does not stop a run that has its own task")
+        check(w.covers("b", draining: true) && w.ended("b"), "the new one's does")
+        // The new one ends first: the old one, not closed yet, is in charge again.
+        w = ContinuedWindows(); w.started("a"); w.started("b")
+        check(!w.ended("b") && w.covers("a", draining: true) && w.ended("a"), "back to the one still open")
+        w.started("c"); check(!w.covers("c", draining: false), "ends with the queue")
+    }
+    /// Back in front before the job began, the yield is dropped: an expired window is let go while the pass goes on.
+    @MainActor static func releasedInFront() async {
+        var release: CheckedContinuation<Void, Never>?, ended = false
+        let gate = DrainGate { true }
+        func settle() async { for _ in 0..<200 { await Task.yield() } }
+        gate.start(pass: { await withCheckedContinuation { release = $0 }; return false }, finished: {})
+        await settle(); Task { await gate.passEnd(); ended = true }
+        await settle(); check(!ended, "waits for the pass")
+        gate.releaseWaiters(); await settle()
+        check(ended && gate.running, "let go while the queue goes on")
+        release?.resume(); await gate.task?.value
     }
     static func main() async {
         let a = UUID(), b = UUID(), c = UUID(), d = UUID()
@@ -97,7 +148,10 @@ import Foundation
         await attempt()
         await passEnd()
         await speechLoad()
-        await windowExpiresAtOnce()
+        await notesDownload()
+        await windowExpiry()
+        continuedWindows()
+        await releasedInFront()
         print("QueueResumeTests PASS")
     }
 }

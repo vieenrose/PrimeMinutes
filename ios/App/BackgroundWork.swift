@@ -12,6 +12,7 @@ enum BackgroundWork {
     @MainActor static weak var model: Model?
     /// The processing windows iOS has open for the queue (their task ids).
     @MainActor static var windows: Set<String> = []
+    @MainActor private static var continued = ContinuedWindows()
     static func register() {
         #if VOX_DEV
         Task { @MainActor in DevProbes.start() }
@@ -37,6 +38,10 @@ enum BackgroundWork {
             }, expired: {
                 // Out of time: checkpoint the running job and leave it queued (not parked), or iOS kills the app mid-run.
                 windows.remove(id); Model.shared.runner.yieldToSystem()
+            }, missed: {
+                // Over before it began: nothing starts. The next window is asked for before iOS may suspend the app.
+                await requestWindow()
+                await finish(task, id, expired: true)
             })
         }
     }
@@ -76,60 +81,59 @@ enum BackgroundWork {
         do { try BGTaskScheduler.shared.submit(r) } catch { StatusLog.add("trace sub refresh schedule failed: \(error)") }
     }
     /// iOS 26: a user-started queue run keeps going when the user leaves the app, with the system's progress UI
-    /// (BGContinuedProcessingTask). One task per drain, submitted while the app is in front; it reports the current
-    /// job's progress and ends with the queue. Before iOS 26 only the processing window above remains.
+    /// (BGContinuedProcessingTask). One is asked for per run, while the app is in front; it reports the current
+    /// job's progress and ends with the queue, or once a newer one has started (`ContinuedWindows`). Before iOS 26 only the processing window above remains.
     static let continuedPrefix = "tw.com.pesi.primeminutes.process"
     /// Registered under the exact id, just before its submission: a handler registered under the wildcard is not
     /// found for a submitted id (NSInternalInconsistencyException); continued tasks may register after launch.
-    @available(iOS 26, *) private static func registerContinued(_ id: String, drain: Int) -> Bool {
+    @available(iOS 26, *) private static func registerContinued(_ id: String) -> Bool {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
             // Handed to the main actor below and not touched here after that (BGTask is not Sendable).
-            guard let continued = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
-            nonisolated(unsafe) let task = continued
+            guard let shown = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
+            nonisolated(unsafe) let task = shown
             StatusLog.add("trace continued task started")
             task.progress.totalUnitCount = 1000
-            let progress = Task { @MainActor in
+            let follow = Task { @MainActor in
                 let m = Model.shared
-                windows.insert(id)
-                while !Task.isCancelled && m.runner.isDraining && m.runner.drainCount == drain {
+                windows.insert(id); continued.started(id)
+                while !Task.isCancelled, continued.covers(id, draining: m.runner.isDraining) {
                     task.progress.completedUnitCount = Int64(min(max(m.runner.jobProgress, 0), 1) * 1000)
                     task.updateTitle(L("bg_task_title"), subtitle: m.screen.status)
                     try? await Task.sleep(nanoseconds: 1_000_000_000)   // cut short by the expiration
                 }
-            }
-            // The system takes the time back (user cancel, load): checkpoint the job and leave it queued. A later drain,
-            // started while this task was ending, has its own task and goes on.
-            task.expirationHandler = { StatusLog.add("trace continued task expired"); Task { @MainActor in
+                // Closed in the same step as the check above: a run cannot start in between and count on this window.
+                let expired = Task.isCancelled
                 windows.remove(id)
-                if Model.shared.runner.drainCount == drain { Model.shared.runner.yieldToSystem() }
-                progress.cancel()
-            } }
+                let uncovered = continued.ended(id)
+                // The system took the time back (user cancel, load): checkpoint the job and leave it queued.
+                if expired, uncovered { m.runner.yieldToSystem() }
+                return (expired: expired, waits: expired && uncovered)
+            }
+            task.expirationHandler = { StatusLog.add("trace continued task expired"); follow.cancel() }
             Task { @MainActor in
-                await progress.value
-                let runner = Model.shared.runner, expired = !windows.contains(id)
-                if expired, runner.drainCount == drain { await runner.passEnd() }
-                if !expired { task.progress.completedUnitCount = 1000 }
+                let end = await follow.value
+                if end.waits { await Model.shared.runner.passEnd() }
+                if !end.expired { task.progress.completedUnitCount = 1000 }
                 StatusLog.add("trace continued task done")
-                await finish(task, id, expired: expired)
+                await finish(task, id, expired: end.expired)
             }
         }
     }
-    @MainActor static func continueInBackground(drain: Int) {
+    @MainActor static func continueInBackground() {
         guard #available(iOS 26, *), Dev.env["VOX_NOCONTINUED"] == nil else { return }
         guard UIApplication.shared.applicationState != .background else { StatusLog.add("trace continued task: app in background, not submitted"); return }
         let id = "\(continuedPrefix).\(UUID().uuidString)"
-        guard registerContinued(id, drain: drain) else { StatusLog.add("trace continued task: handler not registered"); return }
+        guard registerContinued(id) else { StatusLog.add("trace continued task: handler not registered"); return }
         let r = BGContinuedProcessingTaskRequest(identifier: id, title: L("bg_task_title"), subtitle: L("status_starting"))
         r.strategy = .fail   // now or not at all: a queued request could start after the run is over
         do { try BGTaskScheduler.shared.submit(r) } catch { StatusLog.add("trace continued task not submitted: \(error)") }
     }
-    static func schedule() {
-        Task {
-            guard await Model.shared.queue.first() != nil else { return }   // a podcast item still downloading is not work for it
-            let r = BGProcessingTaskRequest(identifier: id)
-            r.requiresNetworkConnectivity = false; r.requiresExternalPower = false
-            do { try BGTaskScheduler.shared.submit(r) } catch { StatusLog.add("trace background schedule failed: \(error)") }
-        }
+    static func schedule() { Task { await requestWindow() } }
+    private static func requestWindow() async {
+        guard await Model.shared.queue.first() != nil else { return }   // a podcast item still downloading is not work for it
+        let r = BGProcessingTaskRequest(identifier: id)
+        r.requiresNetworkConnectivity = false; r.requiresExternalPower = false
+        do { try BGTaskScheduler.shared.submit(r) } catch { StatusLog.add("trace background schedule failed: \(error)") }
     }
 }
 
