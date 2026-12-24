@@ -29,13 +29,6 @@ import Foundation
         check(!ModelsReadyPlan.mayDrain(inBackground: true, windowOpen: false, recording: false), "a finished download starts no full run in the background")
         check(ModelsReadyPlan.mayDrain(inBackground: false, windowOpen: false, recording: false), "in front the queue runs")
         check(ModelsReadyPlan.mayDrain(inBackground: true, windowOpen: true, recording: false) && ModelsReadyPlan.mayDrain(inBackground: true, windowOpen: false, recording: true), "a window or a recording keeps the app running")
-        // Time taken back while the job was being opened: it does not start, and the next one is not held back by it.
-        var r = StopReason()
-        check(!r.takeBeforeJob(inBackground: true), "no yield asked: the job runs")
-        _ = r.system(alreadyStopping: false)
-        check(r.takeBeforeJob(inBackground: true) && !r.takeBeforeJob(inBackground: true), "held back once")
-        _ = r.system(alreadyStopping: false)
-        check(!r.takeBeforeJob(inBackground: false) && !r.yielding, "back in front: the job runs, nothing is left over")
     }
     /// The attempt lasts until its drain has stopped, and lets go when the app is back in front.
     @MainActor static func attempt() async {
@@ -61,6 +54,297 @@ import Foundation
         check(ended, "does not wait for the restarted queue")
         release[1].resume(); await gate.task?.value
     }
+    /// A stop asked for while the speech model downloads: the model is not loaded.
+    static func speechLoad() async {
+        for ready in [true, false] {
+            var stop = false, loads = 0
+            let r = await SpeechLoad<Int>.run(download: { stop = true; return ready }, stopped: { stop }, load: { loads += 1; return 1 })
+            guard case .stopped = r, loads == 0 else { check(false, "stopped during the download (ready: \(ready)): nothing is loaded, no error"); return }
+        }
+        var loads = 0
+        if case .loaded(7) = await SpeechLoad<Int>.run(download: { true }, stopped: { false }, load: { 7 }) {} else { check(false, "no stop: the model is loaded") }
+        if case .failed = await SpeechLoad<Int>.run(download: { false }, stopped: { false }, load: { loads += 1; return 7 }), loads == 0 {} else { check(false, "download failed") }
+        if case .failed = await SpeechLoad<Int>.run(download: { true }, stopped: { false }, load: { nil }) {} else { check(false, "load failed") }
+    }
+    /// The notes model: a stop starts neither the wait nor the download, and wins over a failed download.
+    static func notesDownload() async {
+        struct Failed: Error {}
+        /// Runs with a stop asked for at `stopAt` ("start", "wait", "fetch" or never); returns the steps taken and the outcome.
+        func run(_ stopAt: String, missing: Bool = true, fails: Bool = false) async -> String {
+            var stop = stopAt == "start", here = !missing, steps: [String] = []
+            let r = await NotesDownload.run(missing: { !here }, stopped: { stop }, wait: { steps.append("wait"); if stopAt == "wait" { stop = true } },
+                                            fetch: { steps.append("fetch"); if stopAt == "fetch" { stop = true }; if fails { throw Failed() }; here = true })
+            switch r { case .ready: steps.append("ready"); case .stopped: steps.append("stopped"); case .failed: steps.append("failed") }
+            return steps.joined(separator: " ")
+        }
+        for (got, want) in [(await run("start"), "stopped"), (await run("wait"), "wait stopped"), (await run("fetch"), "wait fetch stopped"),
+                            (await run("fetch", fails: true), "wait fetch stopped"), (await run("never", fails: true), "wait fetch failed"),
+                            (await run("never"), "wait fetch ready"), (await run("never", missing: false), "ready"), (await run("start", missing: false), "stopped")] {
+            check(got == want, "notes model: \(got), expected \(want)")
+        }
+    }
+    /// iOS may take a window back before its work begins: the work never starts, and the task is completed at once, without
+    /// the main actor. Later, the work is told. The handler is set before the work can complete the task.
+    @MainActor static func windowExpiry() async {
+        func settle() async { for _ in 0..<200 { await Task.yield() } }
+        final class Log: @unchecked Sendable { let lock = NSLock(); var all: [String] = []; func add(_ s: String) { lock.lock(); all.append(s); lock.unlock() } }
+        let early = Log(); var seen: [String] = []
+        // Called without leaving the main actor, which is therefore busy: whatever `missed` needs, it is not that.
+        WindowStart.run(setExpiration: { $0(); seen = early.all }, work: { early.add("work") }, expired: { early.add("expired") }, missed: { early.add("missed") })
+        check(seen == ["missed"], "expired before it began: told within the handler: \(seen)")
+        await settle(); check(early.all == ["missed"], "and nothing else runs: \(early.all)")
+        let late = Log(); var expire: (@Sendable () -> Void)?
+        // As BGTaskScheduler does it, off the main actor, which is idle: the work must not get ahead of the handler.
+        await Task.detached {
+            WindowStart.run(setExpiration: { e in Thread.sleep(forTimeInterval: 0.05); late.add("set"); Task { @MainActor in expire = e } },
+                            work: { late.add("work") }, expired: { late.add("expired") }, missed: { late.add("missed") })
+        }.value
+        for _ in 0..<200 where late.all.count < 2 || expire == nil { try? await Task.sleep(nanoseconds: 5_000_000) }
+        expire?(); await settle()
+        check(late.all == ["set", "work", "expired"], "expired while it works: \(late.all)")
+        // The continued task's: the handler first, what it cancels after.
+        var cancelled = 0
+        let a = ExpirySignal(); a.expire(); a.onExpiry { cancelled += 1 }
+        check(cancelled == 1, "an expiry before the follower exists is not lost")
+        let b = ExpirySignal(); b.onExpiry { cancelled += 1 }; check(cancelled == 1, "nothing expired"); b.expire()
+        check(cancelled == 2, "a later one cancels it")
+    }
+    /// The first job that opens with the app not in the background asks for the pass's continued task.
+    static func continuedAsk() {
+        var a = ContinuedAsk()
+        check(!a.take(.background), "iOS takes no request from the background")
+        check(a.take(.inactive) && !a.take(.active), "the first job opened later asks, once")
+        a.reset(); check(a.take(.active), "and once more in the next pass")
+    }
+    /// Back in front before the job began, the yield is dropped: an expired window is let go while the pass goes on.
+    @MainActor static func releasedInFront() async {
+        var release: CheckedContinuation<Void, Never>?, ended = false
+        let gate = DrainGate { true }
+        func settle() async { for _ in 0..<200 { await Task.yield() } }
+        gate.start(pass: { await withCheckedContinuation { release = $0 }; return false }, finished: {})
+        await settle(); Task { await gate.passEnd(); ended = true }
+        await settle(); check(!ended, "waits for the pass")
+        gate.releaseWaiters(); await settle()
+        check(ended && gate.running, "let go while the queue goes on")
+        release?.resume(); await gate.task?.value
+    }
+    /// The real pass, gate and windows over queued jobs. `act` happens once, at a given moment of the first job; nothing
+    /// waits for what it sets off, and every step takes `pace` turns of the main actor: a waiter gets no time to register late.
+    @MainActor final class Bench: QueueSteps, WindowedQueue {
+        enum Moment: CaseIterable { case opening, running, ending, afterLast, leaving }
+        /// `window`: the processing window "p" expires. `cancel`: the continued task "c" does.
+        enum Stop { case user, window, cancel, battery, charged }
+        var at: Moment, fired = false
+        let pace: Int, act: (Bench) async -> Void
+        var appState: AppState, batteryLow = false, onPass: (Bench) -> Void = { _ in }
+        let reasons = QueueStops(), windows = OpenWindows()
+        lazy var gate = DrainGate { [unowned self] in self.appState.front }
+        var queue: [Int], failing: Set<Int> = [], parked: Set<Int> = [], failed: Set<Int> = [], active: Int?, flag = false
+        var log: [String] = [], passes = 0, runs = 0, asked = 0
+        /// The windows open now: what cancels a continued one, and the runs that had ended when each expired.
+        var open: Set<String> = [], followers: [String: Task<Void, Never>] = [:], expiredAt: [String: Int] = [:], closed: [String] = []
+        init(_ at: Moment, _ app: AppState, pace: Int, _ act: @escaping (Bench) async -> Void) {
+            self.at = at; appState = app; self.pace = pace; self.act = act; queue = at == .afterLast || at == .leaving ? [1] : [1, 2]
+        }
+        func turns() async { for _ in 0..<pace { await Task.yield() } }
+        // As JobRunner.
+        var isDraining: Bool { gate.running }
+        var yielding: Bool { reasons.windowOver }
+        var cancelled: Bool { reasons.cancelled }
+        func drain() { gate.start(pass: { self.passes += 1; self.onPass(self); return await self.reasons.pass(self) }, finished: { self.reasons.reset() }) }
+        func passEnd() async { await gate.passEnd() }
+        func letWindowsGo() { gate.releaseWaiters() }
+        func yieldToSystem() { end(cancel: false) }
+        func continuedEnded() { end(cancel: true); gate.forgetRequest(); asked += 1 }
+        func end(cancel: Bool) { guard isDraining else { return }; reasons.windowEnded(cancel: cancel); if active != nil { flag = true } }
+        // As BackgroundWork.
+        func process(_ id: String) { open.insert(id); Task { self.done(id, await self.windows.process(id, self, attempting: false)) } }
+        func follow(_ id: String) { open.insert(id); followers[id] = Task { self.done(id, await self.windows.follow(id, self) { await Task.yield() }) } }
+        func done(_ id: String, _ expired: Bool) {
+            open.remove(id); closed.append(expired ? "\(id) expired" : id)
+            check(expired == (expiredAt[id] != nil), "\(id) knows whether it expired")
+            // The run it cut may end first, never another one: iOS kills an app that overruns.
+            if let n = expiredAt[id] { check(runs - n <= 1, "\(id) expired \(at) and was held for \(runs - n) runs") }
+        }
+        func expire(_ id: String) async {
+            expiredAt[id] = runs
+            guard let f = followers[id] else { windows.processingExpired(id, self); return }
+            f.cancel()
+            let alone = followers.keys.filter { open.contains($0) } == [id]
+            for _ in 0..<1000 where alone && gate.running && !reasons.cancelled { await Task.yield() }   // not one turn more
+        }
+        func stop(_ s: Stop) async {
+            switch s {
+            case .user: if active != nil { reasons.userStop(); gate.forgetRequest(); flag = true }
+            case .window: await expire("p")
+            case .cancel: await expire("c")
+            case .battery: batteryLow = true; if active != nil { reasons.batteryStop(); flag = true }
+            case .charged: batteryLow = false
+            }
+        }
+        /// A download that lands, or the app back in front.
+        func start() { queue += [3, 4]; drain() }
+
+        func moment(_ m: Moment) async { if m == at, !fired { fired = true; await act(self) } }
+        func nextJob() async -> Int? {
+            await turns()
+            let next = queue.first { !parked.contains($0) }
+            if next == nil { await moment(.leaving) }   // the queue was found empty
+            return next
+        }
+        func openJob(_ j: Int) async -> QueueOpening<Int> { active = j; reasons.jobOpened(); await moment(.opening); return .opened(j) }
+        func runJob(_ j: Int, _ o: Int) async {
+            flag = false; log.append("\(j)"); await moment(.running); await turns()
+            runs += 1
+            if flag { log.append("cut") } else if !failing.contains(j) { queue.removeAll { $0 == j } }   // else saved
+        }
+        func isQueued(_ j: Int) async -> Bool { let q = queue.contains(j); await moment(.ending); return q }
+        func endJob(_ j: Int, _ end: JobEnd, queued: Bool) async {
+            flag = false
+            if queued { if end == .stopped { parked.insert(j) } else if end == .ended { parked.insert(j); failed.insert(j) } }
+            active = nil; await moment(.afterLast); await turns()
+        }
+        func batteryPause() { log.append("paused") }
+        /// What ran, then what is parked and what still waits.
+        func result() async -> String {
+            var n = 0
+            while gate.running || !open.isEmpty { n += 1; check(n < 100_000, "\(at): never ends, open: \(open)"); await Task.yield() }
+            for _ in 0..<50 { await Task.yield() }
+            check(!gate.running && !reasons.windowOver && !reasons.cancelled && windows.isEmpty, "nothing is left over")
+            check(failed.isSubset(of: failing), "a stop never counts as a failure: \(failed)")
+            let waits = queue.filter { !parked.contains($0) }
+            return (log + (parked.isEmpty ? [] : ["| parked"] + parked.sorted().map(String.init)) + (waits.isEmpty ? [] : ["| waits"] + waits.map(String.init))).joined(separator: " ")
+        }
+    }
+    static let paces = [1, 2, 3, 50]
+    /// Every reason to stop, at every moment, in every state of the app. "1 cut | waits 1 2": job 1 ran and was cut short,
+    /// both jobs are still queued. That each expired window completes in time is checked by the bench.
+    @MainActor static func stopTable() async {
+        typealias M = Bench.Moment; typealias S = Bench.Stop
+        enum Start { case none, before, after }
+        func row(_ m: M, _ s: [S], active: String, else other: String, start: Start = .none) async {
+            for app in [AppState.active, .inactive, .background] { for pace in paces {
+                let b = Bench(m, app, pace: pace) { b in
+                    if start == .before { b.start() }
+                    for x in s { await b.stop(x) }
+                    if start == .after { b.start() }
+                }
+                if s.contains(.window) { b.process("p") } else { b.drain() }
+                if s.contains(.cancel) { b.follow("c") }
+                let got = await b.result(), want = app == .active ? active : other
+                check(got == want, "\(s) \(m) \(app), start \(start), pace \(pace): \(got), expected \(want)")
+                if s.contains(.window) || s.contains(.cancel), app != .active { check(b.passes == 1, "\(s) \(m) \(app): no other pass after the window: \(b.passes)") }
+                check(b.asked == (s.contains(.cancel) ? 1 : 0), "a continued task that expired asks for the next window")
+            } }
+        }
+        func row(_ m: M, _ s: [S], _ all: String) async { await row(m, s, active: all, else: all) }
+        // The user: the job is parked, the queue goes on. Nothing to park once it is saved.
+        await row(.opening, [.user], "2 | parked 1")
+        await row(.running, [.user], "1 cut 2 | parked 1")
+        await row(.ending, [.user], "1 2")
+        await row(.afterLast, [.user], "1")
+        // The processing window: nothing starts after it; in front it goes and the queue does not notice.
+        await row(.opening, [.window], active: "1 2", else: "| waits 1 2")
+        await row(.running, [.window], active: "1 2", else: "1 cut | waits 1 2")
+        await row(.ending, [.window], active: "1 2", else: "1 | waits 2")
+        await row(.afterLast, [.window], "1")
+        // The continued task, perhaps cancelled by the user: the queue stops, in front too.
+        await row(.opening, [.cancel], "| waits 1 2")
+        await row(.running, [.cancel], "1 cut | waits 1 2")
+        await row(.ending, [.cancel], "1 | waits 2")
+        await row(.afterLast, [.cancel], "1")
+        // The battery: the same everywhere.
+        await row(.opening, [.battery], "paused | waits 1 2")
+        await row(.running, [.battery], "1 cut paused | waits 1 2")
+        await row(.ending, [.battery], "1 paused | waits 2")
+        await row(.afterLast, [.battery], "1")
+        // Two reasons: neither erases the other, whichever came first.
+        for s in [[S.user, .window], [.window, .user]] {
+            await row(.opening, s, active: "2 | parked 1", else: "| parked 1 | waits 2")
+            await row(.running, s, active: "1 cut 2 | parked 1", else: "1 cut | parked 1 | waits 2")
+        }
+        for s in [[S.user, .cancel], [.cancel, .user]] {
+            await row(.opening, s, "| parked 1 | waits 2")
+            await row(.running, s, "1 cut | parked 1 | waits 2")
+        }
+        for s in [[S.user, .battery], [.battery, .user]] {
+            await row(.opening, s, "paused | parked 1 | waits 2")
+            await row(.running, s, "1 cut paused | parked 1 | waits 2")
+        }
+        for s in [[S.window, .battery], [.battery, .window]] {
+            await row(.opening, s, active: "paused | waits 1 2", else: "| waits 1 2")
+            await row(.running, s, active: "1 cut paused | waits 1 2", else: "1 cut | waits 1 2")
+        }
+        for s in [[S.cancel, .battery], [.battery, .cancel]] {
+            await row(.opening, s, "| waits 1 2")
+            await row(.running, s, "1 cut | waits 1 2")
+        }
+        // Charging again before the job has stopped: it is not a failure, and the job goes on.
+        await row(.running, [.battery, .charged], "1 cut 1 2")
+        // A start asked for after the window (jobs 3 and 4) is kept, in front.
+        await row(.opening, [.window], active: "1 2 3 4", else: "| waits 1 2 3 4", start: .after)
+        await row(.running, [.window], active: "1 2 3 4", else: "1 cut | waits 1 2 3 4", start: .after)
+        await row(.afterLast, [.window], active: "1 3 4", else: "1 | waits 3 4", start: .after)
+        await row(.leaving, [.window], active: "1 3 4", else: "1 | waits 3 4", start: .after)
+        await row(.opening, [.cancel], active: "1 2 3 4", else: "| waits 1 2 3 4", start: .after)
+        await row(.running, [.cancel], active: "1 cut 1 2 3 4", else: "1 cut | waits 1 2 3 4", start: .after)
+        await row(.afterLast, [.cancel], active: "1 3 4", else: "1 | waits 3 4", start: .after)
+        await row(.leaving, [.cancel], active: "1 3 4", else: "1 | waits 3 4", start: .after)
+        // One asked for before the Cancel does not undo it.
+        await row(.running, [.cancel], active: "1 cut | waits 1 2 3 4", else: "1 cut | waits 1 2 3 4", start: .before)
+    }
+    /// Where a window, the pass and the next pass meet.
+    @MainActor static func windowEdges() async {
+        typealias B = Bench
+        func run(_ name: String, _ at: B.Moment, _ app: AppState, _ want: String, closed: Set<String> = [], open: (B) -> Void, _ act: @escaping (B) async -> Void) async {
+            for pace in paces {
+                let b = B(at, app, pace: pace, act); open(b)
+                let got = await b.result()
+                check(got == want, "\(name), pace \(pace): \(got), expected \(want)")
+                check(Set(b.closed) == closed, "\(name), pace \(pace): windows \(b.closed), expected \(closed)")
+            }
+        }
+        let p: (B) -> Void = { $0.process("p") }, c: (B) -> Void = { $0.drain(); $0.follow("c") }
+        // Back in front while the job is still stopping: the queue goes on. After a Cancel only if a start is asked for.
+        await run("window, back in front", .running, .background, "1 cut 1 2", closed: ["p expired"], open: p) { await $0.expire("p"); $0.appState = .active }
+        await run("Cancel, back in front", .running, .background, "1 cut | waits 1 2", closed: ["c expired"], open: c) { await $0.expire("c"); $0.appState = .active }
+        await run("Cancel, back in front with a start", .running, .background, "1 cut 1 2", closed: ["c expired"], open: c) { await $0.expire("c"); $0.appState = .active; $0.drain() }
+        // A window that opens while the queue is stopping for another one.
+        await run("a second window", .running, .background, "1 cut 1 2", closed: ["p expired", "p2"], open: p) { await $0.expire("p"); $0.process("p2") }
+        await run("a second window, expired too", .running, .background, "1 cut | waits 1 2", closed: ["p expired", "p2 expired"], open: p) { b in
+            await b.expire("p"); b.process("p2"); Task { await b.expire("p2") }
+        }
+        await run("a window after a Cancel", .running, .background, "1 cut 1 2", closed: ["c expired", "p"], open: c) { await $0.expire("c"); $0.process("p") }
+        await run("a continued task", .running, .background, "1 cut 1 2", closed: ["p expired", "c"], open: p) { await $0.expire("p"); $0.follow("c") }
+        await run("a continued task after a Cancel", .running, .background, "1 cut | waits 1 2", closed: ["c expired", "c2"], open: c) { await $0.expire("c"); $0.follow("c2") }
+        // The next pass has nothing to do with the window of the one before, even if the app has left the front since.
+        await run("a second pass", .leaving, .background, "1 3 4", closed: ["p expired", "p2"], open: { b in
+            b.process("p"); b.onPass = { if $0.passes == 2 { $0.appState = .inactive } }
+        }) { await $0.expire("p"); $0.appState = .active; $0.start(); $0.process("p2") }
+        // Asked for between the start and the first job: for this pass.
+        for pace in paces {
+            let b = B(.leaving, .background, pace: pace) { _ in }; b.drain(); b.yieldToSystem()
+            let got = await b.result(); check(got == "| waits 1", "the window ends before the pass begins: \(got)")
+        }
+        // The processing window with a continued task: its end leaves the queue to that one, not the other way round.
+        await run("covered window", .running, .background, "1 2", closed: ["p expired", "c"], open: { $0.process("p"); $0.follow("c") }) { await $0.expire("p") }
+        await run("Cancel with a window open", .running, .background, "1 cut | waits 1 2", closed: ["p", "c expired"], open: { $0.process("p"); $0.follow("c") }) { await $0.expire("c") }
+        // Continued tasks: one that has started takes over; one that never started (refused, failed) changes nothing.
+        await run("handed over", .running, .background, "1 2", closed: ["c", "c2"], open: c) { b in b.follow("c2"); while b.open.contains("c") { await Task.yield() } }
+        await run("handed over, the new one cancelled", .running, .background, "1 cut | waits 1 2", closed: ["c", "c2 expired"], open: c) { b in
+            b.follow("c2"); while b.open.contains("c") { await Task.yield() }; await b.expire("c2")
+        }
+        // A second pass without a task of its own (begun in the background) is covered by the open one, and stops with it.
+        await run("a second pass, cancelled", .leaving, .active, "1 3 cut | waits 3 4", closed: ["c expired"], open: c) { b in
+            if b.passes == 1 { b.start(); b.at = .running; b.fired = false } else { await b.expire("c") }
+        }
+        // A low battery for a moment while the job is being opened: a job that then fails is parked with its error, not run again.
+        await run("battery, charged, failure", .opening, .active, "1 2 | parked 1", open: { $0.failing = [1]; $0.drain() }) { await $0.stop(.battery); await $0.stop(.charged) }
+        // The window goes while the job's outcome is being read: still queued, the job waits for the next window.
+        await run("window, outcome being read", .ending, .background, "1 | waits 1 2", closed: ["p expired"], open: { $0.failing = [1]; $0.process("p") }) { await $0.expire("p") }
+        // A stop left from a live recording is not for the next job.
+        await run("a live recording's stop", .afterLast, .active, "1", open: { $0.reasons.userStop(); $0.drain() }) { _ in }
+    }
     static func main() async {
         let a = UUID(), b = UUID(), c = UUID(), d = UUID()
         let w = [(id: a, downloading: false), (id: b, downloading: false), (id: c, downloading: true), (id: d, downloading: false)]
@@ -74,6 +358,13 @@ import Foundation
         modelsReady()
         await attempt()
         await passEnd()
+        await speechLoad()
+        await notesDownload()
+        await windowExpiry()
+        continuedAsk()
+        await releasedInFront()
+        await stopTable()
+        await windowEdges()
         print("QueueResumeTests PASS")
     }
 }
