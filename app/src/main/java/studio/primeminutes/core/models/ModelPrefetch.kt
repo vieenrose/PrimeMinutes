@@ -144,8 +144,8 @@ object ModelPrefetch {
      *  Null when nothing started (Cancel came while [pending] was being read, or a run is already on). */
     @Synchronized internal fun start(app: Context, p: DownloadPlan.Pending, asrMs: Int, llm: LlmSpec): Job? {
         if (cancelledThisRun || job?.isActive == true) return null
-        askJob?.cancel()
         val run = runs.next()
+        askJob?.cancel()
         return scope.launch {
             _error.value = null
             Log.i(TAG, "prefetch ${SizeFormat.bytes(p.total)} (speech ${SizeFormat.bytes(p.speechBytes)}, AI notes ${SizeFormat.bytes(p.readerBytes)})")
@@ -295,9 +295,10 @@ object ModelPrefetch {
     /** Cancel button: stops the prefetch (the file being fetched starts over next time). */
     @Synchronized fun cancel() {
         cancelledThisRun = true
+        val run = runs.next()   // first: what a job says while it is being cancelled is superseded
         job?.cancel()
         askJob?.cancel()
-        report(runs.next(), null, 0L)
+        report(run, null, 0L)
         synchronized(parts) { parts.clear() }
     }
 
