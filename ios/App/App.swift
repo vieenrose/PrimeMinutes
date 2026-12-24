@@ -13,7 +13,7 @@ import WidgetKit
     init() { BackgroundWork.register() }
     var body: some Scene {
         WindowGroup { ContentView().hapticFeedback().modifier(TextSize(steps: Prefs.typeSizeSteps(textSize))) }
-            .onChange(of: phase) { if phase == .background { BackgroundWork.schedule(); BackgroundWork.scheduleRefresh() } else if phase == .active { PeopleStore.shared.syncContacts(); Model.shared.runner.drain() } }   // drain: jobs the system stopped in the background go on
+            .onChange(of: phase) { if phase == .background { BackgroundWork.schedule(); BackgroundWork.scheduleRefresh() } else if phase == .active { ModelsReadyRun.shared.opened(); PeopleStore.shared.syncContacts(); Model.shared.runner.drain() } }   // drain: jobs the system stopped in the background go on
     }
 }
 
@@ -75,7 +75,7 @@ final class Model: ObservableObject {
         LibraryIndexer.shared.busy = { [weak self] in self.map { $0.runner.activeJob != nil || $0.capture.recording } ?? true }
         LibraryIndexer.shared.recording = { [weak self] in self?.capture.recording ?? true }
         AskEngine.shared.busy = LibraryIndexer.shared.busy; AskEngine.shared.recording = LibraryIndexer.shared.recording
-        downloads.onReady = { [weak runner] in runner?.drain() }
+        downloads.onReady = { [weak runner] in if ModelsReadyRun.shared.mayDrain { runner?.drain() } }
         for n in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
             relays.append(NotificationCenter.default.publisher(for: n).receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in MainActor.assumeIsolated { self?.runner.powerChanged() } })
@@ -161,7 +161,7 @@ struct ContentView: View {
                 func state() -> String { "target=\(Prefs.asrLatency) runnable=\(Prefs.asrRunnable?.latencyMs ?? -1) legacy=\(Prefs.legacyAsrReady) targetReady=\(ModelDownloads.speechTargetReady)" }
                 var o = "before " + state() + "\n"
                 if Dev.env["VOX_ASRCHECK"] == "fetch", !ModelDownloads.speechTargetReady {
-                    let t0 = Date(); do { try await ModelStore().download(Prefs.asrTarget) { _, _ in }; o += "fetched \(Int(Date().timeIntervalSince(t0))) s\n" } catch { o += "fetch error \(error)\n" }
+                    let t0 = Date(); do { try await ModelStore().download(Prefs.asrTarget) { _, _ in }; o += "fetched \(Int(Date().timeIntervalSince(t0))) s\n" } catch { o += "fetch error \(error)\n" }; BackgroundDownloader.shared.endBridge()
                     o += "after fetch " + state() + "\n"
                 }
                 if let pcm = loadWav(Bundle.main.path(forResource: "sample", ofType: "wav") ?? ""), let e = ModelDownloads.nemoEngine() {

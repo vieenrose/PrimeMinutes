@@ -904,6 +904,8 @@
 "people_play_sample_3s" = "试听 3 秒";
 "notif_mic_paused_title" = "录音已暂停";
 "notif_mic_paused_body" = "通话或其他 App 正在使用麦克风。点按重新打开 Prime Minutes 以继续录音。";
+"notif_models_ready_title" = "模型已就绪";
+"notif_models_ready_body" = "打开 Prime Minutes，即可转写等待中的会议。";
 "queue_open_failed" = "无法打开这个录音，请再试一次。";
 "capture_bookmark" = "标记重点";
 "cd_capture_bookmark" = "标记重点，已标记 %d 处";

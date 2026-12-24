@@ -136,6 +136,7 @@ final class SpeakerEmbedder: @unchecked Sendable {
                     try await store.download(m) { d, t in Task { @MainActor in let v = VoiceStore.shared; v.download = Double(d) / Double(max(t, 1)); v.downloadPaused = false } }
                 }
             } catch { StatusLog.add("voice: model download failed: \(error)") }
+            BackgroundDownloader.shared.endBridge()
             download = nil; downloadPaused = false
             guard Self.modelReady() else { downloadFailed = true; return false }
             StatusLog.add("voice: model downloaded (\(Self.card.id))")

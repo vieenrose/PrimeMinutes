@@ -1,3 +1,4 @@
+import UIKit
 import Foundation
 import AVFoundation
 
@@ -234,21 +235,23 @@ import AVFoundation
         let j = Job(audio: UUID().uuidString + "." + SessionFile.storedExtension(url.pathExtension))
         let before = screen.status; screen.status = L("status_importing")   // Android: a long share (big file, cloud provider) shows progress
         Task {
-            var j = j
-            let name = j.audio
-            var ok = await Task.detached {
-                ImportStaging.prepare()
-                return Self.reading(url) { (try? FileManager.default.copyItem(at: $0, to: ImportStaging.url(name))) != nil } ?? false
-            }.value
-            if ok, plain {
-                if let media = await MediaImport.prepare(name, in: ImportStaging.dir) {
-                    j.audio = media.audio; j.captureStart = media.captureStart?.timeIntervalSince1970 ?? -1
-                } else { ok = false }   // the source is not discarded: it can be tried again
-            }
-            if !ok { ImportStaging.discard(name) }
+            // The copy and the extraction of a long video go on for the time iOS grants after the user leaves the app.
+            var grace = BackgroundGrace("import")
+            @MainActor func watched() -> BackgroundWatch { BackgroundWatch(UIApplication.didEnterBackgroundNotification, inBackground: UIApplication.shared.applicationState == .background) }
+            var watch = watched()
+            defer { grace.end(); watch.stop() }
+            let staged = await MediaImport.stage(j.audio, in: ImportStaging.dir, extract: plain,
+                interrupted: { grace.expired || watch.left },
+                foreground: {
+                    StatusLog.add("import interrupted in the background: tried again in front")
+                    grace.end(); watch.stop()
+                    while UIApplication.shared.applicationState != .active { try? await Task.sleep(nanoseconds: 500_000_000) }
+                    grace = BackgroundGrace("import"); watch = watched()
+                }) { to in Self.reading(url) { (try? FileManager.default.copyItem(at: $0, to: to)) != nil } ?? false }
             if screen.status == L("status_importing") { screen.status = before }
-            guard ok else { screen.status = L("import_failed"); return }
-            let job = j
+            guard let staged else { screen.status = L("import_failed"); return }
+            var job = j
+            if plain { job.audio = staged.audio; job.captureStart = staged.captureStart?.timeIntervalSince1970 ?? -1 }
             await serial.run { await self.imported(url, job, plain: plain) }
         }
     }
@@ -274,7 +277,7 @@ import AVFoundation
         // Read before the move, so nothing slow sits between the audio landing in the folder and the job that names it.
         var j = j
         if j.captureStart == nil { j.captureStart = MediaDate.captureStart(staged)?.timeIntervalSince1970 ?? -1 }
-        guard ImportStaging.commit(j.audio, to: JobQueue.audioDir) else { screen.status = L("import_failed"); return }
+        guard ImportStaging.commit(j.audio, to: JobQueue.audioDir) else { ImportStaging.discard(j.audio); screen.status = L("import_failed"); return }
         await runner.queue.add(j); discard(url); runner.drain()
     }
 }

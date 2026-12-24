@@ -37,7 +37,7 @@ import Foundation
 
     /// Draws the activities again (the in-app language changed): same state, same stale date.
     func redraw() {
-        enqueue { for a in Activity<RecordActivityAttributes>.activities { await a.update(a.content) } }
+        enqueue { for a in Activity<RecordActivityAttributes>.activities where a.activityState == .active || a.activityState == .stale { await a.update(a.content) } }
     }
 
     private func enqueue(_ work: @escaping @Sendable () async -> Void) {

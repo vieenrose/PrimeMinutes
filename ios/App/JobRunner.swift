@@ -43,9 +43,12 @@ import os
     private var stopReason = StopReason()
     /// The background window is over: stop the queued job at its checkpoint; the next window or launch resumes it.
     func yieldToSystem() {
-        guard activeJob != nil, liveJob == nil, stopReason.system(alreadyStopping: StopFlag.on) else { return }
+        // Between two jobs, or while one is being opened, the pass sees it before the next `process`.
+        guard isDraining, liveJob == nil, stopReason.system(alreadyStopping: StopFlag.on), activeJob != nil else { return }
         StopFlag.on = true; readerCancel?()
     }
+    /// A queued job that a drain would process.
+    func hasWork() async -> Bool { await queue.first(excluding: parked.union(recordingJob.map { [$0] } ?? [])) != nil }
     /// PM-25: the battery or charger changed. Under 5 % unplugged the queued job stops at its checkpoint.
     private var batteryPaused = false
     func powerChanged() {
@@ -183,13 +186,16 @@ import os
                 do { try await self.downloads.fetch(rm, "reader", onPause: { self.downloads.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } } }
                 catch { await MainActor.run { self.screen.status = L("download_failed", (error as? ModelStoreError)?.description ?? error.localizedDescription) }; return }
             }
+            // On the few seconds after a background download, the transcript only (ModelsReadyRun): the job yields once it is saved.
+            let transcriptOnly = await MainActor.run { summarize && job != nil && !live && ModelsReadyRun.shared.transcribesOnly }
+            if transcriptOnly && cached != nil { await MainActor.run { self.yieldToSystem() }; return }
             let complete = summarize ? await self.downloads.store.isComplete(rm) : false
             let stored = complete ? await self.downloads.store.dir(rm).path : nil
             let readerDir = Dev.env["VOX_READER_DIR"].map { $0.hasPrefix("/") ? $0 : NSHomeDirectory() + "/" + $0 } ?? stored
             guard readerDir != nil || !summarize else { await MainActor.run { self.screen.status = L("load_failed") }; return }
             // A hot or nearly empty phone reads on two threads (fixed at load: the engine has no way to change them later).
             let threads = await MainActor.run { () -> Int in if case .run(let n) = Power.action(threads: Prefs.effectiveThreads) { return n }; return 2 }
-            let r: (llm: ReaderLlm, systemPrompt: String, real: Bool) = summarize ? ReaderFactory.make(dir: readerDir, model: rm, threads: threads) : (NoSummaryLlm(), "", false)
+            let r: (llm: ReaderLlm, systemPrompt: String, real: Bool) = summarize && !transcriptOnly ? ReaderFactory.make(dir: readerDir, model: rm, threads: threads) : (NoSummaryLlm(), "", false)
             let agentUi = self.screen.agent
             guard let onePassLlm = r.llm as? OnePassLlm else {
                 await MainActor.run { self.screen.status = L("reader_error", "one-pass session required") }; return
@@ -287,7 +293,7 @@ import os
                 }
                 return
             }
-            if summarize { Storage.reclaimReplaced() }   // the chosen model loads: a model it replaced (kept during a migration) can go
+            if summarize && !transcriptOnly { Storage.reclaimReplaced() }   // the chosen model loads: a model it replaced (kept during a migration) can go
             // Only 3 GB phones cannot hold ASR + diarizer + E2B at once; a model with its own live gate (Prime6) adds it.
             // The v6 prompt and training data are Traditional Chinese: convert Simplified transcripts before feeding
             // the model (`s2t`); the minutes go back to the user's script via `conv` at the end.
@@ -374,6 +380,7 @@ import os
                 if SpeechCheck.hasSpeech(final.map(\.text)) { for u in final where u.start >= fedUntil - 0.01 { if let l = readerLine(u) { worker.offer(l); tail += 1 } } }
                 StatusLog.add("trace finish: \(tail) closing lines to the reader")
                 if let job { Checkpoint.save(final, job.id) }
+                if transcriptOnly { StatusLog.add("trace models ready attempt: transcript saved, the summary is left for later"); await MainActor.run { self.yieldToSystem() }; return }
                 if lowRam { eng?.close(); StatusLog.add("trace models freed, reader starts (\(os_proc_available_memory() / 1_048_576) MB free)"); worker.resume() }
             }
             // The notes phase shows the whole transcript: a file run paints no live lines (diarization settles at
@@ -484,7 +491,8 @@ import os
     }
     /// The queue is being worked through (the background task lasts as long).
     var isDraining: Bool { gate.running }
-    var drainTask: Task<Void, Never>? { gate.task }
+    /// Returns once the running job has stopped or the queue is done (`DrainGate.passEnd`).
+    func passEnd() async { await gate.passEnd() }
     /// Counts drains: a continued-processing task follows the drain it was asked for, not a later one (it polls once a
     /// second, and a drain started within that second kept the old task alive next to the new one's).
     private(set) var drainCount = 0
@@ -500,7 +508,7 @@ import os
     func drain() {
         guard liveJob == nil else { return }
         gate.start(pass: { [weak self] in await self?.drainPass() ?? false }, finished: { [weak self] in
-            self?.continuedSubmitted = false
+            self?.continuedSubmitted = false; _ = self?.stopReason.take()
             UIApplication.shared.isIdleTimerDisabled = self?.capture?.recording == true
         })
     }
@@ -509,7 +517,7 @@ import os
         guard liveJob == nil else { return false }
         drainCount += 1; continuedSubmitted = false
         UIApplication.shared.isIdleTimerDisabled = true   // iOS suspends a locked app: stay awake while the queue works (Android: wake lock)
-        Notifier.requestPermission()   // stands down in scripted runs (Dev.quiet): no permission prompt over the UI
+        if UIApplication.shared.applicationState != .background { Notifier.requestPermission() }   // stands down in scripted runs (Dev.quiet): no permission prompt over the UI
         while let job = await queue.first(excluding: parked.union(recordingJob.map { [$0] } ?? [])) {
             if Power.mustPause { batteryPaused = true; screen.status = L("queue_paused_battery"); break }   // PM-25: stays queued, charging drains again
             if downloads.blocksProcessing && job.download == nil { screen.status = L("waiting_models"); break }   // stays queued (onReady drains again)
@@ -533,13 +541,19 @@ import os
             let from = partial.map { max(0, $0.seam - SeamStitcher.preroll) } ?? 0
             let enroll = partial.map { SeamEnrollment.plan($0.lines, offset: from) } ?? .none(from)
             if !enroll.clips.isEmpty { StatusLog.add("trace resume enrollment: \(enroll.clips.count) clips, \(Int(enroll.length)) s") }
+            // The time was taken back before the job began: `process` would clear the stop. Back in front meanwhile: it runs.
+            if stopReason.takeBeforeJob(inBackground: UIApplication.shared.applicationState == .background) {
+                StopFlag.on = false; activeJob = nil; await syncQueue()
+                StatusLog.add("trace queue yielded to the system before \(job.id)"); return true
+            }
             await process(seconds: secs, job: job, skipper: skipper, resume: partial, offset: from, enroll: enroll) { sink in try AudioPrep.stream(url, skipper: skipper, from: from, clips: enroll.clips, onChunk: sink) }
             // A stop while reading leaves the job queued like one during transcription; one after the archive finds it gone.
             let stopped = StopFlag.on, yielded = stopReason.take(), queued = await queue.contains(job.id)
             StopFlag.on = false
-            if stopped && yielded && queued {
+            // Also when the job had just been saved: the time is over, the next one does not start.
+            if stopped && yielded {
                 activeJob = nil; await syncQueue()
-                StatusLog.add("trace queue yielded to the system: \(job.id) stays queued"); return true
+                StatusLog.add("trace queue yielded to the system: \(job.id) \(queued ? "stays queued" : "saved")"); return true
             }
             if stopped && queued { parked.insert(job.id); screen.status = L("status_stopped") }
             else if queued, await queue.job(job.id)?.corrupt != true { parked.insert(job.id); failed[job.id] = screen.status; Notifier.failed(job.title ?? L("meeting")) }   // failed run (still queued: a saved one leaves the queue): parked with its error and a Retry (Android), never looped on — whatever sits ahead of it (a parked job, a promoted one)

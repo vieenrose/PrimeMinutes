@@ -144,7 +144,12 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate, @uncheck
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        DispatchQueue.main.async { let h = self.systemCompletion; self.systemCompletion = nil; h?() }
+        DispatchQueue.main.async {
+            // Relaunched by iOS without a screen: nothing else would check the file just received and fetch the next one.
+            // Not earlier: before these events are delivered, the finished transfer would be asked for a second time.
+            if self.systemCompletion != nil { MainActor.assumeIsolated { Model.shared.downloads.start() } }
+            let h = self.systemCompletion; self.systemCompletion = nil; h?()
+        }
     }
 }
 

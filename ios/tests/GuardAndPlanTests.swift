@@ -43,6 +43,10 @@ import Foundation
         run(2, 50); run(2, 600)
         check(shown, [100, 400, 450, 450, 1_000], "never back, ends at 100 %")
         check(DownloadPlan.withinRun(600, of: 1_200, planned: 1_000), 500, "a lender that failed: scaled")
+        // The same, then a pause once the 200 bytes that were to be lent are fetched: the bar goes on, never freezes.
+        var lost = DownloadPlan.RunProgress(planned: 1_000)
+        check([lost.at(100, of: 1_200), lost.at(600, of: 1_200)], [83, 500], "a lender that failed: scaled to the planned bytes")
+        check([lost.at(0, of: 600), lost.at(60, of: 600), lost.at(600, of: 600)], [500, 550, 1_000], "resumed after it: goes on from the same place")
         var pg = DownloadPlan.PromptGate()
         check(pg.mayAutoPrompt(.unset, both), true, "first launch asks")
         check(pg.mayAutoPrompt(.unset, both), false, "no second prompt while one shows")
@@ -64,6 +68,18 @@ import Foundation
         check(DownloadPlan.decide(.wifiOnly, unmetered: true, both), .proceed, "Wi-Fi only on Wi-Fi")
         check(DownloadPlan.decide(.wifiOnly, unmetered: false, both), .ask, "Wi-Fi only on mobile data asks")
         check(DownloadPlan.mayPrefetch(.wifiOnly, unmetered: false, both), false, "no prefetch on mobile data")
+        // At launch, before the system has said which network this is.
+        var net = DownloadPlan.Network(), prompts = 0
+        check(DownloadPlan.mayPrefetch(.wifiOnly, unmetered: net.unmetered, both), false, "Wi-Fi only: no prefetch before the network is known")
+        check(DownloadPlan.decide(.wifiOnly, unmetered: net.unmetered, both), .ask, "Wi-Fi only: no run downloads before the network is known")
+        check(DownloadPlan.allows(.wifiOnly, unmetered: net.unmetered), false, "Wi-Fi only: nor the optional models")
+        check(DownloadPlan.mayPrefetch(.anyNetwork, unmetered: net.unmetered, both), true, "any network: does not wait")
+        net.hold { prompts += 1 }
+        net.update(true).forEach { $0() }
+        check(prompts, 1, "the prompt that waited is shown once the network is known")
+        check(DownloadPlan.mayPrefetch(.wifiOnly, unmetered: net.unmetered, both), true, "the prefetch starts on the first answer")
+        net.update(false).forEach { $0() }
+        check(prompts, 1, "shown once")
         check(DownloadPlan.mayPrefetch(.wifiOnly, unmetered: true, both), true, "prefetch on Wi-Fi")
         check(DownloadPlan.mayPrefetch(.unset, unmetered: true, both), false, "no prefetch without consent")
         check(DownloadPlan.mayPrefetch(.anyNetwork, unmetered: false, none), false, "nothing to prefetch")

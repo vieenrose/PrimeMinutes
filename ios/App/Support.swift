@@ -35,6 +35,21 @@ enum Notifier {
         }
     }
     static func micResumed() { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["mic-paused"]) }
+    /// Permission already given. Never a prompt.
+    static func authorized() async -> Bool {
+        if Dev.quiet { return false }
+        let s = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        return s == .authorized || s == .provisional
+    }
+    /// The models a waiting meeting needs are here, but iOS did not leave the time to process it (ModelsReadyRun).
+    static func modelsReady() async {
+        let c = UNMutableNotificationContent(); c.title = L("notif_models_ready_title"); c.body = L("notif_models_ready_body"); c.sound = .default
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "models-ready", content: c, trigger: nil))
+    }
+    static func modelsReadyDone() {
+        let n = UNUserNotificationCenter.current()
+        n.removePendingNotificationRequests(withIdentifiers: ["models-ready"]); n.removeDeliveredNotifications(withIdentifiers: ["models-ready"])
+    }
     /// Android: a queued item that could not be processed (it stays in the queue with Retry).
     static func failed(_ title: String) {
         let c = UNMutableNotificationContent(); c.title = L("svc_queue_item_failed", title); c.body = L("svc_queue_item_failed_hint"); c.sound = .default

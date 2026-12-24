@@ -904,6 +904,8 @@
 "people_play_sample_3s" = "Listen 3 s";
 "notif_mic_paused_title" = "Recording paused";
 "notif_mic_paused_body" = "A call or another app is using the microphone. Tap to reopen Prime Minutes and resume.";
+"notif_models_ready_title" = "Models ready";
+"notif_models_ready_body" = "Open Prime Minutes to transcribe your waiting meeting.";
 "queue_open_failed" = "Couldn’t open this recording. Try again.";
 "capture_bookmark" = "Highlight";
 "cd_capture_bookmark" = "Highlight this moment, %d marked";

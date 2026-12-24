@@ -49,20 +49,43 @@ enum DownloadPlan {
         if remaining > planned { return Int64(Double(min(done, remaining)) / Double(remaining) * Double(planned)) }
         return min(planned, planned - remaining + done)
     }
+    /// One model's progress across the pauses of a prefetch. When a lent file failed its check, the runs have more to
+    /// fetch than planned; `need` keeps that size, so a run resumed after the pause goes on from where the bar stood.
+    struct RunProgress: Equatable {
+        let planned: Int64
+        private var need: Int64 = 0
+        init(planned: Int64) { self.planned = planned }
+        mutating func at(_ done: Int64, of remaining: Int64) -> Int64 {
+            need = max(need, remaining, planned)
+            return withinRun(withinRun(done, of: remaining, planned: need), of: need, planned: planned)
+        }
+    }
     static func pending(speechReady: Bool, speechBytes: Int64, readerReady: Bool, readerBytes: Int64, replacedReady: Bool = false,
                         speechStandIn: Bool = false) -> Pending {
         Pending(speechBytes: speechReady ? 0 : speechBytes, readerBytes: readerReady ? 0 : readerBytes, readerUpgrade: !readerReady && replacedReady,
                 speechUpgrade: !speechReady && speechStandIn)
     }
     /// Before a recording or an import: ask only for what it cannot run without.
-    static func decide(_ c: Consent, unmetered: Bool, _ p: Pending) -> Action {
-        if p.blocking <= 0 || c == .anyNetwork || (c == .wifiOnly && unmetered) { return .proceed }
+    static func decide(_ c: Consent, unmetered: Bool?, _ p: Pending) -> Action {
+        if p.blocking <= 0 || allows(c, unmetered: unmetered) { return .proceed }
         return .ask
     }
     /// A background prefetch may run: consent given for the current network. A model upgrade alone (the old
     /// model still works) waits for Wi-Fi whatever the consent.
-    static func mayPrefetch(_ c: Consent, unmetered: Bool, _ p: Pending) -> Bool {
-        p.any && (c == .anyNetwork || (c == .wifiOnly && unmetered)) && (unmetered || p.blocking > 0)
+    static func mayPrefetch(_ c: Consent, unmetered: Bool?, _ p: Pending) -> Bool {
+        p.any && allows(c, unmetered: unmetered) && (unmetered == true || p.blocking > 0)
+    }
+    /// The network the user agreed to. `unmetered` nil: not known yet, so "Wi-Fi only" waits.
+    static func allows(_ c: Consent, unmetered: Bool?) -> Bool { c == .anyNetwork || (c == .wifiOnly && unmetered == true) }
+
+    /// The network as the system last described it: nothing until its first answer, a moment after launch.
+    struct Network {
+        /// On Wi-Fi (or wired): neither expensive (cellular, hotspot) nor in Low Data Mode. nil before the first answer.
+        private(set) var unmetered: Bool?
+        private var held: [() -> Void] = []
+        /// What needs the answer (the size prompt shows the network): kept until `update` hands it back.
+        mutating func hold(_ action: @escaping () -> Void) { held.append(action) }
+        mutating func update(_ un: Bool) -> [() -> Void] { unmetered = un; defer { held = [] }; return held }
     }
 
     /// The size prompt's memory for one app run. "Later" (or dismissing the prompt any other way) holds every
