@@ -24,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import studio.primeminutes.core.events.TranscriptEvent
+import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
 import java.io.File
 
@@ -208,6 +209,29 @@ class ImportPipelineTest {
         assertEquals("the episode title stays", "Episode 7", done.title)
         assertNull("decoded whole: the source is gone", SessionLibrary.importSource(done))
         assertFalse(done.sourceOnly)
+    }
+
+    /** The meeting an unread import was turned into has no recording.wav, only its source: "Process now" on its row
+     *  runs in the foreground, into that same meeting, and the queue then has nothing left to do. */
+    @Test fun aRequeuedUnreadImportStartedByHandStaysOneMeeting() = runBlocking {
+        ProcessingQueue.clear(ctx)
+        assertTrue(SupersedeRequeue.requeueUnread(ctx, Uri.fromFile(importCopy(4.0)).toString()))
+        val item = SessionLibrary.list(ctx).single()
+        assertTrue(item.sourceOnly)
+        val host = FakePipelineHost(ctx, scope, durationSec = 4.0)
+        val p = ImportPipeline(host)
+        val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(SessionLibrary.importSource(item)!!).toString()) }
+        val task = withTimeout(20_000) {
+            while (host.reader.readTasks.firstOrNull()?.final?.isCompleted != true) delay(20)
+            host.reader.readTasks.single()
+        }
+        assertEquals("the audio is in it", listOf(item.id), SessionLibrary.list(ctx).map { it.id })
+        assertTrue(SessionLibrary.list(ctx).single().wavFile.exists())
+        assertEquals("queued once at most", listOf(item.id), ProcessingQueue.ids(ctx))
+        task.result.complete(ReaderWorker.SummaryResult("T", "S"))
+        assertTrue(withTimeout(20_000) { run.await() }!!.first.last().endSec > 3.0)
+        assertEquals(listOf(item.id), SessionLibrary.list(ctx).map { it.id })
+        ProcessingQueue.clear(ctx)
     }
 
     @Test fun aStopWhileADownloadedItemDecodesKeepsItResumable() = runBlocking {

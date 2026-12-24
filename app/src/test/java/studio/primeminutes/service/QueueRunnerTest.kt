@@ -276,6 +276,28 @@ class QueueRunnerTest {
         assertDrainNudged()
     }
 
+    /** A new process finds the queue on disk, with meetings left in every state a run can leave them in. */
+    @Test fun aColdStartTakesEveryMeetingAsItWasLeft() = runBlocking {
+        fun copy() = testWav(File(File(ctx.filesDir, "audio"), "shared_${n++}"), 4.0)
+        val source = SessionLibrary.promoteImport(ctx, copy(), "source only")!!
+        val partial = capture(2.0).also { SessionLibrary.keepImportSource(it, copy()) }
+        val whole = capture(4.0)
+        val nothing = capture(2.0).also { it.wavFile.delete() }
+        val all = listOf(source, partial, nothing, whole)
+        File(ctx.filesDir, "process_queue.json").writeText(all.joinToString(",", """{"ids":[""", "]}") { "\"${it.id}\"" })
+        val host = host()
+        val w = worker(host)
+        withTimeout(30_000) { drain(host).await() }
+        w.job.cancel()
+        assertEquals("nothing to read: dropped", listOf(source.id, partial.id, whole.id), w.read)
+        assertTrue(ProcessingQueue.ids(ctx).isEmpty())
+        assertEquals("no meeting more or less", all.map { it.id }.toSet(), SessionLibrary.list(ctx).map { it.id }.toSet())
+        for (e in listOf(source, partial, whole)) {
+            assertEquals("the whole audio", 4.0, (e.wavFile.length() - 44) / 32_000.0, 0.01)
+            assertNull(SessionLibrary.importSource(e))
+        }
+    }
+
     /** A pass 2 whose first read fails with [error], handled the way [ReaderWorker]'s loop does it. */
     private fun drainWithFailingRead(error: Throwable): Pair<List<SessionLibrary.Entry>, List<String>> = runBlocking {
         val items = (0 until 2).map { capture(2.0) }

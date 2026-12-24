@@ -32,9 +32,25 @@ internal object SupersedeRequeue {
         return true
     }
 
+    /** The meeting whose own file (its recording or its kept source) [uri] is, or null. */
+    private fun meetingId(uri: String?): String? = uri?.let(Uri::parse)?.takeIf { it.scheme == "file" }?.path?.let(::File)
+        ?.takeIf { it.name == SessionLibrary.WAV_NAME || it.name == SessionLibrary.IMPORT_SOURCE }?.parentFile?.name
+
     /**
-     * An import superseded before it read its source [uri] (it was waiting for the run before it, or for the
-     * models): the meeting it is about is requeued, or the import copy joins the library and waits there.
+     * The import of [uri] was superseded by a run on [newer] (null: not on a file): queue what it leaves, unless
+     * that newer run is about the same meeting. [unfinished] is the entry its audio is in; without one, [unread]
+     * says that nothing of the source was kept, so the source itself is.
+     */
+    fun superseded(context: Context, uri: String?, unfinished: SessionLibrary.Entry?, unread: Boolean, newer: String?) {
+        val newerMeeting = meetingId(newer)
+        if (unfinished != null) {
+            if (newerMeeting != unfinished.id) requeue(context, unfinished)
+        } else if (unread && uri != newer && (newerMeeting == null || newerMeeting != meetingId(uri))) requeueUnread(context, uri)
+    }
+
+    /**
+     * An import superseded before it kept anything of its source [uri] (it was waiting for the run before it, or
+     * for the models, or had decoded no more than a second): the meeting it is about is requeued, or the import copy joins the library and waits there.
      */
     fun requeueUnread(context: Context, uri: String?): Boolean {
         val src = uri?.let(Uri::parse)?.takeIf { it.scheme == "file" }?.path?.let(::File)?.takeIf(File::isFile) ?: return false

@@ -621,11 +621,11 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
                 // see InFlightImport — so the audio is banked here, synchronously, while the service
                 // is still alive. The decoded WAV is already on disk and its writer is flushed by
                 // AudioDecoder's `use`, so what is saved is every second transcribed so far.
-                importPipeline.inFlight.bankOnStop()
-                // The screen follows the stopped import to its new entry (Resume, the player's audio).
-                val runGen = RunRegistry.jobs.value.pipeline?.gen
-                importPipeline.inFlight.savedEntry?.takeIf { job != null && runGen != null }?.let { e ->
-                    events.tryEmit(runGen!! to TranscriptEvent.RecordingSaved(Uri.fromFile(e.wavFile).toString()))
+                val banked = importPipeline.inFlight.bankOnStop()
+                // The screen follows the stopped import to its new entry (Resume, the player's audio): the screen
+                // of that import, which a run still waiting for it may have superseded.
+                banked?.let { e ->
+                    events.tryEmit(importPipeline.inFlight.gen to TranscriptEvent.RecordingSaved(Uri.fromFile(e.wavFile).toString()))
                 }
                 stopping = job
                 // Still unwinding, it speaks for nobody: it must not bring back the foreground dropped below.
@@ -774,6 +774,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             // process kill. A job cancelled while it waits still waits to the end (its teardown must not
             // come before the other's save), then does no work.
             var importBegan = false
+            var importCut = true   // until it ends by itself, finished or failed
             try {
             withContext(NonCancellable) { unwinding.forEach { it.join() } }
             ensureActive()
@@ -803,11 +804,13 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
                         importPipeline.unfinished = null   // an earlier import's
                         importBegan = true
                         importPipeline.run(uri)
+                        importCut = false
                     }
                 }
             }
                 .onFailure { e ->
                     if (e !is CancellationException) {
+                        importCut = false
                         if (e is studio.primeminutes.core.audio.UndecodableMediaException) uri?.let { Uri.parse(it).path }?.let {
                             studio.primeminutes.core.library.SessionLibrary.markCorrupt(this@TranscriptionService, java.io.File(it))
                         }
@@ -857,10 +860,11 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
             }
             } finally {
                 if (importing && run.superseded) runCatching {
-                    if (importBegan) SupersedeRequeue.requeue(this@TranscriptionService, importPipeline.unfinished)
-                    // Not when the newer run is about the same file.
-                    if (!run.sourceTaken && RunRegistry.jobs.value.pipeline?.audioUri != uri)
-                        SupersedeRequeue.requeueUnread(this@TranscriptionService, uri)
+                    SupersedeRequeue.superseded(this@TranscriptionService, uri,
+                        unfinished = importPipeline.unfinished.takeIf { importBegan },
+                        unread = importCut || !run.sourceTaken,
+                        // A re-summarize of the same meeting does not transcribe it.
+                        newer = RunRegistry.jobs.value.pipeline?.takeIf { it.kind == RunRegistry.Kind.IMPORT }?.audioUri)
                 }.onFailure { Log.w(STOP_TAG, "superseded import not requeued", it) }
                 // Only tear down if still the active job — a newer run may have superseded this one.
                 withContext(NonCancellable + Dispatchers.Main) {

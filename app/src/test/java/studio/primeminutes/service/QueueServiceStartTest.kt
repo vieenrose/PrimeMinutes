@@ -349,6 +349,10 @@ class QueueServiceStartTest {
         /** Runs that reached their model check. */
         val begun = java.util.concurrent.atomic.AtomicInteger()
         var onModels: () -> Unit = {}
+        /** Runs on the decoder's thread before the first block. */
+        @Volatile var onDecode: () -> Unit = {}
+        /** Microphones opened. */
+        val opened = java.util.concurrent.atomic.AtomicInteger()
         val idle = inertReader(ctx)
         private val real: PipelineHost = this@QueueServiceStartTest.host()
         private val fake = FakePipelineHost(ctx, real.scope, engine, durationSec = 6.0)
@@ -357,12 +361,20 @@ class QueueServiceStartTest {
             override suspend fun ensureEngineModels(models: studio.primeminutes.core.models.ModelManager) { begun.incrementAndGet(); onModels() }
             override fun createEngine(models: studio.primeminutes.core.models.ModelManager) = fake.createEngine(models)
             override fun probeDurationSec(uri: android.net.Uri) = 6.0
-            override fun decodeToWav16k(uri: android.net.Uri, dest: java.io.File, onChunk: (FloatArray, Int) -> Unit) = fake.decodeToWav16k(uri, dest, onChunk)
+            override fun decodeToWav16k(uri: android.net.Uri, dest: java.io.File, onChunk: (FloatArray, Int) -> Unit): Long {
+                onDecode()
+                return fake.decodeToWav16k(uri, dest, onChunk)
+            }
+            // The real ones would load the dictionaries, which are not there without the app resources, and
+            // leave them cached empty for every later test of the same JVM (OpenCcConverter.s2t).
+            override fun outputConverter(cfg: studio.primeminutes.core.config.TranscriptionConfig): studio.primeminutes.core.text.OpenCcConverter? = null
+            override fun transcriptConverter(): studio.primeminutes.core.text.OpenCcConverter? = null
             override fun speechModelReachable(models: studio.primeminutes.core.models.ModelManager, latencyMs: Int) = true
             override fun readerReachable(models: studio.primeminutes.core.models.ModelManager) = true
             override val keywordAlerts = RecordingAlerts()
         }
         val recording = RecordingPipeline(host) {
+            opened.incrementAndGet()
             studio.primeminutes.core.audio.AudioRecorder(feed = testWav(java.io.File(ctx.cacheDir, "feed.wav"), 2.5))
         }
         init {
@@ -370,6 +382,15 @@ class QueueServiceStartTest {
             field("importPipeline").set(service, ImportPipeline(host))
             field("recordingPipeline").set(service, recording)
         }
+    }
+    /** Every RecordingSaved the service sends out while [body] runs, with the session it is addressed to. */
+    private fun saved(body: () -> Unit): List<Pair<Int, String>> {
+        val got = java.util.Collections.synchronizedList(ArrayList<Pair<Int, String>>())
+        val listen = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
+            RunRegistry.events.collect { s -> (s.event as? studio.primeminutes.core.events.TranscriptEvent.RecordingSaved)?.let { got += s.gen to it.uri } }
+        }
+        try { body() } finally { listen.cancel() }
+        return got.toList()
     }
     private fun library() = studio.primeminutes.core.library.SessionLibrary.list(ctx)
     private fun importCopy(name: String) = testWav(java.io.File(java.io.File(ctx.filesDir, "audio"), name), 6.0)
@@ -416,8 +437,14 @@ class QueueServiceStartTest {
 
     @Test fun aStoppedSecondImportDoesNotTakeTheFirstOneWithIt() {
         lateinit var second: java.io.File
-        val p = twoImports { _, _, copyB -> second = copyB; start(TranscriptionService.ACTION_STOP, 3) }
-        until("the service stops") { shadowOf(service).isStoppedBySelf }
+        lateinit var p: Pipelines
+        val saved = saved {
+            p = twoImports { _, _, copyB -> second = copyB; start(TranscriptionService.ACTION_STOP, 3) }
+            until("the service stops") { shadowOf(service).isStoppedBySelf }
+        }
+        val a = android.net.Uri.fromFile(library().single().wavFile).toString()
+        assertTrue("A's session follows A", saved.isNotEmpty())
+        assertEquals("and B's is told nothing of it", setOf(1 to a), saved.toSet())
         assertEquals("B did no work", 1, p.begun.get())
         assertTrue("B was stopped, not superseded", second.exists())
         assertEquals(listOf(library().single().id), ProcessingQueue.ids(ctx))
@@ -437,6 +464,7 @@ class QueueServiceStartTest {
         settle()
         native.complete()
         until("the runs end") { second.isCompleted && !RunRegistry.pipelineActive }
+        assertEquals("no microphone was opened", 0, p.opened.get())
         assertEquals(0, p.begun.get()); assertTrue(library().isEmpty())
         assertNull(currentRun())
     }
@@ -453,11 +481,97 @@ class QueueServiceStartTest {
         p.engine.onClose = { held.set(true); gate.await() }
         start(TranscriptionService.ACTION_STOP_RECORDING, 2)
         until("the capture is over") { held.get() }
+        assertEquals(1, p.opened.get())
         start(TranscriptionService.ACTION_RECORD, 3)
         gate.countDown()
         until("the first one is over") { first.isCompleted }
         assertEquals(listOf(library().single().id), ProcessingQueue.ids(ctx))
         service.onTimeout(3, 1); settle()
+    }
+
+    /** Stop on a run that banks nothing announces no meeting, least of all the one an earlier Stop banked. */
+    @Test fun aStopOnALaterRunDoesNotAnnounceTheEarlierImport() {
+        val p = Pipelines()
+        RunRegistry.queueStopped = true
+        val first = saved {
+            importFile(importCopy("shared_a"), 1)
+            until("A transcribes") { p.engine.fedSamples > 32_000 }
+            val a = job()!!
+            start(TranscriptionService.ACTION_STOP, 2)
+            until("A is over") { a.isCompleted }; settle()
+        }
+        assertEquals("the Stop is announced to A", setOf(1), first.map { it.first }.toSet())
+        val native = stuckRun()
+        val later = saved {
+            importFile(importCopy("shared_b"), 5)
+            start(TranscriptionService.ACTION_STOP, 6)
+            native.complete(); settle()
+        }
+        assertEquals(emptyList<Pair<Int, String>>(), later)
+    }
+
+    /** Superseded once its source is open but before a second of it is decoded: nothing is banked, the source is kept. */
+    @Test fun anImportSupersededBeforeItsFirstSecondIsKept() {
+        val p = Pipelines()
+        RunRegistry.queueStopped = true
+        val reached = java.util.concurrent.atomic.AtomicBoolean()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        p.onDecode = { if (reached.compareAndSet(false, true)) { gate.await(); throw kotlinx.coroutines.CancellationException("cut") } }
+        val copy = importCopy("shared_a")
+        try {
+            importFile(copy, 1)
+            until("A opens its source") { reached.get() }
+            val a = job()!!
+            importFile(importCopy("shared_b"), 2)
+            gate.countDown()
+            until("A is over") { a.isCompleted }
+        } finally { gate.countDown() }
+        val id = ProcessingQueue.ids(ctx).single()
+        val kept = library().single { it.id == id }
+        assertNotNull(studio.primeminutes.core.library.SessionLibrary.importSource(kept))
+        assertFalse("moved, not left to the next clean-up", copy.exists())
+        val b = job()!!
+        service.onTimeout(2, 1); until("B unwinds") { b.isCompleted }
+    }
+
+    /** What a meeting can be left with, and the file its row starts a run on. */
+    private enum class Left { SOURCE, PARTIAL, WHOLE }
+    private fun meeting(left: Left): Pair<studio.primeminutes.core.library.SessionLibrary.Entry, java.io.File> {
+        val lib = studio.primeminutes.core.library.SessionLibrary
+        val e = if (left == Left.SOURCE) lib.promoteImport(ctx, importCopy("shared_m"), "M")!!
+            else lib.promoteRecording(ctx, testWav(java.io.File(ctx.cacheDir, "m.wav"), if (left == Left.WHOLE) 6.0 else 2.0), 6)!!
+        if (left == Left.PARTIAL) lib.keepImportSource(e, importCopy("shared_m"))
+        return e to (if (left == Left.SOURCE) lib.importSource(e)!! else e.wavFile)
+    }
+
+    /** A meeting of the library being processed, superseded by [next]; its place in the queue afterwards. */
+    private fun supersedeMeeting(left: Left, next: (java.io.File) -> java.io.File): Pair<String, List<String>> {
+        val p = Pipelines()
+        RunRegistry.queueStopped = true
+        ProcessingQueue.clear(ctx)
+        val (e, file) = meeting(left)
+        importFile(file, 1)
+        until("$left transcribes") { p.engine.fedSamples > 48_000 }
+        val run = job()!!
+        importFile(next(file), 2)
+        until("$left is over") { run.isCompleted }
+        val ids = ProcessingQueue.ids(ctx)
+        assertEquals("$left: no second meeting", 1, library().count { it.id == e.id })
+        assertTrue("$left: at most the next one beside it", library().size <= 2)
+        val second = job()
+        service.onTimeout(2, 1); until("the next one unwinds") { second?.isCompleted != false }
+        return e.id to ids
+    }
+
+    @Test fun aSupersededMeetingIsQueuedOnceWhateverItIsLeftWith() = Left.entries.forEach { left ->
+        val (id, ids) = supersedeMeeting(left) { importCopy("shared_other") }
+        assertEquals("$left", listOf(id), ids)
+    }
+
+    /** The run that takes over is on the same meeting: that one does it, the queue would do it a second time. */
+    @Test fun aMeetingStartedAgainIsNotQueuedBehindItself() = Left.entries.forEach { left ->
+        val (_, ids) = supersedeMeeting(left) { it }
+        assertEquals("$left", emptyList<String>(), ids)
     }
 
     @Test fun aStoppedRunThatStillUnwindsDoesNotBringTheForegroundBack() = runBlocking {

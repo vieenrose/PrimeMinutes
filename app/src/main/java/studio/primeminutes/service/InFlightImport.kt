@@ -39,6 +39,8 @@ internal class InFlightImport(
     /** The library item whose kept source is being decoded (a downloaded podcast / YouTube item): the
      *  audio goes into it, not into a new entry. */
     var into: SessionLibrary.Entry? = null
+    /** The session generation of the run that decodes it: what [bankOnStop] banks is announced to that one. */
+    var gen = TranscriptionService.UNTAGGED
     /** The decoder reached the end of [source]: [wav] holds the whole file. */
     @Volatile var decoded = false
     /** One-shot: the stop handler and the pipeline both try to save; whoever gets there first wins. */
@@ -60,11 +62,12 @@ internal class InFlightImport(
     @Volatile var owner: SessionLibrary.Entry? = null
 
     /** A foreground import that owns no library entry yet starts: publish its work WAV. */
-    @Synchronized fun begin(wav: File, durationSec: Int, source: File? = null, into: SessionLibrary.Entry? = null) {
+    @Synchronized fun begin(wav: File, durationSec: Int, source: File? = null, into: SessionLibrary.Entry? = null, gen: Int = TranscriptionService.UNTAGGED) {
         this.wav = wav
         this.durationSec = durationSec
         this.source = source
         this.into = into
+        this.gen = gen
         decoded = false
         saved.set(false)
         owner = null
@@ -138,10 +141,14 @@ internal class InFlightImport(
      * ACTION_STOP: bank the audio and, next to it, the resume checkpoint, synchronously, while the
      * service is still alive. The decoded WAV is already on disk and its writer is flushed by
      * AudioDecoder's `use`, so what is saved is every second transcribed so far.
+     *
+     * Returns the entry this very call banked the audio into, or null: never one an earlier import left in
+     * [savedEntry], which a Stop on a later run must not announce as its own.
      */
-    @Synchronized fun bankOnStop() {
+    @Synchronized fun bankOnStop(): SessionLibrary.Entry? {
         // A new import's audio is promoted into a new entry; a run over an existing entry has one.
-        val e = save("stop") ?: owner
+        val banked = save("stop")
+        val e = banked ?: owner
         val c = checkpoint
         if (e != null && c != null) {
             SessionLibrary.saveProgress(e, c.progress)
@@ -150,6 +157,7 @@ internal class InFlightImport(
         // Once: a repeated Stop (the notification's, the screen's) finds nothing left to bank.
         checkpoint = null
         owner = null
+        return banked
     }
 
     companion object {

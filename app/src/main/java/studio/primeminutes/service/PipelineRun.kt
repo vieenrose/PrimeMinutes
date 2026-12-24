@@ -6,7 +6,7 @@ internal class PipelineRun : kotlin.coroutines.AbstractCoroutineContextElement(K
     /** A newer start took over from this run (not a Stop, nor a timeout): what it leaves unfinished goes to the
      *  queue, by its own hand and so once, however many starts follow. */
     @Volatile var superseded = false
-    /** Its import reached the recognition: from there on the import saves its own audio. */
+    /** Its import reached the recognition: from there on the import saves its own audio (more than a second of it). */
     @Volatile var sourceTaken = false
     companion object Key : kotlin.coroutines.CoroutineContext.Key<PipelineRun>
 }
