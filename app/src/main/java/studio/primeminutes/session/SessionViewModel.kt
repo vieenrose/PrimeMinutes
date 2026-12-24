@@ -686,6 +686,12 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
             SessionEffect.PausePlayer -> ui?.pausePlayer()
             SessionEffect.ShowPaused -> ui?.showPaused()
             is SessionEffect.CarryPlayhead -> ui?.carryPlayhead(e.uri)
+            is SessionEffect.ReloadTranscript -> viewModelScope.launch {
+                val file = e.uri.path?.let(::File) ?: return@launch
+                val loaded = runCatching { PrimeMinutesSession.peek(file) }.getOrNull() ?: return@launch
+                apply(SessionReducer.transcriptReloaded(now, env, e.gen, loaded.utterances, loaded.speakerNames,
+                    loaded.summary, loaded.title))
+            }
             is SessionEffect.AgentReset -> { agent.reset(); e.whole?.let { agent.wholeTranscript = it } }
             is SessionEffect.AgentRestore -> agent.restore(e.journal)
             is SessionEffect.AgentApply -> agent.apply(e.event)

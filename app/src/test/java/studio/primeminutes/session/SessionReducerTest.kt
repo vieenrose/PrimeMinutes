@@ -128,6 +128,37 @@ class SessionReducerTest {
         assertEquals("#${R.string.waiting_models_hint}", s.status)
     }
 
+    @Test fun aRecordingThatWasNotKeptDoesNotAwaitTheModels() {
+        var s = SessionReducer.beginRecording(s0, env).state
+        s = SessionReducer.stop(s, env).state
+        val done = TranscriptEvent.Complete(emptyList(), transcribed = false, awaitingModels = false)
+        assertEquals("#${R.string.svc_no_audio_recorded}", SessionReducer.onEvent(s, env, s.sessionGen, done, null).state.status)
+        // A microphone error's message stays.
+        val failed = SessionReducer.onEvent(s, env, s.sessionGen, TranscriptEvent.Failed("mic"), null).state
+        assertEquals(failed.status, SessionReducer.onEvent(failed, env, s.sessionGen, done, null).state.status)
+    }
+
+    @Test fun aMeetingTranscribedBehindTheOpenScreenIsReloaded() {
+        var s = SessionReducer.beginRecording(s0, env).state
+        s = SessionReducer.stop(s, env).state
+        val g = s.sessionGen
+        s = SessionReducer.onEvent(s, env, g, TranscriptEvent.RecordingSaved(entryUri("e1").toString()), null).state
+        s = SessionReducer.onEvent(s, env, g, TranscriptEvent.Complete(emptyList(), transcribed = false), null).state
+        val saved = TranscriptEvent.LibrarySaved(entryUri("e1", "session.m4a").toString(), "T")
+        val n = SessionReducer.onEvent(s, env, TranscriptionService.UNTAGGED, saved, null)
+        assertEquals(g, n.effects.one<SessionEffect.ReloadTranscript>().gen)
+        val loaded = SessionReducer.transcriptReloaded(n.state, env, g, listOf(utt(0)), emptyMap(), "sum", "T").state
+        assertEquals(1, loaded.utterances.size)
+        assertEquals("sum", loaded.summary)
+        assertFalse(loaded.sessionDirty)
+        // Lines already on screen are never overwritten, nor is another session.
+        val edited = n.state.copy(utterances = listOf(utt(0, "edited")))
+        assertEquals(edited, SessionReducer.transcriptReloaded(edited, env, g, listOf(utt(0)), emptyMap(), null, null).state)
+        assertEquals(n.state, SessionReducer.transcriptReloaded(n.state, env, g - 1, listOf(utt(0)), emptyMap(), null, null).state)
+        assertTrue(SessionReducer.onEvent(edited, env, TranscriptionService.UNTAGGED, saved, null)
+            .effects.none { it is SessionEffect.ReloadTranscript })
+    }
+
     @Test fun aTranscribedRecordingWithNothingHeardReportsNoSpeech() {
         var s = SessionReducer.beginRecording(s0, env).state
         s = SessionReducer.stop(s, env).state

@@ -55,8 +55,12 @@ object ModelPrefetch {
     }
     /** Per-model fractions of the running prefetch (kind → bytes, fraction), in download order. */
     private val parts = java.util.LinkedHashMap<String, Part>()
-    private fun part(kind: String, f: Float) { synchronized(parts) { parts[kind]?.let { parts[kind] = it.copy(fraction = f.coerceIn(0f, 1f)) } } }
-    private fun report(f: Float?, total: Long, paused: Boolean = false) {
+    /** Bumped by every new run and by Cancel: a late callback of an older one changes nothing. */
+    private val runs = ProgressGate()
+    private fun part(run: Int, kind: String, f: Float) = runs.ifCurrent(run) {
+        synchronized(parts) { parts[kind]?.let { parts[kind] = it.copy(fraction = maxOf(it.fraction, f.coerceIn(0f, 1f))) } }
+    }
+    private fun report(run: Int, f: Float?, total: Long, paused: Boolean = false) = runs.ifCurrent(run) {
         _progress.value = f
         _status.value = f?.let { Status(it, total, paused, synchronized(parts) { parts.values.toList() }) }
     }
@@ -99,13 +103,16 @@ object ModelPrefetch {
 
     /** What the speech engine and the chosen AI notes model still need (file checks only, call off the main thread). */
     fun pending(context: Context): DownloadPlan.Pending {
+        val cfg = ConfigStore.load(context)
+        return pending(context, cfg.asrLatencyMs, LlmRegistry.byId(cfg.llmModelId))
+    }
+
+    private fun pending(context: Context, asrMs: Int, llm: LlmSpec): DownloadPlan.Pending {
         val mm = ModelManager(context)
-        val llm = LlmRegistry.byId(ConfigStore.load(context).llmModelId)
         // Below RC2's RAM gate there is no summarizer to fetch (owner decision 2026-12-20): only the speech engine.
         val ready = !LlmRegistry.summarizerSupported(ConfigStore.totalMem(context)) || mm.llmReady(llm)
         // A replaced model still installed (E4B mobile-v1 while mobile-v2 is fetched) keeps the reader working.
         val replacedReady = !ready && mm.readerSpec(llm.id).id != llm.id
-        val asrMs = ConfigStore.load(context).asrLatencyMs
         return DownloadPlan.pending(mm.asrTargetReady(asrMs), mm.asrDownloadBytes(asrMs), ready, mm.llmDownloadBytes(llm), replacedReady,
             speechStandIn = mm.asrReady(asrMs))
     }
@@ -117,23 +124,28 @@ object ModelPrefetch {
         if (userAsked) cancelledThisRun = false
         if (cancelledThisRun) return
         scope.launch {
-            val p = pending(app)
+            // One reading of the choices: the sizes announced and the files fetched are the same models.
+            val cfg = ConfigStore.load(app)
+            val asrMs = cfg.asrLatencyMs
+            val llm = LlmRegistry.byId(cfg.llmModelId)
+            val p = pending(app, asrMs, llm)
             clearResolvedError(app, p)
             if (!DownloadPlan.mayPrefetch(consent(app), unmetered(app), p)) {
                 maybeFetchAsk(app)
                 return@launch
             }
-            start(app, p)
+            start(app, p, asrMs, llm)
         }
     }
 
-    @Synchronized private fun start(app: Context, p: DownloadPlan.Pending) {
+    @Synchronized private fun start(app: Context, p: DownloadPlan.Pending, asrMs: Int, llm: LlmSpec) {
         if (job?.isActive == true) return
+        val run = runs.next()
         job = scope.launch {
             _error.value = null
             Log.i(TAG, "prefetch ${SizeFormat.bytes(p.total)} (speech ${SizeFormat.bytes(p.speechBytes)}, AI notes ${SizeFormat.bytes(p.readerBytes)})")
             val agg = DownloadAggregate()
-            report(0f, p.total)
+            report(run, 0f, p.total)
             val mm = ModelManager(app)
             if (p.speechBytes > 0) agg.begin("asr", p.speechBytes)
             if (p.readerBytes > 0) agg.begin("llm", p.readerBytes)
@@ -152,12 +164,11 @@ object ModelPrefetch {
                 while (true) {
                     try {
                         if (!asrDone) {
-                            mm.ensureAsrModels(ConfigStore.load(app).asrLatencyMs) { f -> part("asr", f); last = agg.update("asr", f).first; report(last, p.total) }
-                            agg.end("asr"); asrDone = true; part("asr", 1f)
+                            mm.ensureAsrModels(asrMs, p.speechBytes) { f -> part(run, "asr", f); last = maxOf(last, agg.update("asr", f).first); report(run, last, p.total) }
+                            agg.end("asr"); asrDone = true; part(run, "asr", 1f)
                         }
                         if (p.readerBytes > 0) {
-                            val llm = LlmRegistry.byId(ConfigStore.load(app).llmModelId)
-                            mm.ensureLlmModel(llm) { f -> part("llm", f); last = agg.update("llm", f).first; report(last, p.total) }
+                            mm.ensureLlmModel(llm, p.readerBytes) { f -> part(run, "llm", f); last = maxOf(last, agg.update("llm", f).first); report(run, last, p.total) }
                             agg.end("llm")
                         }
                         Log.i(TAG, "prefetch done")
@@ -169,14 +180,14 @@ object ModelPrefetch {
                         if (mm.isPermanent(e)) { Log.w(TAG, "prefetch stopped: ${e.message}"); errorIsAsk = false; _error.value = DownloadFailure.of(e); break }
                         attempt++
                         Log.w(TAG, "prefetch paused ($attempt): ${e.message}")
-                        report(last, p.total, paused = true)
+                        report(run, last, p.total, paused = true)
                         while (wake.tryReceive().isSuccess) { /* drop a stale wake */ }
                         // Offline, or on a network the user did not agree to (Wi-Fi only, now on mobile data), it
                         // stays paused until one comes back (onAvailable wakes it).
                         do {
                             kotlinx.coroutines.withTimeoutOrNull(minOf(60_000L, 2_000L shl minOf(attempt - 1, 5))) { wake.receive() }
                         } while (!mayDownload(app))
-                        report(last, p.total)
+                        report(run, last, p.total)
                         Log.i(TAG, "prefetch resumes")
                     }
                 }
@@ -184,7 +195,7 @@ object ModelPrefetch {
                 Log.i(TAG, "prefetch cancelled")
                 throw e
             } finally {
-                report(null, 0L)
+                report(run, null, 0L)
             }
         }
     }
@@ -204,11 +215,13 @@ object ModelPrefetch {
             if (mm.llmReady(ask)) return
             Log.i(TAG, "fetching the Ask model ${ask.id}")
             // Item 247: the Ask model shows its progress (a card line of its own) and a failure reaches the UI.
-            synchronized(parts) { parts["ask"] = Part("ask", ask.totalBytes, 0f) }
-            report(0f, ask.totalBytes)
+            val run = runs.current()
+            val bytes = mm.llmDownloadBytes(ask)
+            synchronized(parts) { parts["ask"] = Part("ask", bytes, 0f) }
+            report(run, 0f, bytes)
             try {
-                mm.ensureLlmModel(ask) { f -> part("ask", f); report(f, ask.totalBytes) }
-                part("ask", 1f)
+                mm.ensureLlmModel(ask, bytes) { f -> part(run, "ask", f); report(run, f, bytes) }
+                part(run, "ask", 1f)
                 if (errorIsAsk) _error.value = null
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) {
@@ -217,7 +230,7 @@ object ModelPrefetch {
                 _error.value = DownloadFailure.of(e)
             } finally {
                 synchronized(parts) { parts.remove("ask") }
-                if (job?.isActive != true) report(null, 0L)
+                if (job?.isActive != true) report(run, null, 0L)
             }
         }
     }
@@ -227,6 +240,7 @@ object ModelPrefetch {
     @Synchronized fun cancel() {
         cancelledThisRun = true
         job?.cancel()
+        report(runs.next(), null, 0L)
     }
 
     /** Re-checks on every network change: "Wi-Fi only" starts as soon as the phone joins Wi-Fi.

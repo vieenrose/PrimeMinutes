@@ -93,7 +93,7 @@ class TranscriptFlowTest {
         compose.onNodeWithText("first line here", substring = true).assertIsDisplayed()
         compose.onNodeWithText("second line here", substring = true).assertIsDisplayed()
         // Status reflects the final line + speaker count.
-        compose.onNodeWithText(str(R.string.status_transcript_lines_speakers, 2, 2), substring = true).assertIsDisplayed()
+        compose.onNodeWithText(compose.activity.resources.getQuantityString(R.plurals.status_transcript_lines_speakers, 2, 2, 2), substring = true).assertIsDisplayed()
     }
 
     @Test fun failedEventShowsErrorStatus() {

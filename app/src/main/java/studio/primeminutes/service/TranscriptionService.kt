@@ -90,6 +90,11 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         /** ACTION_STOP_RECORDING(_DEFER) from the session screen: queue the capture once it is saved
          *  (the service does it, so it happens even if that screen is gone by then). */
         const val EXTRA_QUEUE_ON_SAVE = "queue_on_save"
+
+        /** The recording notification's "Stop & save": like the screen's and the widget's, it queues the
+         *  talk, so a silent one gets its confirming pass. */
+        internal fun stopAndSaveIntent(context: android.content.Context): Intent =
+            Intent(context, TranscriptionService::class.java).setAction(ACTION_STOP_RECORDING).putExtra(EXTRA_QUEUE_ON_SAVE, true)
         const val ACTION_STOP = "studio.primeminutes.STOP"
 
         /** How long a Stop waits for the pipeline's teardown (the library save) before stopping the
@@ -1242,9 +1247,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         // talk is saved and processed. (A cancelling "Stop" here ended the run behind the app's
         // back: the capture screen kept counting with nothing recording.) Once processing, "Stop".
         if (notifRecording) {
-            val finishPi = PendingIntent.getService(
-                this, 2, Intent(this, TranscriptionService::class.java).setAction(ACTION_STOP_RECORDING), flags,
-            )
+            val finishPi = PendingIntent.getService(this, 2, stopAndSaveIntent(this), flags or PendingIntent.FLAG_UPDATE_CURRENT)
             b.addAction(R.drawable.ic_tile_stop, getString(R.string.capture_stop), finishPi)
         } else {
             b.addAction(R.drawable.ic_tile_stop, getString(R.string.stop_resumable), stopPi)

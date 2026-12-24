@@ -125,7 +125,10 @@
     <string name="transcript_empty_title">No transcript yet</string>
     <string name="transcript_empty">Nothing transcribed yet — the transcript shows up here after processing.</string>
     <string name="status_transcript_lines">Transcript: %d lines</string>
-    <string name="status_transcript_lines_speakers">Transcript: %1$d lines, %2$d speakers</string>
+    <plurals name="status_transcript_lines_speakers">
+        <item quantity="one">Transcript: %1$d lines, %2$d speaker</item>
+        <item quantity="other">Transcript: %1$d lines, %2$d speakers</item>
+    </plurals>
     <string name="status_error">Error: %1$s</string>
     <string name="retry">Retry</string>
     <string name="summary_settings_changed">Summary settings changed — tap Re-summarize to apply.</string>
@@ -816,7 +819,10 @@
     <string name="pill_ready">Ready</string>
     <string name="pill_failed">Failed</string>
     <string name="pill_no_speech">No speech</string>
-    <string name="speakers_count">%1$d speakers</string>
+    <plurals name="speakers_count">
+        <item quantity="one">%1$d speaker</item>
+        <item quantity="other">%1$d speakers</item>
+    </plurals>
     <string name="action_more">More actions</string>
     <string name="player_more">More player controls</string>
     <string name="player_speed">Playback speed %1$s</string>

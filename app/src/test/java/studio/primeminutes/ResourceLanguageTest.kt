@@ -78,4 +78,15 @@ class ResourceLanguageTest {
         val bad = banned(tw, listOf("筆記", "場次", "資料庫", "看過程", "小模型")) + banned(cn, listOf("笔记", "看过程", "小模型"))
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
+
+    @Test fun speakerCountsHaveAnEnglishSingular() {
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(res("values"))
+        val plurals = doc.getElementsByTagName("plurals")
+        for (name in listOf("speaker_count", "speakers_count", "status_transcript_lines_speakers")) {
+            val p = (0 until plurals.length).map { plurals.item(it) as org.w3c.dom.Element }.single { it.getAttribute("name") == name }
+            val items = p.getElementsByTagName("item")
+            val one = (0 until items.length).map { items.item(it) as org.w3c.dom.Element }.single { it.getAttribute("quantity") == "one" }
+            assert(one.textContent.endsWith("speaker")) { "$name: ${one.textContent}" }
+        }
+    }
 }

@@ -624,7 +624,7 @@ internal class ReaderWorker(private val host: Host) {
         if (!models.llmReady(spec)) {
             host.emitDownloadStatus(ctx.getString(R.string.svc_downloading_named, spec.displayName))
             val gen = currentGen()
-            host.dlBegin("llm", spec.totalBytes)
+            host.dlBegin("llm", models.llmDownloadBytes(spec))
             try {
                 models.ensureLlmModel(spec) { frac -> host.reportDownload(gen, "llm", R.string.svc_summarization_model_pct, frac) }
                 studio.primeminutes.core.models.ModelPrefetch.dismissError()   // an earlier failure is behind us

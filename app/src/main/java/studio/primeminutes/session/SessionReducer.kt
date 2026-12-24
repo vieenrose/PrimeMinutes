@@ -331,6 +331,22 @@ object SessionReducer {
         )
     }
 
+    private fun awaitsTranscript(s: SessionState): Boolean =
+        s.utterances.isEmpty() && !s.running && !s.isRecording && !s.watchingQueue && !s.sessionDirty
+
+    /** The lines [SessionEffect.ReloadTranscript] read, for the session opened as [gen]. */
+    fun transcriptReloaded(
+        state: SessionState, env: SessionEnv, gen: Int, utterances: List<TranscriptEvent.Utterance>,
+        speakerNames: Map<Int, SpeakerName>, summary: String?, title: String?,
+    ): Next = tx(state, env) {
+        if (gen != s.sessionGen || utterances.isEmpty() || !awaitsTranscript(s)) return@tx
+        s = s.copy(
+            utterances = utterances, speakerNames = speakerNames, summary = s.summary ?: summary,
+            title = s.title?.takeIf { s.titleEdited } ?: title ?: s.title, transcriptReady = true,
+            status = env.strings.plural(R.plurals.status_session_loaded, utterances.size, utterances.size),
+        )
+    }
+
     /** A session file was read: show it (it replaces whatever was open). */
     fun sessionOpened(state: SessionState, env: SessionEnv, o: OpenedSession): Next = tx(state, env) {
         val loaded = o.loaded
@@ -756,6 +772,7 @@ object SessionReducer {
             // Only while a run is active — a buffered download event just after Stop must not re-stick the UI.
             is TranscriptEvent.DownloadProgress -> if (s.running) s = s.copy(progress = e.fraction, status = e.label)
             is TranscriptEvent.Complete -> {
+                val before = s.status
                 // A defer-stopped recording's terminal event is Complete (no summary phase follows).
                 if (s.deferStopped) s = s.copy(deferStopped = false, running = false)
                 // Preserve in-flight text edits keyed by START TIME, not index: diarization can split
@@ -778,12 +795,16 @@ object SessionReducer {
                 s = s.copy(
                     utterances = merged, editingIndex = -1, editingSpeakerId = null,
                     transcriptReady = true,   // final transcript exists → Re-run becomes available
-                    status = e.speakerCount?.let { str(R.string.status_transcript_lines_speakers, merged.size, it) }
+                    status = e.speakerCount?.let { env.strings.plural(R.plurals.status_transcript_lines_speakers, it, merged.size, it) }
                         ?: str(R.string.status_transcript_lines, merged.size),
                 )
                 // An empty transcript returns WITHOUT summarizing: no SummaryComplete will clear `running`.
                 // Not transcribed at all (no speech models): it waits in the queue, say so instead.
-                if (!e.transcribed) s = s.copy(running = false, status = str(R.string.waiting_models_hint))
+                if (!e.transcribed) s = s.copy(running = false, status = when {
+                    e.awaitingModels -> str(R.string.waiting_models_hint)
+                    s.statusIsError -> before
+                    else -> str(R.string.svc_no_audio_recorded)
+                })
                 else if (!studio.primeminutes.core.library.SpeechCheck.hasSpeech(merged.map { it.text })) s = s.copy(running = false, status = str(R.string.status_no_speech))
             }
             is TranscriptEvent.Title -> {
@@ -805,6 +826,11 @@ object SessionReducer {
                 if (entryDir != null && s.audioUri?.let { env.entryDirOf(it) } == entryDir) {
                     emit(SessionEffect.CarryPlayhead(savedUri))
                     s = s.copy(audioUri = savedUri)
+                }
+                // The open meeting was transcribed behind this screen (the queue, after an offline
+                // recording): read the saved lines. Only onto an empty, idle transcript, so no edit is lost.
+                if (entryDir != null && entryDir == s.libraryDir && s.screen == Screen.Session && awaitsTranscript(s)) {
+                    emit(SessionEffect.ReloadTranscript(savedUri, s.sessionGen))
                 }
             }
             is TranscriptEvent.Partial -> s = s.copy(summary = if (e.reset) "" else (s.summary ?: "") + e.chunk)

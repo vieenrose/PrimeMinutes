@@ -121,7 +121,9 @@
     <string name="transcript_empty_title">還沒有逐字稿</string>
     <string name="transcript_empty">尚無轉錄文字——處理完成後會顯示在這裡。</string>
     <string name="status_transcript_lines">逐字稿：%d 行</string>
-    <string name="status_transcript_lines_speakers">逐字稿：%1$d 行，%2$d 位語者</string>
+    <plurals name="status_transcript_lines_speakers">
+        <item quantity="other">逐字稿：%1$d 行，%2$d 位語者</item>
+    </plurals>
     <string name="status_error">錯誤：%1$s</string>
     <string name="retry">重試</string>
     <string name="summary_settings_changed">摘要設定已變更，請點「重新摘要」以套用。</string>
@@ -802,7 +804,9 @@
     <string name="pill_ready">可處理</string>
     <string name="pill_failed">失敗</string>
     <string name="pill_no_speech">無語音</string>
-    <string name="speakers_count">%1$d 位</string>
+    <plurals name="speakers_count">
+        <item quantity="other">%1$d 位</item>
+    </plurals>
     <string name="action_more">更多動作</string>
     <string name="player_more">更多播放控制</string>
     <string name="player_speed">播放速度 %1$s</string>

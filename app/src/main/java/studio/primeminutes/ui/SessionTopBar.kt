@@ -238,7 +238,7 @@ fun SessionTopBar(
         } else {
             status
         }
-        val largeFont = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.25f
+        val largeFont = largeText()
         if (displayStatus.isNotBlank() && statusVisible) {
             val idle = !running && !statusIsError
             Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {

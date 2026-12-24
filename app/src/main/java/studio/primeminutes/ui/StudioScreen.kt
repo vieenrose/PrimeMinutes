@@ -106,6 +106,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -1396,7 +1397,7 @@ private fun SessionRow(
     val channel = src?.channelTitle?.takeIf { podcast }
     val receivedLabel = stringResource(R.string.label_received)
     val title = entry.title ?: SessionLibrary.defaultTitle(entry.createdAt, uiLocale)
-    val speakersLabel = if (speakers.isNotEmpty()) stringResource(R.string.speakers_count, speakers.size) else null
+    val speakersLabel = if (speakers.isNotEmpty()) pluralStringResource(R.plurals.speakers_count, speakers.size, speakers.size) else null
     val unreadLabel = stringResource(R.string.filter_unread_name).takeIf { status == RowStatus.Done && entry.unread }
     val rowDesc = listOfNotNull(title, unreadLabel, channel, statusLabel, speakersLabel, receivedLabel.takeIf { received }).joinToString(", ")
     val longLabel = stringResource(R.string.action_more)

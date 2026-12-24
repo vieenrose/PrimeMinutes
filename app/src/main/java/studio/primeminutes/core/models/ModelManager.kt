@@ -139,12 +139,12 @@ class ModelManager(context: Context) {
 
     /** Fetch what the chosen variant [targetMs] still misses (diarizer files, host weights, its graph); every file is
      *  SHA-checked at download and each set stamped once complete, so a pause resumes and a re-pin refetches. */
-    suspend fun ensureAsrModels(targetMs: Int, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun ensureAsrModels(targetMs: Int, planned: Long = 0L, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
         val v = AsrRegistry.byLatency(targetMs)
         if (asrTargetReady(targetMs)) { reclaimRetired(); onProgress(1f); return@withContext }
         nemoDir.mkdirs()
-        val total = asrDownloadBytes(targetMs).coerceAtLeast(1L)
-        var done = 0L
+        val progress = FetchProgress(planned, asrDownloadBytes(targetMs), onProgress)
+        progress.start()
         suspend fun fetchSet(dir: File, stamp: String, files: Map<String, Pinned>) {
             dir.mkdirs()
             val marked = beginSet(dir, stamp, files.keys)
@@ -152,10 +152,9 @@ class ModelManager(context: Context) {
                 val dest = File(dir, name)
                 if (dest.length() != meta.bytes || !marked) {
                     dest.delete()
-                    download(meta.url, dest, meta.sha256) { frac -> onProgress((done + (frac * meta.bytes).toLong()).toFloat() / total) }
+                    download(meta.url, dest, meta.sha256) { frac -> progress.file(meta.bytes, frac) }
                 }
-                done += meta.bytes
-                onProgress(done.toFloat() / total)
+                progress.fileDone(meta.bytes)
             }
             endSet(dir, stamp)
         }
@@ -362,7 +361,7 @@ class ModelManager(context: Context) {
      * and the graph must come from the same export (a cache from another build is rejected at load
      * and costs the user a silent multi-minute on-device repack).
      */
-    suspend fun ensureLlmModel(spec: LlmSpec, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun ensureLlmModel(spec: LlmSpec, planned: Long = 0L, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
         if (llmReady(spec)) { reclaimRetiredLlm(); onProgress(1f); return@withContext }
         check(!spec.pendingArtifacts) { "${spec.id}: artifacts not published yet" }
         val dir = llmDir(spec).apply { mkdirs() }
@@ -376,30 +375,26 @@ class ModelManager(context: Context) {
             else meta.first - File(dir, rel + PART_SUFFIX).length().coerceAtMost(meta.first)
         }
         requireSpace(dir, missing, spec.displayName)
-        val total = spec.totalBytes
-        var done = 0L
-        spec.files.forEach { (rel, meta) ->
-            val (bytes, sha) = meta
-            val dest = File(dir, rel).apply { parentFile?.mkdirs() }
-            if (dest.length() != bytes || !marked) {
-                // A file from another revision (same size or not) is replaced, never kept under the new stamp:
-                // download() is a no-op on an existing destination.
-                if (dest.exists()) dest.delete()
-                // XNNPACK's packed-weight cache is keyed by buffer index, not content: weights from another
-                // revision would run on the old packed values. Any fetched file invalidates it.
-                File(dir, WEIGHT_CACHE).delete()
-                // The same file in another installed model (mobile-v2 E4B shares mobile-v1's embedders and
-                // tokenizer, byte for byte): copied, checked, and not downloaded again.
-                val local = reuseSource(spec, rel, LlmRegistry.ALL + LlmRegistry.ASK_MODELS, ::llmDir) { llmReady(it) }
-                if (local == null || !copyVerified(local, dest, sha)) {
-                    download("${spec.revision}/$rel", dest, sha) { frac ->
-                        onProgress((done + (frac * bytes).toLong()).toFloat() / total)
-                    }
-                }
-            }
-            done += bytes
-            onProgress(done.toFloat() / total)
+        val wanted = spec.files.filter { (rel, meta) -> File(dir, rel).length() != meta.first || !marked }
+        wanted.keys.forEach { rel ->
+            // A file from another revision (same size or not) is replaced, never kept under the new stamp:
+            // download() is a no-op on an existing destination.
+            File(dir, rel).apply { parentFile?.mkdirs() }.takeIf(File::exists)?.delete()
         }
+        // XNNPACK's packed-weight cache is keyed by buffer index, not content: weights from another
+        // revision would run on the old packed values. Any replaced file invalidates it.
+        if (wanted.isNotEmpty()) File(dir, WEIGHT_CACHE).delete()
+        provisionFiles(
+            wanted.mapValues { it.value.first }, planned,
+            // The same file in another installed model (mobile-v2 E4B shares mobile-v1's embedders and
+            // tokenizer, byte for byte): copied, checked, and not downloaded again.
+            reuse = { rel ->
+                val local = reuseSource(spec, rel, LlmRegistry.ALL + LlmRegistry.ASK_MODELS, ::llmDir) { llmReady(it) }
+                local != null && copyVerified(local, File(dir, rel), spec.files.getValue(rel).second)
+            },
+            fetch = { rel, report -> download("${spec.revision}/$rel", File(dir, rel), spec.files.getValue(rel).second, report) },
+            onProgress = onProgress,
+        )
         endSet(dir, spec.revision)
         check(llmReady(spec)) { "${spec.displayName} files missing after provisioning" }
         reclaimRetiredLlm()
@@ -407,7 +402,7 @@ class ModelManager(context: Context) {
 
     /** No-arg convenience over the default model. */
     suspend fun ensureLlmModel(onProgress: (Float) -> Unit) =
-        ensureLlmModel(LlmRegistry.byId(LlmRegistry.DEFAULT_ID), onProgress)
+        ensureLlmModel(LlmRegistry.byId(LlmRegistry.DEFAULT_ID), onProgress = onProgress)
 
     /**
      * Download to a temp file, verify its SHA-256 (when pinned), then atomically rename into
