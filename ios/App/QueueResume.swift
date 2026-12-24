@@ -5,12 +5,20 @@ import Foundation
 @MainActor final class DrainGate {
     private(set) var running = false
     private var again = false
+    private var passWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var task: Task<Void, Never>?
     private let appIsActive: @MainActor () -> Bool
     init(appIsActive: @escaping @MainActor () -> Bool) { self.appIsActive = appIsActive }
 
     /// The user's Stop: a start asked for before it must not restart the queue once the pass returns.
     func forgetRequest() { again = false }
+
+    /// Returns when the pass under way has ended (at once when none is). `task` may last much longer: back in front, the
+    /// queue starts again inside it.
+    func passEnd() async {
+        guard running else { return }
+        await withCheckedContinuation { passWaiters.append($0) }
+    }
 
     /// `pass` runs the queue once and returns true when it stopped because it yielded to the system. After a yield the
     /// queue restarts only if a start was asked for meanwhile AND the app is in front (never a spin in the background).
@@ -19,7 +27,10 @@ import Foundation
         running = true
         task = Task {
             var yielded = false
-            repeat { again = false; yielded = await pass() } while again && (!yielded || appIsActive())
+            repeat {
+                again = false; yielded = await pass()
+                let w = passWaiters; passWaiters = []; w.forEach { $0.resume() }
+            } while again && (!yielded || appIsActive())
             running = false; again = false
             finished()
         }
@@ -68,6 +79,19 @@ enum ModelsReadyPlan {
     /// The attempt stops before iOS takes the time back (the job needs a moment to reach its checkpoint), and before the
     /// processor time that gets a background app killed (80 % of one core over a minute, 48 s).
     static func mustYield(secondsLeft: Double, cpuSeconds: Double) -> Bool { secondsLeft < 10 || cpuSeconds > 35 }
+    /// Whether an attempt may begin at all: the checks before it, and the file's own SHA-256, use up the same time.
+    static func mayAttempt(expired: Bool, secondsLeft: Double) -> Bool { !expired && !mustYield(secondsLeft: secondsLeft, cpuSeconds: 0) }
+    /// The queue may start because a download ended or the network changed. In the background it waits for the attempt, a
+    /// processing window or the app itself: a full run would load the summary model with no time left.
+    static func mayDrain(inBackground: Bool, windowOpen: Bool, recording: Bool) -> Bool { !inBackground || windowOpen || recording }
+    /// Follows an attempt until its drain has really stopped, however long after `over`; or until it is no longer an
+    /// attempt (`mine`: the app is back in front, or a processing window opened), when the queue goes on without it.
+    @MainActor static func follow(draining: () -> Bool, mine: () -> Bool, over: () -> Bool, yield: () -> Void, tick: () async -> Void) async {
+        while draining(), mine() {
+            if over() { yield() }
+            await tick()
+        }
+    }
 }
 
 /// A start the user asked for, and what the size prompt's answer runs.

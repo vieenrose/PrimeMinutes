@@ -66,14 +66,26 @@ enum DownloadPlan {
                 speechUpgrade: !speechReady && speechStandIn)
     }
     /// Before a recording or an import: ask only for what it cannot run without.
-    static func decide(_ c: Consent, unmetered: Bool, _ p: Pending) -> Action {
-        if p.blocking <= 0 || c == .anyNetwork || (c == .wifiOnly && unmetered) { return .proceed }
+    static func decide(_ c: Consent, unmetered: Bool?, _ p: Pending) -> Action {
+        if p.blocking <= 0 || allows(c, unmetered: unmetered) { return .proceed }
         return .ask
     }
     /// A background prefetch may run: consent given for the current network. A model upgrade alone (the old
     /// model still works) waits for Wi-Fi whatever the consent.
-    static func mayPrefetch(_ c: Consent, unmetered: Bool, _ p: Pending) -> Bool {
-        p.any && (c == .anyNetwork || (c == .wifiOnly && unmetered)) && (unmetered || p.blocking > 0)
+    static func mayPrefetch(_ c: Consent, unmetered: Bool?, _ p: Pending) -> Bool {
+        p.any && allows(c, unmetered: unmetered) && (unmetered == true || p.blocking > 0)
+    }
+    /// The network the user agreed to. `unmetered` nil: not known yet, so "Wi-Fi only" waits.
+    static func allows(_ c: Consent, unmetered: Bool?) -> Bool { c == .anyNetwork || (c == .wifiOnly && unmetered == true) }
+
+    /// The network as the system last described it: nothing until its first answer, a moment after launch.
+    struct Network {
+        /// On Wi-Fi (or wired): neither expensive (cellular, hotspot) nor in Low Data Mode. nil before the first answer.
+        private(set) var unmetered: Bool?
+        private var held: [() -> Void] = []
+        /// What needs the answer (the size prompt shows the network): kept until `update` hands it back.
+        mutating func hold(_ action: @escaping () -> Void) { held.append(action) }
+        mutating func update(_ un: Bool) -> [() -> Void] { unmetered = un; defer { held = [] }; return held }
     }
 
     /// The size prompt's memory for one app run. "Later" (or dismissing the prompt any other way) holds every

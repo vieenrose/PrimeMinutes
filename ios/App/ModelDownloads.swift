@@ -79,8 +79,9 @@ import Network
     private var prefetchSpeech: Task<Bool, Never>?
     private var askTask: Task<Void, Never>?
     private let monitor = NWPathMonitor()
-    /// On Wi-Fi (or wired): a satisfied path that is neither expensive (cellular, hotspot) nor in Low Data Mode.
-    @Published private(set) var unmetered = true
+    @Published private var network = DownloadPlan.Network()
+    /// On an unmetered network; nil until the network watch first answers.
+    private var unmetered: Bool? { network.unmetered }
 
     var consent: DownloadPlan.Consent {
         get { DownloadPlan.Consent(rawValue: UserDefaults.standard.string(forKey: "dlConsent") ?? "") ?? .unset }
@@ -121,7 +122,7 @@ import Network
     private func maybeFetchSearchPack() {
         if EmbedHost.ready { UserDefaults.standard.removeObject(forKey: "wantSearchPack"); return }   // installed: deleting it later stays deleted
         guard UserDefaults.standard.bool(forKey: "wantSearchPack"), embedProgress == nil, failure == nil,
-              consent == .anyNetwork || (consent == .wifiOnly && unmetered) else { return }
+              DownloadPlan.allows(consent, unmetered: unmetered) else { return }
         downloadEmbed()
     }
     /// The queue may have something to do again (a download finished, consent or the network changed).
@@ -136,7 +137,10 @@ import Network
         Storage.reclaimReplaced()   // a migration that finished (the new model already loads): the old files go
         monitor.pathUpdateHandler = { [weak self] path in
             let un = path.status == .satisfied && !path.isExpensive && !path.isConstrained
-            Task { @MainActor in guard let self else { return }; self.unmetered = un; self.maybePrefetch(); self.onReady?() }
+            Task { @MainActor in guard let self else { return }
+                self.network.update(un).forEach { $0() }   // first answer: the prompts that waited for it
+                self.maybePrefetch(); self.onReady?()
+            }
         }
         monitor.start(queue: DispatchQueue(label: "net"))
         // DEV: VOX_DLGATE=metered|wifi shows the prompt with the full sizes, models present or not.
@@ -145,9 +149,13 @@ import Network
             return
         }
         if let c = Dev.env["VOX_DLCONSENT"] { consent = c == "wifi" ? .wifiOnly : .anyNetwork }   // DEV: a scripted run answers the size prompt itself
-        let p = pending   // scripted runs (Dev.quiet) never get the size prompt over the screen under test: VOX_DLGATE is the way to show it
-        if !Dev.quiet, gate.mayAutoPrompt(consent, p) { consentRequest = ConsentRequest(pending: p, unmetered: unmetered, action: nil) }
-        else { maybePrefetch() }
+        // The first-launch prompt waits for the network it describes; so does "Wi-Fi only" (the watch above starts it).
+        network.hold { [weak self] in
+            guard let self else { return }
+            let p = self.pending   // scripted runs (Dev.quiet) never get the size prompt over the screen under test: VOX_DLGATE is the way to show it
+            if !Dev.quiet, self.gate.mayAutoPrompt(self.consent, p) { self.consentRequest = ConsentRequest(pending: p, unmetered: self.unmetered == true, action: nil) }
+        }
+        maybePrefetch()
     }
 
     /// Runs `action` (a recording, an import) at once when nothing needs downloading or the user agreed for
@@ -159,6 +167,7 @@ import Network
     private func gated(_ action: @escaping () -> Void, keepsAction: Bool) {
         let p = pending
         if DownloadPlan.decide(consent, unmetered: unmetered, p) == .proceed { action(); return }
+        guard let unmetered else { network.hold { [weak self] in self?.gated(action, keepsAction: keepsAction) }; return }
         gate.explicitPrompt()
         // Several files shared at once: one prompt, and every file waits behind it.
         var action = action
@@ -175,7 +184,7 @@ import Network
         gate.answered()
         consent = c
         cancelledThisRun = false
-        let waits = c == .wifiOnly && !unmetered   // the network now, not when the prompt opened
+        let waits = c == .wifiOnly && unmetered != true   // the network now, not when the prompt opened
         if waits { screen.status = L("dl_consent_waiting_wifi") }
         // A run waiting behind the prompt awaits these files (JobRunner / downloadSpeech): no file is fetched twice.
         QueueStart.answered(waitsForWifi: waits, keepsAction: r.keepsAction, prefetch: { maybePrefetch() }, action: r.action, ready: { onReady?() })
@@ -243,7 +252,7 @@ import Network
     /// background when Ask is on (`!askOnV6`), on Wi-Fi (or any network if allowed), once the summarizer is in.
     func maybeFetchAsk() {
         guard askTask == nil, !cancelledThisRun, Prefs.askEnabled, !Prefs.askOnV6 else { return }
-        guard consent == .anyNetwork || (consent == .wifiOnly && unmetered) else { return }
+        guard DownloadPlan.allows(consent, unmetered: unmetered) else { return }
         let ask = Prefs.askModel, reader = Prefs.readerTarget
         askTask = Task.detached { [store] in
             guard !(await store.isComplete(ask)), await store.isComplete(reader) else { await MainActor.run { self.askTask = nil }; return }
@@ -279,11 +288,12 @@ import Network
     /// One model download that pauses through a suspension or a lost network and resumes from its `.part`
     /// (DownloadResumer); throws only for a cancel or a permanent error.
     nonisolated func fetch(_ m: ReaderModel, _ name: String, onPause: @escaping @MainActor (Bool) -> Void, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
+        // However this ends, and after `landed`: the background time a finished file brought (a throw used to keep it).
+        defer { BackgroundDownloader.shared.endBridge() }
         let store = self.store, blocked = await pending.blocking > 0
         try await DownloadResumer.shared.run(name, onPause: onPause) { try await store.download(m, progress: progress) }
-        // The last file a waiting meeting needed. The download's own background time ends only after that.
+        // The last file a waiting meeting needed.
         if blocked, await pending.blocking == 0 { await ModelsReadyRun.shared.landed() }
-        BackgroundDownloader.shared.endBridge()
     }
     /// Run downloads (a recording, an import, the notes model) say "Paused" in the status line while they wait.
     func pausedStatus(_ on: Bool) { if on { screen.status = L("download_paused") } }

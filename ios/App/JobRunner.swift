@@ -491,7 +491,8 @@ import os
     }
     /// The queue is being worked through (the background task lasts as long).
     var isDraining: Bool { gate.running }
-    var drainTask: Task<Void, Never>? { gate.task }
+    /// Returns once the running job has stopped or the queue is done (`DrainGate.passEnd`).
+    func passEnd() async { await gate.passEnd() }
     /// Counts drains: a continued-processing task follows the drain it was asked for, not a later one (it polls once a
     /// second, and a drain started within that second kept the old task alive next to the new one's).
     private(set) var drainCount = 0
@@ -549,9 +550,10 @@ import os
             // A stop while reading leaves the job queued like one during transcription; one after the archive finds it gone.
             let stopped = StopFlag.on, yielded = stopReason.take(), queued = await queue.contains(job.id)
             StopFlag.on = false
-            if stopped && yielded && queued {
+            // Also when the job had just been saved: the time is over, the next one does not start.
+            if stopped && yielded {
                 activeJob = nil; await syncQueue()
-                StatusLog.add("trace queue yielded to the system: \(job.id) stays queued"); return true
+                StatusLog.add("trace queue yielded to the system: \(job.id) \(queued ? "stays queued" : "saved")"); return true
             }
             if stopped && queued { parked.insert(job.id); screen.status = L("status_stopped") }
             else if queued, await queue.job(job.id)?.corrupt != true { parked.insert(job.id); failed[job.id] = screen.status; Notifier.failed(job.title ?? L("meeting")) }   // failed run (still queued: a saved one leaves the queue): parked with its error and a Retry (Android), never looped on — whatever sits ahead of it (a parked job, a promoted one)

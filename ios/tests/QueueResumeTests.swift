@@ -23,6 +23,12 @@ import Foundation
         check(!ModelsReadyPlan.mustYield(secondsLeft: 20, cpuSeconds: 10), "time left: go on")
         check(ModelsReadyPlan.mustYield(secondsLeft: 6, cpuSeconds: 1), "yields before iOS takes the time back")
         check(ModelsReadyPlan.mustYield(secondsLeft: 20, cpuSeconds: 40), "yields before the CPU limit")
+        check(ModelsReadyPlan.mayAttempt(expired: false, secondsLeft: 20), "time left: attempt")
+        check(!ModelsReadyPlan.mayAttempt(expired: true, secondsLeft: 20), "time taken back during the checks: no attempt")
+        check(!ModelsReadyPlan.mayAttempt(expired: false, secondsLeft: 6), "too little time left: no attempt")
+        check(!ModelsReadyPlan.mayDrain(inBackground: true, windowOpen: false, recording: false), "a finished download starts no full run in the background")
+        check(ModelsReadyPlan.mayDrain(inBackground: false, windowOpen: false, recording: false), "in front the queue runs")
+        check(ModelsReadyPlan.mayDrain(inBackground: true, windowOpen: true, recording: false) && ModelsReadyPlan.mayDrain(inBackground: true, windowOpen: false, recording: true), "a window or a recording keeps the app running")
         // Time taken back while the job was being opened: it does not start, and the next one is not held back by it.
         var r = StopReason()
         check(!r.takeBeforeJob(inBackground: true), "no yield asked: the job runs")
@@ -31,7 +37,31 @@ import Foundation
         _ = r.system(alreadyStopping: false)
         check(!r.takeBeforeJob(inBackground: false) && !r.yielding, "back in front: the job runs, nothing is left over")
     }
-    static func main() {
+    /// The attempt lasts until its drain has stopped, and lets go when the app is back in front.
+    @MainActor static func attempt() async {
+        var ticks = 0, yields = 0
+        await ModelsReadyPlan.follow(draining: { ticks < 3 }, mine: { true }, over: { true }, yield: { yields += 1 }, tick: { ticks += 1 })
+        check(ticks == 3 && yields > 0, "time over: stops the job and stays until it has stopped (\(ticks), \(yields))")
+        ticks = 0; yields = 0
+        await ModelsReadyPlan.follow(draining: { ticks < 50 }, mine: { ticks < 2 }, over: { false }, yield: { yields += 1 }, tick: { ticks += 1 })
+        check(ticks == 2 && yields == 0, "back in front or a window opened: lets go of a queue that goes on")
+    }
+    /// A window that expired waits for the job's stop only: back in front, the queue restarts within the same task.
+    @MainActor static func passEnd() async {
+        var passes = 0, release: [CheckedContinuation<Void, Never>] = [], ended = false
+        let gate = DrainGate { true }
+        func start() { gate.start(pass: { passes += 1; await withCheckedContinuation { release.append($0) }; return passes == 1 }, finished: {}) }
+        func settle() async { for _ in 0..<200 { await Task.yield() } }
+        await gate.passEnd()   // nothing runs: returns at once
+        start(); await settle()
+        Task { await gate.passEnd(); ended = true }
+        await settle(); check(!ended && passes == 1, "waits for the running job")
+        start(); release[0].resume(); await settle()
+        check(passes == 2 && gate.running, "the queue restarted")
+        check(ended, "does not wait for the restarted queue")
+        release[1].resume(); await gate.task?.value
+    }
+    static func main() async {
         let a = UUID(), b = UUID(), c = UUID(), d = UUID()
         let w = [(id: a, downloading: false), (id: b, downloading: false), (id: c, downloading: true), (id: d, downloading: false)]
         // a stopped (parked), b failed (parked with its error), c downloading, d plain queued
@@ -42,6 +72,8 @@ import Foundation
         check(only.run.count == 1 && only.unpark == [a], "a lone paused job: count 1 and it gets unparked (the reported bug)")
         check(QueueResume.plan(waiting: [], parked: [a], failed: []).unpark.isEmpty, "nothing waiting, nothing unparked")
         modelsReady()
+        await attempt()
+        await passEnd()
         print("QueueResumeTests PASS")
     }
 }

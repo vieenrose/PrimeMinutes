@@ -29,13 +29,21 @@ enum BackgroundWork {
                 let m = Model.shared; model = m
                 windows.insert(id)
                 // An attempt under way (ModelsReadyRun) only transcribes: it ends first, then the queue runs in full.
-                if ModelsReadyRun.shared.attempting { await m.runner.drainTask?.value }
-                if windows.contains(id) { m.runner.drain(); await m.runner.drainTask?.value }
-                windows.remove(id)
-                await ModelsReadyRun.shared.settle()
-                task.setTaskCompleted(success: true)
+                if ModelsReadyRun.shared.attempting { await m.runner.passEnd() }
+                if windows.contains(id) { m.runner.drain() }
+                // Expired: only the running job's stop is waited for, not a queue that goes on because the app is back in front.
+                while windows.contains(id), m.runner.isDraining { await m.runner.passEnd() }
+                await finish(task, id, expired: !windows.contains(id))
             }
         }
+    }
+    /// Tells iOS the window is over. An expired one says so at once: the time left is iOS's, and overrunning it kills the
+    /// app. `false` does not make iOS try again (BGTask.h): the queue's next window is asked for by the expiration handler.
+    @MainActor private static func finish(_ task: BGTask, _ id: String, expired: Bool) async {
+        windows.remove(id)
+        if expired { task.setTaskCompleted(success: false) }
+        await ModelsReadyRun.shared.settle()
+        if !expired { task.setTaskCompleted(success: true) }
     }
     /// M4: podcast subscriptions checked while the app is not open (BGAppRefreshTask; iOS picks the time, never
     /// guaranteed, and not after the user swiped the app away). Registered at launch with the queue task.
@@ -77,21 +85,24 @@ enum BackgroundWork {
             nonisolated(unsafe) let task = continued
             StatusLog.add("trace continued task started")
             task.progress.totalUnitCount = 1000
-            // The system takes the time back (user cancel, load): checkpoint the job and leave it queued.
-            task.expirationHandler = { StatusLog.add("trace continued task expired"); Task { @MainActor in windows.remove(id); Model.shared.runner.yieldToSystem() } }
-            Task { @MainActor in
+            let progress = Task { @MainActor in
                 let m = Model.shared
                 windows.insert(id)
-                while m.runner.isDraining && m.runner.drainCount == drain {
+                while !Task.isCancelled && m.runner.isDraining && m.runner.drainCount == drain {
                     task.progress.completedUnitCount = Int64(min(max(m.runner.jobProgress, 0), 1) * 1000)
                     task.updateTitle(L("bg_task_title"), subtitle: m.screen.status)
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)   // cut short by the expiration
                 }
-                task.progress.completedUnitCount = 1000
-                windows.remove(id)
-                await ModelsReadyRun.shared.settle()
+            }
+            // The system takes the time back (user cancel, load): checkpoint the job and leave it queued.
+            task.expirationHandler = { StatusLog.add("trace continued task expired"); Task { @MainActor in windows.remove(id); Model.shared.runner.yieldToSystem(); progress.cancel() } }
+            Task { @MainActor in
+                await progress.value
+                let runner = Model.shared.runner, expired = !windows.contains(id)
+                if expired, runner.drainCount == drain { await runner.passEnd() }
+                if !expired { task.progress.completedUnitCount = 1000 }
                 StatusLog.add("trace continued task done")
-                task.setTaskCompleted(success: true)
+                await finish(task, id, expired: expired)
             }
         }
     }
@@ -134,24 +145,28 @@ enum BackgroundWork {
         let g = BackgroundGrace("models ready") { if ModelsReadyRun.shared.transcribesOnly { runner.yieldToSystem() } }
         grace = g; tried = false
         let step = await step()
-        StatusLog.add("trace models ready in the background: \(step)")
+        // Asked after the awaits: the time may have run out during them.
+        let may = ModelsReadyPlan.mayAttempt(expired: g.expired, secondsLeft: Self.secondsLeft)
+        StatusLog.add("trace models ready in the background: \(step)\(may ? "" : ", no time left")")
         tried = true
         guard step == .attempt else { g.end(); grace = nil; return }
-        attempting = true
         BackgroundWork.schedule()
-        runner.drain()
+        // No time for an attempt. A job already open and waiting for these files is still an attempt: it has to be stopped.
+        guard may || runner.isDraining else { await settle(); g.end(); grace = nil; return }
+        attempting = true
+        if may { runner.drain() } else { runner.yieldToSystem() }
         Task {
             let cpu = Self.cpuSeconds()
-            var yielded = false
-            while runner.isDraining, !g.expired, transcribesOnly {
-                let left = min(UIApplication.shared.backgroundTimeRemaining, 999), used = Self.cpuSeconds() - cpu
-                if !yielded, ModelsReadyPlan.mustYield(secondsLeft: left, cpuSeconds: used) {
-                    yielded = true
+            var over = !may
+            // Polled rather than awaited on the drain: back in front, the queue goes on and must not hold this up.
+            await ModelsReadyPlan.follow(draining: { runner.isDraining }, mine: { transcribesOnly }, over: {
+                let left = Self.secondsLeft, used = Self.cpuSeconds() - cpu
+                if !over, g.expired || ModelsReadyPlan.mustYield(secondsLeft: left, cpuSeconds: used) {
+                    over = true
                     StatusLog.add("trace models ready attempt over: \(Int(left)) s left, \(Int(used)) s of CPU")
-                    runner.yieldToSystem()
                 }
-                try? await Task.sleep(nanoseconds: 250_000_000)
-            }
+                return over
+            }, yield: { runner.yieldToSystem() }, tick: { try? await Task.sleep(nanoseconds: 250_000_000) })
             await settle()
             attempting = false; g.end(); grace = nil
         }
@@ -178,6 +193,12 @@ enum BackgroundWork {
                                           recording: m.capture.recording || m.capture.startingRecord || m.capture.recordingJob != nil || m.runner.liveJob != nil,
                                           batteryLow: Power.mustPause, windowOpen: !BackgroundWork.windows.isEmpty, tried: tried, mayNotify: may))
     }
+    /// For the starts nobody tapped (a finished download, a network change).
+    var mayDrain: Bool {
+        let m = Model.shared
+        return ModelsReadyPlan.mayDrain(inBackground: inBackground, windowOpen: !BackgroundWork.windows.isEmpty, recording: m.capture.recording || m.runner.liveJob != nil)
+    }
+    private static var secondsLeft: Double { min(UIApplication.shared.backgroundTimeRemaining, 999) }
     private static func cpuSeconds() -> Double {
         var u = rusage(); getrusage(RUSAGE_SELF, &u)
         return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6

@@ -75,7 +75,7 @@ final class Model: ObservableObject {
         LibraryIndexer.shared.busy = { [weak self] in self.map { $0.runner.activeJob != nil || $0.capture.recording } ?? true }
         LibraryIndexer.shared.recording = { [weak self] in self?.capture.recording ?? true }
         AskEngine.shared.busy = LibraryIndexer.shared.busy; AskEngine.shared.recording = LibraryIndexer.shared.recording
-        downloads.onReady = { [weak runner] in runner?.drain() }
+        downloads.onReady = { [weak runner] in if ModelsReadyRun.shared.mayDrain { runner?.drain() } }
         for n in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
             relays.append(NotificationCenter.default.publisher(for: n).receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in MainActor.assumeIsolated { self?.runner.powerChanged() } })
