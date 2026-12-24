@@ -10,8 +10,8 @@ import os
 enum BackgroundWork {
     static let id = "tw.com.pesi.primeminutes.queue"
     @MainActor static weak var model: Model?
-    /// The processing windows iOS has open for the queue (by task id).
-    @MainActor static var windows = OpenWindows()
+    /// The processing windows iOS has open for the queue (by launch).
+    @MainActor static let windows = OpenWindows()
     static func register() {
         #if VOX_DEV
         Task { @MainActor in DevProbes.start() }
@@ -20,6 +20,7 @@ enum BackgroundWork {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
             // Handed to the main actor below; here only its expiration handler is set (BGTask is not Sendable).
             nonisolated(unsafe) let task = task
+            let window = UUID().uuidString   // the task id is the same at every launch
             StatusLog.add("trace background task started")
             WindowStart.run(setExpiration: { expire in
                 // The next window is asked for first, and without the queue: once the task is completed the app may be
@@ -29,24 +30,16 @@ enum BackgroundWork {
                 // A background launch has no UI, so no ContentView ever built the model: use the shared one (it used to be
                 // nil here, and the task ended at once with the queue untouched).
                 let m = Model.shared; model = m
-                windows.opened(id)
-                // An attempt under way (ModelsReadyRun) only transcribes, and a queue stopping for an earlier window does
-                // not start again in the background: it ends first, then the queue runs in full.
-                if ModelsReadyRun.shared.attempting || m.runner.yielding { await m.runner.passEnd() }
-                if windows.contains(id) { m.runner.drain() }
-                // Expired: only the running job's stop is waited for, not a queue that goes on because the app is back in front.
-                while windows.contains(id), m.runner.isDraining { await m.runner.passEnd() }
-                await finish(task, id, expired: !windows.contains(id))
+                await finish(task, expired: await windows.process(window, m.runner, attempting: ModelsReadyRun.shared.attempting))
             }, expired: {
                 // Out of time: checkpoint the running job and leave it queued (not parked), or iOS kills the app mid-run.
-                Model.shared.runner.windowExpired(mustStop: windows.closed(id))
+                windows.processingExpired(window, Model.shared.runner)
             }, missed: { task.setTaskCompleted(success: false) })   // over before it began: nothing was started
         }
     }
     /// Tells iOS the window is over. An expired one says so at once: the time left is iOS's, and overrunning it kills the
     /// app. `false` does not make iOS try again (BGTask.h): the queue's next window is asked for by the expiration handler.
-    @MainActor private static func finish(_ task: BGTask, _ id: String, expired: Bool) async {
-        windows.closed(id)
+    @MainActor private static func finish(_ task: BGTask, expired: Bool) async {
         if expired { task.setTaskCompleted(success: false) }
         await ModelsReadyRun.shared.settle()
         if !expired { task.setTaskCompleted(success: true) }
@@ -97,26 +90,18 @@ enum BackgroundWork {
             task.expirationHandler = { StatusLog.add("trace continued task expired"); expiry.expire() }
             let follow = Task { @MainActor in
                 let m = Model.shared
-                windows.started(id)
-                while !Task.isCancelled, windows.covers(id, draining: m.runner.isDraining) {
+                return await windows.follow(id, m.runner) {
                     task.progress.completedUnitCount = Int64(min(max(m.runner.jobProgress, 0), 1) * 1000)
                     task.updateTitle(L("bg_task_title"), subtitle: m.screen.status)
                     try? await Task.sleep(nanoseconds: 1_000_000_000)   // cut short by the expiration
                 }
-                // Closed in the same step as the check above: a run cannot start in between and count on this window.
-                let expired = Task.isCancelled
-                let uncovered = windows.closed(id)
-                // The system took the time back (user cancel, load): checkpoint the job and leave it queued, for the next window.
-                if expired, uncovered { m.runner.yieldToSystem(); schedule() }
-                return (expired: expired, waits: expired && uncovered)
             }
             expiry.onExpiry { follow.cancel() }
             Task { @MainActor in
-                let end = await follow.value
-                if end.waits { await Model.shared.runner.passEnd() }
-                if !end.expired { task.progress.completedUnitCount = 1000 }
+                let expired = await follow.value
+                if !expired { task.progress.completedUnitCount = 1000 }
                 StatusLog.add("trace continued task done")
-                await finish(task, id, expired: end.expired)
+                await finish(task, expired: expired)
             }
         }
     }

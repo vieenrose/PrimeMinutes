@@ -42,15 +42,17 @@ import os
     private let stops = QueueStops()
     /// The queue is stopping because its window ended.
     var yielding: Bool { stops.windowOver }
+    var cancelled: Bool { stops.cancelled }
     /// The background window is over: stop the queued job at its checkpoint; the next window or launch resumes it.
-    func yieldToSystem() {
+    func yieldToSystem() { windowEnded(cancel: false) }
+    /// A start asked for before a Cancel must not undo it.
+    func continuedEnded() { windowEnded(cancel: true); gate.forgetRequest(); BackgroundWork.schedule() }
+    private func windowEnded(cancel: Bool) {
         // Between two jobs, or while one is being opened, the pass sees it before the next `process`.
         guard isDraining, liveJob == nil else { return }
-        stops.windowEnded()
+        stops.windowEnded(cancel: cancel)
         if activeJob != nil { StopFlag.on = true; readerCancel?() }
     }
-    /// Another window still covers the queue: it goes on, and the one that expired does not wait for it.
-    func windowExpired(mustStop: Bool) { if mustStop { yieldToSystem() } else { gate.releaseWaiters() } }
     /// A queued job that a drain would process.
     func hasWork() async -> Bool { await queue.first(excluding: parked.union(recordingJob.map { [$0] } ?? [])) != nil }
     /// PM-25: the battery or charger changed. Under 5 % unplugged the queued job stops at its checkpoint.
@@ -488,8 +490,7 @@ import os
 
     // MARK: processing queue
     private let gate = DrainGate { JobRunner.appState.front }
-    /// One continued-processing task per pass, asked for when its first job starts.
-    private var continuedSubmitted = false
+    private var continuedAsk = ContinuedAsk()
     /// Sessions being re-summarized, as they were: names carried over, and Android's "New summary ready · Undo".
     private var resummarized: [UUID: Session] = [:]
     /// Android re-transcribe / re-summarize: re-queues the session's saved audio under the same id (summarize reuses the stored transcript, so only the reader runs).
@@ -519,14 +520,14 @@ import os
     func drain() {
         guard liveJob == nil else { return }
         gate.start(pass: { [weak self] in await self?.drainPass() ?? false }, finished: { [weak self] in
-            self?.continuedSubmitted = false; self?.stops.reset()
+            self?.stops.reset()
             UIApplication.shared.isIdleTimerDisabled = self?.capture?.recording == true
         })
     }
     /// One run through the queue; true when it stopped because the system took the background time back.
     private func drainPass() async -> Bool {
         guard liveJob == nil else { return false }
-        continuedSubmitted = false
+        continuedAsk.reset()
         UIApplication.shared.isIdleTimerDisabled = true   // iOS suspends a locked app: stay awake while the queue works (Android: wake lock)
         if UIApplication.shared.applicationState != .background { Notifier.requestPermission() }   // stands down in scripted runs (Dev.quiet): no permission prompt over the UI
         return await stops.pass(self)
@@ -534,12 +535,12 @@ import os
 }
 
 /// The queue's steps; `QueueStops.pass` decides what runs, stops and stays queued.
-extension JobRunner: QueueSteps {
+extension JobRunner: QueueSteps, WindowedQueue {
     static var appState: AppState { AppState(rawValue: UIApplication.shared.applicationState.rawValue) ?? .background }
     var appState: AppState { Self.appState }
     var batteryLow: Bool { Power.mustPause }
-    /// PM-25: stays queued, charging drains again.
-    func batteryPause() { batteryPaused = true; screen.status = L("queue_paused_battery") }
+    /// PM-25: stays queued, charging drains again. Suspended by then, the app needs a window to be woken.
+    func batteryPause() { batteryPaused = true; screen.status = L("queue_paused_battery"); if !appState.front { BackgroundWork.schedule() } }
     func letWindowsGo() { gate.releaseWaiters() }
     func nextJob() async -> Job? { await queue.first(excluding: parked.union(recordingJob.map { [$0] } ?? [])) }
     /// Its file can be read (`Opened`: how long it is), and it is shown as the active one.
@@ -555,7 +556,7 @@ extension JobRunner: QueueSteps {
         }
         let left = await queue.workCount
         pending = left; activeJob = job.id; stops.jobOpened(); jobProgress = 0; await syncQueue()
-        if !continuedSubmitted { continuedSubmitted = true; BackgroundWork.continueInBackground() }
+        if continuedAsk.take(appState) { BackgroundWork.continueInBackground() }
         if left > 1 { screen.status = L("queue_n", left) }
         return .opened(secs)
     }
@@ -578,7 +579,9 @@ extension JobRunner: QueueSteps {
         StopFlag.on = false
         switch end {
         case .stopped: if queued { parked.insert(job.id); screen.status = L("status_stopped") }
-        case .kept: StatusLog.add("trace queue stopped by the system: \(job.id) \(queued ? "stays queued" : "saved")")
+        case .kept:
+            if queued, !recording { screen.status = L("status_stopped") }   // not its last progress; a job that starts now shows its own
+            StatusLog.add("trace queue stopped by the system or the battery: \(job.id) \(queued ? "stays queued" : "saved")")
         // Failed run (still queued: a saved one leaves the queue): parked with its error and a Retry (Android), never
         // looped on — whatever sits ahead of it (a parked job, a promoted one).
         case .ended: if queued { parked.insert(job.id); failed[job.id] = screen.status; Notifier.failed(job.title ?? L("meeting")) }

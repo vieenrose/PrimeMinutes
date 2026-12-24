@@ -71,20 +71,23 @@ enum QueueOpening<Opened> { case opened(Opened), skip, wait }
 /// The reasons to stop, each kept until it is dealt with (one used to erase the other), and the pass that reads them.
 /// - The user's Stop is about the active job: it is parked, and the queue goes on.
 /// - The end of the window is about the pass: no job starts after it, unless the app is in front.
+/// - The end of a continued task may be the user's Cancel: the same, in front too.
 /// - The battery is read before each job; here only that it stopped the active one, which must not count as failed.
 @MainActor final class QueueStops {
     private var user = false, battery = false
-    /// Lasts until the queue goes on in front, or stops.
+    /// Lasts until the queue goes on in front, or the pass ends.
     private(set) var windowOver = false
+    private(set) var cancelled = false
     func userStop() { user = true }
     func batteryStop() { battery = true }
-    func windowEnded() { windowOver = true }
+    func windowEnded(cancel: Bool = false) { windowOver = true; if cancel { cancelled = true } }
     /// A stop left over from another job (a live recording) is not for this one.
     func jobOpened() { user = false; battery = false }
-    func reset() { user = false; battery = false; windowOver = false }
+    func reset() { user = false; battery = false; windowOver = false; cancelled = false }
 
     /// One run through the queue; true when the window ended (`DrainGate`: it then restarts in front only).
     func pass<S: QueueSteps>(_ s: S) async -> Bool {
+        defer { reset() }   // at the end, not at the start: a stop asked for before the first job is for this pass
         while let job = await s.nextJob() {
             guard goesOn(s) else { break }
             let opened: S.Opened
@@ -98,16 +101,15 @@ enum QueueOpening<Opened> { case opened(Opened), skip, wait }
             guard goesOn(s) else { await s.endJob(job, .kept, queued: true); break }
             await s.runJob(job, opened)
             let queued = await s.isQueued(job)   // before the reasons are read: one may come in meanwhile
-            let end: JobEnd = user ? .stopped : windowOver || battery ? .kept : .ended
-            await s.endJob(job, end, queued: queued)
-            // In front too: the end of an iOS 26 task may be the user's Cancel. A start asked for meanwhile restarts the queue.
-            if end == .kept, windowOver { break }
+            await s.endJob(job, user ? .stopped : windowOver || battery ? .kept : .ended, queued: queued)
         }
         return windowOver
     }
+    /// Asked before each job, and once it is open: whatever stopped the one before it is dealt with here.
     private func goesOn<S: QueueSteps>(_ s: S) -> Bool {
-        if windowOver, !s.appState.front { return false }
+        if windowOver, cancelled || !s.appState.front { return false }
         if s.batteryLow { s.batteryPause(); return false }
+        battery = false   // charging again
         if windowOver { windowOver = false; s.letWindowsGo() }
         return true
     }
@@ -207,24 +209,67 @@ final class ExpirySignal: @unchecked Sendable {
     func onExpiry(_ c: @escaping () -> Void) { lock.lock(); cancel = c; let o = over; lock.unlock(); if o { c() } }
 }
 
+/// What the windows need of the queue; JobRunner is the real one.
+@MainActor protocol WindowedQueue: AnyObject {
+    var appState: AppState { get }
+    var isDraining: Bool { get }
+    /// Stopping because a window ended; `cancelled`: a continued task, perhaps by the user.
+    var yielding: Bool { get }
+    var cancelled: Bool { get }
+    func drain()
+    func passEnd() async
+    func letWindowsGo()
+    func yieldToSystem()
+    /// Stops the queue in front too, and asks for the next processing window.
+    func continuedEnded()
+}
+
 /// The windows iOS has open for the queue: the processing one, and the iOS 26 continued tasks that have started and not
 /// ended, oldest first. The newest continued task is in charge, whichever pass it was asked for: one that was refused,
 /// failed or never started is not here, so the one before it stays in charge (a later pass, begun in the background,
 /// has no task of its own).
-struct OpenWindows {
+@MainActor final class OpenWindows {
     private var processing: Set<String> = [], continued: [String] = []
     var isEmpty: Bool { processing.isEmpty && continued.isEmpty }
-    func contains(_ id: String) -> Bool { processing.contains(id) || continued.contains(id) }
-    mutating func opened(_ id: String) { processing.insert(id) }
-    mutating func started(_ id: String) { continued.append(id) }
-    /// Whether this continued task goes on: the queue runs and no newer one has taken over.
-    func covers(_ id: String, draining: Bool) -> Bool { draining && continued.last == id }
-    /// Returns whether the queue must stop, if this one expired. A continued task that is open covers it in every case. The
-    /// processing window does not make up for a continued task: that one's end may be the user's Cancel.
-    @discardableResult mutating func closed(_ id: String) -> Bool {
-        processing.remove(id); continued.removeAll { $0 == id }
-        return continued.isEmpty
+
+    /// A processing window's work: the queue. Returns, closed, when the queue is done or this window expired (true).
+    func process<Q: WindowedQueue>(_ id: String, _ q: Q, attempting: Bool) async -> Bool {
+        processing.insert(id)
+        // An attempt under way (ModelsReadyRun) only transcribes, and a queue stopping for an earlier window does not start
+        // again in the background: it ends first, then the queue runs in full.
+        if attempting || q.yielding { await q.passEnd() }
+        if processing.contains(id) { q.drain() }
+        // Expired: only the running job's stop is waited for, not a queue that goes on because the app is back in front.
+        while processing.contains(id), q.isDraining { await q.passEnd() }
+        return processing.remove(id) == nil
     }
+    /// Its expiry stops the queue, unless a continued task covers it or the app is in front: this window then goes alone.
+    func processingExpired<Q: WindowedQueue>(_ id: String, _ q: Q) {
+        processing.remove(id)
+        if continued.isEmpty, !q.appState.front { q.yieldToSystem() } else { q.letWindowsGo() }
+    }
+    /// A continued task's: follows the queue until it is done, a newer task has started, or this one expired (true), which
+    /// cancels the Swift task this runs in. `tick` shows the progress and waits.
+    func follow<Q: WindowedQueue>(_ id: String, _ q: Q, tick: () async -> Void) async -> Bool {
+        continued.append(id)
+        // It opened while the queue was stopping for a window before it: the queue goes on in this one. Not after a Cancel.
+        if q.yielding, !q.cancelled { await q.passEnd(); if !Task.isCancelled { q.drain() } }
+        while !Task.isCancelled, q.isDraining, continued.last == id { await tick() }
+        // Closed in the same step as the check above: a run cannot start in between and count on this window.
+        let expired = Task.isCancelled
+        continued.removeAll { $0 == id }
+        // Another continued task covers the queue; the processing window does not make up for this one, which the user may
+        // have cancelled. Waiting begins in the same step as the stop: a pass that ends or goes on lets this one go.
+        if expired, continued.isEmpty { q.continuedEnded(); await q.passEnd() }
+        return expired
+    }
+}
+
+/// One continued task per pass, asked for by the first job that opens while iOS takes the request (not in the background).
+struct ContinuedAsk {
+    private var asked = false
+    mutating func take(_ s: AppState) -> Bool { guard !asked, s != .background else { return false }; asked = true; return true }
+    mutating func reset() { asked = false }
 }
 
 /// A start the user asked for, and what the size prompt's answer runs.
