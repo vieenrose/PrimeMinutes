@@ -136,7 +136,7 @@ enum AudioDecode {
 enum MediaImport {
     /// `name`, staged in `dir`, as the audio to store and the date it was recorded (read from the original: an
     /// extracted copy carries its own). A video keeps its audio track only; a readable one whose track cannot be
-    /// extracted stays as it is. nil when nothing here can be read: `dir` then holds neither file.
+    /// extracted stays as it is. nil when nothing here can be read: `name` stays for another try (`stage` clears it).
     static func prepare(_ name: String, in dir: URL) async -> (audio: String, captureStart: Date?)? {
         let staged = dir.appendingPathComponent(name)
         let start = MediaDate.captureStart(staged)
@@ -149,9 +149,31 @@ enum MediaImport {
             return (audio, start)
         }
         try? FileManager.default.removeItem(at: out)
-        if readable { return (name, start) }
-        try? FileManager.default.removeItem(at: staged)
-        return nil
+        return readable ? (name, start) : nil
+    }
+
+    /// The whole source as `name` in `dir`. `copy` writes to a `.part` name, renamed once it is complete: a file under
+    /// `name` is never a partial one, and an earlier attempt's is used again without the source (it may be gone by now).
+    static func copyOnce(_ name: String, in dir: URL, copy: (URL) -> Bool) -> Bool {
+        let fm = FileManager.default, whole = dir.appendingPathComponent(name), part = dir.appendingPathComponent(name + ".part")
+        if fm.fileExists(atPath: whole.path) { return true }
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? fm.removeItem(at: part)
+        if copy(part), (try? fm.moveItem(at: part, to: whole)) != nil { return true }
+        try? fm.removeItem(at: part)
+        return false
+    }
+
+    /// A source brought into `dir` as `name`, a video reduced to its audio when `extract`. The complete copy is kept from
+    /// one attempt to the next; the final result leaves only the file it names, or nothing (nil).
+    @MainActor static func stage(_ name: String, in dir: URL, extract: Bool, interrupted: @MainActor () -> Bool, foreground: @MainActor () async -> Void,
+                                 copy: @escaping @Sendable (URL) -> Bool) async -> (audio: String, captureStart: Date?)? {
+        let done = await retrying(interrupted: interrupted, foreground: foreground) { () -> (audio: String, captureStart: Date?)? in
+            guard await Task.detached(operation: { copyOnce(name, in: dir, copy: copy) }).value else { return nil }
+            return extract ? await prepare(name, in: dir) : (name, nil)
+        }
+        if done == nil { try? FileManager.default.removeItem(at: dir.appendingPathComponent(name)) }
+        return done
     }
 
     /// `attempt` until it gives something. A failure while the app was `interrupted` (iOS took the background time back)
@@ -183,6 +205,19 @@ enum MediaImport {
         progress(1)
         return true
     }
+}
+
+/// Whether the app was in the background at any time since this was made. The state read once an attempt has failed is
+/// not enough: a quick return to the front would pass an interrupted attempt off as a bad file.
+@MainActor final class BackgroundWatch {
+    private(set) var left: Bool
+    private var observer: NSObjectProtocol?
+    private let center: NotificationCenter
+    init(_ entered: Notification.Name, inBackground: Bool, center: NotificationCenter = .default) {
+        left = inBackground; self.center = center
+        observer = center.addObserver(forName: entered, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.left = true } }   // posted on the main thread
+    }
+    func stop() { if let observer { center.removeObserver(observer) }; observer = nil }
 }
 
 enum MediaDate {
