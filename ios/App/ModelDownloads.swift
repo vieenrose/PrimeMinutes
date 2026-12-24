@@ -164,7 +164,7 @@ import Network
     /// A file import: "Wi-Fi only" on mobile data still queues the file (it is processed once Wi-Fi is there);
     /// only "Later" declines it.
     func withModelsToImport(_ action: @escaping () -> Void) { gated(action, keepsAction: true) }
-    private func gated(_ action: @escaping () -> Void, keepsAction: Bool) {
+    func gated(_ action: @escaping () -> Void, keepsAction: Bool) {
         let p = pending
         if DownloadPlan.decide(consent, unmetered: unmetered, p) == .proceed { action(); return }
         guard let unmetered else { network.hold { [weak self] in self?.gated(action, keepsAction: keepsAction) }; return }
@@ -219,8 +219,8 @@ import Network
         let speech: Task<Bool, Never> = Task.detached { [store] in
             guard p.speechBytes > 0 else { return true }
             do {
-                try await self.fetch(.speech, "prefetch speech", onPause: { self.prefetchPaused = $0 }) { d, t in Task { @MainActor in self.prefetched(0, d, of: t) } }
-                try await self.fetch(asr, "prefetch recognizer", onPause: { self.prefetchPaused = $0 }) { d, t in Task { @MainActor in self.prefetched(1, d, of: t) } }
+                try await self.fetch(.speech, "prefetch speech", onPause: { self.prefetchPaused = $0 }) { d, t in self.prefetched(0, d, of: t) }
+                try await self.fetch(asr, "prefetch recognizer", onPause: { self.prefetchPaused = $0 }) { d, t in self.prefetched(1, d, of: t) }
                 Self.warmChosenAsr()
                 return true
             }
@@ -229,7 +229,7 @@ import Network
         prefetchSpeech = speech
         prefetchTask = Task.detached { [store] in
             if await speech.value, p.readerBytes > 0 {
-                do { try await self.fetch(reader, "prefetch reader", onPause: { self.prefetchPaused = $0 }) { d, t in Task { @MainActor in self.prefetched(2, d, of: t) } }; StatusLog.add("prefetch done") }
+                do { try await self.fetch(reader, "prefetch reader", onPause: { self.prefetchPaused = $0 }) { d, t in self.prefetched(2, d, of: t) }; StatusLog.add("prefetch done") }
                 catch { StatusLog.add("prefetch stopped: \(error)"); await MainActor.run { self.failed("download_failed", error) { self.maybePrefetch() } } }
             }
             await MainActor.run {
@@ -259,7 +259,7 @@ import Network
             StatusLog.add("fetching Ask model \(ask.id)")
             // Item 247: the Ask model shows its progress in the status line and a failure reaches the UI.
             do {
-                try await self.fetch(ask, "prefetch ask", onPause: { _ in }) { d, t in Task { @MainActor in self.askProgress(d, of: t) } }
+                try await self.fetch(ask, "prefetch ask", onPause: { _ in }) { d, t in self.askProgress(d, of: t) }
                 await MainActor.run { self.askEnded(); self.askInstalled = true; self.clearResolvedFailure() }
             }
             catch { StatusLog.add("ask model fetch: \(error)"); await MainActor.run { self.askEnded(); self.failed("download_failed", error, resolved: { self.askInstalled }) { self.maybeFetchAsk() } } }
@@ -278,22 +278,31 @@ import Network
     }
     /// Cancel button on the progress card: stops both parts of the prefetch (the partial file stays for a resume).
     func cancelPrefetch() {
-        if let askTask { askTask.cancel(); DownloadResumer.shared.kick() }
+        askTask?.cancel()
         guard prefetchTask != nil else { return }
         cancelledThisRun = true
         StatusLog.add("prefetch cancelled")
         prefetchSpeech?.cancel(); prefetchTask?.cancel()
-        DownloadResumer.shared.kick()   // a paused prefetch wakes up to see the cancel
     }
+    /// Every model download, one transfer per model (`SharedDownloads`).
+    private let transfers = SharedDownloads()
     /// One model download that pauses through a suspension or a lost network and resumes from its `.part`
-    /// (DownloadResumer); throws only for a cancel or a permanent error.
-    nonisolated func fetch(_ m: ReaderModel, _ name: String, onPause: @escaping @MainActor (Bool) -> Void, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
-        // However this ends, and after `landed`: the background time a finished file brought (a throw used to keep it).
-        defer { BackgroundDownloader.shared.endBridge() }
-        let store = self.store, blocked = await pending.blocking > 0
-        try await DownloadResumer.shared.run(name, onPause: onPause) { try await store.download(m, progress: progress) }
-        // The last file a waiting meeting needed.
-        if blocked, await pending.blocking == 0 { await ModelsReadyRun.shared.landed() }
+    /// (DownloadResumer); throws only for a cancel or a permanent error. A cancel ends the transfer when nobody else waits
+    /// for it, unless `keep`.
+    nonisolated func fetch(_ m: ReaderModel, _ name: String, keep: Bool = false, onPause: @escaping @MainActor @Sendable (Bool) -> Void,
+                           progress: @escaping @MainActor @Sendable (Int64, Int64) -> Void) async throws {
+        try await transfers.join(m.id, keep: keep, .init(progress: progress, paused: onPause)) { all in
+            // However this ends, and after `landed`: the background time a finished file brought (a throw used to keep it).
+            defer { BackgroundDownloader.shared.endBridge() }
+            let store = self.store, blocked = await self.pending.blocking > 0
+            try await withTaskCancellationHandler {
+                try await DownloadResumer.shared.run(name, onPause: all.paused) {
+                    try await store.download(m) { d, t in Task { @MainActor in all.progress(d, t) } }
+                }
+            } onCancel: { Task { @MainActor in DownloadResumer.shared.kick() } }   // paused, it wakes up to see the cancel
+            // The last file a waiting meeting needed.
+            if blocked, await self.pending.blocking == 0 { await ModelsReadyRun.shared.landed() }
+        }
     }
     /// Run downloads (a recording, an import, the notes model) say "Paused" in the status line while they wait.
     func pausedStatus(_ on: Bool) { if on { screen.status = L("download_paused") } }
@@ -302,16 +311,10 @@ import Network
         if speechOnly { _ = await prefetchSpeech?.value } else { await prefetchTask?.value }
     }
 
-    /// What runs download for themselves, when the prefetch did not. `cancelPrefetch` does not touch it, nor a Stop.
-    private let runDownloads = RunDownloads()
-    /// Only while a run waits: after a Stop the status line is not this download's.
-    private func runStatus(_ key: String, _ text: String?) { if let text, runDownloads.watched(key) { screen.status = text } }
-    /// The notes model, for the run that needs it now.
+    /// The notes model, for the run that needs it now. Like `downloadSpeech`, it goes on after a Stop or an expired window.
     func fetchForRun(_ m: ReaderModel) async throws {
-        try await runDownloads.join(m.id) {
-            try await self.fetch(m, "reader", onPause: { self.runStatus(m.id, $0 ? L("download_paused") : nil) }) { d, t in
-                Task { @MainActor in self.runStatus(m.id, L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t))) }
-            }
+        try await fetch(m, "reader", keep: true, onPause: { self.pausedStatus($0) }) { d, t in
+            self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t))
         }
     }
 
@@ -324,12 +327,9 @@ import Network
         if Self.speechRunnable { return true }
         guard !Task.isCancelled else { return false }   // the run stopped during the prefetch: it starts no download
         do {
-            let asr = Prefs.asrTarget, key = "speech \(asr.id)"
-            try await runDownloads.join(key) {
-                for (m, name) in [(ReaderModel.speech, "speech"), (asr, "recognizer")] {
-                    try await self.fetch(m, name, onPause: { self.runStatus(key, $0 ? L("download_paused") : nil) }) { d, t in
-                        Task { @MainActor in self.runStatus(key, L("download_speech", SizeFormat.bytes(d), SizeFormat.bytes(t))) }
-                    }
+            for (m, name) in [(ReaderModel.speech, "speech"), (Prefs.asrTarget, "recognizer")] {
+                try await fetch(m, name, keep: true, onPause: { self.pausedStatus($0) }) { d, t in
+                    self.screen.status = L("download_speech", SizeFormat.bytes(d), SizeFormat.bytes(t))
                 }
             }
             return true
@@ -342,7 +342,7 @@ import Network
         embedProgress = 0
         Task.detached {
             do {
-                try await self.fetch(.embed, "search model", onPause: { _ in }) { d, t in Task { @MainActor in if self.embedProgress != nil { self.embedProgress = Int(d * 100 / max(1, t)) } } }
+                try await self.fetch(.embed, "search model", onPause: { _ in }) { d, t in if self.embedProgress != nil { self.embedProgress = Int(d * 100 / max(1, t)) } }
                 await MainActor.run { StatusLog.add("search model downloaded"); self.embedProgress = nil; UserDefaults.standard.removeObject(forKey: "wantSearchPack"); self.clearResolvedFailure(); LibraryIndexer.shared.catchUp(self.library.sessions) }
             } catch { await MainActor.run { StatusLog.add("search model download failed: \(error)"); self.embedProgress = nil; self.failed("search_model_download_failed", error, resolved: { EmbedHost.ready }) { self.downloadEmbed() } } }
         }
@@ -352,7 +352,7 @@ import Network
         Task.detached {
             await self.awaitPrefetch(speechOnly: false)
             do {
-                try await self.fetch(Prefs.readerTarget, "reader", onPause: { self.pausedStatus($0) }) { d, t in Task { @MainActor in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } }
+                try await self.fetch(Prefs.readerTarget, "reader", onPause: { self.pausedStatus($0) }) { d, t in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) }
                 await MainActor.run { self.screen.status = L("reader_ready") }
             } catch { await MainActor.run { self.failed("download_failed", error) { self.downloadReader() } } }
         }

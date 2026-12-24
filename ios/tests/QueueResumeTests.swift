@@ -90,38 +90,48 @@ import Foundation
     @MainActor static func stopDuringDownload() async {
         struct Failed: Error {}
         final class Transfer: @unchecked Sendable { var starts = 0, ended = 0, cancelled = false, go = false, fails = false }
-        let x = Transfer(), runs = RunDownloads()
+        let x = Transfer(), runs = SharedDownloads()
         @Sendable func transfer() async throws {
             x.starts += 1
             for _ in 0..<1000 where !x.go { do { try await Task.sleep(nanoseconds: 5_000_000) } catch { x.cancelled = true; break } }
+            if x.cancelled { await Task.detached { try? await Task.sleep(nanoseconds: 50_000_000) }.value }   // letting go of the file takes a moment
             x.ended += 1
             if x.fails { throw Failed() }
         }
+        var shown: [String: Int64] = [:], all: SharedDownloads.Report?
+        func join(_ key: String, keep: Bool = true, as who: String = "run") async throws {
+            try await runs.join(key, keep: keep, .init(progress: { d, _ in shown[who] = d }, paused: { _ in })) { report in
+                await MainActor.run { all = report }
+                try await transfer()
+            }
+        }
+        /// Who hears of the transfer now.
+        func heard() -> [String] { shown = [:]; all?.progress(1, 2); return shown.keys.sorted() }
         func until(_ what: String, _ ok: () -> Bool) async { for _ in 0..<600 where !ok() { try? await Task.sleep(nanoseconds: 5_000_000) }; check(ok(), what) }
         var stop = false
         // The speech model, then the notes model: stopped while the transfer is under way.
-        let speech = Task { await SpeechLoad<Int>.run(download: { do { try await runs.join("m") { try await transfer() }; return true } catch { return false } }, stopped: { stop }, load: { 1 }) }
+        let speech = Task { await SpeechLoad<Int>.run(download: { do { try await join("m"); return true } catch { return false } }, stopped: { stop }, load: { 1 }) }
         await until("the download starts") { x.starts == 1 }
-        check(runs.watched("m"), "a run waits: progress is shown")
+        check(heard() == ["run"], "a run waits: progress is shown")
         stop = true
         if case .stopped = await speech.value {} else { check(false, "speech: stopped") }
         check(x.ended == 0, "speech: the stop does not wait for the download")
-        await until("speech: nobody waits any more, no progress is shown") { !runs.watched("m") }
+        await until("speech: nobody waits any more, no progress is shown") { heard() == [] }
         stop = false
         func notes() -> Task<NotesDownload, Never> {
-            Task { await NotesDownload.run(missing: { x.ended == 0 }, stopped: { stop }, wait: {}, fetch: { try await runs.join("m") { try await transfer() } }) }
+            Task { await NotesDownload.run(missing: { x.ended == 0 }, stopped: { stop }, wait: {}, fetch: { try await join("m") }) }
         }
         var n = notes()
-        await until("the next run waits for the same download") { runs.watched("m") }
+        await until("the next run waits for the same download") { heard() == ["run"] }
         stop = true
         if case .stopped = await n.value {} else { check(false, "notes: stopped") }
         check(x.ended == 0 && !x.cancelled, "notes: the stop neither waits for the download nor cancels it")
         stop = false; n = notes()
-        await until("a third run waits") { runs.watched("m") }
+        await until("a third run waits") { heard() == ["run"] }
         x.go = true
         if case .ready = await n.value {} else { check(false, "the download that went on serves the next run") }
         check(x.starts == 1 && x.ended == 1 && !x.cancelled, "one transfer in all: \(x.starts) started")
-        check(!runs.watched("m"), "over: nothing to show")
+        check(heard() == [], "over: nothing to show")
         // A stop during the wait for the prefetch: the wait is left, no download starts.
         stop = false; x.ended = 0; x.go = false
         let prefetch = Task { for _ in 0..<600 where !x.go { try? await Task.sleep(nanoseconds: 5_000_000) }; x.ended += 1 }
@@ -137,11 +147,39 @@ import Foundation
         check(told == true, "the waiter is cancelled by the stop")
         // A failed download is over: the next run starts another.
         x.fails = true; x.starts = 0
-        for _ in 0..<2 { do { try await runs.join("m") { try await transfer() }; check(false, "the error is lost") } catch {} }
+        for _ in 0..<2 { do { try await join("m"); check(false, "the error is lost") } catch {} }
         check(x.starts == 2, "a failed download is not joined: \(x.starts)")
+        // A caller that is cancelled returns at once, with a cancel: the failure that comes later is not its own.
+        x.starts = 0; x.ended = 0; x.go = false
+        var ends: [String: String] = [:]
+        func caller(_ who: String, keep: Bool) -> Task<Void, Never> {
+            Task { do { try await join("m", keep: keep, as: who); ends[who] = "done" } catch { ends[who] = error is CancellationError ? "cancelled" : "failed" } }
+        }
+        let run = caller("run", keep: true), prefetch2 = caller("prefetch", keep: false)
+        await until("the prefetch joins the run's download") { heard() == ["prefetch", "run"] }
+        run.cancel()
+        await until("the stopped run returns") { ends["run"] != nil }
+        check(ends["run"] == "cancelled" && x.ended == 0 && heard() == ["prefetch"], "before the end of the download: \(ends)")
+        x.go = true; await prefetch2.value
+        check(ends == ["run": "cancelled", "prefetch": "failed"] && x.starts == 1, "one transfer, and its failure is told to who waits: \(ends), \(x.starts)")
+        // Cancel on the prefetch card: the transfer goes on for the run that waits, and ends when nobody does.
+        x.fails = false; x.starts = 0; x.ended = 0; x.go = false; ends = [:]
+        var card = caller("prefetch", keep: false); let waiting = caller("run", keep: true)
+        await until("both wait") { heard() == ["prefetch", "run"] }
+        card.cancel(); await card.value
+        check(!x.cancelled && heard() == ["run"], "the run still waits for it")
+        waiting.cancel(); await waiting.value
+        check(!x.cancelled, "a stop never cancels it")
+        card = caller("prefetch", keep: false)
+        await until("shown again") { heard() == ["prefetch"] }
+        card.cancel(); let next = caller("next", keep: true)
+        await until("cancelled: another one starts") { x.starts == 2 }
+        check(x.cancelled && x.ended == 1, "only once the first has let go of the file: \(x.ended)")
+        x.go = true; await next.value
+        check(ends == ["run": "cancelled", "prefetch": "cancelled", "next": "done"], "\(ends)")
     }
     /// What holds the queue back between two passes.
-    static func queueHold() {
+    @MainActor static func queueHold() {
         var h = QueueHold()
         h.cancel(); h.cameToFront(); check(h.cancelled, "Notification Center closed: the Cancel holds")
         h.wentAway(); check(h.cancelled, "leaving the app is not coming back")
@@ -151,6 +189,15 @@ import Foundation
         h.wentAway(); h.cancel(); h.cameToFront(); check(!h.cancelled, "cancelled in the background, then opened: goes on")
         check(h.keptStatus == "status_stopped" && h.showsDone(expired: false) && !h.showsDone(expired: true), "stopped, not by the battery")
         check(!h.charged(), "the battery had paused nothing: nothing to start")
+        h.batteryLow(); h.opened()
+        check(h.keptStatus == "status_stopped" && !h.charged(), "a job runs: the battery holds nothing any more")
+        // Models missing, on mobile data: Process all, then "Wi-Fi only". The queue starts once Wi-Fi is there.
+        h.cancel()
+        var request: (action: () -> Void, keeps: Bool)?
+        QueueStart.start(blocked: true, ask: { request = ($0, $1) }, drain: { h.started() })
+        check(h.cancelled, "not answered yet (Later leaves the queue as it was)")
+        QueueStart.answered(waitsForWifi: true, keepsAction: request!.keeps, prefetch: { check(false, "no download on mobile data") }, action: request!.action, ready: {})
+        check(!h.cancelled, "asked for by the user: the Cancel no longer holds")
         h.batteryLow()
         check(h.keptStatus == "queue_paused_battery", "the job the battery stopped says so")
         check(!h.showsDone(expired: false), "paused by the battery: not 100 %")

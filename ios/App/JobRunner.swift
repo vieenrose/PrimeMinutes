@@ -83,7 +83,7 @@ import os
     func processNext(_ j: Job) { guard j.id != activeJob, j.corrupt != true else { return }; Task { await queue.promote(j.id); await syncQueue(); startQueue() } }
     /// Every start the user asks for (Process now / all, Resume): with models missing, the size prompt first.
     private func startQueue() {
-        QueueStart.start(blocked: downloads.blocksProcessing, ask: downloads.withModels) { [weak self] in self?.drain() }
+        QueueStart.start(blocked: downloads.blocksProcessing, ask: downloads.gated) { [weak self] in self?.drain() }
     }
     func unqueue(_ j: Job) { guard j.id != activeJob else { return }; failed[j.id] = nil
         if j.download != nil { Model.shared.imports.remove(j); return }   // not downloaded yet: its download stops, its partial file goes
@@ -553,6 +553,7 @@ extension JobRunner: QueueSteps, WindowedQueue {
     /// Its file can be read (`Opened`: how long it is), and it is shown as the active one.
     func openJob(_ job: Job) async -> QueueOpening<Double> {
         if downloads.blocksProcessing && job.download == nil { screen.status = L("waiting_models"); return .wait }   // stays queued (onReady drains again)
+        hold.opened()
         let url = JobQueue.url(job)
         WavWriter.repair(url)
         let length = AudioDecode.duration(url)

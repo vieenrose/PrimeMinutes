@@ -77,6 +77,7 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate, @uncheck
         let key = part.path
         let tasks = await session.allTasks
         let running = tasks.first { $0.taskDescription == key && $0.state == .running }
+        try Task.checkCancellation()   // cancelled between two files: `onCancel` would look for the transfer before it exists
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
                 lock.lock()

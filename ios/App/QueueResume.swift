@@ -166,6 +166,8 @@ struct QueueHold {
     mutating func batteryLow() { battery = true }
     /// True when the low battery had paused the queue.
     mutating func charged() -> Bool { defer { battery = false }; return battery }
+    /// A job opens: whatever the battery had paused is over, even if no charger was reported.
+    mutating func opened() { battery = false }
     mutating func cancel() { cancelled = true }
     /// The queue is started, whoever asked: nothing holds it any more.
     mutating func started() { cancelled = false }
@@ -200,20 +202,44 @@ enum StopWait {
     }
 }
 
-/// The downloads a run asked for, each in a task of its own: a run that stops leaves it going (cancelled, a transfer loses
-/// what it has not handed over yet), and the next run joins it instead of starting a second one on the same file.
-@MainActor final class RunDownloads {
-    private var running: [String: Task<Void, Error>] = [:], watchers: [String: UUID] = [:]
-    /// A run waits for it: its progress is worth a status line.
-    func watched(_ key: String) -> Bool { watchers[key] != nil }
-    func join(_ key: String, _ work: @escaping @Sendable () async throws -> Void) async throws {
-        let me = UUID(); watchers[key] = me
-        defer { leave(key, me) }
-        let task = running[key] ?? Task { defer { running[key] = nil }; try await work() }
-        running[key] = task
-        try await withTaskCancellationHandler { try await task.value } onCancel: { Task { @MainActor in self.leave(key, me) } }
+/// One transfer per model, whoever asks for it: a second caller joins the one under way, since two would write the same
+/// partial file. Each caller waits for itself: cancelled, it returns at once and hears no more of the transfer.
+@MainActor final class SharedDownloads {
+    struct Report: Sendable {
+        let progress: @MainActor @Sendable (Int64, Int64) -> Void, paused: @MainActor @Sendable (Bool) -> Void
     }
-    private func leave(_ key: String, _ who: UUID) { if watchers[key] == who { watchers[key] = nil } }
+    @MainActor private final class Transfer {
+        var waiters: [UUID: (report: Report, end: CheckedContinuation<Void, Error>)] = [:], task: Task<Void, Never>?, dropped = false
+    }
+    private var running: [String: Transfer] = [:]
+    /// `keep`: the transfer goes on without this caller (a run that stops: cancelled, it loses what it has not handed over
+    /// yet). Otherwise it is cancelled with its last caller. `work` tells the callers through the report it is given.
+    func join(_ key: String, keep: Bool, _ report: Report, _ work: @escaping @Sendable (Report) async throws -> Void) async throws {
+        while let old = running[key], old.dropped { await old.task?.value }   // being cancelled: it leaves the file first
+        try Task.checkCancellation()
+        let t = running[key] ?? start(key, work), me = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { t.waiters[me] = (report, $0) }
+        } onCancel: { Task { @MainActor in self.leave(t, me, keep) } }
+    }
+    private func start(_ key: String, _ work: @escaping @Sendable (Report) async throws -> Void) -> Transfer {
+        let t = Transfer()
+        running[key] = t
+        let all = Report(progress: { d, n in t.waiters.values.forEach { $0.report.progress(d, n) } }, paused: { p in t.waiters.values.forEach { $0.report.paused(p) } })
+        t.task = Task {
+            let end: Result<Void, Error>
+            do { try await work(all); end = .success(()) } catch { end = .failure(error) }
+            running[key] = nil
+            let w = t.waiters; t.waiters = [:]
+            w.values.forEach { $0.end.resume(with: end) }
+        }
+        return t
+    }
+    private func leave(_ t: Transfer, _ who: UUID, _ keep: Bool) {
+        guard let w = t.waiters.removeValue(forKey: who) else { return }   // it ended first
+        if !keep, t.waiters.isEmpty { t.dropped = true; t.task?.cancel() }
+        w.end.resume(throwing: CancellationError())
+    }
 }
 
 /// The speech model, once its files are here. A stop asked for during the download wins, without waiting for its end:
@@ -338,13 +364,14 @@ struct ContinuedAsk {
 
 /// A start the user asked for, and what the size prompt's answer runs.
 enum QueueStart {
-    /// Models missing: the prompt first, with the drain as what agreeing runs.
-    @MainActor static func start(blocked: Bool, ask: (@escaping () -> Void) -> Void, drain: @escaping () -> Void) {
-        if blocked { ask(drain) } else { drain() }
+    /// Models missing: the prompt first, with the drain as what agreeing runs. "Wi-Fi only" runs it too (`keepsAction`):
+    /// the jobs only wait for their models, but the start asked for ends the hold a Cancel had left (`QueueHold`).
+    @MainActor static func start(blocked: Bool, ask: (_ action: @escaping () -> Void, _ keepsAction: Bool) -> Void, drain: @escaping () -> Void) {
+        if blocked { ask(drain, true) } else { drain() }
     }
     /// After "Download now" / "Wi-Fi only": the download starts, then the waiting run or else the queue. Waiting for
-    /// Wi-Fi runs nothing: the network watch starts the queue once it is there. `keepsAction` (a file import): the
-    /// action only puts the file on the queue, so it runs even while waiting.
+    /// Wi-Fi runs nothing: the network watch starts the queue once it is there. `keepsAction` (a file import, a start of
+    /// the queue): the action downloads nothing by itself, so it runs even while waiting.
     @MainActor static func answered(waitsForWifi: Bool, keepsAction: Bool = false, prefetch: () -> Void, action: (() -> Void)?, ready: () -> Void) {
         guard !waitsForWifi else { if keepsAction { action?() }; return }
         prefetch()
