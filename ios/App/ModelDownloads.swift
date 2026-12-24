@@ -205,8 +205,8 @@ import Network
         let speech: Task<Bool, Never> = Task.detached { [store] in
             guard p.speechBytes > 0 else { return true }
             do {
-                try await self.fetch(.speech, "prefetch speech", onPause: { self.prefetchPaused = $0 }) { d, _ in Task { @MainActor in self.prefetched(min(d, base), of: p.total) } }
-                try await self.fetch(asr, "prefetch recognizer", onPause: { self.prefetchPaused = $0 }) { d, _ in Task { @MainActor in self.prefetched(base + min(d, more), of: p.total) } }
+                try await self.fetch(.speech, "prefetch speech", onPause: { self.prefetchPaused = $0 }) { d, t in Task { @MainActor in self.prefetched(DownloadPlan.withinRun(d, of: t, planned: base), of: p.total) } }
+                try await self.fetch(asr, "prefetch recognizer", onPause: { self.prefetchPaused = $0 }) { d, t in Task { @MainActor in self.prefetched(base + DownloadPlan.withinRun(d, of: t, planned: more), of: p.total) } }
                 Self.warmChosenAsr()
                 return true
             }
@@ -215,7 +215,7 @@ import Network
         prefetchSpeech = speech
         prefetchTask = Task.detached { [store] in
             if await speech.value, p.readerBytes > 0 {
-                do { try await self.fetch(reader, "prefetch reader", onPause: { self.prefetchPaused = $0 }) { d, _ in Task { @MainActor in self.prefetched(p.speechBytes + min(d, p.readerBytes), of: p.total) } }; StatusLog.add("prefetch done") }
+                do { try await self.fetch(reader, "prefetch reader", onPause: { self.prefetchPaused = $0 }) { d, t in Task { @MainActor in self.prefetched(p.speechBytes + DownloadPlan.withinRun(d, of: t, planned: p.readerBytes), of: p.total) } }; StatusLog.add("prefetch done") }
                 catch { StatusLog.add("prefetch stopped: \(error)"); await MainActor.run { self.failed("download_failed", error) { self.maybePrefetch() } } }
             }
             await MainActor.run {
@@ -229,7 +229,7 @@ import Network
     /// A progress hop that arrives after the prefetch ended or was cancelled away is dropped.
     private func prefetched(_ got: Int64, of total: Int64) {
         guard prefetchTask != nil else { return }
-        prefetchProgress = Double(got) / Double(max(1, total))
+        prefetchProgress = max(prefetchProgress ?? 0, Double(got) / Double(max(1, total)))   // never back
     }
     /// Ask keeps the Gemma meeting agent (mirroring Android ModelPrefetch.maybeFetchAsk): fetch it in the
     /// background when Ask is on (`!askOnV6`), on Wi-Fi (or any network if allowed), once the summarizer is in.
@@ -238,20 +238,30 @@ import Network
         guard consent == .anyNetwork || (consent == .wifiOnly && unmetered) else { return }
         let ask = Prefs.askModel, reader = Prefs.readerTarget
         askTask = Task.detached { [store] in
-            defer { Task { @MainActor in self.askTask = nil } }
-            guard !(await store.isComplete(ask)), await store.isComplete(reader) else { return }
+            guard !(await store.isComplete(ask)), await store.isComplete(reader) else { await MainActor.run { self.askTask = nil }; return }
             StatusLog.add("fetching Ask model \(ask.id)")
             // Item 247: the Ask model shows its progress in the status line and a failure reaches the UI.
             do {
-                try await self.fetch(ask, "prefetch ask", onPause: { _ in }) { d, t in Task { @MainActor in self.screen.status = L("download_ask_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) } }
-                await MainActor.run { self.screen.status = ""; self.askInstalled = true; self.clearResolvedFailure() }
+                try await self.fetch(ask, "prefetch ask", onPause: { _ in }) { d, t in Task { @MainActor in self.askProgress(d, of: t) } }
+                await MainActor.run { self.askEnded(); self.askInstalled = true; self.clearResolvedFailure() }
             }
-            catch { StatusLog.add("ask model fetch: \(error)"); await MainActor.run { self.failed("download_failed", error, resolved: { self.askInstalled }) { self.maybeFetchAsk() } } }
+            catch { StatusLog.add("ask model fetch: \(error)"); await MainActor.run { self.askEnded(); self.failed("download_failed", error, resolved: { self.askInstalled }) { self.maybeFetchAsk() } } }
         }
+    }
+    /// The status line this download wrote, cleared when it ends however it ends.
+    private var askStatus: String?
+    private func askProgress(_ got: Int64, of total: Int64) {
+        guard let task = askTask, !task.isCancelled else { return }   // a late or cancelled hop is dropped
+        let s = L("download_ask_p", SizeFormat.bytes(got), SizeFormat.bytes(total))
+        askStatus = s; screen.status = s
+    }
+    private func askEnded() {
+        if screen.status == askStatus { screen.status = "" }
+        askStatus = nil; askTask = nil
     }
     /// Cancel button on the progress card: stops both parts of the prefetch (the partial file stays for a resume).
     func cancelPrefetch() {
-        askTask?.cancel()
+        if let askTask { askTask.cancel(); DownloadResumer.shared.kick() }
         guard prefetchTask != nil else { return }
         cancelledThisRun = true
         StatusLog.add("prefetch cancelled")
@@ -291,7 +301,7 @@ import Network
         embedProgress = 0
         Task.detached {
             do {
-                try await self.fetch(.embed, "search model", onPause: { _ in }) { d, t in Task { @MainActor in self.embedProgress = Int(d * 100 / max(1, t)) } }
+                try await self.fetch(.embed, "search model", onPause: { _ in }) { d, t in Task { @MainActor in if self.embedProgress != nil { self.embedProgress = Int(d * 100 / max(1, t)) } } }
                 await MainActor.run { StatusLog.add("search model downloaded"); self.embedProgress = nil; UserDefaults.standard.removeObject(forKey: "wantSearchPack"); self.clearResolvedFailure(); LibraryIndexer.shared.catchUp(self.library.sessions) }
             } catch { await MainActor.run { StatusLog.add("search model download failed: \(error)"); self.embedProgress = nil; self.failed("search_model_download_failed", error, resolved: { EmbedHost.ready }) { self.downloadEmbed() } } }
         }

@@ -41,6 +41,14 @@ enum DownloadPlan {
         }
         return (done, total)
     }
+    /// Where one model stands in the `planned` bytes counted when the prefetch began. A run that resumed after a
+    /// pause reports only what was still missing then (`done` of `remaining`): the rest is already there.
+    static func withinRun(_ done: Int64, of remaining: Int64, planned: Int64) -> Int64 {
+        guard remaining > 0, planned > 0 else { return 0 }
+        // More than planned: a lent file failed its check and is fetched after all.
+        if remaining > planned { return Int64(Double(min(done, remaining)) / Double(remaining) * Double(planned)) }
+        return min(planned, planned - remaining + done)
+    }
     static func pending(speechReady: Bool, speechBytes: Int64, readerReady: Bool, readerBytes: Int64, replacedReady: Bool = false,
                         speechStandIn: Bool = false) -> Pending {
         Pending(speechBytes: speechReady ? 0 : speechBytes, readerBytes: readerReady ? 0 : readerBytes, readerUpgrade: !readerReady && replacedReady,

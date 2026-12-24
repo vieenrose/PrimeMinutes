@@ -35,6 +35,11 @@ import Foundation
         enqueue { for a in Activity<RecordActivityAttributes>.activities { await a.end(nil, dismissalPolicy: .immediate) } }
     }
 
+    /// Draws the activities again (the in-app language changed): same state, same stale date.
+    func redraw() {
+        enqueue { for a in Activity<RecordActivityAttributes>.activities { await a.update(a.content) } }
+    }
+
     private func enqueue(_ work: @escaping @Sendable () async -> Void) {
         let previous = chain
         chain = Task { await previous?.value; await work() }

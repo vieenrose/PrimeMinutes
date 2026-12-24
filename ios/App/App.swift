@@ -190,6 +190,7 @@ struct ContentView: View {
             .onChange(of: language, initial: true) {   // widgets and the Share Extension follow the in-app language
                 SharedLanguage.mirror(AppLanguage.current.rawValue)
                 WidgetCenter.shared.reloadAllTimelines()
+                LiveActivityController.shared.redraw()
                 if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() }
             }
             .onOpenURL { u in if RecordEntry.isRecordURL(u) { RecordEntry.request() } else if ShareInbox.isImportURL(u) { openShared() } else if RecordStopLink.isStop(u) { stopFromActivity(u) } else if !u.isFileURL && VideoLinks.isVideoLink(u.absoluteString) { videoLink = true } else { m.imports.open(u) { a in m.downloads.withModelsToImport(a) } } }

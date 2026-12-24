@@ -29,9 +29,11 @@ import Foundation
             for to in [inbox, claimed.appendingPathComponent("batch")] { try fm.copyItem(at: from, to: to.appendingPathComponent(name)) }
         }
         ShareInbox.sweepReceived(inbox, now: Date(timeIntervalSinceNow: 3_500))
-        precondition(try fm.contentsOfDirectory(atPath: inbox.path).count == 2, "both copies kept within the hour after arrival")
+        let kept = try fm.contentsOfDirectory(atPath: inbox.path)
+        precondition(kept.count == 2, "both copies kept within the hour after arrival")
         ShareInbox.sweepReceived(inbox, now: Date(timeIntervalSinceNow: 3_700))
-        precondition(try fm.contentsOfDirectory(atPath: inbox.path).isEmpty, "a future date does not outlive the hour")
+        let left = try fm.contentsOfDirectory(atPath: inbox.path)
+        precondition(left.isEmpty, "a future date does not outlive the hour")
         // A claimed batch gets its 7 days from the claim.
         try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -30 * 86_400)], ofItemAtPath: claimed.appendingPathComponent("batch").path)
         ShareInbox.sweep(claimed, now: Date(timeIntervalSinceNow: 6 * 86_400))

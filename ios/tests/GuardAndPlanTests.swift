@@ -34,6 +34,15 @@ import Foundation
         check(tail(0, 10), [10, 150], "no pin at 0 % before a large reused file")
         check(tail(1, 50), [150, 150], "complete before the reused file")
         check(tail(2, 9_000), [150, 150], "no jump on the reused file")
+        // A prefetch paused after whole files and resumed: the run then reports only what is missing.
+        let files: [Int64] = [100, 300, 600]
+        var here = [false, false, false], shown: [Int64] = []
+        func run(_ file: Int, _ got: Int64) { let p = DownloadPlan.progress(sizes: files, here: here, file: file, got: got); shown.append(DownloadPlan.withinRun(p.done, of: p.total, planned: 1_000)) }
+        run(0, 100); run(1, 300); run(2, 50)
+        here = [true, true, false]   // paused and resumed: two files are there
+        run(2, 50); run(2, 600)
+        check(shown, [100, 400, 450, 450, 1_000], "never back, ends at 100 %")
+        check(DownloadPlan.withinRun(600, of: 1_200, planned: 1_000), 500, "a lender that failed: scaled")
         var pg = DownloadPlan.PromptGate()
         check(pg.mayAutoPrompt(.unset, both), true, "first launch asks")
         check(pg.mayAutoPrompt(.unset, both), false, "no second prompt while one shows")
