@@ -4,6 +4,7 @@ import UserNotifications
 import os
 import Combine
 import UniformTypeIdentifiers
+import WidgetKit
 
 @main struct PrimeMinutesApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -186,8 +187,14 @@ struct ContentView: View {
             }.preferredColorScheme((Theme(rawValue: theme) ?? .auto).scheme) }
             // A received meeting restores at once (no model needed); plain audio asks for the models first.
             // A YouTube / PeerTube link is no longer imported (removed in 0.55): explained, never fetched.
+            .onChange(of: language, initial: true) {   // widgets and the Share Extension follow the in-app language
+                SharedLanguage.mirror(AppLanguage.current.rawValue)
+                WidgetCenter.shared.reloadAllTimelines()
+                LiveActivityController.shared.redraw()
+                if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() }
+            }
             .onOpenURL { u in if RecordEntry.isRecordURL(u) { RecordEntry.request() } else if ShareInbox.isImportURL(u) { openShared() } else if RecordStopLink.isStop(u) { stopFromActivity(u) } else if !u.isFileURL && VideoLinks.isVideoLink(u.absoluteString) { videoLink = true } else { m.imports.open(u) { a in m.downloads.withModelsToImport(a) } } }
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.audio, .mpeg4Audio, UTType(exportedAs: "tw.com.pesi.primeminutes.session")]) { if case .success(let u) = $0 { m.imports.open(u) { a in m.downloads.withModelsToImport(a) } } }
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.audio, .mpeg4Audio, .movie, UTType(exportedAs: "tw.com.pesi.primeminutes.session")]) { if case .success(let u) = $0 { m.imports.open(u) { a in m.downloads.withModelsToImport(a) } } }
             // Record from outside the app (Siri / Shortcuts / Control Center / widget): the in-app Record button's own path.
             // Never a stop: a request while recording leaves the recording alone. Cold launch: taken once the screen is up.
             .onReceive(NotificationCenter.default.publisher(for: RecordEntry.notification)) { _ in startExternalRecord() }

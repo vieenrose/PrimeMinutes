@@ -608,6 +608,7 @@ struct AskSheet: View {
             last = mt.range.location + mt.range.length
         }
         out += AttributedString(ns.substring(from: last))
+        out = UiText.emphasized(out)
         if UiText.hasHan(text) { out.languageIdentifier = AppLanguage.current.cjkLanguage }
         return out
     }

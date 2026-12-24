@@ -21,10 +21,28 @@ import Foundation
         check(DownloadPlan.pending(speechReady: true, speechBytes: 500, readerReady: false, readerBytes: 2000).total, 2000, "reader only")
         check(DownloadPlan.decide(.unset, unmetered: true, none), .proceed, "nothing to fetch proceeds")
         // PromptGate: "Later" holds every automatic prompt for the run; a user action still asks.
-        // RC2 over Prime6-3.5GB: embedders (1,775 of 3,672) are linked, not downloaded; the bar counts what is fetched.
-        func got(_ done: Int64) -> Int64 { DownloadPlan.fetched(done: done, total: 3672, toFetch: 1897) }
-        check(got(5), 0, "linked files do not count"); check(got(1775), 0, "linked files done"); check(got(2075), 300, "main graph partly")
-        check(got(3672), 1897, "all fetched"); check(DownloadPlan.fetched(done: 700, total: 2000, toFetch: 2000), 700, "nothing reused")
+        // RC2 over Prime6-3.5GB: embedders are linked, not downloaded; the bar counts only what is fetched.
+        // rc2Artifacts order: the last two files are small; here the trailing one is already there.
+        let rc2: [Int64] = [4_689_013, 348_137_600, 1_421_880_640, 1_896_874_508, 126_944, 2_792_660]
+        let lent = [true, true, true, false, false, true]
+        func rc(_ file: Int, _ got: Int64) -> [Int64] { let p = DownloadPlan.progress(sizes: rc2, here: lent, file: file, got: got); return [p.done, p.total] }
+        check(rc(0, rc2[0]), [0, 1_897_001_452], "linked files do not count")
+        check(rc(3, 300), [300, 1_897_001_452], "main graph starts moving at once")
+        check(rc(5, rc2[5]), [1_897_001_452, 1_897_001_452], "trailing reused bytes add nothing")
+        // A large reused file after the downloaded ones: the bar still moves from the first byte to 100 %.
+        func tail(_ file: Int, _ got: Int64) -> [Int64] { let p = DownloadPlan.progress(sizes: [100, 50, 9_000], here: [false, false, true], file: file, got: got); return [p.done, p.total] }
+        check(tail(0, 10), [10, 150], "no pin at 0 % before a large reused file")
+        check(tail(1, 50), [150, 150], "complete before the reused file")
+        check(tail(2, 9_000), [150, 150], "no jump on the reused file")
+        // A prefetch paused after whole files and resumed: the run then reports only what is missing.
+        let files: [Int64] = [100, 300, 600]
+        var here = [false, false, false], shown: [Int64] = []
+        func run(_ file: Int, _ got: Int64) { let p = DownloadPlan.progress(sizes: files, here: here, file: file, got: got); shown.append(DownloadPlan.withinRun(p.done, of: p.total, planned: 1_000)) }
+        run(0, 100); run(1, 300); run(2, 50)
+        here = [true, true, false]   // paused and resumed: two files are there
+        run(2, 50); run(2, 600)
+        check(shown, [100, 400, 450, 450, 1_000], "never back, ends at 100 %")
+        check(DownloadPlan.withinRun(600, of: 1_200, planned: 1_000), 500, "a lender that failed: scaled")
         var pg = DownloadPlan.PromptGate()
         check(pg.mayAutoPrompt(.unset, both), true, "first launch asks")
         check(pg.mayAutoPrompt(.unset, both), false, "no second prompt while one shows")

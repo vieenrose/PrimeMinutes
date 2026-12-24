@@ -400,7 +400,7 @@ struct UserCollectionPage: View {
             AskSheet(m: m, initial: asking ?? "", open: { s, t in asking = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { m.openAt = (s.id, t); onOpen(s.id) } }, scopes: askScopes)
         }
         // Import into this collection (the same types as the library's importer).
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.audio, .mpeg4Audio, UTType(exportedAs: "tw.com.pesi.primeminutes.session")]) { if case .success(let u) = $0 { m.imports.open(u) { a in m.downloads.withModelsToImport(a) } } }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.audio, .mpeg4Audio, .movie, UTType(exportedAs: "tw.com.pesi.primeminutes.session")]) { if case .success(let u) = $0 { m.imports.open(u) { a in m.downloads.withModelsToImport(a) } } }
         .alert(L("coll_rename"), isPresented: $renaming) {
             TextField(L("coll_name"), text: $draft)
             Button(L("done")) { store.rename(id, draft) }

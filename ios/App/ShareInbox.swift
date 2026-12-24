@@ -1,6 +1,20 @@
 import Foundation
 import UniformTypeIdentifiers
 
+/// The app's in-app language choice, mirrored into the App Group so the widgets and the Share Extension follow it
+/// instead of the phone's language.
+enum SharedLanguage {
+    static let key = "language"
+    static var group: UserDefaults? { UserDefaults(suiteName: ShareInbox.appGroup) }
+    static func mirror(_ code: String, to d: UserDefaults? = group) { d?.set(code, forKey: key) }
+    /// `main`'s table of the chosen language; `main` itself (the phone's language) for "system" or nothing mirrored.
+    static func bundle(in main: Bundle = .main, defaults d: UserDefaults? = group) -> Bundle {
+        guard let code = d?.string(forKey: key), let path = main.path(forResource: code, ofType: "lproj"), let b = Bundle(path: path) else { return main }
+        return b
+    }
+    static func text(_ k: String) -> String { bundle().localizedString(forKey: k, value: nil, table: nil) }
+}
+
 /// PM-18: the hand-over between the share extension and the app, through the App Group container. The extension
 /// copies the shared files into a batch folder and writes the manifest last; the app claims complete batches by
 /// moving them into its own folder, then imports them like opened files. Compiled into both.
@@ -69,10 +83,11 @@ enum ShareInbox {
     }
 
     /// When a received file arrived here. A copy keeps the original's modification date (an old recording AirDropped or
-    /// opened in), so its age is counted from when it was added to the folder, else from its last change of any kind.
+    /// opened in) and that date may even be in the future, so its age is counted from when it was added to the folder,
+    /// else from its last change of any kind.
     static func arrived(_ u: URL, now: Date = Date()) -> Date {
         let v = try? u.resourceValues(forKeys: [.addedToDirectoryDateKey, .attributeModificationDateKey, .contentModificationDateKey])
-        return [v?.addedToDirectoryDate, v?.attributeModificationDate, v?.contentModificationDate].compactMap { $0 }.max() ?? now
+        return v?.addedToDirectoryDate ?? v?.attributeModificationDate ?? v?.contentModificationDate ?? now
     }
     /// Removes what has been in `dir` for more than `maxAge`.
     static func sweepReceived(_ dir: URL, now: Date = Date(), maxAge: TimeInterval = 3600) {
@@ -82,13 +97,12 @@ enum ShareInbox {
         }
     }
 
-    /// Claimed batches with nothing left to import, or older than `maxAge`.
+    /// Claimed batches with nothing left to import, or claimed more than `maxAge` ago.
     static func sweep(_ dir: URL = claimed, now: Date = Date(), maxAge: TimeInterval = 7 * 86_400) {
         let fm = FileManager.default
         for b in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
-            let changed = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? now
             let empty = (try? fm.contentsOfDirectory(atPath: b.path))?.allSatisfy { $0 == manifestName } == true
-            if empty || now.timeIntervalSince(changed) > maxAge { try? fm.removeItem(at: b) }
+            if empty || now.timeIntervalSince(arrived(b, now: now)) > maxAge { try? fm.removeItem(at: b) }
         }
     }
 

@@ -234,13 +234,22 @@ import AVFoundation
         let j = Job(audio: UUID().uuidString + "." + SessionFile.storedExtension(url.pathExtension))
         let before = screen.status; screen.status = L("status_importing")   // Android: a long share (big file, cloud provider) shows progress
         Task {
-            let ok = await Task.detached {
+            var j = j
+            let name = j.audio
+            var ok = await Task.detached {
                 ImportStaging.prepare()
-                return Self.reading(url) { (try? FileManager.default.copyItem(at: $0, to: ImportStaging.url(j.audio))) != nil } ?? false
+                return Self.reading(url) { (try? FileManager.default.copyItem(at: $0, to: ImportStaging.url(name))) != nil } ?? false
             }.value
+            if ok, plain {
+                if let media = await MediaImport.prepare(name, in: ImportStaging.dir) {
+                    j.audio = media.audio; j.captureStart = media.captureStart?.timeIntervalSince1970 ?? -1
+                } else { ok = false }   // the source is not discarded: it can be tried again
+            }
+            if !ok { ImportStaging.discard(name) }
             if screen.status == L("status_importing") { screen.status = before }
             guard ok else { screen.status = L("import_failed"); return }
-            await serial.run { await self.imported(url, j, plain: plain) }
+            let job = j
+            await serial.run { await self.imported(url, job, plain: plain) }
         }
     }
     private func imported(_ url: URL, _ j: Job, plain: Bool) async {
@@ -263,7 +272,8 @@ import AVFoundation
         }
         // When the meeting took place: the file's own creation date, never the import time (none: the time is left out).
         // Read before the move, so nothing slow sits between the audio landing in the folder and the job that names it.
-        var j = j; j.captureStart = MediaDate.captureStart(staged)?.timeIntervalSince1970 ?? -1
+        var j = j
+        if j.captureStart == nil { j.captureStart = MediaDate.captureStart(staged)?.timeIntervalSince1970 ?? -1 }
         guard ImportStaging.commit(j.audio, to: JobQueue.audioDir) else { screen.status = L("import_failed"); return }
         await runner.queue.add(j); discard(url); runner.drain()
     }

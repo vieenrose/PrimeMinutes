@@ -15,8 +15,8 @@ final class ShareViewController: UIViewController {
         view.backgroundColor = .systemBackground
         label.font = .preferredFont(forTextStyle: .headline); label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0; label.textAlignment = .center
-        label.text = NSLocalizedString("share_ext_saving", comment: "")
-        done.setTitle(NSLocalizedString("share_ext_done", comment: ""), for: .normal)
+        label.text = SharedLanguage.text("share_ext_saving")
+        done.setTitle(SharedLanguage.text("share_ext_done"), for: .normal)
         done.titleLabel?.font = .preferredFont(forTextStyle: .headline); done.isHidden = true
         done.addAction(UIAction { [weak self] _ in self?.finish() }, for: .touchUpInside)
         let stack = UIStackView(arrangedSubviews: [spinner, label, done])
@@ -55,7 +55,7 @@ final class ShareViewController: UIViewController {
             try? FileManager.default.removeItem(at: batch)
             return show("share_ext_failed")
         }
-        if names.count < wanted { show(String(format: NSLocalizedString("share_ext_partial", comment: ""), names.count, wanted)) }
+        if names.count < wanted { show(String(format: SharedLanguage.text("share_ext_partial"), names.count, wanted)) }
         else { show("share_ext_saved") }
     }
 
@@ -77,7 +77,7 @@ final class ShareViewController: UIViewController {
     /// `text` is a localization key, or an already formatted sentence.
     private func show(_ text: String) {
         spinner.stopAnimating()
-        label.text = NSLocalizedString(text, comment: "")
+        label.text = SharedLanguage.text(text)
         done.isHidden = false
         UIAccessibility.post(notification: .announcement, argument: label.text)
     }

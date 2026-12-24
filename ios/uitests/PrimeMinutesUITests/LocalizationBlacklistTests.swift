@@ -32,6 +32,11 @@ final class LocalizationBlacklistTests: XCTestCase {
         }
     }
 
+    /// 「應用程序」 is Mainland wording: Taiwan says 「應用程式」.
+    func testTaiwanWordingForApp() throws {
+        for (key, value) in try strings("zh-Hant") { XCTAssertFalse(value.contains("應用程序"), "zh-Hant \(key): \(value)") }
+    }
+
     /// The three locales offer the same keys.
     func testLocaleKeyParity() throws {
         let en = Set(try strings("en").keys)

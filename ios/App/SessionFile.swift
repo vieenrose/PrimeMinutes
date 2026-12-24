@@ -60,19 +60,7 @@ extension SessionFile {
     /// a cancelled Task cancels the encode and returns false.
     static func encodeM4A(_ s: Session, to dest: URL, progress: @escaping @Sendable (Float) -> Void) async -> Bool {
         guard let a = s.audio else { return false }
-        let asset = AVURLAsset(url: JobQueue.audioDir.appendingPathComponent(a))
-        try? FileManager.default.removeItem(at: dest)
-        guard let ex = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else { return false }
-        ex.outputURL = dest; ex.outputFileType = .m4a
-        nonisolated(unsafe) let session = ex
-        let poll = Task { while !Task.isCancelled { progress(session.progress); try? await Task.sleep(nanoseconds: 200_000_000) } }
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in session.exportAsynchronously { c.resume() } }
-        } onCancel: { session.cancelExport() }
-        poll.cancel()
-        guard ex.status == .completed, !Task.isCancelled else { try? FileManager.default.removeItem(at: dest); return false }
-        progress(1)
-        return true
+        return await MediaImport.encodeM4A(JobQueue.audioDir.appendingPathComponent(a), to: dest, progress: progress)
     }
 
     /// The recording alone as `<base>.m4a` in the share dir (share v2 "Audio only" / the PDF's attached audio).

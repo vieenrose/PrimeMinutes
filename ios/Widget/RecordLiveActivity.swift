@@ -68,9 +68,9 @@ private struct LiveTitle: View {
     let state: LiveState
     var body: some View {
         switch state.phase {
-        case .recording: Text(state.paused ? "la_paused" : "la_recording")
-        case .processing: Text(state.summary ? "la_summarizing" : "la_transcribing")
-        case .done: Text(state.summary ? "la_done" : "la_saved")
+        case .recording: Text(state.paused ? LocalizedStringKey("la_paused") : "la_recording", bundle: SharedLanguage.bundle())
+        case .processing: Text(state.summary ? LocalizedStringKey("la_summarizing") : "la_transcribing", bundle: SharedLanguage.bundle())
+        case .done: Text(state.summary ? LocalizedStringKey("la_done") : "la_saved", bundle: SharedLanguage.bundle())
         }
     }
 }
@@ -79,10 +79,10 @@ private struct LiveDetail: View {
     let state: LiveState
     var body: some View {
         switch state.phase {
-        case .recording: Text(state.paused ? "la_mic_away" : state.speaking ? "la_voice" : "la_quiet")
+        case .recording: Text(state.paused ? LocalizedStringKey("la_mic_away") : state.speaking ? "la_voice" : "la_quiet", bundle: SharedLanguage.bundle())
         case .processing:
-            if state.step > 0 { Text("la_step \(state.step) \(state.percent)") } else { Text("la_queued") }
-        case .done: Text("la_done_detail")
+            if state.step > 0 { Text("la_step \(state.step) \(state.percent)", bundle: SharedLanguage.bundle()) } else { Text("la_queued", bundle: SharedLanguage.bundle()) }
+        case .done: Text("la_done_detail", bundle: SharedLanguage.bundle())
         }
     }
 }
@@ -108,7 +108,7 @@ private struct LiveStop: View {
     let job: String
     var body: some View {
         Link(destination: RecordStopLink.url(job)) {
-            Text("la_stop").font(.subheadline.weight(.semibold)).foregroundStyle(rgb(LiveColors.stopText))
+            Text("la_stop", bundle: SharedLanguage.bundle()).font(.subheadline.weight(.semibold)).foregroundStyle(rgb(LiveColors.stopText))
                 .padding(.horizontal, 14).frame(minHeight: 44).background(rgb(LiveColors.dot), in: Capsule())
         }
     }

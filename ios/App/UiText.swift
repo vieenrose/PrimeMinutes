@@ -2,6 +2,24 @@ import Foundation
 
 /// Display-only text rules (Foundation-only, so the tests compile them as they ship). Nothing here touches stored text.
 enum UiText {
+    /// `**bold**` as the model writes it → bold, the markers removed; citation links inside stay. A marker with no
+    /// partner on its line (or around spaces only) stays as text.
+    static func emphasized(_ s: AttributedString) -> AttributedString {
+        var out = AttributedString(), rest = s[s.startIndex...]
+        while let a = rest.range(of: "**") {
+            if let b = rest[a.upperBound...].range(of: "**"), case let inner = rest[a.upperBound..<b.lowerBound],
+               case let text = String(inner.characters), text.first?.isWhitespace == false, text.last?.isWhitespace == false, !text.contains("\n") {
+                var bold = AttributedString(inner)
+                bold.inlinePresentationIntent = .stronglyEmphasized
+                out += AttributedString(rest[..<a.lowerBound]); out += bold
+                rest = rest[b.upperBound...]
+            } else {
+                out += AttributedString(rest[..<a.upperBound]); rest = rest[a.upperBound...]
+            }
+        }
+        out += AttributedString(rest)
+        return out
+    }
     /// "搬 家" → "搬家": a stray ASCII space the model leaves inside a Han compound.
     static func stripHanSpaces(_ s: String) -> String {
         s.replacingOccurrences(of: #"(?<=\p{Han}) +(?=\p{Han})"#, with: "", options: .regularExpression)

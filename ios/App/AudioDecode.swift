@@ -132,6 +132,49 @@ enum AudioDecode {
 /// An imported file's creation date from its own metadata (Android MediaDate): the meeting's start for the "Email
 /// participants" time line. Never the file's modified time or the import time; nil when the file has no date, or an
 /// implausible one (an MP4 creation_time left at zero, a date in the future).
+/// What an imported audio or video file is stored as: audio only, and always something the app can read.
+enum MediaImport {
+    /// `name`, staged in `dir`, as the audio to store and the date it was recorded (read from the original: an
+    /// extracted copy carries its own). A video keeps its audio track only; a readable one whose track cannot be
+    /// extracted stays as it is. nil when nothing here can be read: `dir` then holds neither file.
+    static func prepare(_ name: String, in dir: URL) async -> (audio: String, captureStart: Date?)? {
+        let staged = dir.appendingPathComponent(name)
+        let start = MediaDate.captureStart(staged)
+        let readable = (try? AVAudioFile(forReading: staged)) != nil
+        let video = !((try? await AVURLAsset(url: staged).loadTracks(withMediaType: .video)) ?? []).isEmpty
+        if readable && !video { return (name, start) }
+        let audio = UUID().uuidString + ".m4a", out = dir.appendingPathComponent(audio)
+        if await encodeM4A(staged, to: out), (try? AVAudioFile(forReading: out)) != nil {
+            try? FileManager.default.removeItem(at: staged)
+            return (audio, start)
+        }
+        try? FileManager.default.removeItem(at: out)
+        if readable { return (name, start) }
+        try? FileManager.default.removeItem(at: staged)
+        return nil
+    }
+
+    /// The audio of any file with an audio track as AAC in an MPEG-4 container at `dest`
+    /// (AVAssetExportPresetAppleM4A). `progress` gets 0…1; a cancelled Task cancels the encode and returns false,
+    /// and a failed encode leaves nothing at `dest`.
+    static func encodeM4A(_ source: URL, to dest: URL, progress: @escaping @Sendable (Float) -> Void = { _ in }) async -> Bool {
+        let asset = AVURLAsset(url: source)
+        try? FileManager.default.removeItem(at: dest)
+        guard let ex = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else { return false }
+        ex.outputURL = dest; ex.outputFileType = .m4a
+        ex.metadata = try? await asset.load(.metadata)   // the recording date stays with the audio
+        nonisolated(unsafe) let session = ex
+        let poll = Task { while !Task.isCancelled { progress(session.progress); try? await Task.sleep(nanoseconds: 200_000_000) } }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in session.exportAsynchronously { c.resume() } }
+        } onCancel: { session.cancelExport() }
+        poll.cancel()
+        guard ex.status == .completed, !Task.isCancelled else { try? FileManager.default.removeItem(at: dest); return false }
+        progress(1)
+        return true
+    }
+}
+
 enum MediaDate {
     static func captureStart(_ url: URL, now: Date = Date()) -> Date? {
         plausible(AVURLAsset(url: url).creationDate?.dateValue, now: now)
