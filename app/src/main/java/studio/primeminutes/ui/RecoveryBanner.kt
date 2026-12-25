@@ -38,6 +38,8 @@ class RecoveryNotice(
     val action: String? = null,
     val onAction: (RecoveryNotice) -> Unit = {},
     val onDiscard: ((RecoveryNotice) -> Unit)? = null,
+    /** The interrupted meeting it offers to resume: the offer goes once that meeting is no longer interrupted. */
+    val entryId: String? = null,
 )
 
 @Composable

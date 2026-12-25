@@ -1241,15 +1241,14 @@ private fun TranscribeScreen(
         }
         if (recovered == null && pendingImport == null && !RunRegistry.pipelineActive) {
             withContext(Dispatchers.IO) {
-                val queued = ProcessingQueue.ids(context).toSet()
                 SessionLibrary.list(context)
-                    .filter { it.id !in queued && SessionLibrary.hasProgress(it) && it.wavFile.exists() }
+                    .filter { SessionLibrary.interrupted(context, it.id) }
                     .maxByOrNull { it.createdAt }
             }?.let { e ->
                 val title = e.title ?: SessionLibrary.defaultTitle(context, e.createdAt)
                 recoveryNotices += RecoveryNotice(res.getString(R.string.resume_prompt_message, title), res.getString(R.string.action_resume), { n ->
                     recoverGuarded(n, onWait = { queueForWifi { listOf(e.id) } }) { vm.resumeEntry(e) }
-                })
+                }, entryId = e.id)
             }
         }
         // Podcast / YouTube items whose download a kill cut short carry on (from their partial file).
@@ -1264,6 +1263,14 @@ private fun TranscribeScreen(
         // The Activity recreated in the same process comes here too: a queue the user stopped stays stopped.
         if (!importStarted && !RunRegistry.pipelineActive)
             withContext(Dispatchers.IO) { studio.primeminutes.service.QueueStarter.start(context, modelsIn = false) }
+    }
+    // The offer to resume a meeting goes once that meeting was finished, queued, deleted or taken up another way.
+    LaunchedEffect(s.recentsVersion, s.running, s.libraryDir, s.queueItemId) {
+        val running = s.libraryDir?.name?.takeIf { s.running }
+        val over = recoveryNotices.filter { n ->
+            n.entryId != null && (n.entryId == running || !withContext(Dispatchers.IO) { SessionLibrary.interrupted(context, n.entryId) })
+        }
+        recoveryNotices.removeAll(over)
     }
     LaunchedEffect(dlAsk != null) { onDownloadPrompt(dlAsk != null) }
     var wasRecording by rememberSaveable { mutableStateOf(false) }

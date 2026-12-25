@@ -609,6 +609,10 @@ object SessionLibrary {
 
     fun hasProgress(entry: Entry): Boolean = File(entry.dir, PROGRESS).exists()
 
+    /** Cut short and waiting for the user: neither finished, deleted nor queued since. */
+    fun interrupted(context: Context, id: String): Boolean =
+        id !in ProcessingQueue.ids(context) && byId(context, id)?.let { hasProgress(it) && it.wavFile.exists() } == true
+
     fun clearProgress(entry: Entry) {
         runCatching { File(entry.dir, PROGRESS).delete() }
         clearNotes(entry)

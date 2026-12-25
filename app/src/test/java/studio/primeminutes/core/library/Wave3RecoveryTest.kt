@@ -123,6 +123,19 @@ class Wave3RecoveryTest {
         assertEquals(at, e.captureStart)
     }
 
+    /** What keeps the "interrupted before it finished" offer up. */
+    @Test fun aMeetingIsInterruptedOnlyUntilItIsFinishedQueuedOrDeleted() {
+        fun cut(n: String) = SessionLibrary.promoteRecording(ctx, file("decoded_$n.wav"), 60)!!
+            .also { SessionLibrary.saveProgress(it, SessionLibrary.Progress("fp", emptyList(), 0.0, false, "")) }
+        val (finished, queued, deleted) = listOf(cut("1"), cut("2"), cut("3"))
+        for (e in listOf(finished, queued, deleted)) assertTrue(SessionLibrary.interrupted(ctx, e.id))
+        SessionLibrary.clearProgress(finished)
+        ProcessingQueue.enqueue(ctx, listOf(queued.id))
+        deleted.dir.deleteRecursively()
+        for (e in listOf(finished, queued, deleted)) assertFalse(SessionLibrary.interrupted(ctx, e.id))
+        ProcessingQueue.clear(ctx)
+    }
+
     @Test fun aFullDiskLeavesAnImportWhereItWas() {
         val src = file("shared_1")
         SessionLibrary.beforeMeta = { throw java.io.IOException("No space left on device") }
