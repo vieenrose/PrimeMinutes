@@ -309,7 +309,7 @@ internal class ReaderWorker(
     /** Read one meeting to the end (runs under the task's RunGen, so its events reach its session). */
     fun readerModelId() = ModelManager(ctx).readerSpec(TranscriptionConfig.Holder.config.llmModelId).id
 
-    private suspend fun readOnce(task: ReadTask): SummaryResult {
+    internal suspend fun readOnce(task: ReadTask): SummaryResult {
         val gen = task.gen
         if (!summarizerSupported()) {
             // RC2 is the only summarizer, from 7 GiB (owner decision 2026-12-20, no smaller fallback): nothing is
@@ -334,8 +334,9 @@ internal class ReaderWorker(
         Log.i("primeminutes-reader", "reader model: wanted=$wanted loaded=${readModel?.specId}")
         val model = readModel ?: loadReaderModel(threads).also { readModel = it }
         model.resume()
-        val emit: (AgentEvent) -> Unit = { ev -> TranscriptionService.events.tryEmit(gen to TranscriptEvent.Agent(ev)) }
-        return readOnePass(task, model, emit)
+        // Stopped while the model loaded: [resume] just lifted the cancel that would have ended this reading.
+        if (task.aborted || task.preempted) throw CancellationException("reading stopped")
+        return readOnePass(task, model)
     }
 
     /** A finished transcript is never read below the battery floor; a live talk is not cut mid-recording. */
@@ -368,7 +369,7 @@ internal class ReaderWorker(
      * ([studio.primeminutes.core.reader.OnePassLane]). Minutes only, no checkpoint (an interrupted reading
      * starts again).
      */
-    private suspend fun readOnePass(task: ReadTask, model: ReaderModel, emit: (AgentEvent) -> Unit): SummaryResult {
+    private suspend fun readOnePass(task: ReadTask, model: ReaderModel): SummaryResult {
         val entryPath = when {
             task.text != null -> studio.primeminutes.core.reader.JobProgressAllocator.EntryPath.RESUMMARIZE
             task.fromRecording -> studio.primeminutes.core.reader.JobProgressAllocator.EntryPath.POST_STOP_LIVE
@@ -384,8 +385,9 @@ internal class ReaderWorker(
             partBudget = model.ctx.coerceAtLeast(1024),
             targetReplyChars = model.card.onePass?.minReplyChars(totalChars) ?: 750,
         )
-        val gen = task.gen
-        TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onModelWarm(1f)))
+        /** To the screen, unless the reading was stopped: the model may take seconds to let go. */
+        fun say(e: TranscriptEvent) { if (!task.aborted && !task.preempted) TranscriptionService.events.tryEmit(task.gen to e) }
+        say(TranscriptEvent.Progress(allocator.onModelWarm(1f)))
         val isEink = studio.primeminutes.core.config.ThemeStore.load(ctx) == studio.primeminutes.core.config.ThemeMode.EINK
         // Script of the generated text: the user's setting, or Simplified for a zh-CN transcript (issue #11).
         val scriptPolicy = studio.primeminutes.core.reader.SummaryScriptPolicy(
@@ -400,7 +402,7 @@ internal class ReaderWorker(
             model.llm,
             model.card,
             model.ctx,
-            emit,
+            { ev -> say(TranscriptEvent.Agent(ev)) },
             // {len} as iOS: live = unknown (live_assumed_s); a finished recording / file = its duration.
             expectedSeconds = if (!task.final.isCompleted) null else task.entry?.durationSec?.takeIf { it > 0 }
                 ?: task.final.getCompleted().lastOrNull()?.endSec?.toInt()
@@ -416,27 +418,27 @@ internal class ReaderWorker(
             },
             onPhase = { p, part, total ->
                 val clampedTotal = maxOf(total, part)
-                TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(p, part, clampedTotal))
+                say(TranscriptEvent.PhaseChanged(p, part, clampedTotal))
                 when (p) {
-                    SummaryPhase.GENERATING_TITLE -> TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onTitleProgress(0.5f)))
-                    SummaryPhase.FINALIZING -> TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onFinalizing()))
+                    SummaryPhase.GENERATING_TITLE -> say(TranscriptEvent.Progress(allocator.onTitleProgress(0.5f)))
+                    SummaryPhase.FINALIZING -> say(TranscriptEvent.Progress(allocator.onFinalizing()))
                     else -> Unit
                 }
             },
             onPartialBlock = { part, settled, tail, decodedChars ->
                 val clampedTotal = maxOf(allocator.estimatedParts, part)
-                TranscriptionService.events.tryEmit(gen to TranscriptEvent.PartialBlock(part, settled, tail))
-                TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onDecodeProgress(part, decodedChars, clampedTotal)))
+                say(TranscriptEvent.PartialBlock(part, settled, tail))
+                say(TranscriptEvent.Progress(allocator.onDecodeProgress(part, decodedChars, clampedTotal)))
             },
             onPartCompleted = { part, total, clean ->
                 val clampedTotal = maxOf(total, part)
-                TranscriptionService.events.tryEmit(gen to TranscriptEvent.PartCompleted(part, clampedTotal, clean))
-                TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onPartCompleted(part, clampedTotal)))
+                say(TranscriptEvent.PartCompleted(part, clampedTotal, clean))
+                say(TranscriptEvent.Progress(allocator.onPartCompleted(part, clampedTotal)))
             },
             onPrefillTokens = { partIdx, toks ->
                 val clampedTotal = maxOf(allocator.estimatedParts, partIdx)
-                TranscriptionService.events.tryEmit(
-                    gen to TranscriptEvent.PhaseChanged(
+                say(
+                    TranscriptEvent.PhaseChanged(
                         SummaryPhase.PREFILLING,
                         partIndex = partIdx,
                         totalPartsEst = clampedTotal,
@@ -459,7 +461,7 @@ internal class ReaderWorker(
                 fin = emptyList()
             } else {
                 if (task.fromRecording) {
-                    TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(SummaryPhase.LISTENING_LIVE))
+                    say(TranscriptEvent.PhaseChanged(SummaryPhase.LISTENING_LIVE))
                 }
                 while (!task.final.isCompleted) {
                     if (task.aborted || task.preempted) throw CancellationException("reading stopped")
@@ -478,8 +480,8 @@ internal class ReaderWorker(
             }
             host.updateNotification(ctx.getString(R.string.svc_summarizing))
             host.emitEvent(TranscriptEvent.Status(ctx.getString(R.string.svc_summarizing)))
-            TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(SummaryPhase.PREFILLING))
-            TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onPrefillProgress(1, 1)))
+            say(TranscriptEvent.PhaseChanged(SummaryPhase.PREFILLING))
+            say(TranscriptEvent.Progress(allocator.onPrefillProgress(1, 1)))
             val t0 = android.os.SystemClock.elapsedRealtime()
             val res = lane.finish(fin, task.withTitle)
             val elapsedMs = android.os.SystemClock.elapsedRealtime() - t0
@@ -510,8 +512,8 @@ internal class ReaderWorker(
                     modelLabel = model.specId,
                 )
             )
-            TranscriptionService.events.tryEmit(gen to TranscriptEvent.PhaseChanged(SummaryPhase.DONE, partIndex = res.parts, totalPartsEst = res.parts))
-            TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(allocator.onDone()))
+            say(TranscriptEvent.PhaseChanged(SummaryPhase.DONE, partIndex = res.parts, totalPartsEst = res.parts))
+            say(TranscriptEvent.Progress(allocator.onDone()))
             TranscriptionService.events.emit(task.gen to TranscriptEvent.Agent(AgentEvent.State(AgentState.DONE)))
             return SummaryResult(title, minutes)
         } finally {

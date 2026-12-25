@@ -95,4 +95,31 @@ class ReaderWorkerStopTest {
         assertEquals(listOf(e.id), ProcessingQueue.ids(ctx))
         assertEquals(e.status, SessionLibrary.byId(ctx, e.id)!!.status)
     }
+
+    @Test fun nothingIsSaidOfAReadingAfterItsStop() {
+        val gen = 7001
+        val seen = eventsOf(gen)
+        var atStop = -1
+        lateinit var task: ReaderWorker.ReadTask
+        val w = worker(Llm { if (atStop < 0) { task.aborted = true; Thread.sleep(200); atStop = seen.size } })
+        task = w.ReadTask(gen, null, true, fromRecording = false)
+        task.complete(talk)
+        w.submitRead(task)
+        until("the reading ends") { atStop >= 0 && !w.readerBusy() }
+        Thread.sleep(200)
+        assertTrue("the reading had started", atStop > 0)
+        assertEquals(emptyList<TranscriptEvent>(), seen.drop(atStop))
+    }
+
+    /** Stopped while the model loads: the model's cancel is lifted for the next reading, this one must not run. */
+    @Test fun aReSummarizeStoppedBeforeItStartsNeverRunsTheModel() {
+        var ran = false
+        val w = worker(Llm { ran = true })
+        val task = w.ReadTask(7002, null, true, text = "[0:01] S1: 今天我們討論進度", fromRecording = false)
+        task.final.complete(emptyList())
+        task.aborted = true
+        val r = runCatching { kotlinx.coroutines.runBlocking { w.readOnce(task) } }
+        assertTrue(r.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertEquals(false, ran)
+    }
 }
