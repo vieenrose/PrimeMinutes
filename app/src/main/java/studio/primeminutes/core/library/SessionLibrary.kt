@@ -156,17 +156,18 @@ object SessionLibrary {
      * Returns null on failure, leaving [wav] where it was (the caller keeps using its path).
      */
     fun promoteRecording(context: Context, wav: File, durationSec: Int, captureStart: Long? = null, kind: String = Provenance.RECORDING): Entry? = runCatching {
-        val createdAt = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        // A capture is named after its start (recording_<ms>.wav). Without a [captureStart] it was cut off by a kill
+        // and is saved at a later launch: it is listed at the time it was recorded, not recovered.
+        val named = Regex("""^recording_(\d{12,})\.wav$""").find(wav.name)?.groupValues?.get(1)?.toLongOrNull()
+        val createdAt = named?.takeIf { captureStart == null && it < now } ?: now
         val base = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(createdAt))
         var dir = File(root(context), base)
         var n = 2
         while (dir.exists()) dir = File(root(context), "$base-${n++}")
         dir.mkdirs()
         val dest = File(dir, WAV_NAME)
-        // A capture saved as it stops (or recovered after a kill) began when its file was named (recording_<ms>.wav),
-        // else durationSec before now, unless the caller knows better.
-        val start = captureStart ?: Regex("""^recording_(\d{12,})\.wav$""").find(wav.name)?.groupValues?.get(1)?.toLongOrNull()
-            ?: (createdAt - durationSec * 1000L)
+        val start = captureStart ?: named ?: (now - durationSec * 1000L)
         val src = Provenance(kind)
         val entry = Entry(dir.name, dir, title = null, createdAt = createdAt, durationSec = durationSec, status = Status.RECORDED, captureStart = start, source = src)
         intoNewEntry(entry, wav, dest) {

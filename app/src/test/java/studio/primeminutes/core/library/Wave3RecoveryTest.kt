@@ -103,6 +103,26 @@ class Wave3RecoveryTest {
         assertFalse(Bookmarks.sidecar(wav).exists())
     }
 
+    @Test fun aRecoveredRecordingIsListedWhenItWasRecorded() {
+        val at = System.currentTimeMillis() - 3 * 3_600_000L
+        val wav = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "recording_$at.wav")
+            .apply { writeBytes(ByteArray(WavIo.HEADER + WavIo.SAMPLE_RATE * 6)) }
+        val later = SessionLibrary.promoteRecording(ctx, file("decoded_1.wav"), 60)!!
+        val e = SessionLibrary.promoteRecording(ctx, wav, 3)!!
+        assertEquals(at, e.createdAt)
+        assertEquals(at, e.captureStart)
+        assertEquals("below what was recorded since", listOf(later.id, e.id), SessionLibrary.list(ctx).map { it.id })
+    }
+
+    /** A recording saved as it stops keeps its save time, as before. */
+    @Test fun aRecordingSavedAsItStopsIsListedAtItsSave() {
+        val at = System.currentTimeMillis() - 3_600_000L
+        val wav = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "recording_$at.wav").apply { writeText("x") }
+        val e = SessionLibrary.promoteRecording(ctx, wav, 3600, captureStart = at)!!
+        assertTrue(e.createdAt > at)
+        assertEquals(at, e.captureStart)
+    }
+
     @Test fun aFullDiskLeavesAnImportWhereItWas() {
         val src = file("shared_1")
         SessionLibrary.beforeMeta = { throw java.io.IOException("No space left on device") }
