@@ -182,6 +182,9 @@ struct QueueHold {
     mutating func batteryLow() { battery = true }
     /// True when the low battery had paused the queue.
     mutating func charged() -> Bool { defer { battery = false }; return battery }
+    /// The status line once charged: the battery's text goes, even when nothing starts to write another (a Cancel holds the
+    /// queue, or its last meeting was removed).
+    static func charged(status: String, battery: String) -> String { status == battery ? "" : status }
     /// A job opens: whatever the battery had paused is over, even if no charger was reported.
     mutating func opened() { battery = false }
     mutating func cancel() { cancelled = true }

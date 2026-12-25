@@ -296,6 +296,7 @@ import Foundation
         check(h.keptStatus == "queue_paused_battery", "the job the battery stopped says so")
         check(!h.showsDone(expired: false), "paused by the battery: not 100 %")
         check(h.charged() && !h.charged(), "the charger starts the queue once")
+        check(QueueHold.charged(status: "low", battery: "low") == "" && QueueHold.charged(status: "other", battery: "low") == "other", "charged: only the battery's text goes")
         check(h.keptStatus == "status_stopped" && h.showsDone(expired: false), "charged")
     }
     /// What a waiting meeting's row says.
