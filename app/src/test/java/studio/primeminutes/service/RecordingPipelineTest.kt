@@ -97,7 +97,7 @@ class RecordingPipelineTest {
         SessionLibrary.beforeMeta = { throw java.io.IOException("No space left on device") }
         try { record(defer = false, until = { it.of<TranscriptEvent.UtteranceSnapshot>().size >= 5 }) } finally { SessionLibrary.beforeMeta = {} }
         assertTrue(SessionLibrary.list(ctx).isEmpty())
-        val wav = studio.primeminutes.core.audio.RecordingRecovery.pending(ctx)
+        val wav = studio.primeminutes.core.audio.RecordingRecovery.pending(ctx).singleOrNull()
         assertNotNull(wav)
         assertNotNull(studio.primeminutes.core.audio.RecordingRecovery.intoLibrary(ctx, wav!!))
     }

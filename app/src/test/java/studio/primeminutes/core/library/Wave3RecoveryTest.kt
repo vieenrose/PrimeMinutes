@@ -61,17 +61,17 @@ class Wave3RecoveryTest {
         studio.primeminutes.reclaimAudioTemps(ctx)
 
         assertFalse("marks without a capture to recover go", stale.exists())
-        val recovered = RecordingRecovery.pending(ctx)!!
+        val recovered = RecordingRecovery.pending(ctx).single()
         val entry = SessionLibrary.promoteRecording(ctx, recovered, RecordingRecovery.seconds(recovered))!!
         assertEquals(listOf(1.5), Bookmarks.of(entry.dir))
         assertEquals(1798159214996L, entry.captureStart)
         assertEquals(Provenance.RECORDING, entry.source?.kind)
-        RecordingRecovery.clear(ctx)
+        RecordingRecovery.clear(ctx, wav)
     }
 
     /** A capture of [seconds] that a kill interrupted, with a mark at 1.5 s. */
-    private fun interrupted(seconds: Double): File {
-        val wav = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "recording_1798159214996.wav")
+    private fun interrupted(seconds: Double, startedAt: Long = 1798159214996L): File {
+        val wav = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "recording_$startedAt.wav")
             .apply { writeBytes(ByteArray(WavIo.HEADER + (WavIo.SAMPLE_RATE * 2 * seconds).toInt())) }
         Bookmarks.save(Bookmarks.sidecar(wav), listOf(1.5))
         RecordingRecovery.markStarted(ctx, wav)
@@ -82,23 +82,52 @@ class Wave3RecoveryTest {
         val wav = interrupted(3.0)
         val size = wav.length()
         SessionLibrary.beforeMeta = { throw java.io.IOException("No space left on device") }
-        try { assertEquals(null, RecordingRecovery.intoLibrary(ctx, RecordingRecovery.pending(ctx)!!)) }
+        try { assertEquals(null, RecordingRecovery.intoLibrary(ctx, RecordingRecovery.pending(ctx).single())) }
         finally { SessionLibrary.beforeMeta = {} }
         assertEquals(size, wav.length())
         assertEquals(listOf(1.5), Bookmarks.load(Bookmarks.sidecar(wav)))
         assertEquals("no half entry", emptyList<String>(), SessionLibrary.root(ctx).list()!!.toList())
-        assertEquals("the next launch still offers it", wav, RecordingRecovery.pending(ctx))
+        assertEquals("the next launch still offers it", listOf(wav), RecordingRecovery.pending(ctx))
 
         val entry = RecordingRecovery.intoLibrary(ctx, wav)!!
         assertEquals(listOf(1.5), Bookmarks.of(entry.dir))
         assertTrue(entry.id in ProcessingQueue.ids(ctx))
-        assertEquals(null, RecordingRecovery.pending(ctx))
+        assertEquals(emptyList<File>(), RecordingRecovery.pending(ctx))
         ProcessingQueue.clear(ctx)
+    }
+
+    /** A full disk kept the first capture out of the library, then another one was started ("Split & next"). */
+    @Test fun aSecondCaptureDoesNotReplaceTheFirstOneInTheRecovery() {
+        val first = interrupted(3.0)
+        val second = interrupted(4.0, startedAt = 1798159314996L)
+        studio.primeminutes.reclaimAudioTemps(ctx)
+        assertEquals(listOf(first, second), RecordingRecovery.pending(ctx))
+        assertTrue(Bookmarks.sidecar(first).exists() && Bookmarks.sidecar(second).exists())
+        // The second one is saved: the first is still on offer.
+        RecordingRecovery.intoLibrary(ctx, second)!!
+        assertEquals(listOf(first), RecordingRecovery.pending(ctx))
+        RecordingRecovery.intoLibrary(ctx, first)!!
+        assertEquals(emptyList<File>(), RecordingRecovery.pending(ctx))
+        assertFalse(File(ctx.filesDir, "recording.inprogress").exists())
+        assertEquals(2, SessionLibrary.list(ctx).size)
+        ProcessingQueue.clear(ctx)
+    }
+
+    /** What 0.60.3 left (one path, no line break), and a line the full disk cut short. */
+    @Test fun theMarkerOfAnEarlierVersionAndAHalfWrittenLineAreRead() {
+        val first = interrupted(3.0)
+        File(ctx.filesDir, "recording.inprogress").writeText(first.absolutePath)
+        val second = interrupted(4.0, startedAt = 1798159314996L)
+        assertEquals(listOf(first, second), RecordingRecovery.pending(ctx))
+        File(ctx.filesDir, "recording.inprogress").writeText(first.absolutePath + "\n" + second.absolutePath.dropLast(9))
+        RecordingRecovery.markStarted(ctx, second)
+        assertEquals(listOf(first, second), RecordingRecovery.pending(ctx))
+        RecordingRecovery.clear(ctx, first); RecordingRecovery.clear(ctx, second)
     }
 
     @Test fun aCaptureTooShortToRecoverLeavesNoMarksBehind() {
         val wav = interrupted(0.5)
-        assertEquals(null, RecordingRecovery.pending(ctx))
+        assertEquals(emptyList<File>(), RecordingRecovery.pending(ctx))
         assertFalse(wav.exists())
         assertFalse(Bookmarks.sidecar(wav).exists())
     }

@@ -5,6 +5,7 @@ import android.util.Log
 import studio.primeminutes.core.library.Bookmarks
 import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
+import studio.primeminutes.core.library.writeTextAtomic
 import java.io.File
 
 /**
@@ -14,12 +15,12 @@ import java.io.File
  * auto-freeze, low-memory kill, the user swiping the app away), the next launch can recover it.
  *
  * Contract:
- *  - [markStarted] writes a marker naming the in-progress WAV when recording begins.
- *  - [clear] removes it — called from a `finally` around the capture, so it runs on a clean stop AND
- *    on user cancellation, but **not** if the process is killed.
- *  - [pending] therefore returns a file only when a kill left the marker behind. It repairs the WAV
+ *  - [markStarted] adds the in-progress WAV to the marker, one path per line: a capture the library could
+ *    not take (a full disk) stays in it while the next one records.
+ *  - [clear] removes a capture's line once it is saved, or when it holds nothing. **Not** if the process is killed.
+ *  - [pending] therefore returns only captures that a kill, or a full disk, left behind. It repairs their WAV
  *    header (the streamed data is all on disk; only the 44-byte header wasn't finalized) and hands
- *    back a playable file the app can offer to finish transcribing.
+ *    back playable files the app can offer to finish transcribing.
  */
 object RecordingRecovery {
     private const val MARKER = "recording.inprogress"
@@ -27,18 +28,25 @@ object RecordingRecovery {
 
     private fun marker(context: Context) = File(context.filesDir, MARKER)
 
-    fun markStarted(context: Context, wav: File) {
-        runCatching { marker(context).writeText(wav.absolutePath) }
+    /** The captures the marker names, oldest first. */
+    @Synchronized fun kept(context: Context): List<File> =
+        runCatching { marker(context).takeIf { it.exists() }?.readLines() }.getOrNull().orEmpty()
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct().map(::File)
+
+    @Synchronized fun markStarted(context: Context, wav: File) {
+        // Added, never rewritten: with no room left, a rewrite could lose the captures already named here.
+        // The leading line break closes a line an earlier write left unfinished.
+        runCatching { marker(context).appendText("\n" + wav.absolutePath + "\n") }
             .onFailure { Log.w(TAG, "could not write recovery marker", it) }
     }
 
-    fun clear(context: Context) {
-        runCatching { marker(context).delete() }
-    }
-
-    /** [clear], unless another capture (Split & next) has marked itself since. */
-    fun clear(context: Context, wav: File) {
-        if (runCatching { marker(context).readText().trim() }.getOrNull() == wav.absolutePath) clear(context)
+    /** [wav] needs no recovery any more; the other captures keep their line. */
+    @Synchronized fun clear(context: Context, wav: File) {
+        val left = kept(context).filter { it != wav }
+        // If the rewrite fails the line stays: [pending] drops it, as its file has moved into the library.
+        runCatching {
+            if (left.isEmpty()) marker(context).delete() else marker(context).writeTextAtomic(left.joinToString("\n", postfix = "\n"))
+        }.onFailure { Log.w(TAG, "could not update recovery marker", it) }
     }
 
     /** The repaired [wav] of [pending] into the library and the queue. Null when the library could not take it (no
@@ -46,30 +54,26 @@ object RecordingRecovery {
     fun intoLibrary(context: Context, wav: File): SessionLibrary.Entry? {
         val entry = SessionLibrary.promoteRecording(context, wav, seconds(wav)) ?: return null
         ProcessingQueue.enqueue(context, listOf(entry.id))
-        clear(context)
+        clear(context, wav)
         return entry
     }
 
     /**
-     * If a recording was interrupted by a process kill, repair its header and return the playable
-     * WAV; otherwise return null. Cleans up the marker (and an empty/stale file) when there is nothing
-     * to recover. A file with fewer than a second of audio is treated as noise and discarded.
+     * The recordings a process kill interrupted or the library could not take, oldest first: their headers
+     * repaired, playable. Cleans up the marker (and empty/stale files) where there is nothing to recover.
+     * A file with fewer than a second of audio is treated as noise and discarded.
      */
-    fun pending(context: Context): File? {
-        val m = marker(context)
-        if (!m.exists()) return null
-        val wav = runCatching { File(m.readText().trim()) }.getOrNull()
+    fun pending(context: Context): List<File> = kept(context).filter { wav ->
         // A too-short capture (header only, or < 1 s of PCM) isn't worth recovering.
         val minBytes = WavIo.HEADER + WavIo.SAMPLE_RATE * 2L
-        if (wav == null || !wav.exists() || wav.length() < minBytes) {
-            clear(context)
-            wav?.let { runCatching { it.delete(); Bookmarks.sidecar(it).delete() } }
-            return null
+        if (!wav.isFile || wav.length() < minBytes) {
+            clear(context, wav)
+            runCatching { if (wav.isFile) wav.delete(); Bookmarks.sidecar(wav).delete() }
+            return@filter false
         }
-        val samples = (wav.length() - WavIo.HEADER) / 2
-        return runCatching { patchWavHeader(wav, samples); wav }
+        runCatching { patchWavHeader(wav, (wav.length() - WavIo.HEADER) / 2) }
             .onFailure { Log.w(TAG, "could not repair interrupted recording", it) }
-            .getOrNull()
+            .isSuccess
     }
 
     /** Whole seconds of audio in a recovered WAV, from its on-disk length. */
