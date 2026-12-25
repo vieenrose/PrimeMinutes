@@ -1829,14 +1829,13 @@ private fun TranscribeScreen(
                 )
             }
             // The reading agent at work (live during recording/processing; stays after as a log).
-            val shownAgent = if (s.watchingQueue) queueAgent else agent
             val effectivePhase = if (!s.running && s.summary != null &&
                 (s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.IDLE ||
                  s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.FAILED ||
                  s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.CANCELLED)
             ) studio.primeminutes.core.events.SummaryPhase.DONE else s.summaryPhase
             // Redesign: one line for the reader; 看過程 opens the full Agent panel in a sheet.
-            if (shownAgent.active || s.running || s.summary != null || s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.FAILED) AgentStatusLine(
+            if (showsAgentLine(s.running, s.summary != null, s.summaryPhase)) AgentStatusLine(
                 running = s.running,
                 onOpen = { agentSheet = true },
                 phase = effectivePhase,
