@@ -39,6 +39,24 @@ import Foundation
         await ModelsReadyPlan.follow(draining: { ticks < 50 }, mine: { ticks < 2 }, over: { false }, yield: { yields += 1 }, tick: { ticks += 1 })
         check(ticks == 2 && yields == 0, "back in front or a window opened: lets go of a queue that goes on")
     }
+    /// Cancel on the system's bar in the second it stays after the queue has stopped by itself: the queue does not start again
+    /// by itself (the charger is back), only when the user asks.
+    @MainActor static func cancelledOnceStopped() async {
+        for app in [AppState.active, .background] {
+            let b = Bench(.running, app, pace: 1) { await $0.stop(.battery) }
+            b.drain()
+            let bar = Task { await b.windows.follow("c", b) { try? await Task.sleep(nanoseconds: 10_000_000_000) } }
+            var got = await b.result0()
+            check(got == "1 cut paused", "the battery stopped the queue: \(got)")
+            bar.cancel()
+            let expired = await bar.value
+            check(expired && b.asked == 1, "cancelled")
+            await b.stop(.charged); b.start(byItself: true); got = await b.result()
+            check(got == "1 cut paused | waits 1 2 3 4", "the Cancel holds: \(got)")
+            b.drain(); got = await b.result()
+            check(got == "1 cut paused 1 2 3 4", "started by the user: \(got)")
+        }
+    }
     /// Models landed while the queue stops for an expired window: what to do is asked once it has stopped, not before.
     @MainActor static func askedOnceStopped() async {
         func state(_ b: Bench) -> ModelsReadyPlan.Step { ModelsReadyPlan.step(.init(inBackground: !b.appState.front, work: b.queue.contains { !b.parked.contains($0) }, recording: b.log.contains("recording"))) }
@@ -340,7 +358,7 @@ import Foundation
         func letWindowsGo() { gate.releaseWaiters() }
         func yieldToSystem() { end(cancel: false) }
         func continuedEnded() { end(cancel: true); gate.forgetRequest(); asked += 1 }
-        func end(cancel: Bool) { guard isDraining else { return }; reasons.windowEnded(cancel: cancel); if cancel { hold.cancel() }; if active != nil { flag = true } }
+        func end(cancel: Bool) { if reasons.windowEnded(cancel: cancel, draining: isDraining, hold: &hold), active != nil { flag = true } }
         // As BackgroundWork.
         func process(_ id: String) { open.insert(id); Task { self.done(id, await self.windows.process(id, self, attempting: false)) } }
         func follow(_ id: String) { open.insert(id); followers[id] = Task { self.done(id, await self.windows.follow(id, self) { await Task.yield() }) } }
@@ -392,6 +410,8 @@ import Foundation
             active = nil; await moment(.afterLast); await turns()
         }
         func batteryPause() { log.append("paused") }
+        /// What ran, once the pass is over; a window may still be open.
+        func result0() async -> String { for _ in 0..<100_000 where gate.running { await Task.yield() }; return log.joined(separator: " ") }
         /// What ran, then what is parked and what still waits.
         func result() async -> String {
             var n = 0
@@ -566,6 +586,7 @@ import Foundation
         await stopTable()
         await windowEdges()
         await askedOnceStopped()
+        await cancelledOnceStopped()
         print("QueueResumeTests PASS")
     }
 }

@@ -80,7 +80,14 @@ enum QueueOpening<Opened> { case opened(Opened), skip, wait }
     private(set) var cancelled = false
     func userStop() { user = true }
     func batteryStop() { battery = true }
-    func windowEnded(cancel: Bool = false) { windowOver = true; if cancel { cancelled = true } }
+    /// True when a pass (`draining`) has to stop for it. A Cancel holds the queue in any case: it may come just after the pass
+    /// has ended with meetings still waiting (a low battery), and the charger must not start them again.
+    func windowEnded(cancel: Bool, draining: Bool, hold: inout QueueHold) -> Bool {
+        if cancel { hold.cancel() }
+        guard draining else { return false }
+        windowOver = true; if cancel { cancelled = true }
+        return true
+    }
     /// A stop left over from another job (a live recording) is not for this one.
     func jobOpened() { user = false; battery = false }
     func reset() { user = false; battery = false; windowOver = false; cancelled = false }

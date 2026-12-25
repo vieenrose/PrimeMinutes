@@ -50,8 +50,7 @@ import os
     func continuedEnded() { windowEnded(cancel: true); gate.forgetRequest(); BackgroundWork.schedule() }
     private func windowEnded(cancel: Bool) {
         // Between two jobs, or while one is being opened, the pass sees it before the next `process`.
-        guard isDraining, liveJob == nil else { return }
-        stops.windowEnded(cancel: cancel); if cancel { hold.cancel() }
+        guard stops.windowEnded(cancel: cancel, draining: isDraining && liveJob == nil, hold: &hold) else { return }
         if activeJob != nil { StopFlag.on = true; readerCancel?() }
     }
     /// A queued job that a drain would process.
