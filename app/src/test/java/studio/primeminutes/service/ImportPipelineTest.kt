@@ -361,6 +361,41 @@ class ImportPipelineTest {
         studio.primeminutes.core.audio.ImportRecovery.clear(ctx)
     }
 
+    /** What the next launch offers of a shared file of [seconds] whose run ended without Stop. */
+    private fun offeredAfter(host: FakePipelineHost, seconds: Double = 4.0): Boolean = runBlocking {
+        val src = importCopy(seconds)
+        studio.primeminutes.core.audio.ImportRecovery.markStarted(ctx, src, "talk.m4a")
+        val run = scope.async(RunGen(3)) { runCatching { ImportPipeline(host).run(Uri.fromFile(src).toString()) } }
+        withTimeout(20_000) {
+            while (!run.isCompleted) { host.reader.readTasks.toList().forEach { it.result.complete(ReaderWorker.SummaryResult("T", "S")) }; delay(20) }
+            run.await()
+        }
+        val offered = studio.primeminutes.core.audio.ImportRecovery.pending(ctx)?.first == src
+        studio.primeminutes.core.audio.ImportRecovery.clear(ctx); src.delete()
+        offered
+    }
+
+    @Test fun anImportTranscribedToItsEndThatTheLibraryCannotTakeIsStillOffered() {
+        SessionLibrary.beforeMeta = { throw java.io.IOException("No space left on device") }
+        try { assertTrue(offeredAfter(FakePipelineHost(ctx, scope, durationSec = 4.0))) } finally { SessionLibrary.beforeMeta = {} }
+        assertTrue(SessionLibrary.list(ctx).isEmpty())
+    }
+
+    @Test fun anImportWhoseEngineOrDiskFailedIsStillOffered() {
+        assertTrue("engine", offeredAfter(FakePipelineHost(ctx, scope, durationSec = 4.0, nextEngine = { error("cannot load") })))
+        val host = FakePipelineHost(ctx, scope, durationSec = 4.0)
+        host.onDecode = { throw java.io.IOException("No space left on device") }
+        assertTrue("disk", offeredAfter(host))
+    }
+
+    @Test fun anImportWithNothingToRecoverOrSavedIsNotOffered() {
+        val host = FakePipelineHost(ctx, scope, durationSec = 4.0)
+        host.onDecode = { throw studio.primeminutes.core.audio.UndecodableMediaException("not audio") }
+        assertFalse("unreadable", offeredAfter(host))
+        assertFalse("half a second", offeredAfter(FakePipelineHost(ctx, scope, durationSec = 0.5), seconds = 0.5))
+        assertFalse("saved", offeredAfter(FakePipelineHost(ctx, scope, durationSec = 4.0)))
+    }
+
     /** A file that is no audio leaves no meeting behind. */
     @Test fun anImportThatFailsToDecodeIsNotKept() = runBlocking {
         val host = FakePipelineHost(ctx, scope, durationSec = 0.0)

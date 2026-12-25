@@ -264,6 +264,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
 
         // Live mode: the reader loads now and reads the transcript while it is being recognized.
         val live = if (summarizeAfter) host.reader.startLiveReader(entryMarks) else null
+        var failure: Throwable? = null
         try {
         val engine = try {
             host.createEngine(models)
@@ -326,6 +327,9 @@ internal class ImportPipeline(private val host: PipelineHost) {
             engine.speakerCount?.let { diarized = utterances.toList() to it }
             asrFinished = true
         } // ASR native resources freed here, before the LLM is loaded.
+        } catch (t: Throwable) {
+            failure = t
+            throw t
         } finally {
             // Whatever happened — finished, failed, or aborted — the audio is on disk and belongs
             // in the library. promoteImport runs under NonCancellable; see it for why that matters.
@@ -370,11 +374,14 @@ internal class ImportPipeline(private val host: PipelineHost) {
             }
             // Not finished until its results are embedded (cleared below): a superseded run is requeued.
             if (summarizeAfter && foreground) unfinished = entry ?: existing ?: inFlight.savedEntry
-            // The audio is in the library now (or there was none to save): the shared copy is no
-            // longer the only one, so a later launch has nothing to recover. Only this run's own
-            // marker: a run superseded by a new import must not drop the marker of that new import.
-            // Stopped, and the library could not take it (no room): the copy is still the only one, its marker stays.
-            val onlyCopy = stopped && !decodedAll.get() && (entry ?: inFlight.savedEntry) == null && importCopy?.isFile == true
+            // The audio is in the library now: the shared copy is no longer the only one, so a later
+            // launch has nothing to recover. Only this run's own marker: a run superseded by a new import
+            // must not drop the marker of that new import.
+            // Nothing saved (no room, an engine that does not load, a read error): the copy is still the only one
+            // and its marker stays, unless there is nothing in it to recover: no audio, or a second or less.
+            val nothingInIt = failure is studio.primeminutes.core.audio.UndecodableMediaException ||
+                (decodedAll.get() && wav.length() <= WavIo.HEADER + WavIo.SAMPLE_RATE * 2L)
+            val onlyCopy = (entry ?: inFlight.savedEntry) == null && importCopy?.isFile == true && !nothingInIt
             if (foreground && !onlyCopy) ImportRecovery.keptPath(ctx).let { kept ->
                 if (kept == null || kept == srcFile?.absolutePath) ImportRecovery.clear(ctx)
             }
