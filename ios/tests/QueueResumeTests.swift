@@ -250,7 +250,8 @@ import Foundation
         all?.progress(4, 10)
         let d = join("d"); await settle()
         check(told["d"] == ["4/10"], "it goes on: not paused any more: \(told)")
-        check(told["a"] == ["3/10", "paused", "4/10"], "told once each: \(told)")
+        all?.progress(5, 10)
+        check(told["a"] == ["3/10", "paused", "goes on", "4/10", "5/10"], "told once each: \(told)")
         end?.resume(); end = nil
         for t in [a, b, c, d] { await t.value }
         // The next transfer of the same model starts from nothing.

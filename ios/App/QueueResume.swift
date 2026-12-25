@@ -257,7 +257,11 @@ enum StopWait {
     private func start(_ key: String, _ work: @escaping @Sendable (Report) async throws -> Void) -> Transfer {
         let t = Transfer()
         running[key] = t
-        let all = Report(progress: { d, n in t.last = (d, n); t.paused = false; t.waiters.values.forEach { $0.report.progress(d, n) } },   // bytes come: not paused any more
+        let all = Report(progress: { d, n in
+            t.last = (d, n)
+            if t.paused { t.paused = false; t.waiters.values.forEach { $0.report.paused(false) } }   // bytes come: it goes on
+            t.waiters.values.forEach { $0.report.progress(d, n) }
+        },
                          paused: { p in t.paused = p; t.waiters.values.forEach { $0.report.paused(p) } })
         t.task = Task {
             let end: Result<Void, Error>
