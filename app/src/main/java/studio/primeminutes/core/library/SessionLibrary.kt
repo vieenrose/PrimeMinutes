@@ -178,14 +178,16 @@ object SessionLibrary {
             runCatching { Provenance.write(dir, src) }
             writeMeta(entry)
         }
-        Bookmarks.moveInto(wav, dir)
+        // Saved. What follows must not take that back: a null here makes the caller look for [wav] where it was.
+        fun after(step: String, run: () -> Unit) = runCatching(run).onFailure { Log.w(TAG, "${entry.id} is saved, but $step failed", it) }
+        after("moving its marks") { Bookmarks.moveInto(wav, dir) }
         // Discoverable immediately: a home-screen row that re-opens (→ transcribes) the raw capture.
-        RecentSessions.add(context, Uri.fromFile(dest).toString(), defaultTitle(context, createdAt), createdAt)
+        after("listing it") { RecentSessions.add(context, Uri.fromFile(dest).toString(), defaultTitle(context, createdAt), createdAt) }
         // Reclaim raw WAVs of entries whose session file is already built (their player sources are
         // no longer in use — starting a new recording reset the UI session).
-        pruneWavs(context, excludeId = entry.id)
+        after("reclaiming older audio") { pruneWavs(context, excludeId = entry.id) }
         // Recorded / imported from a collection page: it joins that collection.
-        LibraryCollections.claim(context, entry.id)
+        after("its collection") { LibraryCollections.claim(context, entry.id) }
         entry
     }.onFailure { Log.w(TAG, "could not promote recording into library", it) }.getOrNull()
 

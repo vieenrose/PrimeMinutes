@@ -143,6 +143,16 @@ class Wave3RecoveryTest {
         assertEquals("below what was recorded since", listOf(later.id, e.id), SessionLibrary.list(ctx).map { it.id })
     }
 
+    /** Saved is saved: a home-screen list that cannot be written must not make the caller believe it was not. */
+    @Test fun aFailureAfterTheSaveDoesNotDenyTheEntry() {
+        val prefs = ctx.getSharedPreferences("primeminutes_recents", Context.MODE_PRIVATE)
+        prefs.edit().putInt("list", 1).commit()   // not the text it should be: reading it throws
+        try {
+            val e = SessionLibrary.promoteRecording(ctx, file("decoded_9.wav"), 60)
+            assertEquals(listOf(e?.id), SessionLibrary.list(ctx).map { it.id })
+        } finally { prefs.edit().clear().commit() }
+    }
+
     /** A recording saved as it stops keeps its save time, as before. */
     @Test fun aRecordingSavedAsItStopsIsListedAtItsSave() {
         val at = System.currentTimeMillis() - 3_600_000L
