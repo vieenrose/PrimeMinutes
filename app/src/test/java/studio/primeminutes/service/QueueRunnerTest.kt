@@ -368,4 +368,35 @@ class QueueRunnerTest {
         assertEquals(items.map { it.id }, read)
         assertTrue(ProcessingQueue.ids(ctx).isEmpty())
     }
+
+    /** The model takes seconds to let go of a stopped reading, which stays listed until then: a new run over the same
+     *  meeting waits for a reading of its own, not for the stopped one. */
+    @Test fun aDrainStartedWhileTheStoppedReadingUnwindsReadsTheMeeting() = runBlocking {
+        val item = capture(2.0)
+        ProcessingQueue.enqueue(ctx, listOf(item.id))
+        val host = host()
+        val stopped = host.reader.ReadTask(TranscriptionService.QUEUE_GEN, null, withTitle = true, entry = item)
+        host.reader.submitRead(stopped)
+        host.reader.readCurrent = stopped
+        host.reader.abortQueueRead()
+        val run = drain(host)
+        withTimeout(20_000) { while (run.isActive && host.reader.readTasks.size < 2) delay(10) }
+        assertTrue("the new run waits for its own reading", run.isActive)
+        synchronized(host.reader.readLock) { host.reader.readCurrent = null; host.reader.readTasks.remove(stopped) }
+        val w = worker(host)
+        withTimeout(20_000) { run.await() }
+        w.job.cancel()
+        assertEquals(listOf(item.id), w.read.toList())
+        assertTrue(ProcessingQueue.ids(ctx).isEmpty())
+    }
+
+    /** One reading per meeting while it is live. */
+    @Test fun aMeetingAlreadyWaitingToBeReadIsNotReadTwice() {
+        val item = capture(2.0)
+        val reader = host().reader
+        fun task() = reader.ReadTask(TranscriptionService.QUEUE_GEN, null, withTitle = true, entry = item)
+        val first = reader.submitRead(task())
+        org.junit.Assert.assertSame(first, reader.submitRead(task()))
+        assertEquals(listOf(first), reader.readTasks.toList())
+    }
 }

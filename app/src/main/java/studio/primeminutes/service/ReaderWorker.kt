@@ -162,7 +162,9 @@ internal class ReaderWorker(private val host: Host) {
 
     /** Queue [task] (a task for an entry already queued or being read is not read twice). */
     fun submitRead(task: ReadTask): ReadTask = synchronized(readLock) {
-        val queued = task.entry?.id?.let { id -> readTasks.firstOrNull { it.entry?.id == id } }
+        // An aborted reading stays listed until the model lets go (seconds): it is not this one. Taken for it,
+        // Resume right after Stop awaited a cancelled result and the queue ended without reading anything.
+        val queued = task.entry?.id?.let { id -> readTasks.firstOrNull { !it.aborted && it.entry?.id == id } }
         if (queued == null) { readTasks += task; publishTasks() }
         // Whether the task is new or already listed, the loop must be running: a listed task whose
         // loop had ended was returned here and awaited forever ("Process now" did nothing, the row
