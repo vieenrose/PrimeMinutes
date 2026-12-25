@@ -32,6 +32,14 @@ final class LocalizationBlacklistTests: XCTestCase {
         }
     }
 
+    /// A meeting that waits because of the battery says so in every language, in few enough words for its pill.
+    func testLowBatteryRowWording() throws {
+        for (lang, battery, paused) in [("en", "battery", "Paused"), ("zh-Hant", "電量", "暫停"), ("zh-Hans", "电量", "暂停")] {
+            let value = try XCTUnwrap(try strings(lang)[WaitingFor.battery.status])
+            XCTAssertTrue(value.contains(battery) && value.contains(paused) && value.count <= 20, "\(lang): \(value)")
+        }
+    }
+
     /// 「應用程序」 is Mainland wording: Taiwan says 「應用程式」.
     func testTaiwanWordingForApp() throws {
         for (key, value) in try strings("zh-Hant") { XCTAssertFalse(value.contains("應用程序"), "zh-Hant \(key): \(value)") }

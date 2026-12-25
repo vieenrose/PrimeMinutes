@@ -195,6 +195,16 @@ struct QueueHold {
     func showsDone(expired: Bool) -> Bool { !expired && !battery }
 }
 
+/// What a queued meeting waits for, as its row says it. Its models first: charging would not start it.
+enum WaitingFor: Equatable {
+    case models, battery, turn
+    /// `paused`: a low battery holds the queue (`QueueHold.battery`). `recording`: this one is still being recorded.
+    static func of(models: Bool, paused: Bool, recording: Bool) -> WaitingFor { models ? .models : paused && !recording ? .battery : .turn }
+    /// The row's text and its pill (shorter).
+    var status: String { switch self { case .models: "waiting_models"; case .battery: "waiting_battery"; case .turn: "cd_status_queued" } }
+    var pill: String { self == .models ? "pill_waiting_models" : status }
+}
+
 /// Waits for `work`, but not after a stop: nil then, and the task `work` runs in is cancelled. What must go on without the
 /// waiter (a download) runs in a task of its own.
 enum StopWait {

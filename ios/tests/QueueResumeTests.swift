@@ -284,6 +284,18 @@ import Foundation
         check(h.charged() && !h.charged(), "the charger starts the queue once")
         check(h.keptStatus == "status_stopped" && h.showsDone(expired: false), "charged")
     }
+    /// What a waiting meeting's row says.
+    static func waitingFor() {
+        var h = QueueHold()
+        func row(models: Bool = false, recording: Bool = false) -> WaitingFor { .of(models: models, paused: h.battery, recording: recording) }
+        check(row() == .turn && row().status == "cd_status_queued" && row().pill == "cd_status_queued", "queued")
+        h.batteryLow()
+        check(row() == .battery && row().status == "waiting_battery" && row().pill == "waiting_battery", "a low battery: the row says so")
+        check(row(models: true) == .models && row(models: true).pill == "pill_waiting_models", "no models: charging would not start it")
+        check(row(recording: true) == .turn, "the meeting being recorded is not paused")
+        _ = h.charged(); check(row() == .turn, "charged: queued again")
+        h.batteryLow(); h.opened(); check(row() == .turn, "a job runs: queued")
+    }
     /// iOS may take a window back before its work begins: the work never starts, and the task is completed at once, without
     /// the main actor. Later, the work is told. The handler is set before the work can complete the task.
     @MainActor static func windowExpiry() async {
@@ -580,6 +592,7 @@ import Foundation
         await stopDuringDownload()
         await joinedLate()
         queueHold()
+        waitingFor()
         await windowExpiry()
         continuedAsk()
         await releasedInFront()

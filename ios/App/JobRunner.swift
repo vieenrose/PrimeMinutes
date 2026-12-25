@@ -40,7 +40,7 @@ import os
     /// returns at once instead of letting the job finish and save.
     private var readerCancel: (() -> Void)?
     private let stops = QueueStops()
-    private(set) var hold = QueueHold()
+    @Published private(set) var hold = QueueHold()
     /// The queue is stopping because its window ended.
     var yielding: Bool { stops.windowOver }
     var cancelled: Bool { stops.cancelled }
