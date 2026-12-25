@@ -261,12 +261,11 @@ enum SpeechLoad<Engine> {
     }
 }
 
-/// The notes model's files, waited for or downloaded when missing. A stop starts neither, does not wait for
-/// their end, and wins over a failed download.
+/// The notes model's files, downloaded when missing (`fetch` joins a transfer under way: `SharedDownloads`). A stop does
+/// not start it nor wait for its end, and wins over a failed download.
 enum NotesDownload {
     case ready, stopped, failed(Error)
-    static func run(missing: () async -> Bool, stopped: @escaping () -> Bool, wait: @escaping () async -> Void, fetch: @escaping () async throws -> Void) async -> Self {
-        if await missing(), !stopped() { await StopWait.value(stopped: stopped, wait) }
+    static func run(missing: () async -> Bool, stopped: @escaping () -> Bool, fetch: @escaping () async throws -> Void) async -> Self {
         if await missing(), !stopped() {
             let failure = await StopWait.value(stopped: stopped) { () -> Error? in do { try await fetch(); return nil } catch { return error } }
             if let error = failure ?? nil { return stopped() ? .stopped : .failed(error) }

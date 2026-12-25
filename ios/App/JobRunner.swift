@@ -191,12 +191,12 @@ import os
             // RC2 is the only summarizer, from the 6 GB class (owner decision 2026-12-20, no smaller fallback): below it the
             // meeting is transcribed only — nothing is downloaded nor loaded, a no-op session stands in for the lane.
             let summarize = Prefs.summarizerSupported
-            // Wait for the prefetch only when it holds the reader files this run needs (not for a speech-model update).
-            // Then like Android: the notes model downloads on first use.
+            // Like Android: the notes model downloads on first use. The prefetch's transfer is joined, not waited for: this run
+            // shows its progress, and Cancel on the card leaves it running.
             switch await NotesDownload.run(missing: {
                 guard summarize, Dev.env["VOX_READER_DIR"] == nil else { return false }
                 return !(await self.downloads.store.isComplete(rm))
-            }, stopped: { StopFlag.on }, wait: { await self.downloads.awaitPrefetch(speechOnly: false) }, fetch: {
+            }, stopped: { StopFlag.on }, fetch: {
                 try await self.downloads.fetchForRun(rm)
             }) {
             case .ready: break

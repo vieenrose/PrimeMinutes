@@ -66,24 +66,24 @@ import Foundation
         if case .failed = await SpeechLoad<Int>.run(download: { false }, stopped: { false }, load: { loads += 1; return 7 }), loads == 0 {} else { check(false, "download failed") }
         if case .failed = await SpeechLoad<Int>.run(download: { true }, stopped: { false }, load: { nil }) {} else { check(false, "load failed") }
     }
-    /// The notes model: a stop starts neither the wait nor the download, and wins over a failed download.
+    /// The notes model: a stop does not start the download, and wins over a failed download.
     static func notesDownload() async {
         struct Failed: Error {}
-        /// Runs with a stop asked for at `stopAt` ("start", "wait", "fetch" or never); returns the steps taken and the outcome.
+        /// Runs with a stop asked for at `stopAt` ("start", "fetch" or never); returns the steps taken and the outcome.
         func run(_ stopAt: String, missing: Bool = true, fails: Bool = false) async -> String {
             var stop = stopAt == "start", here = !missing, steps: [String] = []
-            let r = await NotesDownload.run(missing: { !here }, stopped: { stop }, wait: { steps.append("wait"); if stopAt == "wait" { stop = true } },
+            let r = await NotesDownload.run(missing: { !here }, stopped: { stop },
                                             fetch: { steps.append("fetch"); if stopAt == "fetch" { stop = true }; if fails { throw Failed() }; here = true })
             switch r { case .ready: steps.append("ready"); case .stopped: steps.append("stopped"); case .failed: steps.append("failed") }
             return steps.joined(separator: " ")
         }
-        for (got, want) in [(await run("start"), "stopped"), (await run("wait"), "wait stopped"), (await run("fetch"), "wait fetch stopped"),
-                            (await run("fetch", fails: true), "wait fetch stopped"), (await run("never", fails: true), "wait fetch failed"),
-                            (await run("never"), "wait fetch ready"), (await run("never", missing: false), "ready"), (await run("start", missing: false), "stopped")] {
+        for (got, want) in [(await run("start"), "stopped"), (await run("fetch"), "fetch stopped"),
+                            (await run("fetch", fails: true), "fetch stopped"), (await run("never", fails: true), "fetch failed"),
+                            (await run("never"), "fetch ready"), (await run("never", missing: false), "ready"), (await run("start", missing: false), "stopped")] {
             check(got == want, "notes model: \(got), expected \(want)")
         }
         // The error and the stop come together: whichever is seen first, it is a stop.
-        for _ in 0..<200 { let got = await run("fetch", fails: true); check(got == "wait fetch stopped", "notes model, error with a stop: \(got)") }
+        for _ in 0..<200 { let got = await run("fetch", fails: true); check(got == "fetch stopped", "notes model, error with a stop: \(got)") }
     }
     /// A stop does not wait for the end of a download, which goes on: the next run joins it, and only a run that waits
     /// shows its progress.
@@ -119,7 +119,7 @@ import Foundation
         await until("speech: nobody waits any more, no progress is shown") { heard() == [] }
         stop = false
         func notes() -> Task<NotesDownload, Never> {
-            Task { await NotesDownload.run(missing: { x.ended == 0 }, stopped: { stop }, wait: {}, fetch: { try await join("m") }) }
+            Task { await NotesDownload.run(missing: { x.ended == 0 }, stopped: { stop }, fetch: { try await join("m") }) }
         }
         var n = notes()
         await until("the next run waits for the same download") { heard() == ["run"] }
@@ -132,14 +132,18 @@ import Foundation
         if case .ready = await n.value {} else { check(false, "the download that went on serves the next run") }
         check(x.starts == 1 && x.ended == 1 && !x.cancelled, "one transfer in all: \(x.starts) started")
         check(heard() == [], "over: nothing to show")
-        // A stop during the wait for the prefetch: the wait is left, no download starts.
-        stop = false; x.ended = 0; x.go = false
-        let prefetch = Task { for _ in 0..<600 where !x.go { try? await Task.sleep(nanoseconds: 5_000_000) }; x.ended += 1 }
-        Task { try? await Task.sleep(nanoseconds: 50_000_000); stop = true }
-        if case .stopped = await NotesDownload.run(missing: { true }, stopped: { stop }, wait: { await prefetch.value }, fetch: { check(false, "a download after the stop") }) {} else { check(false, "prefetch: stopped") }
-        check(x.ended == 0, "the stop does not wait for the prefetch")
+        // A run that needs what the prefetch fetches: it shows the progress, and Cancel on the card leaves it the transfer.
+        stop = false; x.starts = 0; x.ended = 0; x.go = false
+        let ahead = Task { try? await join("m", keep: false, as: "prefetch") }
+        await until("the prefetch downloads") { heard() == ["prefetch"] }
+        n = notes()
+        await until("the run shows the prefetch's progress") { heard() == ["prefetch", "run"] }
+        ahead.cancel(); await ahead.value
+        check(heard() == ["run"] && !x.cancelled, "cancelled on the card: the run keeps the transfer")
         x.go = true
-        // What waited is told, so that it starts nothing once the prefetch is over.
+        if case .ready = await n.value {} else { check(false, "the transfer of the prefetch serves the run") }
+        check(x.starts == 1 && x.ended == 1, "one transfer: \(x.starts)")
+        // What waited is told, so that it starts nothing afterwards.
         var told: Bool?
         stop = true; let gate = Task { try? await Task.sleep(nanoseconds: 300_000_000) }
         _ = await StopWait.value(stopped: { stop }) { await gate.value; told = Task.isCancelled }
