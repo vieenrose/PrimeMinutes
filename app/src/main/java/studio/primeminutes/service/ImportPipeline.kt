@@ -5,6 +5,7 @@ import studio.primeminutes.core.library.ProcessingQueue
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -277,6 +278,8 @@ internal class ImportPipeline(private val host: PipelineHost) {
             return null
         }
         engine.use {
+            // Stopped while the engine loaded (blocking code): Stop has moved the import into the library.
+            kotlin.coroutines.coroutineContext.ensureActive()
             // One streaming pass transcribes AND diarizes: every snapshot carries speaker tags.
             // Long silences are shortened before the engine (it would spend real time on them) and
             // the timestamps mapped back onto the original audio.

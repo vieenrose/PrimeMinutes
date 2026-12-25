@@ -396,6 +396,22 @@ class ImportPipelineTest {
         assertFalse("saved", offeredAfter(FakePipelineHost(ctx, scope, durationSec = 4.0)))
     }
 
+    /** Loading the engine is blocking code: a Stop during it has already moved the import into the library. */
+    @Test fun aStopWhileTheEngineLoadsDecodesNothing() = runBlocking {
+        val loading = java.util.concurrent.CountDownLatch(1); val loaded = java.util.concurrent.CountDownLatch(1)
+        val engine = ScriptedEngine()
+        val host = FakePipelineHost(ctx, scope, durationSec = 4.0, nextEngine = { loading.countDown(); loaded.await(); engine })
+        val p = ImportPipeline(host)
+        val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(importCopy(4.0)).toString()) }
+        loading.await()
+        p.inFlight.bankOnStop(); run.cancel(); loaded.countDown()
+        withTimeout(20_000) { run.join() }
+        assertTrue(engine.closed)
+        assertTrue("${host.decoded}", host.decoded.isEmpty())
+        assertTrue(SessionLibrary.list(ctx).single().sourceOnly)
+        assertEquals(emptyList<String>(), File(ctx.filesDir, "audio").list()?.toList().orEmpty())
+    }
+
     /** A file that is no audio leaves no meeting behind. */
     @Test fun anImportThatFailsToDecodeIsNotKept() = runBlocking {
         val host = FakePipelineHost(ctx, scope, durationSec = 0.0)
