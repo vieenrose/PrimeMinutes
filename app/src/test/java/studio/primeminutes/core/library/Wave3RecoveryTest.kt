@@ -143,6 +143,15 @@ class Wave3RecoveryTest {
         assertEquals("below what was recorded since", listOf(later.id, e.id), SessionLibrary.list(ctx).map { it.id })
     }
 
+    /** The clock was set back after the capture began: its file name is in the future, and no date of it is. */
+    @Test fun aRecoveredRecordingIsNeverDatedInTheFuture() {
+        val at = System.currentTimeMillis() + 3 * 3_600_000L
+        val e = SessionLibrary.promoteRecording(ctx, file("recording_$at.wav"), 60)!!
+        val now = System.currentTimeMillis()
+        assertTrue(e.createdAt <= now)
+        assertTrue("${e.captureStart}", e.captureStart!! in (now - 70_000)..(now - 60_000))
+    }
+
     /** Saved is saved: a home-screen list that cannot be written must not make the caller believe it was not. */
     @Test fun aFailureAfterTheSaveDoesNotDenyTheEntry() {
         val prefs = ctx.getSharedPreferences("primeminutes_recents", Context.MODE_PRIVATE)

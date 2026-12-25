@@ -159,8 +159,9 @@ object SessionLibrary {
         val now = System.currentTimeMillis()
         // A capture is named after its start (recording_<ms>.wav). Without a [captureStart] it was cut off by a kill
         // and is saved at a later launch: it is listed at the time it was recorded, not recovered.
-        val named = Regex("""^recording_(\d{12,})\.wav$""").find(wav.name)?.groupValues?.get(1)?.toLongOrNull()
-        val createdAt = named?.takeIf { captureStart == null && it < now } ?: now
+        // A start in the future (the clock was set back since) is no start: both dates then count from now.
+        val named = Regex("""^recording_(\d{12,})\.wav$""").find(wav.name)?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it < now }
+        val createdAt = named?.takeIf { captureStart == null } ?: now
         val base = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(createdAt))
         var dir = File(root(context), base)
         var n = 2
