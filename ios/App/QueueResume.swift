@@ -210,6 +210,8 @@ enum StopWait {
     }
     @MainActor private final class Transfer {
         var waiters: [UUID: (report: Report, end: CheckedContinuation<Void, Error>)] = [:], task: Task<Void, Never>?, dropped = false
+        /// How far it is and whether it is paused, told to whoever joins it: the next report may be a minute away.
+        var last: (done: Int64, total: Int64)?, paused = false
     }
     private var running: [String: Transfer] = [:]
     /// `keep`: the transfer goes on without this caller (a run that stops: cancelled, it loses what it has not handed over
@@ -219,13 +221,18 @@ enum StopWait {
         try Task.checkCancellation()
         let t = running[key] ?? start(key, work), me = UUID()
         try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { t.waiters[me] = (report, $0) }
+            try await withCheckedThrowingContinuation {
+                t.waiters[me] = (report, $0)
+                if let p = t.last { report.progress(p.done, p.total) }
+                if t.paused { report.paused(true) }   // last: a status line must end on it
+            }
         } onCancel: { Task { @MainActor in self.leave(t, me, keep) } }
     }
     private func start(_ key: String, _ work: @escaping @Sendable (Report) async throws -> Void) -> Transfer {
         let t = Transfer()
         running[key] = t
-        let all = Report(progress: { d, n in t.waiters.values.forEach { $0.report.progress(d, n) } }, paused: { p in t.waiters.values.forEach { $0.report.paused(p) } })
+        let all = Report(progress: { d, n in t.last = (d, n); t.paused = false; t.waiters.values.forEach { $0.report.progress(d, n) } },   // bytes come: not paused any more
+                         paused: { p in t.paused = p; t.waiters.values.forEach { $0.report.paused(p) } })
         t.task = Task {
             let end: Result<Void, Error>
             do { try await work(all); end = .success(()) } catch { end = .failure(error) }

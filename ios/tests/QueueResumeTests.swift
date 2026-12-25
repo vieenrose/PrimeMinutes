@@ -178,6 +178,35 @@ import Foundation
         x.go = true; await next.value
         check(ends == ["run": "cancelled", "prefetch": "cancelled", "next": "done"], "\(ends)")
     }
+    /// Who joins a transfer under way is told at once where it stands: how far it is, and that it is paused.
+    @MainActor static func joinedLate() async {
+        let runs = SharedDownloads()
+        var all: SharedDownloads.Report?, end: CheckedContinuation<Void, Never>?, told: [String: [String]] = [:]
+        func join(_ who: String) -> Task<Void, Never> {
+            Task { try? await runs.join("m", keep: true, .init(progress: { d, n in told[who, default: []].append("\(d)/\(n)") }, paused: { told[who, default: []].append($0 ? "paused" : "goes on") })) { report in
+                await withCheckedContinuation { c in Task { @MainActor in all = report; end = c } }
+            } }
+        }
+        func settle() async { for _ in 0..<600 where end == nil { try? await Task.sleep(nanoseconds: 5_000_000) }; for _ in 0..<200 { await Task.yield() } }
+        let a = join("a"); await settle()
+        check(told["a"] == nil, "nothing has happened yet: \(told)")
+        all?.progress(3, 10)
+        let b = join("b"); await settle()
+        check(told["b"] == ["3/10"], "how far it is: \(told)")
+        all?.paused(true)
+        let c = join("c"); await settle()
+        check(told["c"] == ["3/10", "paused"], "and that it is paused: \(told)")
+        all?.progress(4, 10)
+        let d = join("d"); await settle()
+        check(told["d"] == ["4/10"], "it goes on: not paused any more: \(told)")
+        check(told["a"] == ["3/10", "paused", "4/10"], "told once each: \(told)")
+        end?.resume(); end = nil
+        for t in [a, b, c, d] { await t.value }
+        // The next transfer of the same model starts from nothing.
+        let e = join("e"); await settle()
+        check(told["e"] == nil, "what the one before had reached is not told: \(told)")
+        end?.resume(); await e.value
+    }
     /// What holds the queue back between two passes.
     @MainActor static func queueHold() {
         var h = QueueHold()
@@ -496,6 +525,7 @@ import Foundation
         await speechLoad()
         await notesDownload()
         await stopDuringDownload()
+        await joinedLate()
         queueHold()
         await windowExpiry()
         continuedAsk()
