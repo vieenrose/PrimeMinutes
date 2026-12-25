@@ -386,7 +386,11 @@ internal class ReaderWorker(
             targetReplyChars = model.card.onePass?.minReplyChars(totalChars) ?: 750,
         )
         /** To the screen, unless the reading was stopped: the model may take seconds to let go. */
-        fun say(e: TranscriptEvent) { if (!task.aborted && !task.preempted) TranscriptionService.events.tryEmit(task.gen to e) }
+        fun say(e: TranscriptEvent) {
+            // The bar only ever goes up: while a file is still transcribed it is the transcription's to move.
+            if (e is TranscriptEvent.Progress && !task.final.isCompleted) return
+            if (!task.aborted && !task.preempted) TranscriptionService.events.tryEmit(task.gen to e)
+        }
         say(TranscriptEvent.Progress(allocator.onModelWarm(1f)))
         val isEink = studio.primeminutes.core.config.ThemeStore.load(ctx) == studio.primeminutes.core.config.ThemeMode.EINK
         // Script of the generated text: the user's setting, or Simplified for a zh-CN transcript (issue #11).
@@ -642,7 +646,11 @@ internal class ReaderWorker(
             try {
                 models.ensureLlmModel(spec) { frac -> host.reportDownload(gen, "llm", R.string.svc_summarization_model_pct, frac) }
                 studio.primeminutes.core.models.ModelPrefetch.dismissError()   // an earlier failure is behind us
-            } finally { host.dlEnd("llm"); host.downloadsDone(gen) }
+            } finally {
+                host.dlEnd("llm"); host.downloadsDone(gen)
+                // The download took the bar to its end: give it back to the work under way.
+                TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(0f, reset = true))
+            }
         }
         prepareWeights(spec, models)
         // The chosen model now loads: a model it replaced (still on the phone during a migration) can go.

@@ -122,4 +122,19 @@ class ReaderWorkerStopTest {
         assertTrue(r.exceptionOrNull() is kotlinx.coroutines.CancellationException)
         assertEquals(false, ran)
     }
+
+    /** The reader loads beside the transcription: its share of the bar only starts once the transcript is complete. */
+    @Test fun theReaderDoesNotMoveTheBarWhileTheFileIsStillTranscribed() {
+        val gen = 7003
+        val seen = eventsOf(gen)
+        val w = worker(Llm())
+        val task = w.ReadTask(gen, null, true, fromRecording = false)
+        val read = scope.launch { w.readOnce(task) }
+        w.feedLive(task, TranscriptEvent.UtteranceSnapshot(talk, stable = 3))
+        until("the reader listens") { seen.toList().any { it is TranscriptEvent.Agent && it.event is AgentEvent.Fed } }
+        assertEquals(emptyList<TranscriptEvent>(), seen.toList().filterIsInstance<TranscriptEvent.Progress>())
+        task.complete(talk)
+        until("the reading ends") { read.isCompleted }
+        until("the bar ends") { seen.toList().filterIsInstance<TranscriptEvent.Progress>().any { it.fraction >= 0.99f } }
+    }
 }
