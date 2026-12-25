@@ -140,6 +140,8 @@ internal class ReaderWorker(
         @Volatile var aborted = false
         /** Small devices: a recording started — stop now, read again from the start later. */
         @Volatile var preempted = false
+        /** Nothing more is said of it, though the model may take seconds to let go. */
+        val stopped get() = aborted || preempted
 
         /** Hand over the whole transcript at once (post-hoc reading). */
         fun complete(utterances: List<TranscriptEvent.Utterance>) {
@@ -274,11 +276,11 @@ internal class ReaderWorker(
     }
 
     /** Load (downloading first if needed) the reader model. */
-    private suspend fun loadReaderModel(threads: Int): ReaderModel {
+    private suspend fun loadReaderModel(task: ReadTask, threads: Int): ReaderModel {
         val models = ModelManager(ctx)
         val spec = models.readerSpec(TranscriptionConfig.Holder.config.llmModelId)
         testLlm?.let { return ReaderModel(spec.id, it, spec.card, spec.maxCtx, threads, {}, {}, {}) }
-        ensureLlm(spec, models)
+        ensureLlm(task, spec, models)
         return openReaderModel(spec, models, threads)
     }
 
@@ -332,7 +334,7 @@ internal class ReaderWorker(
         val threads = llmThreads()
         readModel?.takeIf { it.specId != wanted || it.threads != threads }?.let { it.close(); readModel = null }
         Log.i("primeminutes-reader", "reader model: wanted=$wanted loaded=${readModel?.specId}")
-        val model = readModel ?: loadReaderModel(threads).also { readModel = it }
+        val model = readModel ?: loadReaderModel(task, threads).also { readModel = it }
         model.resume()
         // Stopped while the model loaded: [resume] just lifted the cancel that would have ended this reading.
         if (task.aborted || task.preempted) throw CancellationException("reading stopped")
@@ -389,8 +391,10 @@ internal class ReaderWorker(
         fun say(e: TranscriptEvent) {
             // The bar only ever goes up: while a file is still transcribed it is the transcription's to move.
             if (e is TranscriptEvent.Progress && !task.final.isCompleted) return
-            if (!task.aborted && !task.preempted) TranscriptionService.events.tryEmit(task.gen to e)
+            if (!task.stopped) TranscriptionService.events.tryEmit(task.gen to e)
         }
+        /** [say], for what the whole service hears. */
+        suspend fun tell(e: TranscriptEvent) { if (!task.stopped) host.emitEvent(e) }
         say(TranscriptEvent.Progress(allocator.onModelWarm(1f)))
         val isEink = studio.primeminutes.core.config.ThemeStore.load(ctx) == studio.primeminutes.core.config.ThemeMode.EINK
         // Script of the generated text: the user's setting, or Simplified for a zh-CN transcript (issue #11).
@@ -482,8 +486,8 @@ internal class ReaderWorker(
                 if (task.aborted || task.preempted) throw CancellationException("reading stopped")
                 if (!studio.primeminutes.core.library.SpeechCheck.hasSpeech(fin.map { it.text })) return SummaryResult(null, null)
             }
-            host.updateNotification(ctx.getString(R.string.svc_summarizing))
-            host.emitEvent(TranscriptEvent.Status(ctx.getString(R.string.svc_summarizing)))
+            if (!task.stopped) host.updateNotification(ctx.getString(R.string.svc_summarizing))
+            tell(TranscriptEvent.Status(ctx.getString(R.string.svc_summarizing)))
             say(TranscriptEvent.PhaseChanged(SummaryPhase.PREFILLING))
             say(TranscriptEvent.Progress(allocator.onPrefillProgress(1, 1)))
             val t0 = android.os.SystemClock.elapsedRealtime()
@@ -505,10 +509,10 @@ internal class ReaderWorker(
                 polishTw(convFn(ZhTidy.title(it, res.minutes.orEmpty())))
             }
             title?.let {
-                host.emitEvent(TranscriptEvent.TitleReady(it))
-                host.emitEvent(TranscriptEvent.Title(it))
+                tell(TranscriptEvent.TitleReady(it))
+                tell(TranscriptEvent.Title(it))
             }
-            host.emitEvent(
+            tell(
                 TranscriptEvent.SummaryComplete(
                     summary = minutes,
                     elapsedMs = elapsedMs,
@@ -518,7 +522,7 @@ internal class ReaderWorker(
             )
             say(TranscriptEvent.PhaseChanged(SummaryPhase.DONE, partIndex = res.parts, totalPartsEst = res.parts))
             say(TranscriptEvent.Progress(allocator.onDone()))
-            TranscriptionService.events.emit(task.gen to TranscriptEvent.Agent(AgentEvent.State(AgentState.DONE)))
+            if (!task.stopped) TranscriptionService.events.emit(task.gen to TranscriptEvent.Agent(AgentEvent.State(AgentState.DONE)))
             return SummaryResult(title, minutes)
         } finally {
             lane.close()
@@ -638,7 +642,7 @@ internal class ReaderWorker(
     }
 
     /** Download the reader model if needed (progress → notification/UI, tagged with the run gen). */
-    private suspend fun ensureLlm(spec: LlmSpec, models: ModelManager) {
+    private suspend fun ensureLlm(task: ReadTask, spec: LlmSpec, models: ModelManager) {
         if (!models.llmReady(spec)) {
             host.emitDownloadStatus(ctx.getString(R.string.svc_downloading_named, spec.displayName))
             val gen = currentGen()
@@ -649,7 +653,7 @@ internal class ReaderWorker(
             } finally {
                 host.dlEnd("llm"); host.downloadsDone(gen)
                 // The download took the bar to its end: give it back to the work under way.
-                TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(0f, reset = true))
+                if (!task.stopped) TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(0f, reset = true))
             }
         }
         prepareWeights(spec, models)
