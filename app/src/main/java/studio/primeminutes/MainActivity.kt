@@ -187,6 +187,10 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -357,12 +361,30 @@ class MainActivity : ComponentActivity() {
         studio.primeminutes.core.hw.MemoryPressure.onTrim(level)
     }
 
+    /** Keeps the screen on, dimmed, while a meeting is processed on the charger. */
+    private val screenHold by lazy { studio.primeminutes.ui.ProcessingScreenHold(window, now = android.os.SystemClock::uptimeMillis) }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        screenHold.touched()
+    }
+
+    private fun holdScreenWhileProcessing() = lifecycleScope.launch {
+        repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            screenHold.touched()   // back in front: the delay before dimming starts now
+            studio.primeminutes.service.RunRegistry.jobs.map { it.processing }.distinctUntilChanged().collectLatest { processing ->
+                if (processing) screenHold.run { studio.primeminutes.core.power.PowerPolicy.read(applicationContext) }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Edge to edge on every API level (Android 15+ forces it anyway with targetSdk 35): the
         // screens draw behind transparent bars and pad themselves with the window insets. The bar
         // icon colours follow the app theme (PrimeMinutesTheme), not the system dark mode.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        holdScreenWhileProcessing()
         // First launch (and after an update / on a new SoC): measure how many threads this phone scales to.
         if (!studio.primeminutes.service.RunRegistry.pipelineActive) lifecycleScope.launch {
             runCatching { studio.primeminutes.core.hw.BackendBench.settleCrash(applicationContext, studio.primeminutes.core.hw.HwInfo.benchKey(applicationContext)) }

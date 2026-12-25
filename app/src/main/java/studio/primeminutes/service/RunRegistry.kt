@@ -76,6 +76,16 @@ object RunRegistry {
         /** The engines are taken (Ask refuses, the library indexer waits). */
         val busy: Boolean get() = recordingJobActive || pipelineActive || readerActive
 
+        /** A recording is being made: from its start command until its microphone is closed after a stop.
+         *  A recording's job that went on with the queue ([queueResumed]) records nothing any more. */
+        private val capturing: Boolean
+            get() = recordingActive || recordingJobActive && captureStop == null && !queueDraining
+
+        /** A meeting is being transcribed or summarized, and none is being recorded. A queue drain
+         *  between two items (it may be waiting for a model download) processes nothing. */
+        val processing: Boolean
+            get() = !capturing && (readerActive || pipelineActive && (!queueDraining || queueItemId != null))
+
         /** Session generations (the UI's own runs, not the queue) that still have work going on:
          *  the pipeline job's, and every reading the worker holds. */
         val activeSessionGens: Set<Int>
