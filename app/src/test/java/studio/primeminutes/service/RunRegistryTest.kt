@@ -61,8 +61,10 @@ class RunRegistryTest {
     @Test fun teardownClearsEveryPipelineFlag() {
         RunRegistry.runStarting(recording = false, queue = true)
         RunRegistry.pipelineStarted(RunRegistry.Run(RunRegistry.Kind.QUEUE, gen = TranscriptionService.QUEUE_GEN))
+        RunRegistry.queueItem("a")
         RunRegistry.pipelineEnded()
         val j = RunRegistry.jobs.value
+        assertNull(j.queueItemId)
         assertFalse(j.pipelineActive || j.recordingJobActive || j.queueDraining)
         assertNull(j.pipeline)
         assertFalse(RunRegistry.busy)
