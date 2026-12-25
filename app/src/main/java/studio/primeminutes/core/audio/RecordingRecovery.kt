@@ -2,6 +2,7 @@ package studio.primeminutes.core.audio
 
 import android.content.Context
 import android.util.Log
+import studio.primeminutes.core.library.Bookmarks
 import studio.primeminutes.core.library.ProcessingQueue
 import studio.primeminutes.core.library.SessionLibrary
 import java.io.File
@@ -62,7 +63,7 @@ object RecordingRecovery {
         val minBytes = WavIo.HEADER + WavIo.SAMPLE_RATE * 2L
         if (wav == null || !wav.exists() || wav.length() < minBytes) {
             clear(context)
-            wav?.let { runCatching { it.delete() } }
+            wav?.let { runCatching { it.delete(); Bookmarks.sidecar(it).delete() } }
             return null
         }
         val samples = (wav.length() - WavIo.HEADER) / 2

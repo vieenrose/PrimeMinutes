@@ -96,6 +96,13 @@ class Wave3RecoveryTest {
         ProcessingQueue.clear(ctx)
     }
 
+    @Test fun aCaptureTooShortToRecoverLeavesNoMarksBehind() {
+        val wav = interrupted(0.5)
+        assertEquals(null, RecordingRecovery.pending(ctx))
+        assertFalse(wav.exists())
+        assertFalse(Bookmarks.sidecar(wav).exists())
+    }
+
     @Test fun aFullDiskLeavesAnImportWhereItWas() {
         val src = file("shared_1")
         SessionLibrary.beforeMeta = { throw java.io.IOException("No space left on device") }
