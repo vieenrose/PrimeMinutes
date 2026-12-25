@@ -145,6 +145,12 @@ object ImportRecovery {
     fun keptPath(context: Context): String? =
         runCatching { marker(context).takeIf { it.exists() }?.readLines()?.firstOrNull()?.trim() }.getOrNull()
 
+    /** The name [copy] was shared with, or null when the marker names another import. */
+    fun nameOf(context: Context, copy: File): String? = runCatching {
+        marker(context).takeIf { it.exists() }?.readLines()
+            ?.takeIf { it.firstOrNull()?.trim() == copy.absolutePath }?.getOrNull(1)?.trim()?.ifEmpty { null }
+    }.getOrNull()
+
     /** An import a kill interrupted: its copy and display name; null (marker cleared) otherwise. */
     fun pending(context: Context): Pair<File, String>? {
         val lines = runCatching { marker(context).takeIf { it.exists() }?.readLines() }.getOrNull() ?: return null

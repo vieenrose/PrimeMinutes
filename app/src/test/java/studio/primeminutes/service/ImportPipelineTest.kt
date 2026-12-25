@@ -328,6 +328,7 @@ class ImportPipelineTest {
         val e = SessionLibrary.list(ctx).single()
         assertTrue(e.sourceOnly)
         assertEquals(12, e.durationSec)
+        assertEquals("listed under the name it was shared with", "talk.m4a", e.title)
         val kept = SessionLibrary.importSource(e)!!
         assertEquals(bytes, kept.length())
         assertEquals("the screen gets a file that exists", Uri.fromFile(kept).toString(),

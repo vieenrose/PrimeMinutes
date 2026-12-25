@@ -19,6 +19,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import studio.primeminutes.core.audio.ImportRecovery
 import studio.primeminutes.core.audio.Mp4Tags
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.session.PrimeMinutesSession
@@ -145,6 +146,26 @@ class EditJournalTest {
         assertEquals(listOf("rerun"), texts(PrimeMinutesSession.peek(e.sessionFile)))
         SessionLibrary.saveEdits(ctx, e.id, content("edit after the rerun"))
         assertEquals(listOf("edit after the rerun"), texts(PrimeMinutesSession.peek(e.sessionFile)))
+    }
+
+    /** The file's name lists the import; the generated title replaces it, a name the user gave stays. */
+    @Test fun theNameOfASharedFileGivesWayToTheGeneratedTitleOnly() = runBlocking {
+        val built = entry(content("a")).sessionFile
+        fun shared(n: String): SessionLibrary.Entry {
+            val copy = File(ctx.filesDir, n).apply { writeText("x") }
+            ImportRecovery.markStarted(ctx, copy, "talk.m4a")
+            return SessionLibrary.promoteImport(ctx, copy, null)!!.also { built.copyTo(it.sessionFile) }
+        }
+        suspend fun processed(e: SessionLibrary.Entry, title: String?) =
+            SessionLibrary.attachResults(ctx, e, listOf(utt(0, "hello")), emptyMap(), "s", null, title, null, "asr", "nemo", "llm",
+                audio = Uri.fromFile(e.sessionFile))!!.title
+        val (a, b, c) = listOf(shared("s1"), shared("s2"), shared("s3"))
+        for (e in listOf(a, b, c)) assertEquals("talk.m4a", SessionLibrary.byId(ctx, e.id)!!.title)
+        assertEquals("Generated", processed(a, "Generated"))
+        assertEquals("no summary on this phone", "talk.m4a", processed(b, null))
+        SessionLibrary.rename(ctx, c.dir, "Mine")
+        assertEquals("Mine", processed(c, "Generated"))
+        assertEquals("Generated", SessionLibrary.byId(ctx, a.id)!!.title)
     }
 
     @Test fun concurrentEditsAndFoldsEndOnTheLastEdit() = runBlocking {

@@ -392,7 +392,7 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
 
     /** A downloaded podcast / YouTube item: process its kept source, into the item itself (ImportPipeline). */
     fun processDownloaded(e: SessionLibrary.Entry) =
-        launchAudio(Uri.fromFile(File(e.dir, SessionLibrary.IMPORT_SOURCE)), e.title)
+        launchAudio(Uri.fromFile(File(e.dir, SessionLibrary.IMPORT_SOURCE)), e.title.takeUnless { e.fileTitle })
 
     fun watchQueueItem(e: SessionLibrary.Entry) {
         // Summary pass: the ASR pass finished earlier, so its live buffer is empty — show the
