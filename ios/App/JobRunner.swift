@@ -59,7 +59,10 @@ import os
     /// Back on power, it starts again only where the app keeps running: in the background, in the window it asked for.
     func powerChanged() {
         if Power.mustPause { if activeJob != nil && liveJob == nil { batteryPause(); stops.batteryStop(); StopFlag.on = true; readerCancel?() } }
-        else if hold.charged(), ModelsReadyRun.shared.mayDrain { startByItself() }
+        else if hold.charged() {
+            screen.status = QueueHold.charged(status: screen.status, battery: L("queue_paused_battery"))
+            if ModelsReadyRun.shared.mayDrain { startByItself() }
+        }
     }
     func resume(_ j: Job) { guard j.corrupt != true else { return }; parked.remove(j.id); failed[j.id] = nil; startQueue() }
     /// The queue bar's "Process all": stopped (parked) jobs are released, then the queue drains (no relaunch needed).

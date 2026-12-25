@@ -1207,7 +1207,8 @@ struct LibraryFooter: View {
     }
     private var subtitle: String {
         if m.runner.activeJob != nil { return m.screen.status }
-        return L(!plan.unpark.isEmpty ? "queue_bar_paused_hint" : m.runner.hold.battery ? "queue_paused_battery" : "cd_status_queued")
+        let p = plan
+        return L(!p.unpark.isEmpty ? "queue_bar_paused_hint" : WaitingFor.strip(m.runner.waiting.filter { p.run.contains($0.id) }.map(m.waitingFor)))
     }
     private var pausedPercent: Int? {
         m.runner.waiting.lazy.filter { plan.unpark.contains($0.id) }.compactMap { m.runner.reached[$0.id.uuidString] }.first

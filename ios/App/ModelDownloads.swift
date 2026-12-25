@@ -296,7 +296,7 @@ import Network
             let store = self.store, blocked = await self.pending.blocking > 0
             try await withTaskCancellationHandler {
                 try await DownloadResumer.shared.run(name, onPause: all.paused) {
-                    try await store.download(m) { d, t in Task { @MainActor in all.progress(d, t) } }
+                    try await TransferAttempt.run(all.progress) { try await store.download(m, progress: $0) }
                 }
             } onCancel: { Task { @MainActor in DownloadResumer.shared.kick() } }   // paused, it wakes up to see the cancel
             // The last file a waiting meeting needed.

@@ -59,7 +59,7 @@ import Foundation
     }
     /// Models landed while the queue stops for an expired window: what to do is asked once it has stopped, not before.
     @MainActor static func askedOnceStopped() async {
-        func state(_ b: Bench) -> ModelsReadyPlan.Step { ModelsReadyPlan.step(.init(inBackground: !b.appState.front, work: b.queue.contains { !b.parked.contains($0) }, recording: b.log.contains("recording"))) }
+        func state(_ b: Bench) -> ModelsReadyPlan.Step { ModelsReadyPlan.step(.init(inBackground: !b.appState.front, work: b.queue.contains { !b.parked.contains($0) }, recording: b.log.contains("recording"), windowOpen: !b.windows.isEmpty)) }
         for pace in paces {
             // The last meeting is saved while its window ends.
             var asked = 0
@@ -80,6 +80,19 @@ import Foundation
             for _ in 0..<100_000 where c.active == nil { await Task.yield() }
             step = await ModelsReadyPlan.settled(c) { c.asked += 1; if c.asked == 1 { await c.expire("p") }; return state(c) }
             check(c.asked == 2 && !c.yielding && !c.gate.running, "expired meanwhile: asked again once the queue has stopped (\(c.asked)), pace \(pace)")
+            check(step == .attempt, "the window that expired is no longer open: \(step), pace \(pace)")
+            // The same with a continued task, and with a window still open.
+            for (other, want) in [(false, ModelsReadyPlan.Step.attempt), (true, .leave)] {
+                let e = Bench(.running, .background, pace: pace) { b in for _ in 0..<100_000 where !b.yielding { await Task.yield() } }
+                e.drain(); e.follow("c")
+                for _ in 0..<100_000 where e.active == nil || e.windows.isEmpty { await Task.yield() }
+                e.followers["c"]?.cancel(); e.expiredAt["c"] = e.runs
+                for _ in 0..<100_000 where !e.yielding { await Task.yield() }
+                if other { e.process("q") }
+                for _ in 0..<100_000 where other && e.windows.isEmpty { await Task.yield() }
+                step = await ModelsReadyPlan.settled(e) { state(e) }
+                check(step == want, "a continued task expired, another window open: \(other): \(step), pace \(pace)")
+            }
             // Nothing is stopping: asked at once.
             let d = Bench(.running, .background, pace: pace) { _ in }
             step = await ModelsReadyPlan.settled(d) { state(d) }
@@ -250,13 +263,27 @@ import Foundation
         all?.progress(4, 10)
         let d = join("d"); await settle()
         check(told["d"] == ["4/10"], "it goes on: not paused any more: \(told)")
-        check(told["a"] == ["3/10", "paused", "4/10"], "told once each: \(told)")
+        all?.progress(5, 10)
+        check(told["a"] == ["3/10", "paused", "goes on", "4/10", "5/10"], "told once each: \(told)")
         end?.resume(); end = nil
         for t in [a, b, c, d] { await t.value }
         // The next transfer of the same model starts from nothing.
         let e = join("e"); await settle()
         check(told["e"] == nil, "what the one before had reached is not told: \(told)")
         end?.resume(); await e.value
+    }
+    /// A report of an attempt that has failed does not come after the pause; the next attempt is heard.
+    @MainActor static func lateProgress() async {
+        var told: [String] = [], late: (@Sendable (Int64, Int64) -> Void)?
+        func settle() async { for _ in 0..<200 { await Task.yield() } }
+        func attempt(_ work: (@escaping @Sendable (Int64, Int64) -> Void) async throws -> Void) async {
+            do { try await TransferAttempt.run({ d, n in told.append("\(d)/\(n)") }, work) } catch { told.append("paused") }
+        }
+        await attempt { p in p(3, 10); await settle(); late = p; throw CancellationError() }
+        late?(4, 10); await settle()
+        check(told == ["3/10", "paused"], "nothing after the pause: \(told)")
+        await attempt { p in p(5, 10); await settle() }
+        check(told == ["3/10", "paused", "5/10"], "the next attempt is heard: \(told)")
     }
     /// What holds the queue back between two passes.
     @MainActor static func queueHold() {
@@ -282,6 +309,7 @@ import Foundation
         check(h.keptStatus == "queue_paused_battery", "the job the battery stopped says so")
         check(!h.showsDone(expired: false), "paused by the battery: not 100 %")
         check(h.charged() && !h.charged(), "the charger starts the queue once")
+        check(QueueHold.charged(status: "low", battery: "low") == "" && QueueHold.charged(status: "other", battery: "low") == "other", "charged: only the battery's text goes")
         check(h.keptStatus == "status_stopped" && h.showsDone(expired: false), "charged")
     }
     /// What a waiting meeting's row says.
@@ -293,6 +321,8 @@ import Foundation
         check(row() == .battery && row().status == "waiting_battery" && row().pill == "waiting_battery", "a low battery: the row says so")
         check(row(models: true) == .models && row(models: true).pill == "pill_waiting_models", "no models: charging would not start it")
         check(row(recording: true) == .turn, "the meeting being recorded is not paused")
+        check(WaitingFor.strip([row(models: true), row()]) == "queue_paused_battery", "the strip: one of them waits for the charger")
+        check(WaitingFor.strip([row(models: true), row(recording: true)]) == "cd_status_queued" && WaitingFor.strip([]) == "cd_status_queued", "the strip: none of them does")
         _ = h.charged(); check(row() == .turn, "charged: queued again")
         h.batteryLow(); h.opened(); check(row() == .turn, "a job runs: queued")
     }
@@ -591,6 +621,7 @@ import Foundation
         await notesDownload()
         await stopDuringDownload()
         await joinedLate()
+        await lateProgress()
         queueHold()
         waitingFor()
         await windowExpiry()

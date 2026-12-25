@@ -182,6 +182,9 @@ struct QueueHold {
     mutating func batteryLow() { battery = true }
     /// True when the low battery had paused the queue.
     mutating func charged() -> Bool { defer { battery = false }; return battery }
+    /// The status line once charged: the battery's text goes, even when nothing starts to write another (a Cancel holds the
+    /// queue, or its last meeting was removed).
+    static func charged(status: String, battery: String) -> String { status == battery ? "" : status }
     /// A job opens: whatever the battery had paused is over, even if no charger was reported.
     mutating func opened() { battery = false }
     mutating func cancel() { cancelled = true }
@@ -203,6 +206,8 @@ enum WaitingFor: Equatable {
     /// The row's text and its pill (shorter).
     var status: String { switch self { case .models: "waiting_models"; case .battery: "waiting_battery"; case .turn: "cd_status_queued" } }
     var pill: String { self == .models ? "pill_waiting_models" : status }
+    /// The queue strip's text, for the meetings it would process: paused only when the charger would start one of them.
+    static func strip(_ rows: [WaitingFor]) -> String { rows.contains(.battery) ? "queue_paused_battery" : "cd_status_queued" }
 }
 
 /// Waits for `work`, but not after a stop: nil then, and the task `work` runs in is cancelled. What must go on without the
@@ -257,7 +262,11 @@ enum StopWait {
     private func start(_ key: String, _ work: @escaping @Sendable (Report) async throws -> Void) -> Transfer {
         let t = Transfer()
         running[key] = t
-        let all = Report(progress: { d, n in t.last = (d, n); t.paused = false; t.waiters.values.forEach { $0.report.progress(d, n) } },   // bytes come: not paused any more
+        let all = Report(progress: { d, n in
+            t.last = (d, n)
+            if t.paused { t.paused = false; t.waiters.values.forEach { $0.report.paused(false) } }   // bytes come: it goes on
+            t.waiters.values.forEach { $0.report.progress(d, n) }
+        },
                          paused: { p in t.paused = p; t.waiters.values.forEach { $0.report.paused(p) } })
         t.task = Task {
             let end: Result<Void, Error>
@@ -272,6 +281,18 @@ enum StopWait {
         guard let w = t.waiters.removeValue(forKey: who) else { return }   // it ended first
         if !keep, t.waiters.isEmpty { t.dropped = true; t.task?.cancel() }
         w.end.resume(throwing: CancellationError())
+    }
+}
+
+/// One attempt at a transfer (`DownloadResumer` makes several). Its progress comes from another thread, each report in a task
+/// of its own: one that lands once the attempt has failed is dropped, as it would hide the pause told meanwhile.
+enum TransferAttempt {
+    @MainActor private final class Life { var over = false; nonisolated init() {} }
+    static func run(_ told: @escaping @MainActor @Sendable (Int64, Int64) -> Void,
+                    _ work: (@escaping @Sendable (Int64, Int64) -> Void) async throws -> Void) async throws {
+        let life = Life()
+        do { try await work { d, n in Task { @MainActor in if !life.over { told(d, n) } } } }
+        catch { await MainActor.run { life.over = true }; throw error }
     }
 }
 
