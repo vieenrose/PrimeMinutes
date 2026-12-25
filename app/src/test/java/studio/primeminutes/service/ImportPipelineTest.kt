@@ -314,6 +314,63 @@ class ImportPipelineTest {
         assertNull(SessionLibrary.importSource(done))
     }
 
+    /** An import of 12 s, [end]ed before its first second is decoded: kept as a meeting to process, its file whole. */
+    private fun anImportEndedAtOnce(end: suspend (ImportPipeline, kotlinx.coroutines.Deferred<*>) -> Unit) = runBlocking {
+        val host = FakePipelineHost(ctx, scope, durationSec = 12.0)
+        host.decodeDelayMs = 400
+        val p = ImportPipeline(host)
+        val src = importCopy(12.0)
+        val bytes = src.length()
+        studio.primeminutes.core.audio.ImportRecovery.markStarted(ctx, src, "talk.m4a")
+        val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(src).toString()) }
+        withTimeout(20_000) { while (host.decoded.isEmpty()) delay(5) }
+        end(p, run)
+        val e = SessionLibrary.list(ctx).single()
+        assertTrue(e.sourceOnly)
+        assertEquals(12, e.durationSec)
+        val kept = SessionLibrary.importSource(e)!!
+        assertEquals(bytes, kept.length())
+        assertEquals("the screen gets a file that exists", Uri.fromFile(kept).toString(),
+            host.of<TranscriptEvent.RecordingSaved>().map { it.uri }.distinct().single())
+        assertEquals("left to put back in the queue if a new import took its place", e.id, p.unfinished?.id)
+        assertEquals("nothing left behind", emptyList<String>(), File(ctx.filesDir, "audio").list()?.toList().orEmpty())
+        // Processed by hand, it stays the same meeting.
+        val host2 = FakePipelineHost(ctx, scope, durationSec = 12.0)
+        val run2 = scope.async(RunGen(4)) { ImportPipeline(host2).run(Uri.fromFile(kept).toString()) }
+        withTimeout(20_000) { while (host2.reader.readTasks.firstOrNull()?.final?.isCompleted != true) delay(20) }
+        host2.reader.readTasks.single().result.complete(ReaderWorker.SummaryResult("T", "S"))
+        withTimeout(20_000) { run2.await() }!!
+        assertEquals(e.id, SessionLibrary.list(ctx).single().id)
+        assertTrue(e.wavFile.exists())
+    }
+    @Test fun anImportStoppedInItsFirstSecondIsKept() = anImportEndedAtOnce { p, run -> p.inFlight.bankOnStop(); run.cancelAndJoin() }
+    @Test fun anImportReplacedInItsFirstSecondIsKept() = anImportEndedAtOnce { _, run -> run.cancelAndJoin() }
+
+    /** No room for a library entry: the shared copy stays, and the next launch offers it again. */
+    @Test fun anImportStoppedAtOnceThatTheLibraryCannotTakeIsStillOffered() = runBlocking {
+        val host = FakePipelineHost(ctx, scope, durationSec = 12.0)
+        host.decodeDelayMs = 400
+        val p = ImportPipeline(host)
+        val src = importCopy(12.0)
+        studio.primeminutes.core.audio.ImportRecovery.markStarted(ctx, src, "talk.m4a")
+        File(ctx.filesDir, "library").writeText("not a directory: no entry can be made")
+        val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(src).toString()) }
+        withTimeout(20_000) { while (host.decoded.isEmpty()) delay(5) }
+        p.inFlight.bankOnStop(); run.cancelAndJoin()
+        assertEquals(src to "talk.m4a", studio.primeminutes.core.audio.ImportRecovery.pending(ctx))
+        studio.primeminutes.core.audio.ImportRecovery.clear(ctx)
+    }
+
+    /** A file that is no audio leaves no meeting behind. */
+    @Test fun anImportThatFailsToDecodeIsNotKept() = runBlocking {
+        val host = FakePipelineHost(ctx, scope, durationSec = 0.0)
+        val src = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "shared_${System.nanoTime()}").apply { writeBytes(ByteArray(10)) }
+        host.onDecode = { throw java.io.IOException("not audio") }
+        val run = scope.async(RunGen(3)) { runCatching { ImportPipeline(host).run(Uri.fromFile(src).toString()) } }
+        assertTrue(withTimeout(20_000) { run.await() }.isFailure)
+        assertTrue(SessionLibrary.list(ctx).isEmpty())
+    }
+
     @Test fun aStopAfterTheDecodeKeepsNoSource() = runBlocking {
         val host = FakePipelineHost(ctx, scope, ScriptedEngine(blockDelayMs = 30), durationSec = 4.0)
         val p = ImportPipeline(host)

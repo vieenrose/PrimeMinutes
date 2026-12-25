@@ -643,6 +643,9 @@ object SessionLibrary {
     /** The kept source of an import stopped mid-decode, or null (the entry's WAV is complete). */
     fun importSource(entry: Entry): File? = File(entry.dir, IMPORT_SOURCE).takeIf { it.isFile && it.length() > 0 }
 
+    /** What a screen plays or processes of an entry just saved: its audio, else the source it only holds yet. */
+    fun playable(entry: Entry): File = entry.wavFile.takeIf { it.exists() } ?: importSource(entry) ?: entry.wavFile
+
     /** Move [src] (the import copy under filesDir/audio) into [entry] as its kept source; false when it
      *  could not be moved. Never throws. */
     fun keepImportSource(entry: Entry, src: File): Boolean =

@@ -39,7 +39,9 @@ internal class ImportPipeline(private val host: PipelineHost) {
     private val ctx: Context get() = host.context
 
     /** The foreground import in flight (work WAV, checkpoint, banked entry). */
-    val inFlight = InFlightImport { wav, sec -> SessionLibrary.promoteRecording(host.context, wav, sec, importStart, importKind) }
+    val inFlight = InFlightImport(promoteSource = { src, sec ->
+        SessionLibrary.promoteImport(host.context, src, null, importStart)?.let { e -> SessionLibrary.setDuration(e, sec) ?: e }
+    }) { wav, sec -> SessionLibrary.promoteRecording(host.context, wav, sec, importStart, importKind) }
 
     /**
      * The library entry of the last foreground run (import, Resume) as its ASR phase ended, kept until
@@ -241,7 +243,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
          *
          * Plain file rename underneath, so it is safe to call on a cancelled coroutine.
          */
-        suspend fun promoteImport() = withContext(NonCancellable) {
+        suspend fun promoteImport(stopped: Boolean) = withContext(NonCancellable) {
             // NonCancellable is REQUIRED, and the first version of this got it wrong. This function
             // is suspend (it emits an event) and runs from a finally on a coroutine that has usually
             // just been CANCELLED — the state a user's Stop puts it in, i.e. exactly the case the
@@ -255,9 +257,9 @@ internal class ImportPipeline(private val host: PipelineHost) {
             if (!foreground || existing != null || entry != null) return@withContext
             // Shared one-shot with the stop handler: on a normal finish this saves, and after an
             // abort it is already done and returns null (harmlessly) — whoever gets there first.
-            entry = inFlight.save("pipeline")
+            entry = inFlight.save("pipeline", stopped)
             // The decoded WAV just moved into the entry — repoint the player (playhead carried).
-            entry?.let { host.emitEvent(TranscriptEvent.RecordingSaved(Uri.fromFile(it.wavFile).toString())) }
+            entry?.let { host.emitEvent(TranscriptEvent.RecordingSaved(Uri.fromFile(SessionLibrary.playable(it)).toString())) }
         }
 
         // Live mode: the reader loads now and reads the transcript while it is being recognized.
@@ -330,7 +332,8 @@ internal class ImportPipeline(private val host: PipelineHost) {
             // This log distinguishes "the finally never ran" from "it ran and returned early",
             // which three failed fixes could not tell apart.
             Log.i(STOP_TAG, "runPipeline finally ENTERED")
-            promoteImport()
+            val stopped = !kotlin.coroutines.coroutineContext.isActive
+            promoteImport(stopped)
             // The queue's pass 1 over an item that held only its source: the decoded audio goes into it.
             if (!foreground && intoEntry != null && decodedAll.get() && wav.exists()) {
                 val sec = ((wav.length() - WavIo.HEADER).coerceAtLeast(0) / (WavIo.SAMPLE_RATE * 2L)).toInt()
@@ -362,7 +365,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
                 // Stopped before the end, the audio was banked by the stop handler: the screen follows
                 // it to its entry (Resume, the player on the entry's audio rather than the moved file).
                 if (entry == null && existing == null) inFlight.savedEntry?.let { e ->
-                    withContext(NonCancellable) { host.emitEvent(TranscriptEvent.RecordingSaved(Uri.fromFile(e.wavFile).toString())) }
+                    withContext(NonCancellable) { host.emitEvent(TranscriptEvent.RecordingSaved(Uri.fromFile(SessionLibrary.playable(e)).toString())) }
                 }
             }
             // Not finished until its results are embedded (cleared below): a superseded run is requeued.
@@ -370,7 +373,9 @@ internal class ImportPipeline(private val host: PipelineHost) {
             // The audio is in the library now (or there was none to save): the shared copy is no
             // longer the only one, so a later launch has nothing to recover. Only this run's own
             // marker: a run superseded by a new import must not drop the marker of that new import.
-            if (foreground) ImportRecovery.keptPath(ctx).let { kept ->
+            // Stopped, and the library could not take it (no room): the copy is still the only one, its marker stays.
+            val onlyCopy = stopped && !decodedAll.get() && (entry ?: inFlight.savedEntry) == null && importCopy?.isFile == true
+            if (foreground && !onlyCopy) ImportRecovery.keptPath(ctx).let { kept ->
                 if (kept == null || kept == srcFile?.absolutePath) ImportRecovery.clear(ctx)
             }
             // Decoded to the end and banked: the import copy (audio/shared_*) has no further use — it

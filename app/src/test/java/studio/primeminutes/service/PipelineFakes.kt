@@ -146,10 +146,13 @@ internal class FakePipelineHost(
 
     /** Pause per decoded block, so an import can be stopped mid-decode. */
     @Volatile var decodeDelayMs = 0L
+    /** Runs as the decoder starts: throw here for a file it cannot read. */
+    @Volatile var onDecode: () -> Unit = {}
     /** Sources handed to the decoder (the "MediaCodec" here reads a test WAV of any name). */
     val decoded: MutableList<String> = Collections.synchronizedList(ArrayList())
     override fun decodeToWav16k(uri: Uri, dest: File, onChunk: (FloatArray, Int) -> Unit): Long {
         decoded += uri.toString()
+        onDecode()
         var n = 0L
         WavWriter(dest).use { w ->
             kotlinx.coroutines.runBlocking {

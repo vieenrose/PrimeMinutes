@@ -625,7 +625,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
                 // The screen follows the stopped import to its new entry (Resume, the player's audio): the screen
                 // of that import, which a run still waiting for it may have superseded.
                 banked?.let { e ->
-                    events.tryEmit(importPipeline.inFlight.gen to TranscriptEvent.RecordingSaved(Uri.fromFile(e.wavFile).toString()))
+                    events.tryEmit(importPipeline.inFlight.gen to TranscriptEvent.RecordingSaved(Uri.fromFile(SessionLibrary.playable(e)).toString()))
                 }
                 stopping = job
                 // Still unwinding, it speaks for nobody: it must not bring back the foreground dropped below.
