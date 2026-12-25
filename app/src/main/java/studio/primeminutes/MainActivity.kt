@@ -313,17 +313,18 @@ private fun computeNormalizeGainMb(context: android.content.Context, uri: Uri): 
  * Reclaim the transient work files under filesDir/audio (import copies, decode outputs, orphaned
  * captures). Every library session keeps its own durable copy elsewhere, so on a cold start these
  * are all disposable — except the WAV an interrupted recording will be recovered from (named by the
- * recovery marker), which is kept. Call only when no pipeline is running.
+ * recovery marker) and its marks, which are kept. Call only when no pipeline is running.
  */
-private fun reclaimAudioTemps(context: android.content.Context) {
+internal fun reclaimAudioTemps(context: android.content.Context) {
     val dir = File(context.filesDir, "audio")
     if (!dir.isDirectory) return
     val keep = runCatching {
         File(context.filesDir, "recording.inprogress").takeIf { it.exists() }?.readText()?.trim()
     }.getOrNull()
+    val keepMarks = keep?.let { studio.primeminutes.core.library.Bookmarks.sidecar(File(it)).absolutePath }
     val keepImport = ImportRecovery.keptPath(context)   // a shared file a kill interrupted
     dir.listFiles()?.forEach { f ->
-        if (f.absolutePath != keep && f.absolutePath != keepImport) runCatching { f.delete() }
+        if (f.absolutePath != keep && f.absolutePath != keepMarks && f.absolutePath != keepImport) runCatching { f.delete() }
     }
 }
 
