@@ -128,6 +128,28 @@ class ReaderWorkerStopTest {
         assertTrue(seen.toList().none { it is TranscriptEvent.Agent && (it.event as? AgentEvent.State)?.state == studio.primeminutes.core.reader.AgentState.DONE })
     }
 
+    /** Stop comes from the main thread while the model writes on its own: whoever waits is released, nothing more is said. */
+    @Test fun aStopFromAnotherThreadReleasesTheWaiterAndSilencesTheReading() {
+        val gen = 7005
+        val seen = eventsOf(gen)
+        val writing = java.util.concurrent.CountDownLatch(1); val go = java.util.concurrent.CountDownLatch(1)
+        val heard = Collections.synchronizedList(ArrayList<TranscriptEvent>())
+        val w = worker(Llm { writing.countDown(); go.await() }) { heard += it }
+        val task = w.ReadTask(gen, null, true, fromRecording = false)
+        task.complete(talk)
+        w.submitRead(task)
+        assertTrue(writing.await(30, java.util.concurrent.TimeUnit.SECONDS))
+        w.abortRead(task)
+        assertTrue("released before the model lets go", task.result.isCancelled)
+        Thread.sleep(200)
+        val said = seen.size; val told = heard.size
+        go.countDown()
+        until("the reading ends") { !w.readerBusy() }
+        Thread.sleep(200)
+        assertEquals(emptyList<TranscriptEvent>(), seen.drop(said))
+        assertEquals(emptyList<TranscriptEvent>(), heard.drop(told))
+    }
+
     /** Stopped while the model loads: the model's cancel is lifted for the next reading, this one must not run. */
     @Test fun aReSummarizeStoppedBeforeItStartsNeverRunsTheModel() {
         var ran = false

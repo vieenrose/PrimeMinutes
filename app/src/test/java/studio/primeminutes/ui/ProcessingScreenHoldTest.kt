@@ -1,12 +1,15 @@
 package studio.primeminutes.ui
 
 import android.app.Activity
+import android.provider.Settings
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -115,4 +118,23 @@ class ProcessingScreenHoldTest {
         assertEquals(BRIGHTNESS_OVERRIDE_OFF, brightness)
     }
 
+    @Test fun `while it runs, it follows the time, the focus and the charger by itself`() = runBlocking {
+        Settings.System.putInt(activity.get().contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 15_000)
+        var front = true
+        var power = charging
+        val h = ProcessingScreenHold(window, focused = { front }) { clock }
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { h.run { power } }
+        suspend fun until(cond: () -> Boolean) = withTimeout(10_000) { while (!cond()) delay(20) }
+        assertEquals(BRIGHTNESS_OVERRIDE_NONE, brightness)
+        clock = 15_000
+        until { brightness == BRIGHTNESS_OVERRIDE_OFF }
+        front = false
+        until { brightness == BRIGHTNESS_OVERRIDE_NONE && !window.decorView.keepScreenOn }
+        front = true
+        until { window.decorView.keepScreenOn }
+        assertEquals("not at once", BRIGHTNESS_OVERRIDE_NONE, brightness)
+        power = charging.copy(charging = false)
+        until { !window.decorView.keepScreenOn }
+        job.cancelAndJoin()
+    }
 }
