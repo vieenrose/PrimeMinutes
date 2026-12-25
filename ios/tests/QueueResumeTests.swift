@@ -307,6 +307,8 @@ import Foundation
         check(row() == .battery && row().status == "waiting_battery" && row().pill == "waiting_battery", "a low battery: the row says so")
         check(row(models: true) == .models && row(models: true).pill == "pill_waiting_models", "no models: charging would not start it")
         check(row(recording: true) == .turn, "the meeting being recorded is not paused")
+        check(WaitingFor.strip([row(models: true), row()]) == "queue_paused_battery", "the strip: one of them waits for the charger")
+        check(WaitingFor.strip([row(models: true), row(recording: true)]) == "cd_status_queued" && WaitingFor.strip([]) == "cd_status_queued", "the strip: none of them does")
         _ = h.charged(); check(row() == .turn, "charged: queued again")
         h.batteryLow(); h.opened(); check(row() == .turn, "a job runs: queued")
     }

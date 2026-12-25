@@ -203,6 +203,8 @@ enum WaitingFor: Equatable {
     /// The row's text and its pill (shorter).
     var status: String { switch self { case .models: "waiting_models"; case .battery: "waiting_battery"; case .turn: "cd_status_queued" } }
     var pill: String { self == .models ? "pill_waiting_models" : status }
+    /// The queue strip's text, for the meetings it would process: paused only when the charger would start one of them.
+    static func strip(_ rows: [WaitingFor]) -> String { rows.contains(.battery) ? "queue_paused_battery" : "cd_status_queued" }
 }
 
 /// Waits for `work`, but not after a stop: nil then, and the task `work` runs in is cancelled. What must go on without the
