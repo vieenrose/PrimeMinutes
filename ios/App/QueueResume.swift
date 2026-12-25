@@ -80,7 +80,14 @@ enum QueueOpening<Opened> { case opened(Opened), skip, wait }
     private(set) var cancelled = false
     func userStop() { user = true }
     func batteryStop() { battery = true }
-    func windowEnded(cancel: Bool = false) { windowOver = true; if cancel { cancelled = true } }
+    /// True when a pass (`draining`) has to stop for it. A Cancel holds the queue in any case: it may come just after the pass
+    /// has ended with meetings still waiting (a low battery), and the charger must not start them again.
+    func windowEnded(cancel: Bool, draining: Bool, hold: inout QueueHold) -> Bool {
+        if cancel { hold.cancel() }
+        guard draining else { return false }
+        windowOver = true; if cancel { cancelled = true }
+        return true
+    }
     /// A stop left over from another job (a live recording) is not for this one.
     func jobOpened() { user = false; battery = false }
     func reset() { user = false; battery = false; windowOver = false; cancelled = false }
@@ -146,6 +153,15 @@ enum ModelsReadyPlan {
     /// The queue may start because a download ended or the network changed. In the background it waits for the attempt, a
     /// processing window or the app itself: a full run would load the summary model with no time left.
     static func mayDrain(inBackground: Bool, windowOpen: Bool, recording: Bool) -> Bool { !inBackground || windowOpen || recording }
+    /// The step, asked once no pass is stopping for a window that has expired (a start would be lost). In that order: the
+    /// wait lasts, and a recording may begin or the last meeting be saved during it. An expiry while `step` asks is waited for too.
+    @MainActor static func settled<Q: WindowedQueue>(_ q: Q, _ step: () async -> Step) async -> Step {
+        while true {
+            if q.yielding { await q.passEnd() }
+            let now = await step()
+            if !q.yielding { return now }
+        }
+    }
     /// Follows an attempt until its drain has really stopped, however long after `over`; or until it is no longer an
     /// attempt (`mine`: the app is back in front, or a processing window opened), when the queue goes on without it.
     @MainActor static func follow(draining: () -> Bool, mine: () -> Bool, over: () -> Bool, yield: () -> Void, tick: () async -> Void) async {
@@ -179,6 +195,16 @@ struct QueueHold {
     func showsDone(expired: Bool) -> Bool { !expired && !battery }
 }
 
+/// What a queued meeting waits for, as its row says it. Its models first: charging would not start it.
+enum WaitingFor: Equatable {
+    case models, battery, turn
+    /// `paused`: a low battery holds the queue (`QueueHold.battery`). `recording`: this one is still being recorded.
+    static func of(models: Bool, paused: Bool, recording: Bool) -> WaitingFor { models ? .models : paused && !recording ? .battery : .turn }
+    /// The row's text and its pill (shorter).
+    var status: String { switch self { case .models: "waiting_models"; case .battery: "waiting_battery"; case .turn: "cd_status_queued" } }
+    var pill: String { self == .models ? "pill_waiting_models" : status }
+}
+
 /// Waits for `work`, but not after a stop: nil then, and the task `work` runs in is cancelled. What must go on without the
 /// waiter (a download) runs in a task of its own.
 enum StopWait {
@@ -210,6 +236,8 @@ enum StopWait {
     }
     @MainActor private final class Transfer {
         var waiters: [UUID: (report: Report, end: CheckedContinuation<Void, Error>)] = [:], task: Task<Void, Never>?, dropped = false
+        /// How far it is and whether it is paused, told to whoever joins it: the next report may be a minute away.
+        var last: (done: Int64, total: Int64)?, paused = false
     }
     private var running: [String: Transfer] = [:]
     /// `keep`: the transfer goes on without this caller (a run that stops: cancelled, it loses what it has not handed over
@@ -219,13 +247,18 @@ enum StopWait {
         try Task.checkCancellation()
         let t = running[key] ?? start(key, work), me = UUID()
         try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { t.waiters[me] = (report, $0) }
+            try await withCheckedThrowingContinuation {
+                t.waiters[me] = (report, $0)
+                if let p = t.last { report.progress(p.done, p.total) }
+                if t.paused { report.paused(true) }   // last: a status line must end on it
+            }
         } onCancel: { Task { @MainActor in self.leave(t, me, keep) } }
     }
     private func start(_ key: String, _ work: @escaping @Sendable (Report) async throws -> Void) -> Transfer {
         let t = Transfer()
         running[key] = t
-        let all = Report(progress: { d, n in t.waiters.values.forEach { $0.report.progress(d, n) } }, paused: { p in t.waiters.values.forEach { $0.report.paused(p) } })
+        let all = Report(progress: { d, n in t.last = (d, n); t.paused = false; t.waiters.values.forEach { $0.report.progress(d, n) } },   // bytes come: not paused any more
+                         paused: { p in t.paused = p; t.waiters.values.forEach { $0.report.paused(p) } })
         t.task = Task {
             let end: Result<Void, Error>
             do { try await work(all); end = .success(()) } catch { end = .failure(error) }
@@ -254,12 +287,11 @@ enum SpeechLoad<Engine> {
     }
 }
 
-/// The notes model's files, waited for or downloaded when missing. A stop starts neither, does not wait for
-/// their end, and wins over a failed download.
+/// The notes model's files, downloaded when missing (`fetch` joins a transfer under way: `SharedDownloads`). A stop does
+/// not start it nor wait for its end, and wins over a failed download.
 enum NotesDownload {
     case ready, stopped, failed(Error)
-    static func run(missing: () async -> Bool, stopped: @escaping () -> Bool, wait: @escaping () async -> Void, fetch: @escaping () async throws -> Void) async -> Self {
-        if await missing(), !stopped() { await StopWait.value(stopped: stopped, wait) }
+    static func run(missing: () async -> Bool, stopped: @escaping () -> Bool, fetch: @escaping () async throws -> Void) async -> Self {
         if await missing(), !stopped() {
             let failure = await StopWait.value(stopped: stopped) { () -> Error? in do { try await fetch(); return nil } catch { return error } }
             if let error = failure ?? nil { return stopped() ? .stopped : .failed(error) }

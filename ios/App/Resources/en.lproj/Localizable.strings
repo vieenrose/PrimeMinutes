@@ -864,6 +864,7 @@
 "capture_offline_banner" = "Recording offline — it will be transcribed once the models are downloaded.";
 "waiting_models" = "Waiting for the models to download";
 "pill_waiting_models" = "Waiting for models";
+"waiting_battery" = "Paused: low battery";
 "dl_error_server" = "The server answered with error %d.";
 "dl_error_corrupt" = "The downloaded file was damaged.";
 "dl_error_unavailable" = "This model cannot be downloaded by this version of the app.";

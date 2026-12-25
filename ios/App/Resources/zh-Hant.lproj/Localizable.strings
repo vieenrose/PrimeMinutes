@@ -864,6 +864,7 @@
 "capture_offline_banner" = "正在離線錄音——模型下載完成後會自動轉錄。";
 "waiting_models" = "等待模型下載";
 "pill_waiting_models" = "等待模型";
+"waiting_battery" = "電量不足，已暫停";
 "dl_error_server" = "伺服器回應錯誤 %d。";
 "dl_error_corrupt" = "下載的檔案不完整或已損壞。";
 "dl_error_unavailable" = "此版本的 App 無法下載這個模型。";

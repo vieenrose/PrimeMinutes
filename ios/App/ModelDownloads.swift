@@ -186,7 +186,7 @@ import Network
         cancelledThisRun = false
         let waits = c == .wifiOnly && unmetered != true   // the network now, not when the prompt opened
         if waits { screen.status = L("dl_consent_waiting_wifi") }
-        // A run waiting behind the prompt awaits these files (JobRunner / downloadSpeech): no file is fetched twice.
+        // A run waiting behind the prompt joins these transfers (`fetch`): no file is fetched twice.
         QueueStart.answered(waitsForWifi: waits, keepsAction: r.keepsAction, prefetch: { maybePrefetch() }, action: r.action, ready: { onReady?() })
     }
 
@@ -214,8 +214,7 @@ import Network
         let asr = Prefs.asrTarget, base = Storage.downloadBytes(.speech), more = Storage.downloadBytes(asr)
         prefetchParts = [(0, .init(planned: base)), (base, .init(planned: more)), (p.speechBytes, .init(planned: p.readerBytes))]
         StatusLog.add("prefetch \(SizeFormat.bytes(p.total))")
-        // Speech first, on its own task: a recording started meanwhile waits for these files only, never
-        // for the notes model (two downloads of one file would race on its .part).
+        // Speech first. A recording started meanwhile joins the transfer of the files it needs (`SharedDownloads`).
         let speech: Task<Bool, Never> = Task.detached { [store] in
             guard p.speechBytes > 0 else { return true }
             do {
@@ -306,10 +305,6 @@ import Network
     }
     /// Run downloads (a recording, an import, the notes model) say "Paused" in the status line while they wait.
     func pausedStatus(_ on: Bool) { if on { screen.status = L("download_paused") } }
-    /// Lets a run's own download start only once the prefetch left those files (speech: just its part).
-    func awaitPrefetch(speechOnly: Bool) async {
-        if speechOnly { _ = await prefetchSpeech?.value } else { await prefetchTask?.value }
-    }
 
     /// The notes model, for the run that needs it now. Like `downloadSpeech`, it goes on after a Stop or an expired window.
     func fetchForRun(_ m: ReaderModel) async throws {
@@ -323,9 +318,6 @@ import Network
         // A stand-in (another latency, the pre-variant recognizer, the f190 diarizer) runs while the chosen files are
         // fetched in the background: a recording never waits for a latency switch or a model update.
         if Self.speechRunnable { if !Self.speechTargetReady { maybePrefetch() }; return true }
-        await awaitPrefetch(speechOnly: true)
-        if Self.speechRunnable { return true }
-        guard !Task.isCancelled else { return false }   // the run stopped during the prefetch: it starts no download
         do {
             for (m, name) in [(ReaderModel.speech, "speech"), (Prefs.asrTarget, "recognizer")] {
                 try await fetch(m, name, keep: true, onPause: { self.pausedStatus($0) }) { d, t in
@@ -350,7 +342,6 @@ import Network
     func downloadReader() {
         screen.status = L("download_reader")
         Task.detached {
-            await self.awaitPrefetch(speechOnly: false)
             do {
                 try await self.fetch(Prefs.readerTarget, "reader", onPause: { self.pausedStatus($0) }) { d, t in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) }
                 await MainActor.run { self.screen.status = L("reader_ready") }

@@ -247,8 +247,8 @@ struct LibraryView: View {
         }
         if active { return VoxPill(text: L("cd_status_processing"), color: Vox.accent, spinning: true) }
         if m.runner.parked.contains(j.id) { return VoxPill(text: L("download_paused_short"), color: Vox.warning.color) }
-        if m.waitsForModels(j) { return VoxPill(text: L("pill_waiting_models"), color: Vox.warning.color) }
-        return VoxPill(text: L("cd_status_queued"), color: Vox.ink2)
+        let wait = m.waitingFor(j)
+        return VoxPill(text: L(wait.pill), color: wait == .turn ? Vox.ink2 : Vox.warning.color)
     }
     /// A queue row's actions (the old ⋮): one list for the long-press menu, the swipes and VoiceOver.
     @ViewBuilder private func jobActions(_ j: Job) -> some View {
@@ -443,7 +443,7 @@ extension Model {
         if j.corrupt == true { return L("queue_corrupt") }
         if j.id == runner.activeJob { return screen.status }
         if runner.failed[j.id] == nil, runner.parked.contains(j.id), let p = runner.reached[j.id.uuidString] { return L("queue_paused_at", p) }
-        return runner.failed[j.id] ?? L(runner.parked.contains(j.id) ? "stop_resumable" : waitsForModels(j) ? "waiting_models" : "cd_status_queued")
+        return runner.failed[j.id] ?? L(runner.parked.contains(j.id) ? "stop_resumable" : waitingFor(j).status)
     }
 }
 
@@ -452,6 +452,7 @@ extension Model {
     func waitsForModels(_ j: Job) -> Bool {
         j.download == nil && j.id != capture.recordingJob && (downloads.blocksProcessing || (Dev.env["VOX_BASE"] == nil && !ModelDownloads.speechRunnable))
     }
+    func waitingFor(_ j: Job) -> WaitingFor { .of(models: waitsForModels(j), paused: runner.hold.battery, recording: j.id == capture.recordingJob) }
     /// The fraction downloaded of a podcast item downloading now (nil when not, or the size is unknown).
     func dlFraction(_ j: Job) -> Double? {
         guard j.download != nil, imports.dlId == j.id, let (got, total) = imports.dlBytes, total > 0 else { return nil }
@@ -1206,7 +1207,7 @@ struct LibraryFooter: View {
     }
     private var subtitle: String {
         if m.runner.activeJob != nil { return m.screen.status }
-        return !plan.unpark.isEmpty ? L("queue_bar_paused_hint") : L("cd_status_queued")
+        return L(!plan.unpark.isEmpty ? "queue_bar_paused_hint" : m.runner.hold.battery ? "queue_paused_battery" : "cd_status_queued")
     }
     private var pausedPercent: Int? {
         m.runner.waiting.lazy.filter { plan.unpark.contains($0.id) }.compactMap { m.runner.reached[$0.id.uuidString] }.first
