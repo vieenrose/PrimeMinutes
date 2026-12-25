@@ -132,6 +132,11 @@ internal fun TintTag(text: String, color: Color, modifier: Modifier = Modifier) 
     )
 }
 
+/** The reader's line is shown while it works, over a summary, or to say it failed. A run stopped before its summary has
+ *  no line: it would read "AI summary done" above "no summary yet". */
+internal fun showsAgentLine(running: Boolean, hasSummary: Boolean, phase: SummaryPhase): Boolean =
+    running || hasSummary || phase == SummaryPhase.FAILED
+
 /** One line for the AI reader: a dot, phase-accurate status (or post-done provenance), and Details to open Summary Run Info. */
 @Composable
 internal fun AgentStatusLine(

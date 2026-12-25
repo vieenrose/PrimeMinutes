@@ -1183,12 +1183,7 @@ private fun TranscribeScreen(
         val recovered = withContext(Dispatchers.IO) {
             RecordingRecovery.pending(context)?.let { wav ->
                 val secs = RecordingRecovery.seconds(wav)
-                val entry = SessionLibrary.promoteRecording(context, wav, secs)
-                if (entry != null) {
-                    ProcessingQueue.enqueue(context, listOf(entry.id))
-                    RecordingRecovery.clear(context)
-                }
-                Triple(entry, wav, secs)
+                Triple(RecordingRecovery.intoLibrary(context, wav), wav, secs)
             }
         }
         recovered?.let { (entry, wav, secs) ->
@@ -1196,9 +1191,20 @@ private fun TranscribeScreen(
             recoveryNotices += if (entry != null) {
                 RecoveryNotice(res.getString(R.string.recovery_recording_queued, fmtSec(secs)))
             } else {
-                // Not in the library (no room?): the marker stays, and the file can be finished from here.
+                // Not in the library (no room?): the marker stays, and saving it can be tried again from here.
                 RecoveryNotice(res.getString(R.string.recovery_recording_found, fmtSec(secs)), res.getString(R.string.recover_finish), { n ->
-                    recoverGuarded(n) { RecordingRecovery.clear(context); vm.launchAudio(Uri.fromFile(wav)) }
+                    recoverGuarded(n) {
+                        scope.launch {
+                            if (withContext(Dispatchers.IO) { RecordingRecovery.intoLibrary(context, wav) } == null) {
+                                recoveryNotices += n   // still no room: still on offer
+                                vm.notify(res.getString(R.string.sub_no_space))
+                                return@launch
+                            }
+                            vm.bumpRecents()
+                            recoveryNotices += RecoveryNotice(res.getString(R.string.recovery_recording_queued, fmtSec(secs)))
+                            onProcessQueue()
+                        }
+                    }
                 })
             }
         }
@@ -1235,15 +1241,14 @@ private fun TranscribeScreen(
         }
         if (recovered == null && pendingImport == null && !RunRegistry.pipelineActive) {
             withContext(Dispatchers.IO) {
-                val queued = ProcessingQueue.ids(context).toSet()
                 SessionLibrary.list(context)
-                    .filter { it.id !in queued && SessionLibrary.hasProgress(it) && it.wavFile.exists() }
+                    .filter { SessionLibrary.interrupted(context, it.id) }
                     .maxByOrNull { it.createdAt }
             }?.let { e ->
                 val title = e.title ?: SessionLibrary.defaultTitle(context, e.createdAt)
                 recoveryNotices += RecoveryNotice(res.getString(R.string.resume_prompt_message, title), res.getString(R.string.action_resume), { n ->
                     recoverGuarded(n, onWait = { queueForWifi { listOf(e.id) } }) { vm.resumeEntry(e) }
-                })
+                }, entryId = e.id)
             }
         }
         // Podcast / YouTube items whose download a kill cut short carry on (from their partial file).
@@ -1258,6 +1263,14 @@ private fun TranscribeScreen(
         // The Activity recreated in the same process comes here too: a queue the user stopped stays stopped.
         if (!importStarted && !RunRegistry.pipelineActive)
             withContext(Dispatchers.IO) { studio.primeminutes.service.QueueStarter.start(context, modelsIn = false) }
+    }
+    // The offer to resume a meeting goes once that meeting was finished, queued, deleted or taken up another way.
+    LaunchedEffect(s.recentsVersion, s.running, s.libraryDir, s.queueItemId) {
+        val running = s.libraryDir?.name?.takeIf { s.running }
+        val over = recoveryNotices.filter { n ->
+            n.entryId != null && (n.entryId == running || !withContext(Dispatchers.IO) { SessionLibrary.interrupted(context, n.entryId) })
+        }
+        recoveryNotices.removeAll(over)
     }
     LaunchedEffect(dlAsk != null) { onDownloadPrompt(dlAsk != null) }
     var wasRecording by rememberSaveable { mutableStateOf(false) }
@@ -1816,14 +1829,13 @@ private fun TranscribeScreen(
                 )
             }
             // The reading agent at work (live during recording/processing; stays after as a log).
-            val shownAgent = if (s.watchingQueue) queueAgent else agent
             val effectivePhase = if (!s.running && s.summary != null &&
                 (s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.IDLE ||
                  s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.FAILED ||
                  s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.CANCELLED)
             ) studio.primeminutes.core.events.SummaryPhase.DONE else s.summaryPhase
             // Redesign: one line for the reader; 看過程 opens the full Agent panel in a sheet.
-            if (shownAgent.active || s.running || s.summary != null || s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.FAILED) AgentStatusLine(
+            if (showsAgentLine(s.running, s.summary != null, s.summaryPhase)) AgentStatusLine(
                 running = s.running,
                 onOpen = { agentSheet = true },
                 phase = effectivePhase,

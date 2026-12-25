@@ -24,6 +24,8 @@ internal class InFlightImport(
     private val keepSource: (SessionLibrary.Entry, File) -> Boolean = SessionLibrary::keepImportSource,
     /** Move it into an existing entry instead ([SessionLibrary.promoteInto]): a downloaded item. */
     private val promoteInto: (SessionLibrary.Entry, File, Int, Boolean) -> SessionLibrary.Entry? = SessionLibrary::promoteInto,
+    /** Move the import's source alone into a new entry ([SessionLibrary.promoteImport]): stopped with nothing decoded yet. */
+    private val promoteSource: (source: File, durationSec: Int) -> SessionLibrary.Entry? = { _, _ -> null },
     /** Move the finalized WAV into a new library entry ([SessionLibrary.promoteRecording]). */
     private val promote: (wav: File, durationSec: Int) -> SessionLibrary.Entry?,
 ) {
@@ -103,15 +105,23 @@ internal class InFlightImport(
      *
      * Non-suspending on purpose — [SessionLibrary.promoteRecording] is a file rename — so the stop
      * handler can call it inline and be sure it completed before the service dies.
+     *
+     * [stopped]: the run was stopped or superseded, it did not fail. With a second or less decoded, the
+     * import's source is then kept alone: it is the only copy of what the user shared.
      */
-    @Synchronized fun save(reason: String): SessionLibrary.Entry? {
+    @Synchronized fun save(reason: String, stopped: Boolean = false): SessionLibrary.Entry? {
         val wav = wav ?: return null
         // A second or less is no meeting, unless it is all there is of one already in the library: decoded to
         // the end, from a source not known to be longer (a damaged one can end early).
         val min = if (into != null && decoded && durationSec <= 1) WavIo.HEADER.toLong() else WavIo.HEADER + WavIo.SAMPLE_RATE * 2L
         if (!wav.exists() || wav.length() <= min) {
             Log.i(STOP_TAG, "saveInFlightImport($reason): nothing to save, len=${if (wav.exists()) wav.length() else -1}")
-            return null
+            val src = source
+            if (!stopped || into != null || decoded || src == null || !src.isFile || !saved.compareAndSet(false, true)) return null
+            val e = promoteSource(src, durationSec)
+            Log.i(STOP_TAG, "saveInFlightImport($reason): source only -> ${e?.id ?: "NULL"}")
+            if (e != null) { wav.delete(); this.wav = null; source = null; savedEntry = e }
+            return e
         }
         if (!saved.compareAndSet(false, true)) return null   // the other side already saved it
         // The decoder was still streaming into this file, so its header is the placeholder: finalize it
@@ -155,7 +165,7 @@ internal class InFlightImport(
      */
     @Synchronized fun bankOnStop(): SessionLibrary.Entry? {
         // A new import's audio is promoted into a new entry; a run over an existing entry has one.
-        val banked = save("stop")
+        val banked = save("stop", stopped = true)
         val e = banked ?: owner
         val c = checkpoint
         if (e != null && c != null) {

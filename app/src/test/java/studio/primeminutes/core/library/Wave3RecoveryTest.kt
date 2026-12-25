@@ -68,4 +68,79 @@ class Wave3RecoveryTest {
         assertEquals(Provenance.RECORDING, entry.source?.kind)
         RecordingRecovery.clear(ctx)
     }
+
+    /** A capture of [seconds] that a kill interrupted, with a mark at 1.5 s. */
+    private fun interrupted(seconds: Double): File {
+        val wav = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "recording_1798159214996.wav")
+            .apply { writeBytes(ByteArray(WavIo.HEADER + (WavIo.SAMPLE_RATE * 2 * seconds).toInt())) }
+        Bookmarks.save(Bookmarks.sidecar(wav), listOf(1.5))
+        RecordingRecovery.markStarted(ctx, wav)
+        return wav
+    }
+
+    @Test fun aFullDiskLeavesTheInterruptedRecordingWhereItWasForAnotherTry() {
+        val wav = interrupted(3.0)
+        val size = wav.length()
+        SessionLibrary.beforeMeta = { throw java.io.IOException("No space left on device") }
+        try { assertEquals(null, RecordingRecovery.intoLibrary(ctx, RecordingRecovery.pending(ctx)!!)) }
+        finally { SessionLibrary.beforeMeta = {} }
+        assertEquals(size, wav.length())
+        assertEquals(listOf(1.5), Bookmarks.load(Bookmarks.sidecar(wav)))
+        assertEquals("no half entry", emptyList<String>(), SessionLibrary.root(ctx).list()!!.toList())
+        assertEquals("the next launch still offers it", wav, RecordingRecovery.pending(ctx))
+
+        val entry = RecordingRecovery.intoLibrary(ctx, wav)!!
+        assertEquals(listOf(1.5), Bookmarks.of(entry.dir))
+        assertTrue(entry.id in ProcessingQueue.ids(ctx))
+        assertEquals(null, RecordingRecovery.pending(ctx))
+        ProcessingQueue.clear(ctx)
+    }
+
+    @Test fun aCaptureTooShortToRecoverLeavesNoMarksBehind() {
+        val wav = interrupted(0.5)
+        assertEquals(null, RecordingRecovery.pending(ctx))
+        assertFalse(wav.exists())
+        assertFalse(Bookmarks.sidecar(wav).exists())
+    }
+
+    @Test fun aRecoveredRecordingIsListedWhenItWasRecorded() {
+        val at = System.currentTimeMillis() - 3 * 3_600_000L
+        val wav = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "recording_$at.wav")
+            .apply { writeBytes(ByteArray(WavIo.HEADER + WavIo.SAMPLE_RATE * 6)) }
+        val later = SessionLibrary.promoteRecording(ctx, file("decoded_1.wav"), 60)!!
+        val e = SessionLibrary.promoteRecording(ctx, wav, 3)!!
+        assertEquals(at, e.createdAt)
+        assertEquals(at, e.captureStart)
+        assertEquals("below what was recorded since", listOf(later.id, e.id), SessionLibrary.list(ctx).map { it.id })
+    }
+
+    /** A recording saved as it stops keeps its save time, as before. */
+    @Test fun aRecordingSavedAsItStopsIsListedAtItsSave() {
+        val at = System.currentTimeMillis() - 3_600_000L
+        val wav = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "recording_$at.wav").apply { writeText("x") }
+        val e = SessionLibrary.promoteRecording(ctx, wav, 3600, captureStart = at)!!
+        assertTrue(e.createdAt > at)
+        assertEquals(at, e.captureStart)
+    }
+
+    /** What keeps the "interrupted before it finished" offer up. */
+    @Test fun aMeetingIsInterruptedOnlyUntilItIsFinishedQueuedOrDeleted() {
+        fun cut(n: String) = SessionLibrary.promoteRecording(ctx, file("decoded_$n.wav"), 60)!!
+            .also { SessionLibrary.saveProgress(it, SessionLibrary.Progress("fp", emptyList(), 0.0, false, "")) }
+        val (finished, queued, deleted) = listOf(cut("1"), cut("2"), cut("3"))
+        for (e in listOf(finished, queued, deleted)) assertTrue(SessionLibrary.interrupted(ctx, e.id))
+        SessionLibrary.clearProgress(finished)
+        ProcessingQueue.enqueue(ctx, listOf(queued.id))
+        deleted.dir.deleteRecursively()
+        for (e in listOf(finished, queued, deleted)) assertFalse(SessionLibrary.interrupted(ctx, e.id))
+        ProcessingQueue.clear(ctx)
+    }
+
+    @Test fun aFullDiskLeavesAnImportWhereItWas() {
+        val src = file("shared_1")
+        SessionLibrary.beforeMeta = { throw java.io.IOException("No space left on device") }
+        try { assertEquals(null, SessionLibrary.promoteImport(ctx, src, null)) } finally { SessionLibrary.beforeMeta = {} }
+        assertEquals("x", src.readText())
+        assertEquals(emptyList<String>(), SessionLibrary.root(ctx).list()!!.toList())
+    }
 }

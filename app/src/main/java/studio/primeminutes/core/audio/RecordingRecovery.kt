@@ -2,6 +2,9 @@ package studio.primeminutes.core.audio
 
 import android.content.Context
 import android.util.Log
+import studio.primeminutes.core.library.Bookmarks
+import studio.primeminutes.core.library.ProcessingQueue
+import studio.primeminutes.core.library.SessionLibrary
 import java.io.File
 
 /**
@@ -33,6 +36,20 @@ object RecordingRecovery {
         runCatching { marker(context).delete() }
     }
 
+    /** [clear], unless another capture (Split & next) has marked itself since. */
+    fun clear(context: Context, wav: File) {
+        if (runCatching { marker(context).readText().trim() }.getOrNull() == wav.absolutePath) clear(context)
+    }
+
+    /** The repaired [wav] of [pending] into the library and the queue. Null when the library could not take it (no
+     *  room): the file, its marks and the marker stay, for another try. */
+    fun intoLibrary(context: Context, wav: File): SessionLibrary.Entry? {
+        val entry = SessionLibrary.promoteRecording(context, wav, seconds(wav)) ?: return null
+        ProcessingQueue.enqueue(context, listOf(entry.id))
+        clear(context)
+        return entry
+    }
+
     /**
      * If a recording was interrupted by a process kill, repair its header and return the playable
      * WAV; otherwise return null. Cleans up the marker (and an empty/stale file) when there is nothing
@@ -46,7 +63,7 @@ object RecordingRecovery {
         val minBytes = WavIo.HEADER + WavIo.SAMPLE_RATE * 2L
         if (wav == null || !wav.exists() || wav.length() < minBytes) {
             clear(context)
-            wav?.let { runCatching { it.delete() } }
+            wav?.let { runCatching { it.delete(); Bookmarks.sidecar(it).delete() } }
             return null
         }
         val samples = (wav.length() - WavIo.HEADER) / 2

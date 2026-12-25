@@ -156,26 +156,29 @@ object SessionLibrary {
      * Returns null on failure, leaving [wav] where it was (the caller keeps using its path).
      */
     fun promoteRecording(context: Context, wav: File, durationSec: Int, captureStart: Long? = null, kind: String = Provenance.RECORDING): Entry? = runCatching {
-        val createdAt = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        // A capture is named after its start (recording_<ms>.wav). Without a [captureStart] it was cut off by a kill
+        // and is saved at a later launch: it is listed at the time it was recorded, not recovered.
+        val named = Regex("""^recording_(\d{12,})\.wav$""").find(wav.name)?.groupValues?.get(1)?.toLongOrNull()
+        val createdAt = named?.takeIf { captureStart == null && it < now } ?: now
         val base = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(createdAt))
         var dir = File(root(context), base)
         var n = 2
         while (dir.exists()) dir = File(root(context), "$base-${n++}")
         dir.mkdirs()
         val dest = File(dir, WAV_NAME)
-        if (!wav.renameTo(dest)) {
-            wav.copyTo(dest, overwrite = true)
-            wav.delete()
+        val start = captureStart ?: named ?: (now - durationSec * 1000L)
+        val src = Provenance(kind)
+        val entry = Entry(dir.name, dir, title = null, createdAt = createdAt, durationSec = durationSec, status = Status.RECORDED, captureStart = start, source = src)
+        intoNewEntry(entry, wav, dest) {
+            if (!wav.renameTo(dest)) {
+                wav.copyTo(dest, overwrite = true)
+                wav.delete()
+            }
+            runCatching { Provenance.write(dir, src) }
+            writeMeta(entry)
         }
         Bookmarks.moveInto(wav, dir)
-        // A capture saved as it stops (or recovered after a kill) began when its file was named (recording_<ms>.wav),
-        // else durationSec before now, unless the caller knows better.
-        val start = captureStart ?: Regex("""^recording_(\d{12,})\.wav$""").find(wav.name)?.groupValues?.get(1)?.toLongOrNull()
-            ?: (createdAt - durationSec * 1000L)
-        val src = Provenance(kind)
-        runCatching { Provenance.write(dir, src) }
-        val entry = Entry(dir.name, dir, title = null, createdAt = createdAt, durationSec = durationSec, status = Status.RECORDED, captureStart = start, source = src)
-        writeMeta(entry)
         // Discoverable immediately: a home-screen row that re-opens (→ transcribes) the raw capture.
         RecentSessions.add(context, Uri.fromFile(dest).toString(), defaultTitle(context, createdAt), createdAt)
         // Reclaim raw WAVs of entries whose session file is already built (their player sources are
@@ -185,6 +188,19 @@ object SessionLibrary {
         LibraryCollections.claim(context, entry.id)
         entry
     }.onFailure { Log.w(TAG, "could not promote recording into library", it) }.getOrNull()
+
+    /** [save] moves [from] to [to] and writes the new [entry]; when it fails (a full disk), [from] is back where it
+     *  was and the entry's directory is gone: without its meta, the library would never list the audio in it. */
+    private inline fun intoNewEntry(entry: Entry, from: File, to: File, save: () -> Unit) {
+        try { save() } catch (t: Throwable) {
+            // A copy cut short leaves [from] in place; a finished move left it at [to].
+            if (from.exists() || !to.exists() || to.renameTo(from)) entry.dir.deleteRecursively()
+            throw t
+        }
+    }
+
+    /** Tests: runs before an entry's meta is written; throws like a full disk. */
+    @Volatile internal var beforeMeta: () -> Unit = {}
 
     /**
      * An import that must wait for its models: a library entry holding only its source [src] (moved in),
@@ -199,9 +215,11 @@ object SessionLibrary {
         dir.mkdirs()
         val source = Provenance(Provenance.FILE)
         val entry = Entry(dir.name, dir, title?.trim()?.ifBlank { null }, createdAt, durationSec = 0, status = Status.RECORDED, captureStart = captureStart, source = source)
-        if (!keepImportSource(entry, src)) { dir.deleteRecursively(); return null }
-        runCatching { Provenance.write(dir, source) }
-        writeMeta(entry)
+        intoNewEntry(entry, src, File(dir, IMPORT_SOURCE)) {
+            check(keepImportSource(entry, src))
+            runCatching { Provenance.write(dir, source) }
+            writeMeta(entry)
+        }
         LibraryCollections.claim(context, entry.id)
         entry
     }.onFailure { Log.w(TAG, "could not keep the import in the library", it) }.getOrNull()
@@ -591,6 +609,10 @@ object SessionLibrary {
 
     fun hasProgress(entry: Entry): Boolean = File(entry.dir, PROGRESS).exists()
 
+    /** Cut short and waiting for the user: neither finished, deleted nor queued since. */
+    fun interrupted(context: Context, id: String): Boolean =
+        id !in ProcessingQueue.ids(context) && byId(context, id)?.let { hasProgress(it) && it.wavFile.exists() } == true
+
     fun clearProgress(entry: Entry) {
         runCatching { File(entry.dir, PROGRESS).delete() }
         clearNotes(entry)
@@ -642,6 +664,9 @@ object SessionLibrary {
 
     /** The kept source of an import stopped mid-decode, or null (the entry's WAV is complete). */
     fun importSource(entry: Entry): File? = File(entry.dir, IMPORT_SOURCE).takeIf { it.isFile && it.length() > 0 }
+
+    /** What a screen plays or processes of an entry just saved: its audio, else the source it only holds yet. */
+    fun playable(entry: Entry): File = entry.wavFile.takeIf { it.exists() } ?: importSource(entry) ?: entry.wavFile
 
     /** Move [src] (the import copy under filesDir/audio) into [entry] as its kept source; false when it
      *  could not be moved. Never throws. */
@@ -817,6 +842,7 @@ object SessionLibrary {
         entry.captureStart?.let { o.put("captureStart", it) }
         entry.sessionId?.let { o.put("sessionId", it) }
         if (entry.unread) o.put("unread", true)
+        beforeMeta()
         File(entry.dir, META).writeTextAtomic(o.toString())
     }
 
