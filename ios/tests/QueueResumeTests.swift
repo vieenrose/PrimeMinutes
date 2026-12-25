@@ -39,6 +39,35 @@ import Foundation
         await ModelsReadyPlan.follow(draining: { ticks < 50 }, mine: { ticks < 2 }, over: { false }, yield: { yields += 1 }, tick: { ticks += 1 })
         check(ticks == 2 && yields == 0, "back in front or a window opened: lets go of a queue that goes on")
     }
+    /// Models landed while the queue stops for an expired window: what to do is asked once it has stopped, not before.
+    @MainActor static func askedOnceStopped() async {
+        func state(_ b: Bench) -> ModelsReadyPlan.Step { ModelsReadyPlan.step(.init(inBackground: !b.appState.front, work: b.queue.contains { !b.parked.contains($0) }, recording: b.log.contains("recording"))) }
+        for pace in paces {
+            // The last meeting is saved while its window ends.
+            var asked = 0
+            let saved = Bench(.ending, .background, pace: pace) { await $0.expire("p") }
+            saved.queue = [1]; saved.process("p")
+            for _ in 0..<100_000 where !saved.yielding { await Task.yield() }
+            var step = await ModelsReadyPlan.settled(saved) { asked += 1; return state(saved) }
+            check(step == .withdraw && asked == 1 && !saved.gate.running, "saved meanwhile, nothing to attempt: \(step), pace \(pace)")
+            // A recording begins meanwhile.
+            let b = Bench(.running, .background, pace: pace) { b in await b.expire("p"); b.log.append("recording") }
+            b.process("p")
+            for _ in 0..<100_000 where !b.yielding { await Task.yield() }
+            step = await ModelsReadyPlan.settled(b) { state(b) }
+            check(step == .leave, "never during a recording: \(step), pace \(pace)")
+            // The window expires while the question is being asked: asked again.
+            let c = Bench(.running, .background, pace: pace) { b in for _ in 0..<100_000 where b.asked == 0 { await Task.yield() } }
+            c.process("p")
+            for _ in 0..<100_000 where c.active == nil { await Task.yield() }
+            step = await ModelsReadyPlan.settled(c) { c.asked += 1; if c.asked == 1 { await c.expire("p") }; return state(c) }
+            check(c.asked == 2 && !c.yielding && !c.gate.running, "expired meanwhile: asked again once the queue has stopped (\(c.asked)), pace \(pace)")
+            // Nothing is stopping: asked at once.
+            let d = Bench(.running, .background, pace: pace) { _ in }
+            step = await ModelsReadyPlan.settled(d) { state(d) }
+            check(step == .attempt, "a meeting waits: \(step)")
+        }
+    }
     /// A window that expired waits for the job's stop only: back in front, the queue restarts within the same task.
     @MainActor static func passEnd() async {
         var passes = 0, release: [CheckedContinuation<Void, Never>] = [], ended = false
@@ -536,6 +565,7 @@ import Foundation
         await releasedInFront()
         await stopTable()
         await windowEdges()
+        await askedOnceStopped()
         print("QueueResumeTests PASS")
     }
 }

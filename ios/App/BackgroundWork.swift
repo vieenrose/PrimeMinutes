@@ -153,8 +153,7 @@ enum BackgroundWork {
         let runner = Model.shared.runner
         let g = BackgroundGrace("models ready") { if ModelsReadyRun.shared.transcribesOnly { runner.yieldToSystem() } }
         grace = g; tried = false
-        let step = await step()
-        if runner.yielding { await runner.passEnd() }   // stopping for a window that has just expired: a start would be lost
+        let step = await ModelsReadyPlan.settled(runner) { await self.step() }
         // Asked after the awaits: the time may have run out during them.
         let may = !runner.hold.cancelled && ModelsReadyPlan.mayAttempt(expired: g.expired, secondsLeft: Self.secondsLeft)
         StatusLog.add("trace models ready in the background: \(step)\(may ? "" : ", not now")")

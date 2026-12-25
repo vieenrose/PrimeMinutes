@@ -146,6 +146,15 @@ enum ModelsReadyPlan {
     /// The queue may start because a download ended or the network changed. In the background it waits for the attempt, a
     /// processing window or the app itself: a full run would load the summary model with no time left.
     static func mayDrain(inBackground: Bool, windowOpen: Bool, recording: Bool) -> Bool { !inBackground || windowOpen || recording }
+    /// The step, asked once no pass is stopping for a window that has expired (a start would be lost). In that order: the
+    /// wait lasts, and a recording may begin or the last meeting be saved during it. An expiry while `step` asks is waited for too.
+    @MainActor static func settled<Q: WindowedQueue>(_ q: Q, _ step: () async -> Step) async -> Step {
+        while true {
+            if q.yielding { await q.passEnd() }
+            let now = await step()
+            if !q.yielding { return now }
+        }
+    }
     /// Follows an attempt until its drain has really stopped, however long after `over`; or until it is no longer an
     /// attempt (`mine`: the app is back in front, or a processing window opened), when the queue goes on without it.
     @MainActor static func follow(draining: () -> Bool, mine: () -> Bool, over: () -> Bool, yield: () -> Void, tick: () async -> Void) async {
