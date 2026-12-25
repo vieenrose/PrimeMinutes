@@ -43,6 +43,8 @@ internal class ProcessingScreenHold(
 
     fun apply(hold: Boolean, dimAfterMs: Long) {
         window.decorView.keepScreenOn = hold
+        // While released (a dialog, the notification shade) the user may be reading: the delay starts afterwards.
+        if (!hold) touchedAt = now()
         val dim = hold && now() - touchedAt >= dimAfterMs
         setBrightness(if (dim) LayoutParams.BRIGHTNESS_OVERRIDE_OFF else LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
     }
@@ -63,6 +65,7 @@ internal class ProcessingScreenHold(
         fun holds(processing: Boolean, inFront: Boolean, power: PowerState): Boolean =
             processing && inFront && power.charging && power.thermalStatus < PowerPolicy.SEVERE
 
-        fun dimAfterMs(screenTimeoutMs: Int): Long = screenTimeoutMs.toLong().coerceIn(0L, MAX_BRIGHT_MS)
+        fun dimAfterMs(screenTimeoutMs: Int): Long =
+            if (screenTimeoutMs <= 0) MAX_BRIGHT_MS else screenTimeoutMs.toLong().coerceAtMost(MAX_BRIGHT_MS)
     }
 }
