@@ -258,6 +258,19 @@ import Foundation
         check(told["e"] == nil, "what the one before had reached is not told: \(told)")
         end?.resume(); await e.value
     }
+    /// A report of an attempt that has failed does not come after the pause; the next attempt is heard.
+    @MainActor static func lateProgress() async {
+        var told: [String] = [], late: (@Sendable (Int64, Int64) -> Void)?
+        func settle() async { for _ in 0..<200 { await Task.yield() } }
+        func attempt(_ work: (@escaping @Sendable (Int64, Int64) -> Void) async throws -> Void) async {
+            do { try await TransferAttempt.run({ d, n in told.append("\(d)/\(n)") }, work) } catch { told.append("paused") }
+        }
+        await attempt { p in p(3, 10); await settle(); late = p; throw CancellationError() }
+        late?(4, 10); await settle()
+        check(told == ["3/10", "paused"], "nothing after the pause: \(told)")
+        await attempt { p in p(5, 10); await settle() }
+        check(told == ["3/10", "paused", "5/10"], "the next attempt is heard: \(told)")
+    }
     /// What holds the queue back between two passes.
     @MainActor static func queueHold() {
         var h = QueueHold()
@@ -591,6 +604,7 @@ import Foundation
         await notesDownload()
         await stopDuringDownload()
         await joinedLate()
+        await lateProgress()
         queueHold()
         waitingFor()
         await windowExpiry()

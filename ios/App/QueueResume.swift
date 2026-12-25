@@ -275,6 +275,18 @@ enum StopWait {
     }
 }
 
+/// One attempt at a transfer (`DownloadResumer` makes several). Its progress comes from another thread, each report in a task
+/// of its own: one that lands once the attempt has failed is dropped, as it would hide the pause told meanwhile.
+enum TransferAttempt {
+    @MainActor private final class Life { var over = false; nonisolated init() {} }
+    static func run(_ told: @escaping @MainActor @Sendable (Int64, Int64) -> Void,
+                    _ work: (@escaping @Sendable (Int64, Int64) -> Void) async throws -> Void) async throws {
+        let life = Life()
+        do { try await work { d, n in Task { @MainActor in if !life.over { told(d, n) } } } }
+        catch { await MainActor.run { life.over = true }; throw error }
+    }
+}
+
 /// The speech model, once its files are here. A stop asked for during the download wins, without waiting for its end:
 /// nothing is loaded for a run that ends at its first chunk.
 enum SpeechLoad<Engine> {
