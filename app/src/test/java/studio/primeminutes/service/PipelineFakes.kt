@@ -48,7 +48,9 @@ class PickyForeground : org.robolectric.shadows.ShadowService() {
 }
 
 /** A [ReaderWorker] that queues tasks but never reads them: its loop is launched on a dead scope. */
-internal fun inertReader(ctx: Context) = ReaderWorker(object : ReaderWorker.Host {
+internal fun inertReader(ctx: Context) = ReaderWorker(inertReaderHost(ctx))
+
+internal fun inertReaderHost(ctx: Context) = object : ReaderWorker.Host {
     override val context = ctx
     override val scope = CoroutineScope(Job().apply { cancel() })
     override suspend fun emitEvent(e: TranscriptEvent) {}
@@ -64,7 +66,7 @@ internal fun inertReader(ctx: Context) = ReaderWorker(object : ReaderWorker.Host
     override fun outputConverter(cfg: TranscriptionConfig): OpenCcConverter? = null
     override fun threads() = 1
     override fun onReaderIdle() {}
-})
+}
 
 /** One utterance per [perSec] seconds of fed audio; the last one stays provisional until the end. */
 internal class ScriptedEngine(

@@ -66,7 +66,11 @@ internal fun stopAbortsRead(gen: Int, hasEntry: Boolean, queueStop: Boolean): Bo
  * then catches up on that one with the model still loaded. Below the live-RAM gate the worker
  * never holds the model while a recording runs (it waits, and gives way if one starts).
  */
-internal class ReaderWorker(private val host: Host) {
+internal class ReaderWorker(
+    private val host: Host,
+    /** Tests: read with this model instead of loading the real one. */
+    private val testLlm: studio.primeminutes.core.reader.ReaderLlm? = null,
+) {
     /** What the worker needs from the service: its context and scope, the status line,
      *  notifications, download progress and the queue's fingerprint. */
     interface Host {
@@ -243,6 +247,8 @@ internal class ReaderWorker(private val host: Host) {
                 withContext(NonCancellable) {
                     res.fold(
                         { r ->
+                            // Stopped as it ended: nothing is saved, and the meeting keeps its place in the queue.
+                            if (task.aborted) return@fold
                             // Saved first, then released: whoever awaits the task (the queue drain,
                             // which then clears its row's 'processing' state) must not see it done
                             // during the seconds the .m4a takes to write.
@@ -271,6 +277,7 @@ internal class ReaderWorker(private val host: Host) {
     private suspend fun loadReaderModel(threads: Int): ReaderModel {
         val models = ModelManager(ctx)
         val spec = models.readerSpec(TranscriptionConfig.Holder.config.llmModelId)
+        testLlm?.let { return ReaderModel(spec.id, it, spec.card, spec.maxCtx, threads, {}, {}, {}) }
         ensureLlm(spec, models)
         return openReaderModel(spec, models, threads)
     }
