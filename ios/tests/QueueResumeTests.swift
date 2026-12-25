@@ -59,7 +59,7 @@ import Foundation
     }
     /// Models landed while the queue stops for an expired window: what to do is asked once it has stopped, not before.
     @MainActor static func askedOnceStopped() async {
-        func state(_ b: Bench) -> ModelsReadyPlan.Step { ModelsReadyPlan.step(.init(inBackground: !b.appState.front, work: b.queue.contains { !b.parked.contains($0) }, recording: b.log.contains("recording"))) }
+        func state(_ b: Bench) -> ModelsReadyPlan.Step { ModelsReadyPlan.step(.init(inBackground: !b.appState.front, work: b.queue.contains { !b.parked.contains($0) }, recording: b.log.contains("recording"), windowOpen: !b.windows.isEmpty)) }
         for pace in paces {
             // The last meeting is saved while its window ends.
             var asked = 0
@@ -80,6 +80,19 @@ import Foundation
             for _ in 0..<100_000 where c.active == nil { await Task.yield() }
             step = await ModelsReadyPlan.settled(c) { c.asked += 1; if c.asked == 1 { await c.expire("p") }; return state(c) }
             check(c.asked == 2 && !c.yielding && !c.gate.running, "expired meanwhile: asked again once the queue has stopped (\(c.asked)), pace \(pace)")
+            check(step == .attempt, "the window that expired is no longer open: \(step), pace \(pace)")
+            // The same with a continued task, and with a window still open.
+            for (other, want) in [(false, ModelsReadyPlan.Step.attempt), (true, .leave)] {
+                let e = Bench(.running, .background, pace: pace) { b in for _ in 0..<100_000 where !b.yielding { await Task.yield() } }
+                e.drain(); e.follow("c")
+                for _ in 0..<100_000 where e.active == nil || e.windows.isEmpty { await Task.yield() }
+                e.followers["c"]?.cancel(); e.expiredAt["c"] = e.runs
+                for _ in 0..<100_000 where !e.yielding { await Task.yield() }
+                if other { e.process("q") }
+                for _ in 0..<100_000 where other && e.windows.isEmpty { await Task.yield() }
+                step = await ModelsReadyPlan.settled(e) { state(e) }
+                check(step == want, "a continued task expired, another window open: \(other): \(step), pace \(pace)")
+            }
             // Nothing is stopping: asked at once.
             let d = Bench(.running, .background, pace: pace) { _ in }
             step = await ModelsReadyPlan.settled(d) { state(d) }
