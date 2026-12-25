@@ -182,9 +182,10 @@ object LlmRegistry {
     /** E4B mobile-v2 (2026-10): fewer contradicted notes and better summaries than mobile-v1 E4B, which
      *  it replaces (docs/model-eval-mobile-v2.md); its card sets its note cap and prose budget. */
     const val E4B_MOBILE_V2_ID = "gemma4-e4b-meeting-agent-zh-mobile-v2"
-    /** The Gemma readers' ids are retired (integration note §13: the v6 models replace every earlier summarizer).
-     *  Kept only as names for the provenance of meetings they wrote; their folders are deleted on update
-     *  (ModelManager.RETIRED_LLM_DIRS). */
+    /** The Gemma readers' ids are retired as summarizers (integration note §13: the v6 models replace them).
+     *  These names serve the provenance of the meetings they wrote. Only the folders in
+     *  ModelManager.RETIRED_LLM_DIRS are deleted (E4B mobile-v1 and the older GGUF agents): E2B mobile-v1 and
+     *  E4B mobile-v2 stay on disk, because Ask still runs on them ([askSpec], [ASK_MODELS]). */
     val RETIRED_NAMES = mapOf(
         E2B_MOBILE_ID to "Gemma-4-E2B meeting agent mobile-v1 (zh)",
         E4B_MOBILE_ID to "Gemma-4-E4B meeting agent (zh)",
