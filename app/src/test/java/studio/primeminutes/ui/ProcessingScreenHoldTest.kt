@@ -1,13 +1,15 @@
 package studio.primeminutes.ui
 
 import android.app.Activity
+import android.provider.Settings
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -91,7 +93,7 @@ class ProcessingScreenHoldTest {
     }
 
     @Test fun `the end of the processing releases the screen`() = runBlocking {
-        val job = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { hold.run { charging } }
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { hold.run { charging } }
         val held = window.decorView.keepScreenOn
         job.cancelAndJoin()
         assertTrue(held)
@@ -101,5 +103,38 @@ class ProcessingScreenHoldTest {
     @Test fun `dims at the phone's own timeout, within a minute`() {
         assertEquals(15_000L, ProcessingScreenHold.dimAfterMs(15_000))
         assertEquals(60_000L, ProcessingScreenHold.dimAfterMs(30 * 60_000))
+        assertEquals("no timeout is no reason to dim at once", listOf(60_000L, 60_000L), listOf(0, -1).map(ProcessingScreenHold::dimAfterMs))
+    }
+
+    @Test fun `the delay starts again once a dialog or the notification shade closes`() {
+        hold.apply(hold = true, dimAfterMs = 15_000)
+        clock = 60_000
+        hold.apply(hold = false, dimAfterMs = 15_000)
+        clock = 62_000
+        hold.apply(hold = true, dimAfterMs = 15_000)
+        assertEquals(BRIGHTNESS_OVERRIDE_NONE, brightness)
+        clock = 75_000
+        hold.apply(hold = true, dimAfterMs = 15_000)
+        assertEquals(BRIGHTNESS_OVERRIDE_OFF, brightness)
+    }
+
+    @Test fun `while it runs, it follows the time, the focus and the charger by itself`() = runBlocking {
+        Settings.System.putInt(activity.get().contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 15_000)
+        var front = true
+        var power = charging
+        val h = ProcessingScreenHold(window, focused = { front }) { clock }
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { h.run { power } }
+        suspend fun until(cond: () -> Boolean) = withTimeout(10_000) { while (!cond()) delay(20) }
+        assertEquals(BRIGHTNESS_OVERRIDE_NONE, brightness)
+        clock = 15_000
+        until { brightness == BRIGHTNESS_OVERRIDE_OFF }
+        front = false
+        until { brightness == BRIGHTNESS_OVERRIDE_NONE && !window.decorView.keepScreenOn }
+        front = true
+        until { window.decorView.keepScreenOn }
+        assertEquals("not at once", BRIGHTNESS_OVERRIDE_NONE, brightness)
+        power = charging.copy(charging = false)
+        until { !window.decorView.keepScreenOn }
+        job.cancelAndJoin()
     }
 }

@@ -316,19 +316,17 @@ private fun computeNormalizeGainMb(context: android.content.Context, uri: Uri): 
 /**
  * Reclaim the transient work files under filesDir/audio (import copies, decode outputs, orphaned
  * captures). Every library session keeps its own durable copy elsewhere, so on a cold start these
- * are all disposable — except the WAV an interrupted recording will be recovered from (named by the
- * recovery marker) and its marks, which are kept. Call only when no pipeline is running.
+ * are all disposable — except the WAVs interrupted recordings will be recovered from (named by the
+ * recovery marker) and their marks, which are kept. Call only when no pipeline is running.
  */
 internal fun reclaimAudioTemps(context: android.content.Context) {
     val dir = File(context.filesDir, "audio")
     if (!dir.isDirectory) return
-    val keep = runCatching {
-        File(context.filesDir, "recording.inprogress").takeIf { it.exists() }?.readText()?.trim()
-    }.getOrNull()
-    val keepMarks = keep?.let { studio.primeminutes.core.library.Bookmarks.sidecar(File(it)).absolutePath }
-    val keepImport = ImportRecovery.keptPath(context)   // a shared file a kill interrupted
+    val keep = RecordingRecovery.kept(context)
+        .flatMapTo(HashSet()) { listOf(it.absolutePath, studio.primeminutes.core.library.Bookmarks.sidecar(it).absolutePath) }
+    ImportRecovery.keptPath(context)?.let(keep::add)   // a shared file a kill interrupted
     dir.listFiles()?.forEach { f ->
-        if (f.absolutePath != keep && f.absolutePath != keepMarks && f.absolutePath != keepImport) runCatching { f.delete() }
+        if (f.absolutePath !in keep) runCatching { f.delete() }
     }
 }
 
@@ -1192,7 +1190,7 @@ private fun TranscribeScreen(
         )
     }
 
-    // --- Launch recovery, without questions. (1) An interrupted live recording: the repaired WAV is
+    // --- Launch recovery, without questions. (1) Interrupted live recordings: each repaired WAV is
     // promoted into the app library and queued. (2) An interrupted import carries on from its saved
     // progress, once, if nothing needs consent; else it is only offered. (3) A stopped session is only offered.
     // One effect, so the paths can't race each other's RecordingRecovery.pending() side effects. ---
@@ -1203,12 +1201,12 @@ private fun TranscribeScreen(
         if (RunRegistry.recordingActive || RunRegistry.recordingJobActive) return@LaunchedEffect
         val res = resources
         val recovered = withContext(Dispatchers.IO) {
-            RecordingRecovery.pending(context)?.let { wav ->
+            RecordingRecovery.pending(context).map { wav ->
                 val secs = RecordingRecovery.seconds(wav)
                 Triple(RecordingRecovery.intoLibrary(context, wav), wav, secs)
             }
         }
-        recovered?.let { (entry, wav, secs) ->
+        recovered.forEach { (entry, wav, secs) ->
             vm.bumpRecents()
             recoveryNotices += if (entry != null) {
                 RecoveryNotice(res.getString(R.string.recovery_recording_queued, fmtSec(secs)))
@@ -1261,7 +1259,7 @@ private fun TranscribeScreen(
                     onDiscard = { n -> discardImport = Triple(n, copy, name) })
             }
         }
-        if (recovered == null && pendingImport == null && !RunRegistry.pipelineActive) {
+        if (recovered.isEmpty() && pendingImport == null && !RunRegistry.pipelineActive) {
             withContext(Dispatchers.IO) {
                 SessionLibrary.list(context)
                     .filter { SessionLibrary.interrupted(context, it.id) }

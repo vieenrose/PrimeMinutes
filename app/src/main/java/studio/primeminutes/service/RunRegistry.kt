@@ -152,7 +152,8 @@ object RunRegistry {
 
     /** The active job's teardown (or the system's time limit): nothing runs any more. */
     fun pipelineEnded() = _jobs.update {
-        it.copy(pipelineActive = false, recordingJobActive = false, queueDraining = false, pipeline = null, captureStop = null)
+        it.copy(pipelineActive = false, recordingJobActive = false, queueDraining = false, pipeline = null, captureStop = null,
+            queueItemId = null)
     }
 
     fun micLive(live: Boolean) = _jobs.update { it.copy(recordingActive = live) }

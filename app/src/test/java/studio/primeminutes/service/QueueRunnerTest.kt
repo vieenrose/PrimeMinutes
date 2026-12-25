@@ -114,6 +114,23 @@ class QueueRunnerTest {
         assertDrainNudged()
     }
 
+    /** An import that holds its source only is decoded into its own meeting, which then needs that source no more. */
+    @Test fun aDrainTurnsAnImportsSourceIntoItsRecording() = runBlocking {
+        val item = SessionLibrary.promoteImport(ctx, testWav(File(ctx.cacheDir, "src_${n++}.wav"), 2.0), null)!!
+        assertTrue(SessionLibrary.byId(ctx, item.id)!!.sourceOnly)
+        ProcessingQueue.enqueue(ctx, listOf(item.id))
+        val host = host()
+        val w = worker(host)
+        withTimeout(30_000) { drain(host).await() }
+        w.job.cancel()
+        val e = SessionLibrary.list(ctx).single()
+        assertEquals(item.id, e.id)
+        assertTrue(e.wavFile.exists())
+        assertNull(SessionLibrary.importSource(e))
+        assertEquals(2, e.durationSec)
+        assertTrue(ProcessingQueue.ids(ctx).isEmpty() && host.failedItems.isEmpty())
+    }
+
     /** An import shared while an item is transcribed has its copy in the same folder as the item's decoded audio:
      *  the item clears only the latter. */
     @Test fun anImportThatArrivesDuringAnItemKeepsItsCopy() = runBlocking {

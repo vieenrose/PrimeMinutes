@@ -83,6 +83,9 @@ object SessionLibrary {
         val source: Provenance? = null,
         /** Processed and not opened since (the library's "Unread"). False for entries saved before the flag. */
         val unread: Boolean = false,
+        /** [title] is the imported file's name, for want of a better one: the generated title replaces it, as it never
+         *  does a title the user or a podcast gave. */
+        val fileTitle: Boolean = false,
     ) {
         /** The library's source filter this item sits under. */
         val category: Provenance.Category get() = source?.category ?: Provenance.Category.MEETING
@@ -140,7 +143,7 @@ object SessionLibrary {
         val entry = synchronized(metaLock) {
             val e = readMeta(dir) ?: return
             if (e.title == t) return
-            runCatching { writeMeta(e.copy(title = t)) }
+            runCatching { writeMeta(e.copy(title = t, fileTitle = false)) }
                 .onFailure { Log.w(TAG, "could not rename library entry", it) }
             e
         }
@@ -159,8 +162,9 @@ object SessionLibrary {
         val now = System.currentTimeMillis()
         // A capture is named after its start (recording_<ms>.wav). Without a [captureStart] it was cut off by a kill
         // and is saved at a later launch: it is listed at the time it was recorded, not recovered.
-        val named = Regex("""^recording_(\d{12,})\.wav$""").find(wav.name)?.groupValues?.get(1)?.toLongOrNull()
-        val createdAt = named?.takeIf { captureStart == null && it < now } ?: now
+        // A start in the future (the clock was set back since) is no start: both dates then count from now.
+        val named = Regex("""^recording_(\d{12,})\.wav$""").find(wav.name)?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it < now }
+        val createdAt = named?.takeIf { captureStart == null } ?: now
         val base = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(createdAt))
         var dir = File(root(context), base)
         var n = 2
@@ -178,14 +182,16 @@ object SessionLibrary {
             runCatching { Provenance.write(dir, src) }
             writeMeta(entry)
         }
-        Bookmarks.moveInto(wav, dir)
+        // Saved. What follows must not take that back: a null here makes the caller look for [wav] where it was.
+        fun after(step: String, run: () -> Unit) = runCatching(run).onFailure { Log.w(TAG, "${entry.id} is saved, but $step failed", it) }
+        after("moving its marks") { Bookmarks.moveInto(wav, dir) }
         // Discoverable immediately: a home-screen row that re-opens (→ transcribes) the raw capture.
-        RecentSessions.add(context, Uri.fromFile(dest).toString(), defaultTitle(context, createdAt), createdAt)
+        after("listing it") { RecentSessions.add(context, Uri.fromFile(dest).toString(), defaultTitle(context, createdAt), createdAt) }
         // Reclaim raw WAVs of entries whose session file is already built (their player sources are
         // no longer in use — starting a new recording reset the UI session).
-        pruneWavs(context, excludeId = entry.id)
+        after("reclaiming older audio") { pruneWavs(context, excludeId = entry.id) }
         // Recorded / imported from a collection page: it joins that collection.
-        LibraryCollections.claim(context, entry.id)
+        after("its collection") { LibraryCollections.claim(context, entry.id) }
         entry
     }.onFailure { Log.w(TAG, "could not promote recording into library", it) }.getOrNull()
 
@@ -205,6 +211,7 @@ object SessionLibrary {
     /**
      * An import that must wait for its models: a library entry holding only its source [src] (moved in),
      * which the queue decodes and transcribes when it can. Null on failure, [src] left where it was.
+     * Without a [title] it is listed under the name the file was shared with, until it is processed.
      */
     fun promoteImport(context: Context, src: File, title: String?, captureStart: Long = UNKNOWN_START): Entry? = runCatching {
         val createdAt = System.currentTimeMillis()
@@ -214,7 +221,10 @@ object SessionLibrary {
         while (dir.exists()) dir = File(root(context), "$base-${n++}")
         dir.mkdirs()
         val source = Provenance(Provenance.FILE)
-        val entry = Entry(dir.name, dir, title?.trim()?.ifBlank { null }, createdAt, durationSec = 0, status = Status.RECORDED, captureStart = captureStart, source = source)
+        val given = title?.trim()?.ifBlank { null }
+        val fileName = if (given == null) studio.primeminutes.core.audio.ImportRecovery.nameOf(context, src) else null
+        val entry = Entry(dir.name, dir, given ?: fileName, createdAt, durationSec = 0, status = Status.RECORDED, captureStart = captureStart, source = source,
+            fileTitle = fileName != null)
         intoNewEntry(entry, src, File(dir, IMPORT_SOURCE)) {
             check(keepImportSource(entry, src))
             runCatching { Provenance.write(dir, source) }
@@ -472,17 +482,20 @@ object SessionLibrary {
         // otherwise be clobbered by the stale snapshot taken at drain start. The re-read + write
         // is one atomic section (metaLock) so a rename can't slip between them and be lost.
         val updated = synchronized(metaLock) {
+            val current = byId(context, entry.id)
             val u = entry.copy(
                 // A silent capture finished "Done" with a date for a title, indistinguishable from a
                 // real meeting in the list: name it after what happened.
                 // A run that found no speech named the entry "No speech detected": a later run of its
                 // audio that does find speech replaces that with its own title.
-                title = SpeechCheck.keptTitle(byId(context, entry.id)?.title) ?: SpeechCheck.keptTitle(entry.title)
-                    ?: c.title?.trim()?.ifBlank { null }
+                title = SpeechCheck.keptTitle(current?.takeUnless { it.fileTitle }?.title)
+                    ?: SpeechCheck.keptTitle(entry.takeUnless { it.fileTitle }?.title)
+                    ?: c.title?.trim()?.ifBlank { null } ?: entry.title.takeIf { entry.fileTitle }
                     ?: context.getString(studio.primeminutes.R.string.status_no_speech).takeIf { utterances.isEmpty() },
                 status = Status.DONE,
                 noSpeech = !SpeechCheck.hasSpeech(utterances.map { it.text }),
-                unread = byId(context, entry.id)?.let { it.unread || it.status != Status.DONE } ?: true,
+                unread = current?.let { it.unread || it.status != Status.DONE } ?: true,
+                fileTitle = false,
             )
             runCatching { writeMeta(u) }.onFailure { Log.w(TAG, "could not update library meta", it) }
             u
@@ -842,6 +855,7 @@ object SessionLibrary {
         entry.captureStart?.let { o.put("captureStart", it) }
         entry.sessionId?.let { o.put("sessionId", it) }
         if (entry.unread) o.put("unread", true)
+        if (entry.fileTitle) o.put("fileTitle", true)
         beforeMeta()
         File(entry.dir, META).writeTextAtomic(o.toString())
     }
@@ -871,6 +885,7 @@ object SessionLibrary {
                 sessionId = o.optString("sessionId", "").ifEmpty { null },
                 source = Provenance.read(dir),
                 unread = o.optBoolean("unread"),
+                fileTitle = o.optBoolean("fileTitle"),
                 corrupt = o.optBoolean("corrupt"),
             )
         }.onFailure { Log.w(TAG, "corrupt library meta in ${dir.name}", it) }.getOrNull()

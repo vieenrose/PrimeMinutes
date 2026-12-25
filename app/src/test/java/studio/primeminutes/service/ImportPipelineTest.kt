@@ -328,6 +328,7 @@ class ImportPipelineTest {
         val e = SessionLibrary.list(ctx).single()
         assertTrue(e.sourceOnly)
         assertEquals(12, e.durationSec)
+        assertEquals("listed under the name it was shared with", "talk.m4a", e.title)
         val kept = SessionLibrary.importSource(e)!!
         assertEquals(bytes, kept.length())
         assertEquals("the screen gets a file that exists", Uri.fromFile(kept).toString(),
@@ -359,6 +360,57 @@ class ImportPipelineTest {
         p.inFlight.bankOnStop(); run.cancelAndJoin()
         assertEquals(src to "talk.m4a", studio.primeminutes.core.audio.ImportRecovery.pending(ctx))
         studio.primeminutes.core.audio.ImportRecovery.clear(ctx)
+    }
+
+    /** What the next launch offers of a shared file of [seconds] whose run ended without Stop. */
+    private fun offeredAfter(host: FakePipelineHost, seconds: Double = 4.0): Boolean = runBlocking {
+        val src = importCopy(seconds)
+        studio.primeminutes.core.audio.ImportRecovery.markStarted(ctx, src, "talk.m4a")
+        val run = scope.async(RunGen(3)) { runCatching { ImportPipeline(host).run(Uri.fromFile(src).toString()) } }
+        withTimeout(20_000) {
+            while (!run.isCompleted) { host.reader.readTasks.toList().forEach { it.result.complete(ReaderWorker.SummaryResult("T", "S")) }; delay(20) }
+            run.await()
+        }
+        val offered = studio.primeminutes.core.audio.ImportRecovery.pending(ctx)?.first == src
+        studio.primeminutes.core.audio.ImportRecovery.clear(ctx); src.delete()
+        offered
+    }
+
+    @Test fun anImportTranscribedToItsEndThatTheLibraryCannotTakeIsStillOffered() {
+        SessionLibrary.beforeMeta = { throw java.io.IOException("No space left on device") }
+        try { assertTrue(offeredAfter(FakePipelineHost(ctx, scope, durationSec = 4.0))) } finally { SessionLibrary.beforeMeta = {} }
+        assertTrue(SessionLibrary.list(ctx).isEmpty())
+    }
+
+    @Test fun anImportWhoseEngineOrDiskFailedIsStillOffered() {
+        assertTrue("engine", offeredAfter(FakePipelineHost(ctx, scope, durationSec = 4.0, nextEngine = { error("cannot load") })))
+        val host = FakePipelineHost(ctx, scope, durationSec = 4.0)
+        host.onDecode = { throw java.io.IOException("No space left on device") }
+        assertTrue("disk", offeredAfter(host))
+    }
+
+    @Test fun anImportWithNothingToRecoverOrSavedIsNotOffered() {
+        val host = FakePipelineHost(ctx, scope, durationSec = 4.0)
+        host.onDecode = { throw studio.primeminutes.core.audio.UndecodableMediaException("not audio") }
+        assertFalse("unreadable", offeredAfter(host))
+        assertFalse("half a second", offeredAfter(FakePipelineHost(ctx, scope, durationSec = 0.5), seconds = 0.5))
+        assertFalse("saved", offeredAfter(FakePipelineHost(ctx, scope, durationSec = 4.0)))
+    }
+
+    /** Loading the engine is blocking code: a Stop during it has already moved the import into the library. */
+    @Test fun aStopWhileTheEngineLoadsDecodesNothing() = runBlocking {
+        val loading = java.util.concurrent.CountDownLatch(1); val loaded = java.util.concurrent.CountDownLatch(1)
+        val engine = ScriptedEngine()
+        val host = FakePipelineHost(ctx, scope, durationSec = 4.0, nextEngine = { loading.countDown(); loaded.await(); engine })
+        val p = ImportPipeline(host)
+        val run = scope.async(RunGen(3)) { p.run(Uri.fromFile(importCopy(4.0)).toString()) }
+        loading.await()
+        p.inFlight.bankOnStop(); run.cancel(); loaded.countDown()
+        withTimeout(20_000) { run.join() }
+        assertTrue(engine.closed)
+        assertTrue("${host.decoded}", host.decoded.isEmpty())
+        assertTrue(SessionLibrary.list(ctx).single().sourceOnly)
+        assertEquals(emptyList<String>(), File(ctx.filesDir, "audio").list()?.toList().orEmpty())
     }
 
     /** A file that is no audio leaves no meeting behind. */
