@@ -255,8 +255,8 @@ internal class RecordingPipeline(
         } } // ASR + mic released here, before the LLM loads.
         } finally {
             // Capture finished (clean stop or user cancel) — the WAV header was finalized in
-            // WavWriter.close(); drop the recovery marker so next launch doesn't re-offer it. A hard
-            // process kill skips this, leaving the marker for RecordingRecovery.pending() to find.
+            // WavWriter.close(); the recovery marker goes once the library has it (below), so next launch
+            // doesn't re-offer it. A hard process kill skips this, leaving the marker for RecordingRecovery.pending() to find.
             // Tear down the capture job first (an engine-load failure or a cancellation would
             // otherwise leave the mic running) and WAIT for it: its own finally closes the WAV,
             // which must be finalized before the promote below moves the file. NonCancellable so
@@ -265,7 +265,6 @@ internal class RecordingPipeline(
             alerts.close()
             RunRegistry.micLive(false)
             releaseFocus()
-            RecordingRecovery.clear(ctx)
             LiveBookmarks.end(wav)   // before the promote below takes the marks with the audio
             // Auto-save the finalized capture into the app library immediately — this `finally`
             // runs on a clean stop AND on cancellation (ACTION_STOP), so a recording can no longer
@@ -276,6 +275,8 @@ internal class RecordingPipeline(
                 libEntry = SessionLibrary.promoteRecording(
                     ctx, wav, (recorder.totalSamples / AsrEngine.SAMPLE_RATE).toInt(), captureStart = startedAt,
                 )
+                // Not in the library (no room): the marker stays, and the next launch offers the capture again.
+                if (libEntry != null) RecordingRecovery.clear(ctx, wav)
                 // Cancelled (ACTION_STOP) before the live ASR finished: the capture is saved, so also keep
                 // the frozen transcript so far — Resume continues ASR from its end instead of from zero.
                 // The normal path below hands the transcript over as the pending sidecar instead.
@@ -287,7 +288,7 @@ internal class RecordingPipeline(
                 }
                 // Superseded: the cancel may land before the hand-over below, so the talk is queued here.
                 if (run?.superseded == true && saved != null) ProcessingQueue.enqueue(ctx, listOf(saved.id))
-            }
+            } else RecordingRecovery.clear(ctx, wav)
         }
 
         // Drop the microphone foreground type for the CPU-bound finish. The WAV is already on disk.

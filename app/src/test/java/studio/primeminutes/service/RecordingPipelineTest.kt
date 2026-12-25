@@ -93,6 +93,15 @@ class RecordingPipelineTest {
      * Name and keyword alerts (#53) on a real run: a word alerts once its line has settled, the
      * provisional tail never does, nor the final re-cut once the capture is over (it settles "budget").
      */
+    @Test fun aRecordingTheLibraryCannotTakeIsOfferedAgainAtTheNextLaunch() {
+        SessionLibrary.beforeMeta = { throw java.io.IOException("No space left on device") }
+        try { record(defer = false, until = { it.of<TranscriptEvent.UtteranceSnapshot>().size >= 5 }) } finally { SessionLibrary.beforeMeta = {} }
+        assertTrue(SessionLibrary.list(ctx).isEmpty())
+        val wav = studio.primeminutes.core.audio.RecordingRecovery.pending(ctx)
+        assertNotNull(wav)
+        assertNotNull(studio.primeminutes.core.audio.RecordingRecovery.intoLibrary(ctx, wav!!))
+    }
+
     @Test fun aRecordingAlertsOnItsSettledLinesOnly() {
         val host = FakePipelineHost(ctx, scope, engine = KeywordTalkEngine())
         host.keywordAlerts.words = listOf("luigi", "budget")

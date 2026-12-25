@@ -2,6 +2,8 @@ package studio.primeminutes.core.audio
 
 import android.content.Context
 import android.util.Log
+import studio.primeminutes.core.library.ProcessingQueue
+import studio.primeminutes.core.library.SessionLibrary
 import java.io.File
 
 /**
@@ -31,6 +33,20 @@ object RecordingRecovery {
 
     fun clear(context: Context) {
         runCatching { marker(context).delete() }
+    }
+
+    /** [clear], unless another capture (Split & next) has marked itself since. */
+    fun clear(context: Context, wav: File) {
+        if (runCatching { marker(context).readText().trim() }.getOrNull() == wav.absolutePath) clear(context)
+    }
+
+    /** The repaired [wav] of [pending] into the library and the queue. Null when the library could not take it (no
+     *  room): the file, its marks and the marker stay, for another try. */
+    fun intoLibrary(context: Context, wav: File): SessionLibrary.Entry? {
+        val entry = SessionLibrary.promoteRecording(context, wav, seconds(wav)) ?: return null
+        ProcessingQueue.enqueue(context, listOf(entry.id))
+        clear(context)
+        return entry
     }
 
     /**

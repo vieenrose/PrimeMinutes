@@ -1183,12 +1183,7 @@ private fun TranscribeScreen(
         val recovered = withContext(Dispatchers.IO) {
             RecordingRecovery.pending(context)?.let { wav ->
                 val secs = RecordingRecovery.seconds(wav)
-                val entry = SessionLibrary.promoteRecording(context, wav, secs)
-                if (entry != null) {
-                    ProcessingQueue.enqueue(context, listOf(entry.id))
-                    RecordingRecovery.clear(context)
-                }
-                Triple(entry, wav, secs)
+                Triple(RecordingRecovery.intoLibrary(context, wav), wav, secs)
             }
         }
         recovered?.let { (entry, wav, secs) ->
@@ -1196,9 +1191,20 @@ private fun TranscribeScreen(
             recoveryNotices += if (entry != null) {
                 RecoveryNotice(res.getString(R.string.recovery_recording_queued, fmtSec(secs)))
             } else {
-                // Not in the library (no room?): the marker stays, and the file can be finished from here.
+                // Not in the library (no room?): the marker stays, and saving it can be tried again from here.
                 RecoveryNotice(res.getString(R.string.recovery_recording_found, fmtSec(secs)), res.getString(R.string.recover_finish), { n ->
-                    recoverGuarded(n) { RecordingRecovery.clear(context); vm.launchAudio(Uri.fromFile(wav)) }
+                    recoverGuarded(n) {
+                        scope.launch {
+                            if (withContext(Dispatchers.IO) { RecordingRecovery.intoLibrary(context, wav) } == null) {
+                                recoveryNotices += n   // still no room: still on offer
+                                vm.notify(res.getString(R.string.sub_no_space))
+                                return@launch
+                            }
+                            vm.bumpRecents()
+                            recoveryNotices += RecoveryNotice(res.getString(R.string.recovery_recording_queued, fmtSec(secs)))
+                            onProcessQueue()
+                        }
+                    }
                 })
             }
         }

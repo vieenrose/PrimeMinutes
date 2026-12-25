@@ -68,4 +68,39 @@ class Wave3RecoveryTest {
         assertEquals(Provenance.RECORDING, entry.source?.kind)
         RecordingRecovery.clear(ctx)
     }
+
+    /** A capture of [seconds] that a kill interrupted, with a mark at 1.5 s. */
+    private fun interrupted(seconds: Double): File {
+        val wav = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "recording_1798159214996.wav")
+            .apply { writeBytes(ByteArray(WavIo.HEADER + (WavIo.SAMPLE_RATE * 2 * seconds).toInt())) }
+        Bookmarks.save(Bookmarks.sidecar(wav), listOf(1.5))
+        RecordingRecovery.markStarted(ctx, wav)
+        return wav
+    }
+
+    @Test fun aFullDiskLeavesTheInterruptedRecordingWhereItWasForAnotherTry() {
+        val wav = interrupted(3.0)
+        val size = wav.length()
+        SessionLibrary.beforeMeta = { throw java.io.IOException("No space left on device") }
+        try { assertEquals(null, RecordingRecovery.intoLibrary(ctx, RecordingRecovery.pending(ctx)!!)) }
+        finally { SessionLibrary.beforeMeta = {} }
+        assertEquals(size, wav.length())
+        assertEquals(listOf(1.5), Bookmarks.load(Bookmarks.sidecar(wav)))
+        assertEquals("no half entry", emptyList<String>(), SessionLibrary.root(ctx).list()!!.toList())
+        assertEquals("the next launch still offers it", wav, RecordingRecovery.pending(ctx))
+
+        val entry = RecordingRecovery.intoLibrary(ctx, wav)!!
+        assertEquals(listOf(1.5), Bookmarks.of(entry.dir))
+        assertTrue(entry.id in ProcessingQueue.ids(ctx))
+        assertEquals(null, RecordingRecovery.pending(ctx))
+        ProcessingQueue.clear(ctx)
+    }
+
+    @Test fun aFullDiskLeavesAnImportWhereItWas() {
+        val src = file("shared_1")
+        SessionLibrary.beforeMeta = { throw java.io.IOException("No space left on device") }
+        try { assertEquals(null, SessionLibrary.promoteImport(ctx, src, null)) } finally { SessionLibrary.beforeMeta = {} }
+        assertEquals("x", src.readText())
+        assertEquals(emptyList<String>(), SessionLibrary.root(ctx).list()!!.toList())
+    }
 }
