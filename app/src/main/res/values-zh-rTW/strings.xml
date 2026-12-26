@@ -414,6 +414,7 @@
     <string name="dl_consent_speech">• 語音辨識模型：%1$s</string>
     <string name="dl_consent_reader">• 摘要模型：%1$s</string>
     <string name="dl_consent_search">會議搜尋與提問另需約 %1$s 的搜尋模型，可另行下載。</string>
+    <string name="dl_consent_search_only">會議搜尋另需約 %1$s 的搜尋模型，可另行下載。</string>
     <string name="dl_consent_body">只需下載一次，之後所有會議皆在本機離線轉錄與摘要（建議使用 Wi-Fi）。</string>
     <string name="dl_consent_body_speech">只需下載一次，之後所有會議都在這支手機上離線轉錄。這支手機的記憶體不足以產生摘要，會議只會儲存逐字稿。</string>
     <string name="dl_consent_metered">目前未連上 Wi-Fi，下載可能會使用行動數據。</string>

@@ -18,7 +18,9 @@ import studio.primeminutes.core.config.ConfigStore
 import studio.primeminutes.core.config.TranscriptionConfig
 import studio.primeminutes.core.embed.EmbedHost
 import studio.primeminutes.core.embed.EmbedRegistry
+import studio.primeminutes.core.library.SessionLibrary
 import studio.primeminutes.core.llm.NativeSampler
+import studio.primeminutes.core.text.OpenCcConverter
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -27,9 +29,12 @@ import java.io.RandomAccessFile
  * - Ask resolves directly to `prime6-v2-rc2` at `auxCtx = 4096`, with no summary-only min-length
  *   `<eos>` ban and with `[` preserved as a DRY breaker for `[[k]]` citations.
  * - Retired Gemma directories (`e2b-mobile-v1`, `e4b-mobile-v2`, `e4b-mobile-v1`, `e4b-mobile`)
- *   and their `.wcache` files are reclaimed once RC2 is ready, while `RETIRED_NAMES` preserves
+ *   and their `.wcache` files are reclaimed unconditionally (even without RC2 or on `< 7 GiB`
+ *   phones), while legacy v6 dirs wait for RC2 + weight cache and `RETIRED_NAMES` preserves
  *   provenance display for old meetings.
  * - Optional Search & Ask pack size counts ONLY `EmbedHost` (0 extra LLM bytes).
+ * - `zh-Hans` Ask answers pass through OpenCC Traditional-to-Simplified conversion while preserving
+ *   `[[k]]` and `[[id@sec]]` citations untouched.
  */
 @RunWith(RobolectricTestRunner::class)
 class AskSpecTest {
@@ -109,8 +114,8 @@ class AskSpecTest {
         assertFalse(AskEngine.available(app))
     }
 
-    @Test fun retiredGemmaDirectoriesAreReclaimedOnceRc2IsReady() {
-        val mm = ModelManager(app)
+    @Test fun retiredGemmaDirectoriesAreReclaimedUnconditionallyWhileLegacyV6WaitsForRc2() {
+        val modelsRoot = File(app.filesDir, "models").apply { mkdirs() }
         val retiredDirs = listOf(
             "gemma4-meeting-agent-e2b-mobile-v1",
             "gemma4-meeting-agent-e4b-mobile-v2",
@@ -118,27 +123,73 @@ class AskSpecTest {
             "gemma4-meeting-agent-e4b-mobile",
         )
         assertTrue(ModelManager.RETIRED_LLM_DIRS.containsAll(retiredDirs))
-        val dirs = retiredDirs.map { name ->
-            File(mm.modelsDir, name).apply {
-                mkdirs()
-                File(this, ModelManager.WEIGHT_CACHE).writeText("cache")
-                File(this, "prefill_decode_fused.tflite").writeText("weights")
+        fun seedRetired(): Pair<List<File>, List<File>> =
+            retiredDirs.map { name ->
+                File(modelsRoot, name).apply {
+                    mkdirs()
+                    File(this, ModelManager.WEIGHT_CACHE).writeText("cache")
+                    File(this, "prefill_decode_fused.tflite").writeText("weights")
+                }
+            } to retiredDirs.map { name ->
+                File(modelsRoot, "$name.wcache").apply { writeText("wcache") }
             }
+        val legacyV6 = LlmRegistry.byId(LlmRegistry.PRIME6_ID)
+        val legacyV6Dir = File(modelsRoot, legacyV6.dirName).apply {
+            mkdirs()
+            File(this, "prime6_3p5gb_main.tflite").writeText("weights")
         }
-        val siblingCaches = retiredDirs.map { name ->
-            File(mm.modelsDir, "$name.wcache").apply { writeText("wcache") }
-        }
-        // Before RC2 is ready, nothing is deleted.
-        mm.reclaimRetiredLlm()
-        dirs.forEach { assertTrue("${it.name} must remain before RC2 is ready", it.exists()) }
-        siblingCaches.forEach { assertTrue("${it.name} must remain before RC2 is ready", it.exists()) }
 
-        // Once RC2 is installed, all retired Gemma directories and .wcache files are deleted.
-        seedRc2(mm)
+        // On < 7 GiB phones (or before RC2 is downloaded), constructing ModelManager unconditionally
+        // reclaims retired v4 Gemma directories and .wcache files while keeping legacy v6 intact.
+        setRam(6 * gb)
+        val (initDirs, initCaches) = seedRetired()
+        val mm = ModelManager(app)
+        initDirs.forEach { assertFalse("${it.name} must be reclaimed on init without RC2", it.exists()) }
+        initCaches.forEach { assertFalse("${it.name} must be reclaimed on init without RC2", it.exists()) }
+        assertTrue("legacy v6 must remain before RC2 is installed so it can lend shared embedders", legacyV6Dir.exists())
+
+        // Both reclaimRetiredLlm() and reclaimReplacedLlm() also reclaim retired Gemma dirs without RC2.
+        val (retDirs, retCaches) = seedRetired()
         mm.reclaimRetiredLlm()
-        dirs.forEach { assertFalse("${it.name} must be reclaimed once RC2 is ready", it.exists()) }
-        siblingCaches.forEach { assertFalse("${it.name} must be reclaimed once RC2 is ready", it.exists()) }
+        retDirs.forEach { assertFalse("${it.name} must be reclaimed by reclaimRetiredLlm without RC2", it.exists()) }
+        retCaches.forEach { assertFalse("${it.name} must be reclaimed by reclaimRetiredLlm without RC2", it.exists()) }
+
+        val (repDirs, repCaches) = seedRetired()
+        mm.reclaimReplacedLlm()
+        repDirs.forEach { assertFalse("${it.name} must be reclaimed by reclaimReplacedLlm without RC2", it.exists()) }
+        repCaches.forEach { assertFalse("${it.name} must be reclaimed by reclaimReplacedLlm without RC2", it.exists()) }
+        assertTrue("legacy v6 still waits for RC2 + weight cache", legacyV6Dir.exists())
+
+        // Once RC2 is installed AND has built its weight cache, legacy v6 is reclaimed while RC2 stays.
+        seedRc2(mm)
+        File(mm.llmDir(LlmRegistry.byId(LlmRegistry.RC2_ID)), ModelManager.WEIGHT_CACHE).writeText("rc2cache")
+        mm.reclaimReplacedLlm()
+        assertFalse("legacy v6 must be reclaimed once RC2 is ready with weight cache", legacyV6Dir.exists())
         assertTrue("RC2 itself stays intact", mm.llmReady(LlmRegistry.byId(LlmRegistry.RC2_ID)))
+    }
+
+    @Test fun zhHansPolishConvertsTraditionalBleedAndPreservesCitationsUntouched() {
+        val assetRoot = listOf("src/main/assets", "app/src/main/assets").map(::File).first { it.isDirectory }
+        val toSimplified = OpenCcConverter.forTest { File(assetRoot, it).inputStream() }.third::convert
+        val entry = SessionLibrary.Entry("會議-20261226", File("/tmp/會議-20261226"), "會議", 0L, 600, SessionLibrary.Status.DONE)
+        val pool = listOf(AskEngine.Excerpt(entry, 120, "x", 0f, k = 1), AskEngine.Excerpt(entry, 245, "y", 0f, k = 2))
+
+        // Direct short tags [[k]] and expanded [[id@sec]] (even with Traditional chars in entry id) stay untouched.
+        val direct = AskEngine.polishAnswer("會議記錄提到資訊部負責搬運 [[1]]，詳見 [[會議-20261226@245]]。", "zh-Hans", toSimplified)
+        assertEquals("会议记录提到信息部负责搬运 [[1]]，详见 [[會議-20261226@245]]。", direct)
+
+        // End-to-end expandTags + polishAnswer matches AskEngine.ask streaming/final pipeline.
+        val expanded = AskEngine.polishAnswer(
+            AskEngine.expandTags("預算已確認並交由資訊部執行 [[1]]，專案進度在下週討論 [[2]]。", pool),
+            "zh-Hans",
+            toSimplified,
+        )
+        assertEquals("预算已确认并交由信息部执行 [[會議-20261226@120]]，专案进度在下周讨论 [[會議-20261226@245]]。", expanded)
+
+        // Non-zh-Hans targets are left untouched.
+        val trad = "會議記錄提到資訊部負責搬運 [[1]]。"
+        assertEquals(trad, AskEngine.polishAnswer(trad, "zh-Hant", toSimplified))
+        assertEquals(trad, AskEngine.polishAnswer(trad, "en", toSimplified))
     }
 
     @Test fun searchAndAskPackSizeIncludesOnlyEmbedHost() {

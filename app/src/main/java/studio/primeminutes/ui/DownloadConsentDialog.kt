@@ -32,6 +32,7 @@ fun DownloadConsentDialog(
     pending: DownloadPlan.Pending,
     unmetered: Boolean,
     summarize: Boolean = true,
+    embedReady: Boolean = false,
     onNow: () -> Unit,
     onWifiOnly: () -> Unit,
     onLater: () -> Unit,
@@ -47,9 +48,13 @@ fun DownloadConsentDialog(
                 Spacer(Modifier.height(Spacing.sm))
                 if (pending.speechBytes > 0) Text(stringResource(R.string.dl_consent_speech, SizeFormat.bytes(pending.speechBytes)))
                 if (pending.readerBytes > 0) Text(stringResource(R.string.dl_consent_reader, SizeFormat.bytes(pending.readerBytes)))
-                val searchPackBytes = DownloadPlan.searchPackBytes(false, EmbedRegistry.byId(EmbedRegistry.DEFAULT_ID).totalBytes)
-                Text(stringResource(R.string.dl_consent_search, SizeFormat.bytes(searchPackBytes)),
-                    style = MaterialTheme.typography.bodySmall, color = pal.Slate400)
+                val searchPackBytes = DownloadPlan.searchPackBytes(embedReady, EmbedRegistry.byId(EmbedRegistry.DEFAULT_ID).totalBytes)
+                if (searchPackBytes > 0L) {
+                    Text(
+                        stringResource(if (summarize) R.string.dl_consent_search else R.string.dl_consent_search_only, SizeFormat.bytes(searchPackBytes)),
+                        style = MaterialTheme.typography.bodySmall, color = pal.Slate400,
+                    )
+                }
                 Spacer(Modifier.height(Spacing.sm))
                 Text(stringResource(if (summarize) R.string.dl_consent_body else R.string.dl_consent_body_speech), style = MaterialTheme.typography.bodySmall, color = pal.Slate400)
                 if (!unmetered) {

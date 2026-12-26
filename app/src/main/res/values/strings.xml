@@ -422,6 +422,7 @@
     <string name="dl_consent_speech">• Speech recognition: %1$s</string>
     <string name="dl_consent_reader">• Summary model: %1$s</string>
     <string name="dl_consent_search">Meeting search and Ask need only the %1$s search model, offered separately.</string>
+    <string name="dl_consent_search_only">Meeting search needs a further %1$s search model, offered separately.</string>
     <string name="dl_consent_body">Downloaded once — every meeting is then transcribed and summarized offline on this phone. Wi-Fi recommended.</string>
     <string name="dl_consent_body_speech">Downloaded once; after that every meeting is transcribed on this phone, offline. This phone has too little memory for summaries, so meetings are saved as transcripts only.</string>
     <string name="dl_consent_metered">You are not on Wi-Fi: this download may use your mobile data.</string>

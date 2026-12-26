@@ -414,6 +414,7 @@
     <string name="dl_consent_speech">• 语音识别模型：%1$s</string>
     <string name="dl_consent_reader">• 摘要模型：%1$s</string>
     <string name="dl_consent_search">会议搜索与提问另需约 %1$s 的搜索模型，可另行下载。</string>
+    <string name="dl_consent_search_only">会议搜索另需约 %1$s 的搜索模型，可另行下载。</string>
     <string name="dl_consent_body">只需下载一次，之后所有会议皆在本机离线转写与摘要（建议使用 Wi-Fi）。</string>
     <string name="dl_consent_body_speech">只需下载一次，之后所有会议都在这台手机上离线转写。这台手机的内存不足以生成摘要，会议只会保存转写文本。</string>
     <string name="dl_consent_metered">当前未连接 Wi-Fi，下载可能会使用移动数据。</string>

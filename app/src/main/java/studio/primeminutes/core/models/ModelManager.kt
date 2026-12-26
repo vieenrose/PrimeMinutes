@@ -54,6 +54,10 @@ class ModelManager(context: Context) {
             .forEach { File(modelsDir, it).takeIf(File::exists)?.deleteRecursively() }
         DROPPED_FILES.filterNot { it in LITERT_RETIRED }
             .forEach { File(modelsDir, it).takeIf(File::exists)?.delete() }
+        // Retired v4 Gemma directories cannot be loaded or reused by anything in the app anymore:
+        // reclaim them unconditionally on startup (also freeing 2.2-5.5 GB on < 7 GiB phones and
+        // before downloading RC2 on tight-storage phones).
+        deleteRetiredLlmDirs()
     }
 
     // --- ASR + diarization: nemo-x-asr-diarizer on LiteRT. ---------------------------------------
@@ -198,27 +202,26 @@ class ModelManager(context: Context) {
         listOf(XASR_FILE, DIAR_FILE).forEach { File(nemoDir, it).takeIf(File::exists)?.delete() }
     }
 
-    /** Superseded Gemma / legacy reader models, deleted only once RC2 is installed (a failed download
-     *  never leaves the device without a summarizer). Reclaims both the model directories (including
-     *  their internal `weights.xnnpack_cache`) and any sibling `.wcache` files. */
-    fun reclaimRetiredLlm() {
-        if (!llmReady(LlmRegistry.byId(LlmRegistry.RC2_ID))) return
+    private fun deleteRetiredLlmDirs() {
         RETIRED_LLM_DIRS.forEach { name ->
             File(modelsDir, name).takeIf(File::exists)?.deleteRecursively()
             File(modelsDir, "$name.wcache").takeIf(File::exists)?.delete()
         }
+    }
+
+    /** Superseded Gemma / legacy reader models: deleted unconditionally (nothing in the app can load
+     *  or borrow files from them anymore). Legacy v6 models stay gated in [reclaimReplacedLlmOnly]
+     *  so they can lend shared embedders to RC2 until RC2 is installed and has loaded once. */
+    fun reclaimRetiredLlm() {
+        deleteRetiredLlmDirs()
         reclaimReplacedLlmOnly()
     }
 
-    /** Replaced reader models (legacy v6 models) and retired Gemma directories once RC2 is installed. */
+    /** Reclaims retired v4 Gemma folders unconditionally, and replaced legacy v6 models once their
+     *  successor (RC2) is installed and has loaded once (its weight cache exists). */
     fun reclaimReplacedLlm() {
+        deleteRetiredLlmDirs()
         reclaimReplacedLlmOnly()
-        if (llmReady(LlmRegistry.byId(LlmRegistry.RC2_ID))) {
-            RETIRED_LLM_DIRS.forEach { name ->
-                File(modelsDir, name).takeIf(File::exists)?.deleteRecursively()
-                File(modelsDir, "$name.wcache").takeIf(File::exists)?.delete()
-            }
-        }
     }
 
     private fun reclaimReplacedLlmOnly() {
@@ -719,7 +722,7 @@ class ModelManager(context: Context) {
         )
 
         /** Retired Gemma meeting-agent directories (including E2B mobile-v1, E4B mobile-v1 and E4B mobile-v2 / Prime4):
-         *  deleted once Prime6 v2 RC2 is installed (Ask now runs directly on RC2, freeing 2.2–5.5 GB on upgrade). */
+         *  reclaimed unconditionally on startup/upgrade (Ask now runs directly on Prime6 v2 RC2, freeing 2.2–5.5 GB). */
         internal val RETIRED_LLM_DIRS = listOf(
             "gemma4-meeting-agent-gguf",
             "gemma4-meeting-agent",

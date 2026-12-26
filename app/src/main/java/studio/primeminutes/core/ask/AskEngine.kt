@@ -126,11 +126,28 @@ object AskEngine {
     data class Turn(val question: String, val answer: String, val excerpts: List<Excerpt>, val done: Boolean, val pool: List<Excerpt> = excerpts)
 
     private val SHORT_TAG = Regex("""\[{1,2}(\d{1,3})]{1,2}""")
+    private val ANY_TAG = Regex("""\[\[[^\[\]]+]]""")
 
     /** The model's `[[k]]` tags rewritten `[[entryId@sec]]`; a number no excerpt carries reads `[k]`. */
     fun expandTags(answer: String, pool: List<Excerpt>, pattern: Regex = SHORT_TAG): String = dedupeTags(pattern.replace(answer) { m ->
         pool.firstOrNull { it.k == m.groupValues[1].toInt() }?.let { "[[${it.entry.id}@${it.sec}]]" } ?: "[${m.groupValues[1]}]"
     })
+
+    /** Applies Traditional-to-Simplified conversion when [targetKey] is `"zh-Hans"`, leaving every
+     *  `[[...]]` citation tag (`[[k]]` or `[[entryId@sec]]`) verbatim so cross-script Traditional
+     *  excerpts or `answer_in["zh-Hans"]` switches never leak Traditional characters. */
+    internal fun polishAnswer(text: String, targetKey: String, toSimplified: ((String) -> String)?): String {
+        if (targetKey != "zh-Hans" || toSimplified == null || text.isEmpty()) return text
+        val sb = StringBuilder(text.length)
+        var pos = 0
+        for (m in ANY_TAG.findAll(text)) {
+            if (m.range.first > pos) sb.append(toSimplified(text.substring(pos, m.range.first)))
+            sb.append(m.value)
+            pos = m.range.last + 1
+        }
+        if (pos < text.length) sb.append(toSimplified(text.substring(pos)))
+        return sb.toString()
+    }
 
     private val LONG_TAG = Regex("""\[\[[^\[\]@]+@\d+]]""")
     private val TAG_RUN = Regex("""\[\[[^\[\]@]+@\d+]](?:[ \t]*[,，、;；]?[ \t]*\[\[[^\[\]@]+@\d+]])+""")
@@ -374,6 +391,11 @@ object AskEngine {
                     val t0 = System.nanoTime()
                     var tFirst = 0L
                     var cut = false
+                    val targetKey = answerKey(answerLang)
+                    val toSimplified: ((String) -> String)? =
+                        if (targetKey == "zh-Hans") runCatching {
+                            studio.primeminutes.core.text.OpenCcConverter.get(app, studio.primeminutes.core.text.ChineseScript.SIMPLIFIED)::convert
+                        }.getOrNull() else null
                     // Prime6's vocabulary has no `[[` / `]]` tokens: `[` breaks DRY sequences so the [[k]] tags can repeat.
                     // generateWith passes controls=null (minProse=0, ban=emptySet()), so Ask never triggers summary-only
                     // min-length <eos> bans or `# 計畫：` continuation.
@@ -381,18 +403,19 @@ object AskEngine {
                     s.generateWith(card.ask.answerTokens, "", askSampler) { piece ->
                         if (busy()) { cut = true; s.cancel() }   // a job started: the pipeline wins
                         if (tFirst == 0L) { tFirst = System.nanoTime(); _phase.value = Phase.Answering }
-                        sb.append(piece); publish(expandTags(sb.toString(), pool, card.ask.citationPattern), done = false)
+                        sb.append(piece)
+                        publish(polishAnswer(expandTags(sb.toString(), pool, card.ask.citationPattern), targetKey, toSimplified), done = false)
                     }
                     val st = engine?.lastStats
                     Log.i(TAG, "answered in ${(System.nanoTime() - tPrompt) / 1_000_000} ms: prefill ${pre?.prefilled} tok (${pre?.reused} reused) ${pre?.prefillSec}s, first token ${(tFirst - t0) / 1_000_000} ms, ${st?.generated} tok ${st?.decodeSec}s${if (cut) ", cut by a job" else ""}")
+                    val answer = polishAnswer(expandTags(sb.toString().trim(), pool, card.ask.citationPattern), targetKey, toSimplified)
                     if (BuildConfig.DEBUG) {
                         // DEV: the answer and the excerpt tags, so a device run can be checked from logcat.
                         Log.d(TAG, "excerpts: " + excerpts.joinToString(" ") { "[[${it.k}]]=[[${it.entry.id}@${it.sec}]]" })
                         if (System.getProperty("vox.askdump") != null || android.util.Log.isLoggable("primeminutes-askdump", Log.DEBUG))
                             render(excerpts, answerLang).lines().forEach { Log.d("primeminutes-askdump", it) }
-                        Log.d(TAG, "answer: " + expandTags(sb.toString(), pool, card.ask.citationPattern).replace("\n", " ⏎ "))
+                        Log.d(TAG, "answer: " + answer.replace("\n", " ⏎ "))
                     }
-                    val answer = expandTags(sb.toString().trim(), pool, card.ask.citationPattern)
                     publish(answer, done = true)
                     if (meeting != null && answer.isNotBlank() && !cut) withContext(Dispatchers.IO) {
                         AskHistory.append(meeting.dir, AskHistory.Item(question.trim(), answer, System.currentTimeMillis(), excerpts.map { it.sec to it.at }))

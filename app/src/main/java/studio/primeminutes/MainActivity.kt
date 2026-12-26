@@ -1362,6 +1362,7 @@ private fun TranscribeScreen(
         DownloadConsentDialog(
             pending = p, unmetered = dlUnmetered,
             summarize = studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)),
+            embedReady = remember(ask, searchModelReady) { EmbedHost.ready(context) },
             onNow = now@{
                 if (!answered()) return@now
                 // "Download now" on Wi-Fi is no leave to use mobile data later: that is asked when it comes up.
