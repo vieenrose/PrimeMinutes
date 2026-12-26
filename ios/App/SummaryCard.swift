@@ -1,7 +1,7 @@
 import Foundation
 
 /// One summary paragraph shared as an image card (#102): how the summary is cut into paragraphs, and what the card says.
-/// Foundation only, for the host tests; the drawing is in SummaryCardView.swift. Same layout as Android: title,
+/// Foundation only, for the host tests; the drawing is in SummaryCardPages.swift. Same layout as Android: title,
 /// paragraph, time references, app name.
 struct SummaryCard: Equatable, Identifiable {
     /// Speaker names resolved, as the screen shows them.
@@ -29,7 +29,7 @@ struct SummaryCard: Equatable, Identifiable {
         out += ns.substring(from: last)
         text = out.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
-        self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.title = title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         self.times = times
     }
     private static let cite = try! NSRegularExpression(pattern: #"[ \t\x{00A0}\x{2060}]*\[(\d+:\d{2}(?::\d{2})?(?:\s*[,，、;；]\s*\d+:\d{2}(?::\d{2})?)*)\]"#)
@@ -51,7 +51,4 @@ struct SummaryCard: Equatable, Identifiable {
         }
         return out
     }
-
-    /// Pixels per point: 3, less only for a card so tall that its bitmap would not be reasonable. The card is never cut.
-    static func scale(height: Double, maxPixels: Double = 24_000) -> Double { min(3, max(1, maxPixels / max(height, 1))) }
 }

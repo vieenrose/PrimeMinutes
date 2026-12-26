@@ -1,5 +1,5 @@
 import SwiftUI
-import UniformTypeIdentifiers
+import CoreText
 
 /// The finished summary, one paragraph at a time: a long press on one offers Copy, Edit and Share as image (#102).
 struct SummaryParagraphs: View {
@@ -27,48 +27,51 @@ struct SummaryParagraphs: View {
     private func made(_ p: String) -> SummaryCard? { SummaryCard(title: Export.refs(session.title, session), paragraph: Export.refs(p, session)) }
 }
 
-/// The card itself. Always light, whatever the app's appearance: fixed colours, since it leaves the phone.
-struct SummaryCardView: View {
-    static let width: CGFloat = 360
-    let card: SummaryCard
-    private static func ink(_ p: VoxPalette.Pair) -> Color { Color(UIColor(rgb: p.light)) }
+extension SummaryCardPages {
+    /// Fixed light colours, whatever the app's appearance: the card leaves the phone. The text follows the user's size, within bounds.
+    init(_ c: SummaryCard, size: DynamicTypeSize) {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(min(max(size, .large), .accessibility2)))
+        let language = AppLanguage.current.cjkLanguage
+        func part(_ t: AttributedString, _ style: UIFont.TextStyle, _ ink: VoxPalette.Pair, bold: Bool = false, digits: Bool = false) -> NSAttributedString {
+            let base = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits), out = NSMutableAttributedString()
+            for run in t.runs {
+                let intent = run.inlinePresentationIntent ?? []
+                var font = digits ? UIFont.monospacedDigitSystemFont(ofSize: base.pointSize, weight: .regular) : intent.contains(.code) ? .monospacedSystemFont(ofSize: base.pointSize, weight: .regular) : base
+                var traits = font.fontDescriptor.symbolicTraits
+                if bold || intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }
+                if intent.contains(.emphasized) { traits.insert(.traitItalic) }
+                if let d = font.fontDescriptor.withSymbolicTraits(traits) { font = UIFont(descriptor: d, size: 0) }
+                // The language picks the glyphs a Han character has in Taiwan or in China.
+                out.append(NSAttributedString(string: String(t[run.range].characters), attributes: [
+                    .init(kCTFontAttributeName as String): font, .init(kCTLanguageAttributeName as String): language,
+                    .init(kCTForegroundColorAttributeName as String): UIColor(rgb: ink.light).cgColor]))
+            }
+            return out
+        }
+        self.init(title: part(AttributedString(c.title), .title3, VoxPalette.ink, bold: true), text: part(Markdown.render(c.text), .body, VoxPalette.ink),
+                  times: part(AttributedString(c.timesLine), .footnote, VoxPalette.ink2, digits: true), name: part(AttributedString(L("app_name")), .caption1, VoxPalette.ink3, bold: true),
+                  paper: UIColor(rgb: VoxPalette.bg.light).cgColor, rule: UIColor(rgb: VoxPalette.hairline.light).cgColor)
+    }
+    /// Off the main thread: a very long paragraph takes a moment to set.
+    nonisolated static func laidOut(_ c: SummaryCard, size: DynamicTypeSize) async -> SummaryCardPages { SummaryCardPages(c, size: size) }
+    nonisolated func preview(_ i: Int) async -> UIImage? { Task.isCancelled ? nil : image(i, scale: 2).map { UIImage(cgImage: $0) } }
+}
+
+/// One picture of the preview: drawn at a reduced size when it scrolls into view, let go when it leaves.
+private struct SummaryCardPage: View {
+    let pages: SummaryCardPages, index: Int, title: String
+    @State private var image: UIImage?
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if !card.title.isEmpty { Text(verbatim: card.title).font(.title3.weight(.bold)).foregroundStyle(Self.ink(VoxPalette.ink)) }
-            Text(Markdown.render(card.text)).font(.body).lineSpacing(6).foregroundStyle(Self.ink(VoxPalette.ink))
-            if !card.times.isEmpty { Text(verbatim: card.timesLine).font(.footnote.monospacedDigit()).foregroundStyle(Self.ink(VoxPalette.ink2)) }
-            Rectangle().fill(Self.ink(VoxPalette.hairline)).frame(height: 1)
-            Text(L("app_name")).font(.caption.weight(.semibold)).foregroundStyle(Self.ink(VoxPalette.ink3))
-        }
-        .multilineTextAlignment(.leading)
-        .fixedSize(horizontal: false, vertical: true)   // as tall as its text: nothing is cut
-        .padding(24).frame(width: Self.width, alignment: .leading)
-        .background(Self.ink(VoxPalette.bg))
-    }
-
-    /// What VoiceOver reads for the picture: all that is on it.
-    static func spoken(_ c: SummaryCard) -> String {
-        [c.title, String(Markdown.render(c.text).characters), c.timesLine, L("app_name")].filter { !$0.isEmpty }.joined(separator: "\n")
-    }
-
-    /// Drawn into a bitmap of our own: `uiImage` goes through a texture, whose size limit would lose a very long card.
-    @MainActor static func image(_ c: SummaryCard, size: DynamicTypeSize) -> UIImage? {
-        let r = ImageRenderer(content: SummaryCardView(card: c)
-            .environment(\.colorScheme, .light).environment(\.locale, AppLanguage.current.locale)
-            .dynamicTypeSize(min(max(size, .large), .accessibility2)))
-        r.proposedSize = ProposedViewSize(width: width, height: nil)
-        var out: UIImage?
-        r.render { s, draw in
-            let k = SummaryCard.scale(height: s.height)
-            guard let ctx = CGContext(data: nil, width: Int((s.width * k).rounded(.up)), height: Int((s.height * k).rounded(.up)), bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
-            ctx.setFillColor(UIColor(rgb: VoxPalette.bg.light).cgColor)
-            ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))   // the rounded-up last row too
-            ctx.scaleBy(x: k, y: k)
-            draw(ctx)
-            out = ctx.makeImage().map { UIImage(cgImage: $0, scale: k, orientation: .up) }
-        }
-        return out
+        Color(UIColor(rgb: VoxPalette.bg.light))
+            .aspectRatio(SummaryCardPages.width / pages.pages[index].height, contentMode: .fit)
+            .overlay { if let image { Image(uiImage: image).resizable() } }
+            .overlay(Rectangle().stroke(Vox.hairline))   // square, as the picture is
+            .frame(maxWidth: 560)
+            .accessibilityElement().accessibilityAddTraits(.isImage)
+            .accessibilityLabel(L("card_a11y", pages.spoken(index, title: title)))
+            .accessibilityIdentifier("summary-card-\(index + 1)")
+            .task(id: pages.id) { let i = await pages.preview(index); if !Task.isCancelled { image = i } }
+            .onDisappear { image = nil }
     }
 }
 
@@ -77,19 +80,15 @@ struct SummaryCardSheet: View {
     let card: SummaryCard
     let onDone: () -> Void
     @Environment(\.dynamicTypeSize) private var size
-    @State private var image: UIImage?
+    @State private var pages: SummaryCardPages?
+    @State private var sharing: Task<Void, Never>?
     @State private var failed = false
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
+                LazyVStack(spacing: 14) {
                     Text(L("card_check")).font(Vox.fontMeta).foregroundStyle(Vox.ink2).frame(maxWidth: .infinity, alignment: .leading)
-                    if let image {
-                        Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 560)
-                            .overlay(Rectangle().stroke(Vox.hairline))   // square, as the picture is (and a clip is dropped on a very tall one)
-                            .accessibilityLabel(L("card_a11y", SummaryCardView.spoken(card)))
-                            .accessibilityIdentifier("summary-card")
-                    }
+                    if let pages { ForEach(pages.pages.indices, id: \.self) { SummaryCardPage(pages: pages, index: $0, title: card.title) } }
                 }.padding(Vox.gutter)
             }
             .background(Vox.bg)
@@ -98,7 +97,7 @@ struct SummaryCardSheet: View {
                     Label(L("share_go"), systemImage: "square.and.arrow.up").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
                 }
                 .buttonStyle(.voxProminent).buttonBorderShape(.roundedRectangle(radius: Vox.radiusButton))
-                .disabled(image == nil).accessibilityIdentifier("summary-card-share")
+                .disabled(pages == nil || sharing != nil).accessibilityIdentifier("summary-card-share")
                 .padding(.horizontal, Vox.gutter).padding(.top, 10).padding(.bottom, 8).background(Vox.bg)
             }
             .navigationTitle(L("card_share")).navigationBarTitleDisplayMode(.inline)
@@ -106,23 +105,23 @@ struct SummaryCardSheet: View {
             .alert(L("export_share_failed"), isPresented: $failed) { Button(L("ok")) {} }
         }
         .presentationDetents([.large]).presentationDragIndicator(.visible)
-        .onAppear { SessionFile.clearShareDir(); draw() }
-        .onChange(of: size) { draw() }
-        .onDisappear { SessionFile.clearShareDir() }
+        .task(id: size) { let p = await SummaryCardPages.laidOut(card, size: size); if !Task.isCancelled { pages = p } }
+        .onDisappear { sharing?.cancel(); SessionFile.clearShareDir() }
     }
-    private func draw() { image = SummaryCardView.image(card, size: size); if image == nil { failed = true } }
-    /// The file exists only while the system share sheet is open. Its name says nothing of the meeting.
+    /// The files exist only while the system share sheet is open.
     private func share() {
-        SessionFile.clearShareDir()
-        let url = SessionFile.shareDir.appendingPathComponent("Prime Minutes.png")
-        do {
-            guard let png = image?.pngData() else { failed = true; return }
-            try FileManager.default.createDirectory(at: SessionFile.shareDir, withIntermediateDirectories: true)
-            try png.write(to: url, options: [.atomic, .completeFileProtection])
-        } catch { StatusLog.add("share card: \(error.localizedDescription)"); failed = true; return }
-        SharePresenter.present(.other, files: [url], subject: card.title) { ok in
-            SessionFile.clearShareDir()
-            if ok { onDone() }
+        guard let pages, sharing == nil else { return }
+        sharing = Task {
+            defer { sharing = nil }
+            do {
+                let files = try await pages.write(to: SessionFile.shareDir)
+                guard !Task.isCancelled else { SessionFile.clearShareDir(); return }
+                SharePresenter.present(.other, files: files, subject: card.title) { ok in
+                    SessionFile.clearShareDir()
+                    if ok { onDone() }
+                }
+            } catch is CancellationError {
+            } catch { StatusLog.add("share card: \(error.localizedDescription)"); failed = true }
         }
     }
 }
