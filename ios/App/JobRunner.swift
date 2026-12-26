@@ -262,17 +262,17 @@ import os
                         let pct = Int((self.jobProgress * 100).rounded())
                         switch p {
                         case .structuring:
-                            self.screen.status = L("top_status_structuring", pct)
+                            self.screen.progress(L("top_status_structuring", pct))
                         case .writingSummary:
-                            if isPrime8 { self.screen.status = L("top_status_writing_brief", pct) }
-                            else if total > 1 { self.screen.status = L("top_status_writing_part", part, total, pct) }
-                            else { self.screen.status = L("top_status_writing_single", pct) }
+                            if isPrime8 { self.screen.progress(L("top_status_writing_brief", pct)) }
+                            else if total > 1 { self.screen.progress(L("top_status_writing_part", part, total, pct)) }
+                            else { self.screen.progress(L("top_status_writing_single", pct)) }
                         case .generatingTitle:
                             self.jobProgress = allocator.updateTitle(fraction: 0.2)
-                            self.screen.status = L("top_status_generating_title", Int((self.jobProgress * 100).rounded()))
+                            self.screen.progress(L("top_status_generating_title", Int((self.jobProgress * 100).rounded())))
                         case .finalizing:
                             self.jobProgress = allocator.markFinalizing()
-                            self.screen.status = L("top_status_finalizing")
+                            self.screen.progress(L("top_status_finalizing"))
                         default: break
                         }
                     case .streamUpdate(let part, _, _, let decodedChars):
@@ -280,9 +280,9 @@ import os
                         self.jobProgress = allocator.updateDecode(partIndex: part, decodedChars: decodedChars)
                         guard live || !self.recording else { return }
                         let pct = Int((self.jobProgress * 100).rounded())
-                        if isPrime8 { self.screen.status = L("top_status_writing_brief", pct) }
-                        else if agentUi.totalPartsEst > 1 { self.screen.status = L("top_status_writing_part", part, agentUi.totalPartsEst, pct) }
-                        else { self.screen.status = L("top_status_writing_single", pct) }
+                        if isPrime8 { self.screen.progress(L("top_status_writing_brief", pct)) }
+                        else if agentUi.totalPartsEst > 1 { self.screen.progress(L("top_status_writing_part", part, agentUi.totalPartsEst, pct)) }
+                        else { self.screen.progress(L("top_status_writing_single", pct)) }
                     case .titleReady:
                         self.advance(4)
                         self.jobProgress = allocator.updateTitle(fraction: 1.0)
@@ -366,7 +366,7 @@ import os
                         if live { if self.recording { self.screen.status = L("recording_s", Int(fed)) }; return }
                         let asrFrac = min(1, (max(0, fed - en.length) + offset) / max(seconds, 1))
                         self.jobProgress = allocator.updateAsr(fraction: asrFrac)
-                        self.screen.status = L("transcribing_s", Int(max(0, fed - en.length) + offset), Int(seconds))
+                        self.screen.progress(L("transcribing_s", Int(max(0, fed - en.length) + offset), Int(seconds)))
                     }
                     Stage.set("idle")
                     return true
@@ -411,7 +411,7 @@ import os
             // No speech (silence, fillers, noise tags): the AI notes model is not run on it (Android SpeechCheck).
             let silent = !SpeechCheck.hasSpeech(final.map(\.text))
             if silent { worker.stop(); StatusLog.add("trace no speech: AI notes model not run") }
-            else { worker.drain { d, t in Task { @MainActor in guard !runGuard.finished else { return }; self.jobProgress = allocator.updatePrefill(fraction: Double(d) / Double(max(t, 1))); agentUi.apply(.phase(.prefilling, part: 1, totalPartsEst: max(1, onePass.estimatedParts))); guard live || !self.recording else { return }; let pct = Int((self.jobProgress * 100).rounded()); self.screen.status = L("top_status_prefilling", pct) } } }
+            else { worker.drain { d, t in Task { @MainActor in guard !runGuard.finished else { return }; self.jobProgress = allocator.updatePrefill(fraction: Double(d) / Double(max(t, 1))); agentUi.apply(.phase(.prefilling, part: 1, totalPartsEst: max(1, onePass.estimatedParts))); guard live || !self.recording else { return }; let pct = Int((self.jobProgress * 100).rounded()); self.screen.progress(L("top_status_prefilling", pct)) } } }
             // Stopped while reading: no title, prose or archive; the complete transcript checkpoint stays, so Resume
             // runs the reader alone (ResumePlan.readerOnly). Its session is cancelled and dropped with this run.
             func stoppedReading() async -> Bool {
