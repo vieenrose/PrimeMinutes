@@ -103,7 +103,7 @@ object OnePass {
 
     /**
      * A finished part's reply without the private notes the model sometimes writes after its minutes: whole lines
-     * that are one bracketed note (`（註：…）` / `(註:…)`; the last line of the part may lack its closing bracket, cut
+     * that are one bracketed note (`（註：…）`, either width of bracket and colon; the last line of the part may lack its closing bracket, cut
      * off by the token limit) and any `# 計畫：` line but the leading one ([splitPlan] takes that). Everything else,
      * a note inside a sentence included, is kept as is; without such a line [text] is returned untouched.
      * For storage and display only: the decoder and its guards work on the reply as generated.
@@ -124,9 +124,12 @@ object OnePass {
         return if (any) out.joinToString("\n").trimEnd() else text
     }
 
+    /** The model mixes full and half widths: all four openings count. */
+    private val NOTE_START = Regex("""^[（(]註[：:]""")
+
     /** [line] is one note from its first bracket to the matching last one, or never closed on the [last] line. */
     private fun isSelfNote(line: String, last: Boolean): Boolean {
-        if (!line.startsWith("（註：") && !line.startsWith("(註:")) return false
+        if (!NOTE_START.containsMatchIn(line)) return false
         var depth = 0
         for ((i, c) in line.withIndex()) {
             if (c == '（' || c == '(') depth++

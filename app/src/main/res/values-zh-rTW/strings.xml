@@ -938,4 +938,12 @@
     <string name="bookmark_done">已標記 %1$s</string>
     <string name="bookmark_marked">已標記重點</string>
     <string name="player_skip_silence">跳過靜音</string>
+    <string name="cd_paragraph_actions">此段操作</string>
+    <string name="paragraph_copy">複製段落</string>
+    <string name="paragraph_copied">已複製段落</string>
+    <string name="paragraph_share_card">分享為圖片</string>
+    <string name="card_preview_title">圖片預覽</string>
+    <string name="card_preview_desc">圖片卡：%1$s</string>
+    <string name="card_pages">段落較長，將分成 %1$d 張圖片分享</string>
+    <string name="card_failed">無法製作圖片</string>
 </resources>
