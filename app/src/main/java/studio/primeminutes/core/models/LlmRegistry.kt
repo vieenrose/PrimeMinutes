@@ -165,27 +165,19 @@ data class SamplerProfile(
 }
 
 /**
- * The on-device summarizer: the Gemma-4-E2B meeting agent (QAT, Q4_0, Apache-2.0), fine-tuned as a
- * live READING AGENT (github.com/vieenrose/meeting-summarizer): it reads a meeting window by window
- * and writes short, typed, cited notes; the minutes are those notes grouped by type
- * ([studio.primeminutes.core.reader]). The protocol lives in `system_prompt.txt`, shipped next to the
- * weights and used verbatim — the model was fine-tuned on it.
- *
- * Measured upstream (v11) on 38 held-out zh-TW meetings: coverage 0.89, 72 % of gold decisions
- * recalled, 71 % of listed decisions really decided, 17 % of statements contradicted by the transcript. Live on a Reno7 (Dimensity 900): 67 s median
- * lag after each ~4 min window.
+ * The on-device summarizer registry: Prime6 v2 RC2 ([RC2_ID]) is the current summarizer and also
+ * serves Ask directly at its 4k [LlmSpec.auxCtx]. Earlier v6 models stay in [ALL] as replaced
+ * entries so upgrades can lend shared embedders and reclaim old folders; retired v4 Gemma ids stay
+ * only in [RETIRED_NAMES] for provenance of old meetings and notes.
  */
 object LlmRegistry {
     const val E2B_MOBILE_ID = "gemma4-e2b-meeting-agent-zh-mobile-v1"
-    /** E4B mobile-v1: replaced by [E4B_MOBILE_V2_ID] (2026-10-18), kept only to migrate phones that have it. */
+    /** Retired Gemma E4B mobile-v1 id (provenance display only). */
     const val E4B_MOBILE_ID = "gemma4-e4b-meeting-agent-zh-mobile"
-    /** E4B mobile-v2 (2026-10): fewer contradicted notes and better summaries than mobile-v1 E4B, which
-     *  it replaces (docs/model-eval-mobile-v2.md); its card sets its note cap and prose budget. */
+    /** Retired Gemma E4B mobile-v2 ("Prime4") id (provenance display only). */
     const val E4B_MOBILE_V2_ID = "gemma4-e4b-meeting-agent-zh-mobile-v2"
-    /** The Gemma readers' ids are retired as summarizers (integration note §13: the v6 models replace them).
-     *  These names serve the provenance of the meetings they wrote. Only the folders in
-     *  ModelManager.RETIRED_LLM_DIRS are deleted (E4B mobile-v1 and the older GGUF agents): E2B mobile-v1 and
-     *  E4B mobile-v2 stay on disk, because Ask still runs on them ([askSpec], [ASK_MODELS]). */
+    /** Retired Gemma reader ids kept solely for provenance display of old saved meetings and notes.
+     *  Their model directories are in [ModelManager.RETIRED_LLM_DIRS] and deleted once [RC2_ID] is installed. */
     val RETIRED_NAMES = mapOf(
         E2B_MOBILE_ID to "Gemma-4-E2B meeting agent mobile-v1 (zh)",
         E4B_MOBILE_ID to "Gemma-4-E4B meeting agent (zh)",
@@ -268,9 +260,6 @@ object LlmRegistry {
     fun reclaimable(installed: (LlmSpec) -> Boolean): List<LlmSpec> =
         ALL.filter { it.replacedBy != null && current(it.id).let { c -> c.id != it.id && installed(c) } }
 
-
-    /** E4B takes ~3 GB next to the ASR engine: offered on 8 GB phones only (totalMem reads ~7.3 GiB there). */
-    const val E4B_MIN_RAM = 7L * 1024 * 1024 * 1024
 
     /**
      * Prime6-3.5GB, measured by the maintainer on a Galaxy A53 in the split layout with the published engine:
@@ -429,78 +418,6 @@ object LlmRegistry {
         liveMinRam = PRIME6_MIN_RAM,
         generation = "v8",
         pendingArtifacts = true,
-    )
-
-    /**
-     * The Gemma meeting agents Ask runs on (owner decision 2026-12-06, §12 Q10: Ask keeps Gemma until Prime8):
-     * NOT summarizers — outside [ALL], so never listed, picked, run as reader nor reclaimed. Restored as they were
-     * before edc54a4e (same revisions, hashes, cards), minus the reader's `system_prompt.txt`, which Ask does not read.
-     */
-    val ASK_MODELS: List<LlmSpec> by lazy {
-        listOf(
-            mobile(
-                id = E2B_MOBILE_ID, displayName = "Gemma-4-E2B meeting agent mobile-v1 (zh)", shortName = "E2B",
-                dirName = "gemma4-meeting-agent-e2b-mobile-v1",
-                repo = "Luigi/gemma-4-E2B-meeting-agent-zh-GGUF", rev = "f47086170552f9b8e8719e9884af9fb9b56156d1",
-                dir = "mobile-v1/mfa",
-                sizes = listOf(
-                    103_811_720L to "280327ee5720663acd2268c2e5d42caad33f70ba7931eef8c8b3018b4e2a4980",
-                    1_284_518_392L to "dca1e5553b4159558b17073c94fcc7ff16646e99a56a0614728435ac4b571720",
-                    818_394_320L to "6a7555ccc349be490fca4ed63ebf7fdafd8e4a4510012f3ae9c38f8009b5fcae",
-                ),
-                card = ModelCard.load("gemma4-meeting-agent-zh"),
-            ),
-            mobile(
-                id = E4B_MOBILE_V2_ID, displayName = "Prime4", shortName = "Prime4",
-                dirName = "gemma4-meeting-agent-e4b-mobile-v2",
-                repo = "Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT", rev = "389bc2f944f1c5a4d74bc30348e32e13e931d987",
-                dir = "mobile-v2/mfa",
-                sizes = listOf(
-                    170_920_584L to "94cf45ffd3d0dd7040d27b22e70845cf1054db90613bf31d8ffc1623d23d4a40",
-                    836_778_512L to "d35fe41db89fa0128f5da9530886a12581cee715369e1b9ed9a3644e43d16a6a",
-                    2_260_210_576L to "2d346d0e5f4c1a91ae3ab9df7cea2e29992f4d60a7c661ccbc886e964fe618d0",
-                ),
-                card = ModelCard.load("gemma4-meeting-agent-zh-v2"),
-                minRam = E4B_MIN_RAM,
-            ),
-        )
-    }
-
-    /**
-     * The model Ask runs on: with [askOnV6] the summarizer ([runnable] for [readerId], Prime6 zero-shot at its 4k
-     * aux context); otherwise the Gemma meeting agent — E4B mobile-v2 on a phone that fits it AND has it
-     * ([installed]), else E2B mobile-v1 (downloaded on demand).
-     */
-    fun askSpec(readerId: String, totalMem: Long, askOnV6: Boolean, installed: (LlmSpec) -> Boolean): LlmSpec {
-        if (askOnV6) return runnable(readerId, installed)
-        val e4b = askById(E4B_MOBILE_V2_ID)!!
-        return if (fitsRam(e4b, totalMem) && installed(e4b)) e4b else askById(E2B_MOBILE_ID)!!
-    }
-
-    fun askById(id: String): LlmSpec? = ASK_MODELS.firstOrNull { it.id == id }
-
-    /** A summarizer or an Ask model by id (the card of the model Ask loaded). */
-    fun anyById(id: String): LlmSpec = askById(id) ?: byId(id)
-
-    /** embedder, per-layer embedder and the fused graph, in that order; plus the shared tokenizer (4k mobile graphs). */
-    private fun mobile(
-        id: String, displayName: String, shortName: String, dirName: String, repo: String, rev: String,
-        dir: String, sizes: List<Pair<Long, String>>, card: ModelCard, minRam: Long = 0L,
-    ) = LlmSpec(
-        id = id, displayName = displayName, shortName = shortName, dirName = dirName,
-        revision = "https://huggingface.co/$repo/resolve/$rev",
-        files = mapOf(
-            "$dir/Section1_SP_Tokenizer.spiece" to (4_689_013L to "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),
-            "$dir/Section2_TFLiteModel_tf_lite_embedder.tflite" to sizes[0],
-            "$dir/Section3_TFLiteModel_tf_lite_per_layer_embedder.tflite" to sizes[1],
-            "$dir/prefill_decode_fused.tflite" to sizes[2],
-        ),
-        mainFile = "$dir/prefill_decode_fused.tflite",
-        tokenizerFile = "$dir/Section1_SP_Tokenizer.spiece",
-        maxCtx = 4096,
-        card = card,
-        minRam = minRam,
-        generation = "v4",
     )
 
     fun byId(id: String): LlmSpec =

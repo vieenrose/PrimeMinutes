@@ -168,7 +168,6 @@ class QueueRunnerTest {
         ModelPrefetch.resetForTest()
         try {
             ModelPrefetch.startQueue = { _, _ -> }
-            ModelPrefetch.askStep = { _, _ -> }
             ModelPrefetch.speechFetch = { _, _, _, _ -> go.await() }
             ModelPrefetch.start(ctx, DownloadPlan.Pending(100L, 0L), 480, LlmRegistry.byId("prime6-v2-rc2"))
             val host = host()
@@ -194,7 +193,6 @@ class QueueRunnerTest {
         ModelPrefetch.resetForTest()
         try {
             ModelPrefetch.startQueue = { _, _ -> }
-            ModelPrefetch.askStep = { _, _ -> }
             val host = host()
             host.onEnsureModels = duringAsr
             val w = worker(host)
@@ -248,7 +246,6 @@ class QueueRunnerTest {
         ModelPrefetch.resetForTest()
         try {
             ModelPrefetch.startQueue = { _, _ -> }
-            ModelPrefetch.askStep = { _, _ -> }
             ModelPrefetch.speechFetch = { _, _, _, _ -> go.await() }
             ModelPrefetch.start(ctx, DownloadPlan.Pending(100L, 0L), 480, LlmRegistry.byId("prime6-v2-rc2"))
             val host = host()

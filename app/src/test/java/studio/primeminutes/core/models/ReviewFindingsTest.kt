@@ -16,9 +16,9 @@ import java.io.File
  * Targeted unit tests for PR #12 review findings:
  * - P1 #1: OnePassLane 512-token aligned feedSlice()
  * - P1 #2: BriefWriter reset() vs resetCache() for TRANSCRIPT title calls
- * - P2 #1: RETIRED_NAMES, ASK_MODELS lookup, and anyById
+ * - P2 #1: RETIRED_NAMES provenance and retired Gemma ids resolving to RC2
  * - P2 #2: AskEngine.card() pre-open fallback
- * - P2 #3: ModelManager.reuseSource() matching ASK_MODELS
+ * - P2 #3: ModelManager.reuseSource() across v6 specs
  */
 class ReviewFindingsTest {
 
@@ -124,36 +124,36 @@ class ReviewFindingsTest {
     }
 
     @Test
-    fun retiredNamesAndAskModelsLookup() {
+    fun retiredNamesAndRc2Fallback() {
         assertEquals("Prime4", LlmRegistry.RETIRED_NAMES[LlmRegistry.E4B_MOBILE_V2_ID])
-        assertEquals(4096, LlmRegistry.anyById(LlmRegistry.E2B_MOBILE_ID).auxCtx)
-        val e4bAsk = LlmRegistry.anyById(LlmRegistry.E4B_MOBILE_V2_ID)
-        val matched = (LlmRegistry.ALL + LlmRegistry.ASK_MODELS).firstOrNull { it.dirName == e4bAsk.dirName }
-        assertEquals(LlmRegistry.E4B_MOBILE_V2_ID, matched?.id)
+        assertEquals(LlmRegistry.RC2_ID, LlmRegistry.byId(LlmRegistry.E2B_MOBILE_ID).id)
+        assertEquals(4096, LlmRegistry.byId(LlmRegistry.E2B_MOBILE_ID).auxCtx)
+        assertEquals(LlmRegistry.RC2_ID, LlmRegistry.byId(LlmRegistry.E4B_MOBILE_V2_ID).id)
+        assertTrue(LlmRegistry.ALL.none { it.id in LlmRegistry.RETIRED_NAMES })
     }
 
     @Test
     fun askEngineCardPreOpenFallbackDoesNotThrow() {
-        assertNotNull(AskEngine.card())
+        assertEquals("prime6-v2-rc2", AskEngine.card().name)
     }
 
     @Test
-    fun reuseSourceMatchesAskModelsTokenizer() {
+    fun reuseSourceMatchesSharedTokenizerAcrossV6Specs() {
         val tmp = kotlin.io.path.createTempDirectory("reuse-test").toFile()
         try {
-            val askSpec = LlmRegistry.anyById(LlmRegistry.PRIME6_ID)
-            val targetSpec = LlmRegistry.anyById(LlmRegistry.PRIME6_2GB_ID)
-            val askDir = File(tmp, askSpec.dirName).apply { mkdirs() }
+            val sourceSpec = LlmRegistry.byId(LlmRegistry.PRIME6_ID)
+            val targetSpec = LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID)
+            val sourceDir = File(tmp, sourceSpec.dirName).apply { mkdirs() }
             val expectedLen = targetSpec.files["tokenizer.spiece"]!!.first
-            val spiece = File(askDir, "tokenizer.spiece").apply {
+            val spiece = File(sourceDir, "tokenizer.spiece").apply {
                 java.io.RandomAccessFile(this, "rw").use { it.setLength(expectedLen) }
             }
             val found = ModelManager.reuseSource(
                 spec = targetSpec,
                 rel = "tokenizer.spiece",
-                all = LlmRegistry.ALL + LlmRegistry.ASK_MODELS,
+                all = LlmRegistry.ALL,
                 dirOf = { File(tmp, it.dirName) },
-                ready = { it.id == askSpec.id },
+                ready = { it.id == sourceSpec.id },
             )
             assertEquals(spiece.absolutePath, found?.absolutePath)
         } finally {

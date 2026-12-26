@@ -31,7 +31,6 @@ class ModelPrefetchQueueTest {
         ModelPrefetch.resetForTest()
         ModelPrefetch.speechFetch = { _, _, _, _ -> log += "speech" }
         ModelPrefetch.readerFetch = { _, _, _, _ -> log += "reader" }
-        ModelPrefetch.askStep = { _, _ -> log += "ask" }
         ModelPrefetch.startQueue = { _, modelsIn -> log += "queue:$modelsIn" }
     }
     @After fun clean() = runBlocking {
@@ -41,16 +40,16 @@ class ModelPrefetchQueueTest {
 
     private fun fetchAll() = ModelPrefetch.start(app, DownloadPlan.Pending(100L, 200L), ConfigStore.load(app).asrLatencyMs, llm)!!
 
-    @Test fun theQueueStartsWithTheFetchAndAgainOnceTheModelsAreInBeforeTheAskModel() = runBlocking {
+    @Test fun theQueueStartsWithTheFetchAndAgainOnceTheModelsAreIn() = runBlocking {
         withTimeout(5_000) { fetchAll().join() }
-        assertEquals(listOf("queue:false", "speech", "reader", "queue:true", "ask"), log)
+        assertEquals(listOf("queue:false", "speech", "reader", "queue:true"), log)
     }
 
     /** The transcripts are kept for later, but the models are not "ready". */
     @Test fun aReaderThatIsGoneStillLetsTheMeetingsBeTranscribedWithoutSayingTheModelsAreIn() = runBlocking {
         ModelPrefetch.readerFetch = { _, _, _, _ -> throw ModelManager.ModelNotFound("gone") }
         withTimeout(5_000) { fetchAll().join() }
-        assertEquals(listOf("queue:false", "speech", "queue:false", "ask"), log)
+        assertEquals(listOf("queue:false", "speech", "queue:false"), log)
         assertFalse("no second download by the queue", withTimeout(5_000) { ModelPrefetch.awaitModels(app) { false } })
         assertTrue("what is there is used", ModelPrefetch.awaitModels(app) { true })
     }
@@ -133,7 +132,7 @@ class ModelPrefetchQueueTest {
     @Test fun aQueueThatCannotStartDoesNotStopTheDownload() = runBlocking {
         ModelPrefetch.startQueue = { _, modelsIn -> log += "queue:$modelsIn"; throw IllegalStateException("refused") }
         withTimeout(5_000) { fetchAll().join() }
-        assertEquals(listOf("queue:false", "speech", "reader", "queue:true", "ask"), log)
+        assertEquals(listOf("queue:false", "speech", "reader", "queue:true"), log)
         assertTrue(withTimeout(5_000) { ModelPrefetch.awaitModels(app) { false } })
     }
 
@@ -153,19 +152,7 @@ class ModelPrefetchQueueTest {
     @Test fun aSpeechModelThatIsGoneStartsNothing() = runBlocking {
         ModelPrefetch.speechFetch = { _, _, _, _ -> throw ModelManager.ModelNotFound("gone") }
         withTimeout(5_000) { fetchAll().join() }
-        assertEquals(listOf("queue:false", "ask"), log)
-    }
-
-    @Test fun theDrainWaitsForTheModelsNotForTheAskModel() = runBlocking {
-        val go = CompletableDeferred<Unit>()
-        ModelPrefetch.readerFetch = { _, _, _, _ -> go.await() }
-        ModelPrefetch.askStep = { _, _ -> awaitCancellation() }
-        fetchAll()
-        val wait = async { ModelPrefetch.awaitModels(app) { false } }
-        delay(200)
-        assertFalse(wait.isCompleted)
-        go.complete(Unit)
-        assertTrue(withTimeout(5_000) { wait.await() })
+        assertEquals(listOf("queue:false"), log)
     }
 
     @Test fun aCancelledFetchEndsTheWaitWithoutTheModels() = runBlocking {

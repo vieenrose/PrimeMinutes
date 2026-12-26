@@ -42,7 +42,6 @@ class QueueServiceStartTest {
         ProcessingQueue.clear(ctx)
         ModelPrefetch.resetForTest()
         ModelPrefetch.startQueue = { _, _ -> }
-        ModelPrefetch.askStep = { _, _ -> }
         c = Robolectric.buildService(TranscriptionService::class.java)
         ContextWrapper::class.java.getDeclaredField("mBase").apply { isAccessible = true }.set(service, ctx)
         c.create()

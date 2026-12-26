@@ -1361,11 +1361,8 @@ private fun TranscribeScreen(
         fun answered() = (dlAsk === ask).also { if (it) dlAsk = null }
         DownloadConsentDialog(
             pending = p, unmetered = dlUnmetered,
-            askBytes = studio.primeminutes.core.ask.AskEngine.askSpec(context)
-                .takeIf { s.config.askEnabled && !s.config.askOnV6 && !ModelManager(context).llmReady(it) &&
-                    studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) }
-                ?.totalBytes ?: 0L,
             summarize = studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)),
+            embedReady = remember(ask, searchModelReady) { EmbedHost.ready(context) },
             onNow = now@{
                 if (!answered()) return@now
                 // "Download now" on Wi-Fi is no leave to use mobile data later: that is asked when it comes up.
@@ -1719,7 +1716,7 @@ private fun TranscribeScreen(
 
     // Active-model summary for the summary/title cards' attribution chip.
     val llmId = s.sessionModels?.first ?: s.config.llmModelId
-    val llmDisplay = LlmRegistry.RETIRED_NAMES[llmId] ?: LlmRegistry.anyById(llmId).displayName
+    val llmDisplay = LlmRegistry.RETIRED_NAMES[llmId] ?: LlmRegistry.byId(llmId).displayName
     // Provenance for the TRANSCRIPT half of the pipeline, mirroring the summary's "via ..." line:
     // the ids that ACTUALLY produced this transcript, not today's default.
     val asrDisplay = AsrBackend.fromId(s.sessionModels?.third ?: s.config.asrBackend).shortName

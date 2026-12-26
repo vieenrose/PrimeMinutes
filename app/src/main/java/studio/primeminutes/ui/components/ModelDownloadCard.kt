@@ -58,7 +58,7 @@ fun ModelDownloadCard(status: ModelPrefetch.Status, onCancel: () -> Unit, modifi
         // Redesign: one line + bar per model (speech, AI notes), then the overall state below.
         status.parts.forEach { pt ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(end = Spacing.sm, top = 4.dp)) {
-                Text(stringResource(when (pt.kind) { "asr" -> R.string.dl_part_speech; "ask" -> R.string.dl_part_ask; else -> R.string.dl_part_reader }),
+                Text(stringResource(when (pt.kind) { "asr" -> R.string.dl_part_speech; else -> R.string.dl_part_reader }),
                     color = pal.Slate200, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 Text(if (pt.fraction >= 1f) stringResource(R.string.dl_part_done) else "${(pt.fraction * 100).toInt()}% · ${SizeFormat.bytes(pt.bytes)}",
                     color = if (pt.fraction >= 1f) pal.SuccessText else pal.Slate400,

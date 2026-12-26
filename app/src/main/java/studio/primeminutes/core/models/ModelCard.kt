@@ -30,9 +30,7 @@ data class ModelCard(
     val brief: BriefCard? = null,
     val systemHeader: String? = null,
 ) {
-    /** [Mode.READER]: a v4 Gemma meeting-agent card (no `mode` key), read for its template, sampler and Ask
-     *  prompts only — such a model runs Ask, never a summary (its reader sections are ignored). */
-    enum class Mode { ONE_PASS, BRIEF, READER }
+    enum class Mode { ONE_PASS, BRIEF }
 
     /** Always false: a card asking for thinking is read without it (Prime8 locks enable_thinking=false). */
     val enableThinking: Boolean get() = false
@@ -372,7 +370,6 @@ data class ModelCard(
             val mode = when (val m = j.optString("mode", "")) {
                 "one_pass" -> Mode.ONE_PASS
                 "brief" -> Mode.BRIEF
-                "", "reader" -> Mode.READER
                 else -> error("model card mode '$m' (one_pass or brief)")
             }
             val t = j.getJSONObject("template")

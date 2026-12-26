@@ -126,11 +126,28 @@ object AskEngine {
     data class Turn(val question: String, val answer: String, val excerpts: List<Excerpt>, val done: Boolean, val pool: List<Excerpt> = excerpts)
 
     private val SHORT_TAG = Regex("""\[{1,2}(\d{1,3})]{1,2}""")
+    private val ANY_TAG = Regex("""\[\[[^\[\]]+]]""")
 
     /** The model's `[[k]]` tags rewritten `[[entryId@sec]]`; a number no excerpt carries reads `[k]`. */
     fun expandTags(answer: String, pool: List<Excerpt>, pattern: Regex = SHORT_TAG): String = dedupeTags(pattern.replace(answer) { m ->
         pool.firstOrNull { it.k == m.groupValues[1].toInt() }?.let { "[[${it.entry.id}@${it.sec}]]" } ?: "[${m.groupValues[1]}]"
     })
+
+    /** Applies Traditional-to-Simplified conversion when [targetKey] is `"zh-Hans"`, leaving every
+     *  `[[...]]` citation tag (`[[k]]` or `[[entryId@sec]]`) verbatim so cross-script Traditional
+     *  excerpts or `answer_in["zh-Hans"]` switches never leak Traditional characters. */
+    internal fun polishAnswer(text: String, targetKey: String, toSimplified: ((String) -> String)?): String {
+        if (targetKey != "zh-Hans" || toSimplified == null || text.isEmpty()) return text
+        val sb = StringBuilder(text.length)
+        var pos = 0
+        for (m in ANY_TAG.findAll(text)) {
+            if (m.range.first > pos) sb.append(toSimplified(text.substring(pos, m.range.first)))
+            sb.append(m.value)
+            pos = m.range.last + 1
+        }
+        if (pos < text.length) sb.append(toSimplified(text.substring(pos)))
+        return sb.toString()
+    }
 
     private val LONG_TAG = Regex("""\[\[[^\[\]@]+@\d+]]""")
     private val TAG_RUN = Regex("""\[\[[^\[\]@]+@\d+]](?:[ \t]*[,，、;；]?[ \t]*\[\[[^\[\]@]+@\d+]])+""")
@@ -290,15 +307,15 @@ object AskEngine {
     /** The language of the conversation's system prompt: the first question's ([answerLanguage]). */
     @Volatile private var convLang: String? = null
 
-    /** The loaded-model holder: the embedder of the search index must be present. */
+    /** Ask is ready once the phone supports the summarizer (RAM >= 7 GiB) and both the search
+     *  embedding model and the installed summarizer (Prime6 v2 RC2) are present. */
     fun available(context: Context): Boolean =
-        EmbedHost.ready(context) && ModelManager(context).llmReady(askSpec(context))
+        LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) &&
+            EmbedHost.ready(context) && ModelManager(context).llmReady(askSpec(context))
 
-    /** The model Ask runs on ([LlmRegistry.askSpec]): the Gemma meeting agent, or Prime6 behind the `askOnV6` flag. */
-    fun askSpec(context: Context): studio.primeminutes.core.models.LlmSpec {
-        val c = studio.primeminutes.core.config.TranscriptionConfig.Holder.config
-        return LlmRegistry.askSpec(c.llmModelId, studio.primeminutes.core.config.ConfigStore.totalMem(context), c.askOnV6, ModelManager(context)::llmReady)
-    }
+    /** The model Ask runs on: directly the installed summarizer (Prime6 v2 RC2, loaded at its 4k auxCtx). */
+    fun askSpec(context: Context): studio.primeminutes.core.models.LlmSpec =
+        ModelManager(context).readerSpec(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)
 
     fun busy(): Boolean = studio.primeminutes.service.RunRegistry.busy
 
@@ -374,23 +391,31 @@ object AskEngine {
                     val t0 = System.nanoTime()
                     var tFirst = 0L
                     var cut = false
+                    val targetKey = answerKey(answerLang)
+                    val toSimplified: ((String) -> String)? =
+                        if (targetKey == "zh-Hans") runCatching {
+                            studio.primeminutes.core.text.OpenCcConverter.get(app, studio.primeminutes.core.text.ChineseScript.SIMPLIFIED)::convert
+                        }.getOrNull() else null
                     // Prime6's vocabulary has no `[[` / `]]` tokens: `[` breaks DRY sequences so the [[k]] tags can repeat.
-                    val askSampler = card.ask.sampler ?: card.sampler
-                    s.generateWith(card.ask.answerTokens, "", askSampler.copy(dryBreakers = askSampler.dryBreakers + "[")) { piece ->
+                    // generateWith passes controls=null (minProse=0, ban=emptySet()), so Ask never triggers summary-only
+                    // min-length <eos> bans or `# 計畫：` continuation.
+                    val askSampler = askSamplerFor(card)
+                    s.generateWith(card.ask.answerTokens, "", askSampler) { piece ->
                         if (busy()) { cut = true; s.cancel() }   // a job started: the pipeline wins
                         if (tFirst == 0L) { tFirst = System.nanoTime(); _phase.value = Phase.Answering }
-                        sb.append(piece); publish(expandTags(sb.toString(), pool, card.ask.citationPattern), done = false)
+                        sb.append(piece)
+                        publish(polishAnswer(expandTags(sb.toString(), pool, card.ask.citationPattern), targetKey, toSimplified), done = false)
                     }
                     val st = engine?.lastStats
                     Log.i(TAG, "answered in ${(System.nanoTime() - tPrompt) / 1_000_000} ms: prefill ${pre?.prefilled} tok (${pre?.reused} reused) ${pre?.prefillSec}s, first token ${(tFirst - t0) / 1_000_000} ms, ${st?.generated} tok ${st?.decodeSec}s${if (cut) ", cut by a job" else ""}")
+                    val answer = polishAnswer(expandTags(sb.toString().trim(), pool, card.ask.citationPattern), targetKey, toSimplified)
                     if (BuildConfig.DEBUG) {
                         // DEV: the answer and the excerpt tags, so a device run can be checked from logcat.
                         Log.d(TAG, "excerpts: " + excerpts.joinToString(" ") { "[[${it.k}]]=[[${it.entry.id}@${it.sec}]]" })
                         if (System.getProperty("vox.askdump") != null || android.util.Log.isLoggable("primeminutes-askdump", Log.DEBUG))
                             render(excerpts, answerLang).lines().forEach { Log.d("primeminutes-askdump", it) }
-                        Log.d(TAG, "answer: " + expandTags(sb.toString(), pool, card.ask.citationPattern).replace("\n", " ⏎ "))
+                        Log.d(TAG, "answer: " + answer.replace("\n", " ⏎ "))
                     }
-                    val answer = expandTags(sb.toString().trim(), pool, card.ask.citationPattern)
                     publish(answer, done = true)
                     if (meeting != null && answer.isNotBlank() && !cut) withContext(Dispatchers.IO) {
                         AskHistory.append(meeting.dir, AskHistory.Item(question.trim(), answer, System.currentTimeMillis(), excerpts.map { it.sec to it.at }))
@@ -640,10 +665,18 @@ object AskEngine {
         return question.trim() + tail
     }
 
-    /** The card of the model loaded for Ask (else the chosen one). */
-    internal fun card(app: Context? = null) = modelId?.let(LlmRegistry::anyById)?.card ?: app?.let { askSpec(it).card } ?: studio.primeminutes.core.config.TranscriptionConfig.Holder.config.let { c ->
-        LlmRegistry.askSpec(c.llmModelId, 0L, c.askOnV6) { false }.card
+    /** The sampler Ask passes to [MfaSession.generateWith]: the card's Ask sampler (or default sampler)
+     *  with `[` always preserved as a DRY breaker so `[[k]]` citations are never penalized. */
+    internal fun askSamplerFor(card: ModelCard): studio.primeminutes.core.models.SamplerProfile {
+        val base = card.ask.sampler ?: card.sampler
+        return base.copy(dryBreakers = (base.dryBreakers + "[").distinct())
     }
+
+    /** The card of the model loaded for Ask (else the active summarizer). */
+    internal fun card(app: Context? = null) =
+        modelId?.let(LlmRegistry::byId)?.card
+            ?: app?.let { askSpec(it).card }
+            ?: LlmRegistry.runnable(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId) { false }.card
 
     private fun tokenizer(app: Context): SpTokenizer {
         tok?.let { return it }
@@ -651,7 +684,7 @@ object AskEngine {
         return SpTokenizer.load(ModelManager(app).llmTokenizer(spec).path).also { tok = it }
     }
 
-    /** Loads the reader model (CPU, the XNNPACK weight cache the reader built). */
+    /** Loads the summarizer model at `spec.auxCtx` (4096) on CPU, reusing its XNNPACK weight cache. */
     private fun open(app: Context): MfaSession {
         val spec = askSpec(app)
         session?.takeIf { modelId == spec.id }?.let { return it }
@@ -660,7 +693,7 @@ object AskEngine {
         check(mm.llmReady(spec)) { "Ask model not downloaded" }
         val dir = mm.llmDir(spec)
         val t0 = System.nanoTime()
-        // The engine wants the directory of the fused graph (mobile-v1/mfa), the cache sits at the spec root.
+        // The engine wants the directory of the main graph (e.g. v2-rc2/), while the weight cache sits at the spec root.
         val e = MfaEngine.load(
             File(dir, spec.mainFile).parentFile!!.path, ctx = spec.auxCtx, threads = HwInfo.threads(app),
             weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, main = File(dir, spec.mainFile).path, stopIds = spec.template.stopIds,

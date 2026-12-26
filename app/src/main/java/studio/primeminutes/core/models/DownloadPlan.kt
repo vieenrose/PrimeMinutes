@@ -49,4 +49,8 @@ object DownloadPlan {
     fun mayPrefetch(consent: Consent, unmetered: Boolean, pending: Pending): Boolean =
         pending.any && (consent == Consent.ANY_NETWORK || consent == Consent.WIFI_ONLY && unmetered) &&
             (unmetered || pending.blocking > 0L)
+
+    /** Optional Search & Ask pack size: ONLY the semantic search embedding model (0 extra LLM bytes,
+     *  since Ask runs directly on the installed summarizer). */
+    fun searchPackBytes(embedReady: Boolean, embedBytes: Long): Long = if (embedReady) 0L else embedBytes
 }

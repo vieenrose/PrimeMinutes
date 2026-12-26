@@ -33,17 +33,13 @@ object ConfigStore {
             asrLatencyMs = studio.primeminutes.core.models.AsrRegistry.byLatency(p.getInt("asrLatencyMs", d.asrLatencyMs)).latencyMs,
             // Provenance of new sessions: the chosen recognizer (a stand-in may run until it is installed).
             asrModelId = studio.primeminutes.core.models.AsrRegistry.byLatency(p.getInt("asrLatencyMs", d.asrLatencyMs)).modelId,
-            // A replaced model's choice reads as its successor (E4B mobile-v1 -> mobile-v2), and a v4 reader
-            // choice as the v6 summarizer this phone's RAM gets (LlmRegistry.readerChoice; §13: v6 replaces
-            // every earlier summarizer). Until it is installed the reader keeps running an installed model it
-            // replaced (LlmRegistry.runnable).
+            // Every earlier summarizer choice resolves to the active one (Prime6 v2 RC2).
             llmModelId = studio.primeminutes.core.models.LlmRegistry.readerChoice(
                 p.getString("llmModelId", null), totalMem(context)),
             summaryScript = summaryScript,
             // A new key: "askEnabled" was saved false by every settings change while Ask was an
             // off-by-default experiment, so it says nothing about what the user wants now.
             askEnabled = p.getBoolean("askOn", d.askEnabled),
-            askOnV6 = p.getBoolean("askOnV6", d.askOnV6),
         )
     }
 
@@ -56,9 +52,8 @@ object ConfigStore {
             putString("llmModelId", c.llmModelId)
             putString("summaryScript", c.summaryScript)
             putBoolean("askOn", c.askEnabled)
-            putBoolean("askOnV6", c.askOnV6)
             // Settings of retired engines (hotwords, VAD, speaker-count hint, precise diarization, ASR
-            // hardware) — nothing reads them any more.
+            // hardware, askOnV6) — nothing reads them any more.
             RETIRED_KEYS.forEach(::remove)
             apply()
         }
@@ -66,6 +61,6 @@ object ConfigStore {
 
     private val RETIRED_KEYS = listOf(
         "asrContext", "vadThreshold", "numSpeakers", "preciseDiarization", "asrHardware",
-        "summaryStyle", "summaryPrompt", "askEnabled",
+        "summaryStyle", "summaryPrompt", "askEnabled", "askOnV6",
     )
 }
