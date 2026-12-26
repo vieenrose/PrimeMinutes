@@ -238,6 +238,32 @@ final class SimQAUITests: XCTestCase {
         assertNoAlerts("while sharing")
     }
 
+    /// Cancel while the pictures are being written: the preview closes and no share sheet opens over the meeting.
+    func testCancelWhileSharingCard() {
+        launch(["VOX_OPEN": "id:D0AB1E01", "VOX_ONLY": "D0AB1E01"])
+        let sheet = app.otherElements["ActivityListView"], preview = app.images["summary-card-1"], share = app.buttons["summary-card-share"]
+        var cancelled = 0
+        for i in 1...6 where cancelled < 3 {
+            let p = app.staticTexts.containing(NSPredicate(format: "label CONTAINS '各組回報進度'")).firstMatch
+            XCTAssertTrue(p.waitForExistence(timeout: 20), "the summary"); p.press(forDuration: 1.2)
+            let item = app.buttons["Share as image"]
+            XCTAssertTrue(item.waitForExistence(timeout: 10), "in the paragraph's menu"); item.tap()
+            XCTAssertTrue(preview.waitForExistence(timeout: 15), "the preview")
+            // Points on the screen: nothing to look up between the two taps.
+            let points = [share.frame, app.navigationBars.buttons["Cancel"].frame].map { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: $0.midX, dy: $0.midY)) }
+            points.forEach { $0.tap() }
+            if sheet.waitForExistence(timeout: 5) {   // written before Cancel was tapped: the share sheet is over the preview, as it should be
+                XCTAssertTrue(preview.exists, "try \(i): a share sheet after Cancel"); shot("cancel-late-\(i)")
+                launch(["VOX_OPEN": "id:D0AB1E01", "VOX_ONLY": "D0AB1E01"])
+            } else {
+                XCTAssertFalse(preview.exists, "try \(i): the preview is closed"); cancelled += 1
+                XCTAssertTrue(p.isHittable, "try \(i): nothing covers the meeting")
+            }
+            assertNoAlerts("after Cancel")
+        }
+        XCTAssertGreaterThan(cancelled, 0, "Cancel was never tapped in time"); shot("cancel-while-sharing")
+    }
+
     // MARK: Name and keyword alerts (#53) and find in the live transcript (#54)
 
     /// Settings › Name and keyword alerts: the name field, a keyword added from the field (typed with the Return key) shows as a row

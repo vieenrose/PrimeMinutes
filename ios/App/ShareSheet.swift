@@ -102,6 +102,7 @@ struct MeetingShareSheet: View {
         }
         .presentationDetents([.large]).presentationDragIndicator(.visible)
         .task { await setUp() }
+        .onDisappear { task?.cancel() }   // also closed by a swipe: no export goes on for a sheet that is gone
     }
 
     private func whatRow(_ w: ShareWhat, _ icon: String, _ title: String, _ desc: String, _ sz: String) -> some View {
@@ -178,6 +179,7 @@ struct MeetingShareSheet: View {
     }
 
     private func go(_ w: ShareWhere) {
+        let sheet = ContactPicker.topController()
         task = Task {
             let fs = await files()
             let cancelled = Task.isCancelled
@@ -185,7 +187,7 @@ struct MeetingShareSheet: View {
             if cancelled { return }
             guard let fs else { failed = L("export_share_failed"); return }
             StatusLog.add("share: \(what?.rawValue ?? "-")/\(docFormat) → \(w.rawValue), \(fs.count) file(s)")
-            SharePresenter.present(w, files: fs, subject: Export.refs(s.title, s)) { ok in
+            SharePresenter.present(w, from: sheet, files: fs, subject: Export.refs(s.title, s)) { ok in
                 if ok { Haptics.success(); onDone() }
             }
         }
@@ -197,7 +199,10 @@ struct MeetingShareSheet: View {
 @MainActor enum SharePresenter {
     private static var retained: NSObject?
 
-    static func present(_ w: ShareWhere, files: [URL], subject: String, done: @escaping @MainActor (Bool) -> Void) {
+    /// `sheet`: the app's sheet on screen when Share was tapped. The files take a moment to write; if that sheet has closed or is
+    /// closing by then, whatever closed it, nothing opens: it would show over the screen that was under it.
+    static func present(_ w: ShareWhere, from sheet: UIViewController?, files: [URL], subject: String, done: @escaping @MainActor (Bool) -> Void) {
+        guard let sheet, sheet.presentingViewController != nil, !sheet.isBeingDismissed else { done(false); return }
         guard let top = ContactPicker.topController() else { done(false); return }
         switch w {
         case .nearby: activity(files, airDropOnly: true, top, done)
