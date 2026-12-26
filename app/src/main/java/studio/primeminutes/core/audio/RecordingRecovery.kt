@@ -95,7 +95,29 @@ object ImportRecovery {
 
     @Synchronized fun markStarted(context: Context, copy: File, name: String) {
         runCatching { marker(context).writeText(copy.absolutePath + "\n" + name.replace('\n', ' ')) }
+        forgetAsked(context, copy)
     }
+
+    /**
+     * A shared file whose import waits for an answer ("import anyway?", the model download), or for its place in
+     * the library. Beside the marker, not in it: that one may name another interrupted import, which must stay on
+     * offer if the answer is no. A kill meanwhile: [pending] offers this file, after the other one.
+     */
+    private const val ASKED = "import.asked"
+    private fun asked(context: Context) = File(context.filesDir, ASKED)
+
+    @Synchronized fun markAsked(context: Context, copy: File, name: String) {
+        runCatching { asked(context).writeText(copy.absolutePath + "\n" + name.replace('\n', ' ')) }
+    }
+
+    private fun lines(marker: File): List<String>? = runCatching { marker.takeIf { it.exists() }?.readLines()?.map { it.trim() } }.getOrNull()
+
+    @Synchronized private fun forgetAsked(context: Context, copy: File?) {
+        if (askedPath(context) == copy?.absolutePath) asked(context).delete()
+    }
+
+    /** The copy of a shared file that waits for an answer, if any. */
+    fun askedPath(context: Context): String? = lines(asked(context))?.firstOrNull()
 
     @Synchronized fun clear(context: Context) {
         runCatching { marker(context).delete() }
@@ -106,6 +128,7 @@ object ImportRecovery {
     @Synchronized fun clearOwn(context: Context, copy: File?) {
         val kept = keptPath(context)
         if (kept == null || kept == copy?.absolutePath) clear(context)
+        forgetAsked(context, copy)
     }
 
     /** [a] and [b] hold the same audio file: the same one, imported twice. Reads them: off the main thread. */
@@ -128,8 +151,9 @@ object ImportRecovery {
     }
 
     /** The user drops an interrupted import's [copy]; the marker goes only when it is still this import's. */
-    fun discard(context: Context, copy: File) {
+    @Synchronized fun discard(context: Context, copy: File) {
         if (keptPath(context) == copy.absolutePath) clear(context)
+        forgetAsked(context, copy)
         copy.delete()
     }
 
@@ -168,19 +192,31 @@ object ImportRecovery {
 
     /** The import copy the sweep must keep, if any. */
     fun keptPath(context: Context): String? =
-        runCatching { marker(context).takeIf { it.exists() }?.readLines()?.firstOrNull()?.trim() }.getOrNull()
+        lines(marker(context))?.firstOrNull()
 
-    /** The name [copy] was shared with, or null when the marker names another import. */
-    fun nameOf(context: Context, copy: File): String? = runCatching {
-        marker(context).takeIf { it.exists() }?.readLines()
-            ?.takeIf { it.firstOrNull()?.trim() == copy.absolutePath }?.getOrNull(1)?.trim()?.ifEmpty { null }
-    }.getOrNull()
+    /** The name [copy] was shared with, or null when the markers name other imports. */
+    fun nameOf(context: Context, copy: File): String? = listOf(marker(context), asked(context)).firstNotNullOfOrNull { m ->
+        lines(m)?.takeIf { it.firstOrNull() == copy.absolutePath }?.getOrNull(1)?.ifEmpty { null }
+    }
 
-    /** An import a kill interrupted: its copy and display name; null (marker cleared) otherwise. */
+    /** An import a kill interrupted: its copy and display name; null (marker cleared) otherwise. A file that was
+     *  still waiting for an answer comes once no interrupted one is left. Reads files: off the main thread. */
     fun pending(context: Context): Pair<File, String>? {
-        val lines = runCatching { marker(context).takeIf { it.exists() }?.readLines() }.getOrNull() ?: return null
-        val copy = lines.firstOrNull()?.trim()?.let(::File)
-        if (copy == null || !copy.exists() || copy.length() == 0L) { clear(context); return null }
-        return copy to (lines.getOrNull(1)?.takeIf { it.isNotBlank() } ?: copy.name)
+        val waiting = askedPath(context)?.let(::File)
+        named(marker(context))?.let { found ->
+            // The interrupted file itself, shared again: one offer is enough.
+            if (waiting != null && waiting != found.first && sameFile(waiting, found.first)) discard(context, waiting)
+            return found
+        }
+        if (marker(context).exists()) clear(context)
+        val next = named(asked(context))
+        if (next == null) forgetAsked(context, waiting) else markStarted(context, next.first, next.second)
+        return next
+    }
+
+    private fun named(marker: File): Pair<File, String>? {
+        val l = lines(marker) ?: return null
+        val copy = l.firstOrNull()?.let(::File)?.takeIf { it.length() > 0L } ?: return null
+        return copy to (l.getOrNull(1)?.takeIf { it.isNotBlank() } ?: copy.name)
     }
 }

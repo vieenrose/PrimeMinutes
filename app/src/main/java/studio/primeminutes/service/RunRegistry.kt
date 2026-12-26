@@ -151,9 +151,13 @@ object RunRegistry {
     }
 
     /** The active job's teardown (or the system's time limit): nothing runs any more. */
-    fun pipelineEnded() = _jobs.update {
-        it.copy(pipelineActive = false, recordingJobActive = false, queueDraining = false, pipeline = null, captureStop = null,
-            queueItemId = null)
+    fun pipelineEnded() {
+        _jobs.update {
+            it.copy(pipelineActive = false, recordingJobActive = false, queueDraining = false, pipeline = null, captureStop = null,
+                queueItemId = null)
+        }
+        // Cut short on an item, and the next drain starts with that same one: its log must start over too.
+        synchronized(eventLock) { if (queueLogItem != null) { queueLog = ArrayList(); queueLogItem = null } }
     }
 
     fun micLive(live: Boolean) = _jobs.update { it.copy(recordingActive = live) }

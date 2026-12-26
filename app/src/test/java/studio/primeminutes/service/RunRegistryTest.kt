@@ -164,6 +164,16 @@ class RunRegistryTest {
         }
     }
 
+    /** The service ended on "a", and the next drain takes "a" again: nothing of the first try is replayed. */
+    @Test fun anItemTakenAgainAfterTheServiceEndedStartsItsLogOver() {
+        RunRegistry.queueItem("a")
+        RunRegistry.tryEmit(TranscriptionService.QUEUE_GEN, TranscriptEvent.Title("first try"))
+        RunRegistry.pipelineEnded()
+        RunRegistry.queueItem("a")
+        RunRegistry.tryEmit(TranscriptionService.QUEUE_GEN, TranscriptEvent.Title("second try"))
+        assertEquals(listOf(TranscriptEvent.Title("second try")), RunRegistry.attach().queue)
+    }
+
     @Test fun aSubscriberAttachingMidRunMissesNothingAndSeesNothingTwice() = kotlinx.coroutines.runBlocking {
         RunRegistry.tryEmit(1, TranscriptEvent.Utterance(0, "before", 0.0, 1.0))
         val seen = java.util.Collections.synchronizedList(ArrayList<TranscriptEvent>())

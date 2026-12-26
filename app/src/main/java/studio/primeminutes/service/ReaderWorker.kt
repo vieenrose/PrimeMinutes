@@ -70,6 +70,7 @@ internal class ReaderWorker(
     private val host: Host,
     /** Tests: read with this model instead of loading the real one. */
     private val testLlm: studio.primeminutes.core.reader.ReaderLlm? = null,
+    private val loads: Loads = Loads(),
 ) {
     /** What the worker needs from the service: its context and scope, the status line,
      *  notifications, download progress and the queue's fingerprint. */
@@ -101,7 +102,7 @@ internal class ReaderWorker(
     data class SummaryResult(val title: String?, val summary: String?, val paused: Boolean = false)
 
     /** The loaded model, shared by every task's lane (one lane at a time). */
-    private class ReaderModel(
+    internal class ReaderModel(
         /** The LlmRegistry id it was loaded for: a changed setting must not keep reading with it. */
         val specId: String,
         val llm: studio.primeminutes.core.reader.ReaderLlm,
@@ -119,6 +120,40 @@ internal class ReaderWorker(
         /** Before each reading: a cancel stays in force until then. */
         fun resume() = resumeFn()
         override fun close() = closeFn()
+    }
+
+    /** The slow steps that bring the model in, replaced in tests. */
+    internal open class Loads {
+        open suspend fun download(spec: LlmSpec, models: ModelManager, report: (Float) -> Unit) { models.ensureLlmModel(spec) { report(it) } }
+
+        /** A load of the engine that only leaves its weight cache behind. */
+        open fun buildWeights(spec: LlmSpec, dir: File, cache: File, threads: Int) =
+            studio.primeminutes.core.llm.MfaEngine.load(
+                File(dir, spec.mainFile).parentFile!!.path, ctx = spec.maxCtx, threads = threads,
+                weightCache = cache.path, main = File(dir, spec.mainFile).path, stopIds = spec.template.stopIds,
+            ).close()
+
+        open fun open(spec: LlmSpec, models: ModelManager, threads: Int): ReaderModel {
+            val dir = models.llmDir(spec)
+            // The mobile graphs on the forked LiteRT engine (integration note §13): CPU only, 4k,
+            // the XNNPACK weight cache built on the first load next to the weights.
+            val main = File(dir, spec.mainFile)
+            val engine = studio.primeminutes.core.llm.MfaEngine.load(
+                main.parentFile!!.path, ctx = spec.maxCtx, threads = threads,
+                weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, main = main.path, stopIds = spec.template.stopIds,
+            )
+            // One pass (v6, 32k, sliding-window graph): the lane only appends; the guard turns any backward edit into a
+            // full re-prefill instead of a corrupt SWA ring (512 = the Prime6 SWA ring, as iOS ReaderFactory).
+            engine.setSwaGuard(ONE_PASS_SWA_WINDOW)
+            // SWA ring snapshots (card): the title call forks from the minutes' cache instead of a full re-prefill.
+            (spec.card.onePass?.swaSnapshots ?: spec.card.brief?.swaSnapshots)?.takeIf { it > 0 }?.let(engine::setSwaSnapshots)
+            val tok = studio.primeminutes.core.llm.SpTokenizer.load(File(dir, spec.tokenizerFile).path)
+            val session = studio.primeminutes.core.llm.MfaSession(engine, tok, spec.sampler.topK, spec.sampler.topP, template = spec.template)
+            return ReaderModel(
+                spec.id, session, spec.card, engine.context, threads,
+                cancelFn = session::cancel, resumeFn = session::resume, closeFn = { engine.close(); tok.close() },
+            )
+        }
     }
 
     /** One meeting for the worker. A live task is fed snapshots while its talk is recorded and
@@ -278,37 +313,19 @@ internal class ReaderWorker(
     }
 
     /** Load (downloading first if needed) the reader model. */
-    private suspend fun loadReaderModel(task: ReadTask, threads: Int): ReaderModel {
+    internal suspend fun loadReaderModel(task: ReadTask, threads: Int): ReaderModel {
         val models = ModelManager(ctx)
         val spec = models.readerSpec(TranscriptionConfig.Holder.config.llmModelId)
         testLlm?.let { return ReaderModel(spec.id, it, spec.card, spec.maxCtx, threads, {}, {}, {}) }
         ensureLlm(task, spec, models)
-        return openReaderModel(spec, models, threads)
+        // A load holds gigabytes for seconds: none starts for a reading that is over.
+        if (task.stopped) throw CancellationException("reading stopped")
+        // The chosen model now loads: a model it replaced (still on the phone during a migration) can go.
+        runCatching { models.reclaimReplacedLlm() }
+        return loads.open(spec, models, threads)
     }
 
     private fun llmThreads() = PowerPolicy.llmThreads(host.threads(), PowerPolicy.read(ctx))
-
-    private fun openReaderModel(spec: LlmSpec, models: ModelManager, threads: Int): ReaderModel {
-        val dir = models.llmDir(spec)
-        // The mobile graphs on the forked LiteRT engine (integration note §13): CPU only, 4k,
-        // the XNNPACK weight cache built on the first load next to the weights.
-        val main = File(dir, spec.mainFile)
-        val engine = studio.primeminutes.core.llm.MfaEngine.load(
-            main.parentFile!!.path, ctx = spec.maxCtx, threads = threads,
-            weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, main = main.path, stopIds = spec.template.stopIds,
-        )
-        // One pass (v6, 32k, sliding-window graph): the lane only appends; the guard turns any backward edit into a
-        // full re-prefill instead of a corrupt SWA ring (512 = the Prime6 SWA ring, as iOS ReaderFactory).
-        engine.setSwaGuard(ONE_PASS_SWA_WINDOW)
-        // SWA ring snapshots (card): the title call forks from the minutes' cache instead of a full re-prefill.
-        (spec.card.onePass?.swaSnapshots ?: spec.card.brief?.swaSnapshots)?.takeIf { it > 0 }?.let(engine::setSwaSnapshots)
-        val tok = studio.primeminutes.core.llm.SpTokenizer.load(File(dir, spec.tokenizerFile).path)
-        val session = studio.primeminutes.core.llm.MfaSession(engine, tok, spec.sampler.topK, spec.sampler.topP, template = spec.template)
-        return ReaderModel(
-            spec.id, session, spec.card, engine.context, threads,
-            cancelFn = session::cancel, resumeFn = session::resume, closeFn = { engine.close(); tok.close() },
-        )
-    }
 
     /** Read one meeting to the end (runs under the task's RunGen, so its events reach its session). */
     fun readerModelId() = ModelManager(ctx).readerSpec(TranscriptionConfig.Holder.config.llmModelId).id
@@ -319,7 +336,7 @@ internal class ReaderWorker(
             // RC2 is the only summarizer, from 7 GiB (owner decision 2026-12-20, no smaller fallback): nothing is
             // downloaded nor loaded, the meeting is saved with its transcript only.
             task.final.await()
-            TranscriptionService.events.tryEmit(gen to TranscriptEvent.Status(ctx.getString(R.string.svc_summary_unsupported, LlmRegistry.RC2_MIN_RAM_GB)))
+            if (!task.stopped) TranscriptionService.events.tryEmit(gen to TranscriptEvent.Status(ctx.getString(R.string.svc_summary_unsupported, LlmRegistry.RC2_MIN_RAM_GB)))
             return SummaryResult(null, null)
         }
         TranscriptionService.events.tryEmit(gen to TranscriptEvent.Agent(AgentEvent.State(AgentState.STARTING)))
@@ -354,13 +371,14 @@ internal class ReaderWorker(
         val current = readModel ?: return null
         val threads = llmThreads()
         if (current.threads == threads) return null
+        if (task.stopped) throw CancellationException("reading stopped")   // no load for a reading that is over
         val models = ModelManager(ctx)
         val spec = models.readerSpec(TranscriptionConfig.Holder.config.llmModelId)
         if (spec.id != current.specId) return null   // a changed model setting waits for the next meeting
         Log.i("primeminutes-reader", "reader threads ${current.threads} -> $threads")
         readModel = null
         current.close()
-        val next = openReaderModel(spec, models, threads)
+        val next = loads.open(spec, models, threads)
         readModel = next
         next.resume()
         if (task.aborted || task.preempted) throw CancellationException("reading stopped")
@@ -647,19 +665,12 @@ internal class ReaderWorker(
     private suspend fun ensureLlm(task: ReadTask, spec: LlmSpec, models: ModelManager) {
         if (!models.llmReady(spec)) {
             fetchModel(task, spec, models.llmDownloadBytes(spec)) { report ->
-                models.ensureLlmModel(spec) { report(it) }
+                loads.download(spec, models, report)
                 studio.primeminutes.core.models.ModelPrefetch.dismissError()   // an earlier failure is behind us
             }
         }
         val dir = models.llmDir(spec)
-        prepareWeights(task, spec, File(dir, ModelManager.WEIGHT_CACHE)) { cache ->
-            studio.primeminutes.core.llm.MfaEngine.load(
-                File(dir, spec.mainFile).parentFile!!.path, ctx = spec.maxCtx, threads = llmThreads(),
-                weightCache = cache.path, main = File(dir, spec.mainFile).path, stopIds = spec.template.stopIds,
-            ).close()
-        }
-        // The chosen model now loads: a model it replaced (still on the phone during a migration) can go.
-        runCatching { models.reclaimReplacedLlm() }
+        prepareWeights(task, spec, File(dir, ModelManager.WEIGHT_CACHE)) { cache -> loads.buildWeights(spec, dir, cache, llmThreads()) }
     }
 
     /** Run [fetch] and say how it advances, until [task] is stopped: the screen then keeps the word of its Stop. */
@@ -667,10 +678,14 @@ internal class ReaderWorker(
         val gen = currentGen()
         if (!task.stopped) host.emitDownloadStatus(ctx.getString(R.string.svc_downloading_named, spec.displayName))
         host.dlBegin("llm", bytes)
+        // Once: at its end, or at the first news after a Stop. The file still comes in, but nobody waits for it, and
+        // its last percentage must not stay up meanwhile.
+        var counted = true
+        fun over() { if (counted) { counted = false; host.dlEnd("llm"); downloadOver(task, gen) } }
         try {
-            fetch { frac -> if (!task.stopped) host.reportDownload(gen, "llm", R.string.svc_summarization_model_pct, frac) }
+            fetch { frac -> if (task.stopped) over() else host.reportDownload(gen, "llm", R.string.svc_summarization_model_pct, frac) }
         } finally {
-            host.dlEnd("llm"); downloadOver(task, gen)
+            over()
             // The download took the bar to its end: give it back to the work under way.
             if (!task.stopped) TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(0f, reset = true))
         }
@@ -685,8 +700,8 @@ internal class ReaderWorker(
      * failed build leaves no partial cache behind.
      */
     internal suspend fun prepareWeights(task: ReadTask, spec: LlmSpec, cache: File, build: (File) -> Unit) {
-        if (cache.exists()) return
-        if (!task.stopped) host.emitDownloadStatus(ctx.getString(R.string.svc_preparing_named, spec.displayName))
+        if (cache.exists() || task.stopped) return
+        host.emitDownloadStatus(ctx.getString(R.string.svc_preparing_named, spec.displayName))
         try {
             withContext(Dispatchers.Default) { build(cache) }
         } catch (e: Throwable) {
