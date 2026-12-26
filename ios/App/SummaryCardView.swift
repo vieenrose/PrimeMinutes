@@ -101,7 +101,7 @@ struct SummaryCardSheet: View {
                 .padding(.horizontal, Vox.gutter).padding(.top, 10).padding(.bottom, 8).background(Vox.bg)
             }
             .navigationTitle(L("card_share")).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("cancel")) { onDone() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("cancel")) { sharing?.cancel(); onDone() } } }
             .alert(L("export_share_failed"), isPresented: $failed) { Button(L("ok")) {} }
         }
         .presentationDetents([.large]).presentationDragIndicator(.visible)
@@ -111,12 +111,13 @@ struct SummaryCardSheet: View {
     /// The files exist only while the system share sheet is open.
     private func share() {
         guard let pages, sharing == nil else { return }
+        let sheet = ContactPicker.topController()
         sharing = Task {
             defer { sharing = nil }
             do {
                 let files = try await pages.write(to: SessionFile.shareDir)
                 guard !Task.isCancelled else { SessionFile.clearShareDir(); return }
-                SharePresenter.present(.other, files: files, subject: card.title) { ok in
+                SharePresenter.present(.other, from: sheet, files: files, subject: card.title) { ok in
                     SessionFile.clearShareDir()
                     if ok { onDone() }
                 }
