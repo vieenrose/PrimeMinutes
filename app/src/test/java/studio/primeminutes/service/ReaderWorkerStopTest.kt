@@ -150,6 +150,38 @@ class ReaderWorkerStopTest {
         assertEquals(emptyList<TranscriptEvent>(), heard.drop(told))
     }
 
+    /** Stopped while its model downloads, or while the weight cache is built: the status line stays the Stop's. */
+    @Test fun nothingIsSaidOfADownloadAfterItsStop() {
+        val gen = 7006
+        val said = Collections.synchronizedList(ArrayList<String>())
+        val seen = eventsOf(gen)
+        val inert = inertReaderHost(ctx)
+        val w = ReaderWorker(object : ReaderWorker.Host by inert {
+            override suspend fun emitDownloadStatus(text: String) { said += "status" }
+            override fun reportDownload(gen: Int, key: String, msgRes: Int, frac: Float) { said += "$frac" }
+            override fun dlEnd(key: String) { said += "end" }
+            override fun downloadsDone(gen: Int) { said += "back to work" }
+            override fun releaseDownloadLine() { said += "released" }
+        })
+        val spec = LlmRegistry.byId(LlmRegistry.RC2_ID)
+        val cache = File(ctx.cacheDir, "weights.test").apply { delete() }
+        fun task() = w.ReadTask(gen, null, true, fromRecording = false)
+        kotlinx.coroutines.runBlocking(RunGen(gen)) {
+            val t = task()
+            w.fetchModel(t, spec, 10) { report -> report(0.1f); w.abortRead(t); report(0.2f) }
+            assertEquals(listOf("status", "0.1", "end", "released"), said.toList())
+            assertEquals(emptyList<TranscriptEvent>(), seen.toList())
+            said.clear(); w.prepareWeights(t, spec, cache) {}
+            assertEquals("already stopped", listOf("released"), said.toList())
+            val u = task()
+            said.clear(); w.prepareWeights(u, spec, cache) { w.abortRead(u) }
+            assertEquals("stopped during the build", listOf("status", "released"), said.toList())
+            // Not stopped: as before.
+            said.clear(); w.fetchModel(task(), spec, 10) { report -> report(0.5f) }; w.prepareWeights(task(), spec, cache) {}
+            assertEquals(listOf("status", "0.5", "end", "back to work", "status", "back to work"), said.toList())
+        }
+    }
+
     /** Stopped while the model loads: the model's cancel is lifted for the next reading, this one must not run. */
     @Test fun aReSummarizeStoppedBeforeItStartsNeverRunsTheModel() {
         var ran = false

@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import studio.primeminutes.R
+import java.io.File
 import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
 import studio.primeminutes.ui.theme.Spacing
 
@@ -40,6 +41,8 @@ class RecoveryNotice(
     val onDiscard: ((RecoveryNotice) -> Unit)? = null,
     /** The interrupted meeting it offers to resume: the offer goes once that meeting is no longer interrupted. */
     val entryId: String? = null,
+    /** The app's copy of the interrupted import it offers to finish: the offer goes once the same file is imported again. */
+    val copy: File? = null,
 )
 
 @Composable

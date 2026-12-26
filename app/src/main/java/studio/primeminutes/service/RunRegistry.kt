@@ -220,7 +220,11 @@ object RunRegistry {
     fun attach(): Snapshot = synchronized(eventLock) {
         val j = _jobs.value
         val top = maxOf(highestGen, j.pipeline?.gen ?: -1, j.readerGen ?: -1, j.readerGens.maxOrNull() ?: -1)
-        Snapshot(seq, j, logs.mapValues { it.value.toList() }, queueLogItem, queueLog.toList(), top)
+        // Not the log of an item the queue is done with: it stays until the queue's next event, and that can
+        // take a whole model download.
+        val over = queueLogItem != null && queueLogItem != j.queueItemId
+        Snapshot(seq, j, logs.mapValues { it.value.toList() }, if (over) null else queueLogItem,
+            if (over) emptyList() else queueLog.toList(), top)
     }
 
     private fun record(gen: Int, e: TranscriptEvent): Stamped {

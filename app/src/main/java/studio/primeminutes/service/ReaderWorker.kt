@@ -85,6 +85,8 @@ internal class ReaderWorker(
         fun dlEnd(key: String)
         fun reportDownload(gen: Int, key: String, msgRes: Int, frac: Float)
         fun downloadsDone(gen: Int)
+        /** The download of a stopped reading ended: it has no word to say, but its percentage must not stay up. */
+        fun releaseDownloadLine()
         fun transcriptFingerprint(cfg: TranscriptionConfig): String
         fun outputConverter(cfg: TranscriptionConfig): OpenCcConverter?
         fun threads(): Int
@@ -644,22 +646,37 @@ internal class ReaderWorker(
     /** Download the reader model if needed (progress → notification/UI, tagged with the run gen). */
     private suspend fun ensureLlm(task: ReadTask, spec: LlmSpec, models: ModelManager) {
         if (!models.llmReady(spec)) {
-            host.emitDownloadStatus(ctx.getString(R.string.svc_downloading_named, spec.displayName))
-            val gen = currentGen()
-            host.dlBegin("llm", models.llmDownloadBytes(spec))
-            try {
-                models.ensureLlmModel(spec) { frac -> host.reportDownload(gen, "llm", R.string.svc_summarization_model_pct, frac) }
+            fetchModel(task, spec, models.llmDownloadBytes(spec)) { report ->
+                models.ensureLlmModel(spec) { report(it) }
                 studio.primeminutes.core.models.ModelPrefetch.dismissError()   // an earlier failure is behind us
-            } finally {
-                host.dlEnd("llm"); host.downloadsDone(gen)
-                // The download took the bar to its end: give it back to the work under way.
-                if (!task.stopped) TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(0f, reset = true))
             }
         }
-        prepareWeights(spec, models)
+        val dir = models.llmDir(spec)
+        prepareWeights(task, spec, File(dir, ModelManager.WEIGHT_CACHE)) { cache ->
+            studio.primeminutes.core.llm.MfaEngine.load(
+                File(dir, spec.mainFile).parentFile!!.path, ctx = spec.maxCtx, threads = llmThreads(),
+                weightCache = cache.path, main = File(dir, spec.mainFile).path, stopIds = spec.template.stopIds,
+            ).close()
+        }
         // The chosen model now loads: a model it replaced (still on the phone during a migration) can go.
         runCatching { models.reclaimReplacedLlm() }
     }
+
+    /** Run [fetch] and say how it advances, until [task] is stopped: the screen then keeps the word of its Stop. */
+    internal suspend fun fetchModel(task: ReadTask, spec: LlmSpec, bytes: Long, fetch: suspend (report: (Float) -> Unit) -> Unit) {
+        val gen = currentGen()
+        if (!task.stopped) host.emitDownloadStatus(ctx.getString(R.string.svc_downloading_named, spec.displayName))
+        host.dlBegin("llm", bytes)
+        try {
+            fetch { frac -> if (!task.stopped) host.reportDownload(gen, "llm", R.string.svc_summarization_model_pct, frac) }
+        } finally {
+            host.dlEnd("llm"); downloadOver(task, gen)
+            // The download took the bar to its end: give it back to the work under way.
+            if (!task.stopped) TranscriptionService.events.tryEmit(gen to TranscriptEvent.Progress(0f, reset = true))
+        }
+    }
+
+    private fun downloadOver(task: ReadTask, gen: Int) = if (task.stopped) host.releaseDownloadLine() else host.downloadsDone(gen)
 
     /**
      * Build the XNNPACK weight cache once, right after the download and on its own (integration
@@ -667,21 +684,14 @@ internal class ReaderWorker(
      * for E4B, with a memory peak — so it is not left to the load that starts the reading. A
      * failed build leaves no partial cache behind.
      */
-    private suspend fun prepareWeights(spec: LlmSpec, models: ModelManager) {
-        val dir = models.llmDir(spec)
-        val cache = File(dir, ModelManager.WEIGHT_CACHE)
+    internal suspend fun prepareWeights(task: ReadTask, spec: LlmSpec, cache: File, build: (File) -> Unit) {
         if (cache.exists()) return
-        host.emitDownloadStatus(ctx.getString(R.string.svc_preparing_named, spec.displayName))
+        if (!task.stopped) host.emitDownloadStatus(ctx.getString(R.string.svc_preparing_named, spec.displayName))
         try {
-            withContext(Dispatchers.Default) {
-                studio.primeminutes.core.llm.MfaEngine.load(
-                    File(dir, spec.mainFile).parentFile!!.path, ctx = spec.maxCtx, threads = llmThreads(),
-                    weightCache = cache.path, main = File(dir, spec.mainFile).path, stopIds = spec.template.stopIds,
-                ).close()
-            }
+            withContext(Dispatchers.Default) { build(cache) }
         } catch (e: Throwable) {
             cache.delete(); throw e
-        } finally { host.downloadsDone(currentGen()) }
+        } finally { downloadOver(task, currentGen()) }
     }
 
     /** Re-summarize an existing transcript (no re-decode / re-ASR). Keeps the existing title unless

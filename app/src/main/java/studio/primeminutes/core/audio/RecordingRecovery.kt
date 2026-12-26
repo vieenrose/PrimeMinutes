@@ -93,13 +93,38 @@ object ImportRecovery {
 
     private fun marker(context: Context) = File(context.filesDir, MARKER)
 
-    fun markStarted(context: Context, copy: File, name: String) {
+    @Synchronized fun markStarted(context: Context, copy: File, name: String) {
         runCatching { marker(context).writeText(copy.absolutePath + "\n" + name.replace('\n', ' ')) }
     }
 
-    fun clear(context: Context) {
+    @Synchronized fun clear(context: Context) {
         runCatching { marker(context).delete() }
         runCatching { progressFile(context).delete() }
+    }
+
+    /** The import of [copy] is over: its marker goes, never that of an import started since. */
+    @Synchronized fun clearOwn(context: Context, copy: File?) {
+        val kept = keptPath(context)
+        if (kept == null || kept == copy?.absolutePath) clear(context)
+    }
+
+    /** [a] and [b] hold the same audio file: the same one, imported twice. Reads them: off the main thread. */
+    fun sameFile(a: File, b: File): Boolean = runCatching {
+        a.isFile && a.length() == b.length() && a.inputStream().use { x ->
+            b.inputStream().use { y ->
+                val p = ByteArray(1 shl 16); val q = ByteArray(1 shl 16)
+                generateSequence { x.readNBytesCompat(p) to y.readNBytesCompat(q) }
+                    .takeWhile { it.first > 0 || it.second > 0 }
+                    .all { (n, m) -> n == m && p.contentEquals(q) }   // past a short last read, both hold the same earlier bytes
+            }
+        }
+    }.getOrDefault(false)
+
+    /** Fill [into] as far as the stream goes (a read can return less); InputStream.readNBytes needs API 33. */
+    private fun java.io.InputStream.readNBytesCompat(into: ByteArray): Int {
+        var n = 0
+        while (n < into.size) { val r = read(into, n, into.size - n); if (r < 0) break; n += r }
+        return n
     }
 
     /** The user drops an interrupted import's [copy]; the marker goes only when it is still this import's. */

@@ -1143,6 +1143,21 @@ private fun TranscribeScreen(
         vm.setStatus("")
         if (queued != null) { ImportRecovery.clear(context); queueForWifi { listOf(queued.id) } }
     }
+    /** [local] is being imported: an offer to finish an interrupted import of the same file is over, with its copy. */
+    suspend fun dropRepeatedOffer(local: File) {
+        val offers = recoveryNotices.filter { it.copy != null && it.copy != local }
+        val same = withContext(Dispatchers.IO) { offers.filter { ImportRecovery.sameFile(it.copy!!, local) } }
+        // One taken up meanwhile (its button was tapped) is no longer listed: its copy is in use.
+        same.filter { recoveryNotices.remove(it) }.forEach { withContext(Dispatchers.IO) { ImportRecovery.discard(context, it.copy!!) } }
+    }
+    /** Import [uri], the app's copy of a shared file; it waits in the library when its models may not be fetched now. */
+    fun startImport(uri: Uri) {
+        val local = uri.path?.let(::File) ?: return
+        withModels(onWait = { dropRepeatedOffer(local); queueImport(local) }) {
+            scope.launch { dropRepeatedOffer(local) }
+            vm.launchAudio(uri)
+        }
+    }
     importConfirm?.let { uri ->
         AlertDialog(
             onDismissRequest = { importConfirm = null; ImportRecovery.clear(context) },
@@ -1151,7 +1166,7 @@ private fun TranscribeScreen(
             confirmButton = {
                 TextButton(onClick = {
                     importConfirm = null
-                    withModels(onWait = { uri.path?.let { queueImport(File(it)) } }) { vm.launchAudio(uri) }
+                    startImport(uri)
                 }) {
                     Text(stringResource(R.string.import_confirm_ok))
                 }
@@ -1256,7 +1271,7 @@ private fun TranscribeScreen(
             } else {
                 recoveryNotices += RecoveryNotice(res.getString(R.string.recovery_import_found, name), res.getString(R.string.recover_finish),
                     { n -> recoverGuarded(n, onWait = { queueImport(copy) }) { finish() } },
-                    onDiscard = { n -> discardImport = Triple(n, copy, name) })
+                    onDiscard = { n -> discardImport = Triple(n, copy, name) }, copy = copy)
             }
         }
         if (recovered.isEmpty() && pendingImport == null && !RunRegistry.pipelineActive) {
@@ -1452,7 +1467,7 @@ private fun TranscribeScreen(
                 // Importing supersedes the open session/recording: a share arriving mid-recording
                 // must not silently kill a live capture — confirm first.
                 if (vm.now.isRecording || (vm.now.running && !vm.now.watchingQueue)) importConfirm = luri
-                else withModels(onWait = { queueImport(local) }) { vm.launchAudio(luri) }
+                else startImport(luri)
             } else {
                 vm.setStatus(currentResources.getString(R.string.empty_status))
                 vm.notify(currentResources.getString(R.string.import_failed))

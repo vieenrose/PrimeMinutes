@@ -11,6 +11,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import studio.primeminutes.core.audio.ImportRecovery
 import studio.primeminutes.core.audio.WavIo
 import studio.primeminutes.core.events.TranscriptEvent
 import studio.primeminutes.core.library.SessionLibrary
@@ -138,12 +139,22 @@ class InFlightImportTest {
         assertEquals(3, failing.save("stop")!!.durationSec)
     }
 
+    /** Stop banks a fully decoded import; the app is killed before the run unwinds: the next launch has nothing to finish. */
+    @Test fun aKillRightAfterABankedStopLeavesNoImportToFinish() {
+        val src = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "shared_${System.nanoTime()}").apply { writeBytes(ByteArray(1000)) }
+        ImportRecovery.markStarted(ctx, src, "talk.m4a")
+        state.begin(growing(3), 3, src)
+        state.decoded = true
+        assertTrue(state.bankOnStop() != null)
+        assertNull(ImportRecovery.pending(ctx))
+    }
+
     @Test fun aFullyDecodedImportKeepsNoSource() {
         val src = File(File(ctx.filesDir, "audio").apply { mkdirs() }, "shared_${System.nanoTime()}").apply { writeBytes(ByteArray(1000)) }
         state.begin(growing(3), 3, src)
         state.decoded = true
         val e = state.save("pipeline")!!
         assertNull(SessionLibrary.importSource(e))
-        assertTrue(src.exists())
+        assertTrue("nothing left to import a second time", !src.exists())
     }
 }

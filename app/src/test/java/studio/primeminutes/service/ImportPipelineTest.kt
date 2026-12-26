@@ -136,6 +136,21 @@ class ImportPipelineTest {
     private fun importCopy(seconds: Double) =
         testWav(File(File(ctx.filesDir, "audio"), "shared_${System.nanoTime()}"), seconds)
 
+    /** Stop while the file's length is read: no engine and no reader load for it, and the file is kept. */
+    @Test fun aStopDuringTheMetadataReadsLoadsNothing() = runBlocking {
+        val host = FakePipelineHost(ctx, scope, durationSec = 3.0)
+        val src = importCopy(3.0)
+        val probing = java.util.concurrent.CountDownLatch(1); val go = java.util.concurrent.CountDownLatch(1)
+        host.onProbe = { probing.countDown(); go.await() }
+        val run = scope.async(RunGen(3)) { ImportPipeline(host).run(Uri.fromFile(src).toString()) }
+        assertTrue(probing.await(20, java.util.concurrent.TimeUnit.SECONDS))
+        run.cancel(); go.countDown(); run.join()
+        assertEquals(0, host.enginesCreated)
+        assertNull(host.reader.liveReader)
+        assertTrue(host.reader.readTasks.isEmpty())
+        assertNotNull("the shared file is in the library", SessionLibrary.importSource(SessionLibrary.list(ctx).single()))
+    }
+
     /**
      * Stop during the DECODE of a 12 s import, then Resume: the entry first holds only the decoded
      * prefix plus the kept source; the resume decodes the whole source and the meeting covers all of

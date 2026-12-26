@@ -62,7 +62,7 @@ internal object SupersedeRequeue {
         val e = (if (src.name.startsWith("recording_")) SessionLibrary.promoteRecording(context, src, RecordingRecovery.seconds(src))
             else SessionLibrary.promoteImport(context, src, title = null,
                 captureStart = MediaDate.captureStartMs(context, Uri.fromFile(src)) ?: SessionLibrary.UNKNOWN_START)) ?: return false
-        if (ImportRecovery.keptPath(context) == src.absolutePath) ImportRecovery.clear(context)
+        ImportRecovery.clearOwn(context, src)
         return requeue(context, e)
     }
 }

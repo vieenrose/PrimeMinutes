@@ -152,6 +152,18 @@ class RunRegistryTest {
         assertEquals(listOf(TranscriptEvent.Title("B")), snap.queue)
     }
 
+    /** The queue is done with "a" and waits, for a model or for "b" to say something: a new screen shows nobody in progress. */
+    @Test fun anItemTheQueueIsDoneWithIsNotReplayed() {
+        RunRegistry.queueItem("a")
+        RunRegistry.tryEmit(TranscriptionService.QUEUE_GEN, TranscriptEvent.Title("A"))
+        for (next in listOf(null, "b")) {
+            RunRegistry.queueItem(next)
+            val snap = RunRegistry.attach()
+            assertNull(snap.queueItemId)
+            assertEquals(emptyList<TranscriptEvent>(), snap.queue)
+        }
+    }
+
     @Test fun aSubscriberAttachingMidRunMissesNothingAndSeesNothingTwice() = kotlinx.coroutines.runBlocking {
         RunRegistry.tryEmit(1, TranscriptEvent.Utterance(0, "before", 0.0, 1.0))
         val seen = java.util.Collections.synchronizedList(ArrayList<TranscriptEvent>())
