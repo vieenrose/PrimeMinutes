@@ -26,7 +26,7 @@
 | **Android** | 到 [Releases](https://github.com/vieenrose/PrimeMinutes/releases/latest) 下載 APK，App 每天會自動檢查新版 | Android 8.0 以上、約 2019 年後的處理器（ARMv8.2）；摘要與提問需 RAM 8 GB 以上 | <img src="docs/screenshots/qr-android.png" width="100" alt="Android 下載 QR code"> |
 | **iPhone** | 先裝 TestFlight，再開啟[公開測試連結](https://testflight.apple.com/join/saH9YxEA)，後續由 TestFlight 更新 | iOS 17.0 以上；RAM 4 GB 以上（摘要與提問需 6 GB 以上） | <img src="docs/screenshots/qr-ios.png" width="100" alt="iOS TestFlight QR code"> |
 
-第一次使用需下載語音模型和摘要模型（下載前也能先錄音）；可設定只用 Wi‑Fi。摘要模型是 [Prime6 v2 RC2](https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/tree/main/v2-rc2)（約 3.7 GB），也是目前唯一的摘要模型，只在 Android RAM 8 GB 以上、iPhone RAM 6 GB 以上的機型提供；記憶體未達門檻的機型照樣轉錄，只是沒有摘要和提問。開啟「向會議提問」時會另外下載提問用的 E2B 模型（手機裡若已安裝舊版 Prime4，則改用 Prime4）。
+第一次使用需下載語音模型和摘要模型（下載前也能先錄音）；可設定只用 Wi‑Fi。摘要模型是 [Prime6 v2 RC2](https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/tree/main/v2-rc2)（約 3.7 GB），也是目前唯一的摘要與提問模型，只在 Android RAM 8 GB 以上、iPhone RAM 6 GB 以上的機型提供；記憶體未達門檻的機型照樣轉錄，只是沒有摘要和提問。「向會議提問」直接使用 Prime6 v2 RC2，不再另外下載第二個語言模型（全庫提問另需約 164 MB 的語意搜尋模型）。
 
 RAM 4 GB 以上的機型（iOS 17 以上）：
 

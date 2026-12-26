@@ -267,12 +267,12 @@ enum BackgroundWork {
         }
         // VOX_RECSTOP=s: tap Stop on the recording.
         after("VOX_RECSTOP") { if Model.shared.capture.recording { Model.shared.capture.toggleRecord() } else { StatusLog.add("trace probe recstop: not recording") } }
-        // VOX_BGDL=e2b|speech: download that model into a scratch folder (Caches/bgdl-test, never the user's models) on
+        // VOX_BGDL=rc2|speech: download that model into a scratch folder (Caches/bgdl-test, never the user's models) on
         // the background session, logging progress with the app state, to check it goes on with the screen locked.
         if let which = env["VOX_BGDL"] { Task.detached {
             let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("bgdl-test")
             if env["VOX_BGDL_KEEP"] == nil { try? FileManager.default.removeItem(at: root) }
-            let m = which == "speech" ? ReaderModel.speech : ReaderModel.e2b, t0 = Date()
+            let m = which == "speech" ? ReaderModel.speech : ReaderModel.rc2, t0 = Date()
             let step = Counter10()
             StatusLog.add("trace bgdl start \(m.id)")
             do {

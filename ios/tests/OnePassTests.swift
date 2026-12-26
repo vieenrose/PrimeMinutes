@@ -97,17 +97,23 @@ final class FakeOnePass: OnePassLlm {
     }
     static func check(_ c: Bool, _ what: String) { if !c { fails += 1; print("FAIL \(what)") } }
     static func main() {
-        let prime = ModelCard.load("prime6-3.5gb-v6"), v2 = ModelCard.load("gemma4-meeting-agent-zh-v2")
-        // Card parsing: both schemas
+        let prime = ModelCard.load("prime6-3.5gb-v6"), rc2 = ModelCard.load("prime6-v2-rc2")
+        // Card parsing: Prime6 & RC2 one_pass cards (retired Gemma-4 cards removed)
         check(prime.mode == .onePass && prime.onePass != nil, "prime6 is one_pass")
-        check(v2.mode == .reader && v2.onePass == nil, "v2 stays a reader card for Ask")
-        check(v2.sampler.repeatPenalty == 1 && v2.sampler.dryMultiplier == 0 && !v2.sampler.extended, "v2 sampler unchanged")
+        check(rc2.mode == .onePass && rc2.onePass != nil, "rc2 is one_pass")
+        let cardsDir = ProcessInfo.processInfo.environment["VOX_MODEL_CARDS"] ?? ""
+        if !cardsDir.isEmpty {
+            check(!FileManager.default.fileExists(atPath: cardsDir + "/gemma4-meeting-agent-zh.json"), "gemma4-meeting-agent-zh removed")
+            check(!FileManager.default.fileExists(atPath: cardsDir + "/gemma4-meeting-agent-zh-v2.json"), "gemma4-meeting-agent-zh-v2 removed")
+        }
         let s = prime.sampler
         check(s.temp == 0.7 && s.minP == 0.05 && s.softcap == 30 && s.chain && s.seed == 1 && s.historyPromptTail == 1024
               && s.dryBreakers == ["\n", ":", "\"", "*"] && s.repeatPenalty == 1.05 && s.repeatLastN == 256 && s.dryMultiplier == 0.8 && s.dryBase == 1.75
               && s.dryAllowedLength == 2 && s.dryLastN == 512 && s.extended, "prime6 sampler profile")
         let op = prime.onePass!
-        check(op.context == 32768 && prime.askContext == 4096 && v2.askContext == 4096, "32k summarizer, Ask capped at 4k")
+        check(op.context == 32768 && prime.askContext == 4096 && rc2.onePass!.context == 32768 && rc2.askContext == 4096, "32k summarizer, Ask capped at 4k")
+        check(rc2.template.stopIds == [1, 106] && rc2.askSampler.dryBreakers.contains("[") && rc2.askSampler.dryMultiplier > 0, "rc2 Ask stopIds and DRY [ breaker")
+        check(rc2.ask.system["zh-Hant"] != nil && rc2.ask.system["zh-Hans"] != nil && rc2.ask.system["en"] != nil, "rc2 Ask system prompts")
         check(op.head.hasSuffix("逐字稿：\n") && op.tail.isEmpty && op.head.contains("# 計畫"), "prompt head/tail around {transcript}")
         check(op.minReplyChars(partChars: 10_000) == 700 && op.minReplyChars(partChars: 100_000) == 1500, "min length rule")
         check(op.maxTokens == 3000 && op.headroom == 256 && op.minRounds == 3 && op.banUntilMin == [1, 106] && op.banSectionAfterPlan == [1408, 11722]
@@ -228,6 +234,8 @@ final class FakeOnePass: OnePassLlm {
         }
         let en = keys("en")
         check(!en.isEmpty && en.contains("reader_model_prime6") && en.contains("reader_model_prime6_hint"), "prime6 strings")
+        check(!en.contains("download_ask_p") && !en.contains("reader_model_e4b_ram") && !en.contains("reader_model_hint"), "retired Ask/Gemma strings removed")
+        check(en.contains("reader_model_e2b") && en.contains("reader_model_e4b") && en.contains("reader_model_e4b_v1"), "retired Gemma provenance labels kept")
         check(keys("zh-Hant") == en && keys("zh-Hans") == en, "en / zh-Hant / zh-Hans keys in sync")
 
         // 66c048dc: turns are prefilled in slices of feed_slice_tokens

@@ -26,7 +26,6 @@
 "archive_of" = "归档于 %@";
 "download_speech" = "语音模型 %1$@ / %2$@";
 "download_reader_p" = "摘要模型 %1$@ / %2$@";
-"download_ask_p" = "提问与搜索模型 %1$@ / %2$@";
 "storage_insufficient" = "存储空间不足：下载需要 %1$@ 可用空间，目前只有 %2$@。请先释放空间再试一次。";
 "reader_ready" = "摘要模型已就绪";
 "download_failed" = "下载失败：%@";
@@ -164,8 +163,6 @@
 "reader_model_e2b" = "移动版 E2B";
 "reader_model_e4b" = "Prime4";
 "reader_model_e4b_v1" = "移动版 E4B v1";
-"reader_model_e4b_ram" = "Prime4 需要 6 GB 以上内存的手机。";
-"reader_model_hint" = "移动版模型使用更快的引擎，记忆范围较短。E2B：下载 %1$@，约占 1.3 GB 内存。Prime4：%2$@，约 3 GB 内存，错误较少。";
 "reader_model_prime6" = "Prime6 3.5 GB";
 "reader_model_prime6_small" = "Prime6 2 GB";
 "reader_model_prime6_hint" = "Prime6（v6）录音时就开始读转写文本，一次按主题写出整场会议纪要。3.5 GB 模型需要 8 GB 内存的手机；内存较小的手机使用 2 GB 模型。";

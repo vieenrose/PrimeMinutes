@@ -22,7 +22,7 @@ Models and data (downloaded on first use, or bundled)
 -----------------------------------------------------
 X-ASR zh-en speech model         Apache-2.0          https://huggingface.co/Luigi/primeminutes-nemo-litert
 Nemotron-3 Diarization model     OpenMDW-1.1         https://huggingface.co/Luigi/primeminutes-nemo-litert
-Gemma-4 E2B / E4B meeting models Apache-2.0          https://huggingface.co/Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT
+Prime6 v2 meeting summary model  Apache-2.0          https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT
 EmbeddingGemma 2 270M            Gemma Terms of Use  https://ai.google.dev/gemma/terms
 CAM++ zh-en (3D-Speaker)         Apache-2.0          https://huggingface.co/Luigi/primeminutes-speaker-litert
 OpenCC dictionaries (bundled)    Apache-2.0          https://github.com/BYVoid/OpenCC

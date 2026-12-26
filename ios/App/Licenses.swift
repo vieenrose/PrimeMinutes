@@ -16,7 +16,7 @@ enum OpenSourceLicenses {
         Group(title: "Models and data (downloaded or bundled)", items: [
             Component(name: "X-ASR zh-en speech model", license: "Apache-2.0", url: "https://huggingface.co/Luigi/primeminutes-nemo-litert"),
             Component(name: "Nemotron-3 Diarization model", license: "OpenMDW-1.1", url: "https://huggingface.co/Luigi/primeminutes-nemo-litert"),
-            Component(name: "Gemma-4 E2B / E4B meeting models", license: "Apache-2.0", url: "https://huggingface.co/Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT"),
+            Component(name: "Prime6 v2 meeting summary model", license: "Apache-2.0", url: "https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT"),
             Component(name: "EmbeddingGemma 2 270M", license: "Gemma Terms of Use", url: "https://huggingface.co/Luigi/primeminutes-embed-litert"),
             Component(name: "CAM++ zh-en (3D-Speaker)", license: "Apache-2.0", url: "https://huggingface.co/Luigi/primeminutes-speaker-litert"),
             Component(name: "OpenCC dictionaries", license: "Apache-2.0", url: "https://github.com/BYVoid/OpenCC"),

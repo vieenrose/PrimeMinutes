@@ -13,6 +13,8 @@
 		A10000000000000000003401 /* AskCite.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000003402 /* AskCite.swift */; };
 		A10000000000000000045001 /* AskSelect.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000045002 /* AskSelect.swift */; };
 		A10000000000000000046001 /* ReaderProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000046002 /* ReaderProtocol.swift */; };
+		A10000000000000000047001 /* DownloadPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000047002 /* DownloadPlan.swift */; };
+		A10000000000000000048001 /* ReaderGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000048002 /* ReaderGate.swift */; };
 		A10000000000000000035001 /* Wave3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000035002 /* Wave3Tests.swift */; };
 		A10000000000000000036001 /* PlaybackAids.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000036002 /* PlaybackAids.swift */; };
 		A10000000000000000037001 /* PowerPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000037002 /* PowerPolicy.swift */; };
@@ -42,6 +44,8 @@
 		A10000000000000000003402 /* AskCite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AskCite.swift; path = ../../App/AskCite.swift; sourceTree = "<group>"; };
 		A10000000000000000045002 /* AskSelect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AskSelect.swift; path = ../../App/AskSelect.swift; sourceTree = "<group>"; };
 		A10000000000000000046002 /* ReaderProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderProtocol.swift; path = ../../App/Reader/ReaderProtocol.swift; sourceTree = "<group>"; };
+		A10000000000000000047002 /* DownloadPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DownloadPlan.swift; path = ../../App/Reader/DownloadPlan.swift; sourceTree = "<group>"; };
+		A10000000000000000048002 /* ReaderGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderGate.swift; path = ../../App/Reader/ReaderGate.swift; sourceTree = "<group>"; };
 		A10000000000000000035002 /* Wave3Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Wave3Tests.swift; sourceTree = "<group>"; };
 		A10000000000000000036002 /* PlaybackAids.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlaybackAids.swift; path = ../../App/PlaybackAids.swift; sourceTree = "<group>"; };
 		A10000000000000000037002 /* PowerPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PowerPolicy.swift; path = ../../App/PowerPolicy.swift; sourceTree = "<group>"; };
@@ -107,6 +111,8 @@
 				A10000000000000000003402 /* AskCite.swift */,
 				A10000000000000000045002 /* AskSelect.swift */,
 				A10000000000000000046002 /* ReaderProtocol.swift */,
+				A10000000000000000047002 /* DownloadPlan.swift */,
+				A10000000000000000048002 /* ReaderGate.swift */,
 				A10000000000000000035002 /* Wave3Tests.swift */,
 				A10000000000000000036002 /* PlaybackAids.swift */,
 				A10000000000000000037002 /* PowerPolicy.swift */,
@@ -208,6 +214,8 @@
 				A10000000000000000003401 /* AskCite.swift in Sources */,
 				A10000000000000000045001 /* AskSelect.swift in Sources */,
 				A10000000000000000046001 /* ReaderProtocol.swift in Sources */,
+				A10000000000000000047001 /* DownloadPlan.swift in Sources */,
+				A10000000000000000048001 /* ReaderGate.swift in Sources */,
 				A10000000000000000035001 /* Wave3Tests.swift in Sources */,
 				A10000000000000000036001 /* PlaybackAids.swift in Sources */,
 				A10000000000000000037001 /* PowerPolicy.swift in Sources */,

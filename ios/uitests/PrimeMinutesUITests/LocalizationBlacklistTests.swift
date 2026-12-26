@@ -51,5 +51,12 @@ final class LocalizationBlacklistTests: XCTestCase {
         for lang in ["zh-Hant", "zh-Hans"] {
             XCTAssertEqual(en.symmetricDifference(try strings(lang).keys).sorted(), [], lang)
         }
+        // Removed second-LLM Ask download status string must not reappear.
+        for lang in ["en", "zh-Hant", "zh-Hans"] {
+            let s = try strings(lang)
+            XCTAssertNil(s["download_ask_p"], "\(lang) still defines download_ask_p")
+            XCTAssertNil(s["reader_model_e4b_ram"], "\(lang) still defines reader_model_e4b_ram")
+            XCTAssertNil(s["reader_model_hint"], "\(lang) still defines reader_model_hint")
+        }
     }
 }

@@ -95,9 +95,9 @@ import Combine
     var busy: () -> Bool = { false }
     var recording: () -> Bool = { false }
     static var enabled: Bool { Prefs.askEnabled }
-    /// Both models are on disk: the Ask model, and the search model whose index the excerpts come from
-    /// (its keyword pass too).
-    static var available: Bool { EmbedHost.ready && Storage.ready(Prefs.askModel) }
+    /// Both models are on disk on a supported iPhone: RC2 (`ReaderModel.rc2`) and the search model (`EmbedHost`)
+    /// whose index the excerpts come from (its keyword pass too).
+    static var available: Bool { Prefs.summarizerSupported && EmbedHost.ready && Storage.ready(.rc2) }
 
     private let holder = AskHolder()
     private var task: Task<Void, Never>?
@@ -157,8 +157,7 @@ import Combine
                     }
                     let pre = s.lastStats   // the prompt's prefill (append runs its own generate call)
                     var sb = ""
-                    var askSampler = card.ask.sampler ?? card.sampler
-                    askSampler.dryBreakers.append("[")
+                    let askSampler = card.askSampler
                     _ = s.generateGuarded(maxTokens: card.ask.answerTokens, stop: "", sampler: askSampler, ban: [], guard: nil) { piece in
                         if Task.isCancelled || isBusy() { s.cancel() }
                         if sb.isEmpty { DispatchQueue.main.async { if AskEngine.shared.phase.working { AskEngine.shared.phase = .answering } } }
@@ -239,16 +238,17 @@ final class AskHolder: @unchecked Sendable {
     private var engine: MfaEngine?, tok: SpTokenizer?, session: MfaSession?, modelId: String?
     func tokenizer() throws -> SpTokenizer {
         if let tok { return tok }
-        let m = Prefs.askModel
-        let t = try SpTokenizer(path: Storage.modelsRoot.appendingPathComponent(modelId ?? m.id).appendingPathComponent(ReaderModel.byId(modelId ?? m.id).tokenizerFile).path)
+        let m = ReaderModel.rc2
+        let t = try SpTokenizer(path: Storage.modelsRoot.appendingPathComponent(m.id).appendingPathComponent(m.tokenizerFile).path)
         tok = t; return t
     }
     func open() throws -> MfaSession {
         lock.lock(); defer { lock.unlock() }
-        let m = Prefs.askModel
-        if let session, let modelId, modelId == m.id || m.fallback == modelId { return session }
+        let m = ReaderModel.rc2
+        if let session, modelId == m.id { return session }
         closeLocked()
-        guard Storage.ready(m) else { throw ReaderError(description: L(Prefs.summarizerSupported ? "ask_no_model" : "ask_unsupported_ram")) }
+        guard Prefs.summarizerSupported else { throw ReaderError(description: L("ask_unsupported_ram")) }
+        guard Storage.ready(m) else { throw ReaderError(description: L("ask_no_model")) }
         let dir = Storage.modelsRoot.appendingPathComponent(m.id).path
         let t0 = Date()
         let e = try MfaEngine(dir: dir, ctx: m.card.askContext,   // Ask never opens a summarizer's 32k context
