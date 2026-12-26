@@ -108,7 +108,7 @@ import Network
     private func failed(_ text: String, _ e: Error, resolved: (@MainActor () -> Bool)? = nil, retry: @escaping @MainActor () -> Void) {
         guard !(e is CancellationError), (e as? URLError)?.code != .cancelled else { return }
         let text = L(text, (e as? ModelStoreError)?.description ?? e.localizedDescription)
-        screen.status = text
+        screen.progress(text)   // a stopping run keeps saying so; the Retry row tells the error
         failureResolved = resolved
         failure = (text, { [weak self] in self?.failure = nil; self?.cancelledThisRun = false; retry() })
     }

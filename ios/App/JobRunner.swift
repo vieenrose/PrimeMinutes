@@ -363,7 +363,7 @@ import os
                         // the job keeps going and archives, it just stops painting over it.
                         guard live || !self.recording else { return }
                         self.screen.lines = conv.utterances(all)
-                        if live { if self.recording { self.screen.status = L("recording_s", Int(fed)) }; return }
+                        if live { if self.recording { self.screen.progress(L("recording_s", Int(fed))) }; return }
                         let asrFrac = min(1, (max(0, fed - en.length) + offset) / max(seconds, 1))
                         self.jobProgress = allocator.updateAsr(fraction: asrFrac)
                         self.screen.progress(L("transcribing_s", Int(max(0, fed - en.length) + offset), Int(seconds)))
