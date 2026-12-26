@@ -26,7 +26,6 @@
 "archive_of" = "封存於 %@";
 "download_speech" = "語音模型 %1$@ / %2$@";
 "download_reader_p" = "摘要模型 %1$@ / %2$@";
-"download_ask_p" = "提問與搜尋模型 %1$@ / %2$@";
 "storage_insufficient" = "儲存空間不足：下載需要 %1$@ 可用空間，目前只有 %2$@。請先釋出空間再試一次。";
 "reader_ready" = "摘要模型已就緒";
 "download_failed" = "下載失敗：%@";
@@ -164,8 +163,6 @@
 "reader_model_e2b" = "行動版 E2B";
 "reader_model_e4b" = "Prime4";
 "reader_model_e4b_v1" = "行動版 E4B v1";
-"reader_model_e4b_ram" = "Prime4 需要 6 GB 以上記憶體的手機。";
-"reader_model_hint" = "行動版模型使用更快的引擎，記憶範圍較短。E2B：下載 %1$@，約佔 1.3 GB 記憶體。Prime4：%2$@，約 3 GB 記憶體，錯誤較少。";
 "reader_model_prime6" = "Prime6 3.5 GB";
 "reader_model_prime6_small" = "Prime6 2 GB";
 "reader_model_prime6_hint" = "Prime6（v6）錄音時就開始讀逐字稿，一次依主題寫出整場會議紀錄。3.5 GB 模型需要 8 GB 記憶體的手機；記憶體較小的手機使用 2 GB 模型。";
@@ -873,6 +870,7 @@
 "dl_error_unavailable" = "此版本的 App 無法下載這個模型。";
 "dl_consent_free" = "iPhone 可用空間：%@";
 "dl_consent_search_pack" = "一併下載離線搜尋與提問（+%@）";
+"dl_consent_search_only" = "一併下載離線搜尋（+%@）";
 "dl_consent_wifi_auto" = "連上 Wi-Fi 時自動下載";
 "queue_corrupt" = "無法讀取此檔案（已損壞或格式不支援）";
 "queue_corrupt_export" = "匯出原檔";

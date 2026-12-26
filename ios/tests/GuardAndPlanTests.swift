@@ -102,6 +102,67 @@ import Foundation
         check(ReaderChoice.reclaimable(replacedBy: rep, installed: { $0 == "E4B" }), [], "v1 kept while v2 missing")
         check(ReaderChoice.reclaimable(replacedBy: rep, installed: { $0 == "E4B-v2" }), ["E4B"], "v1 goes once v2 is installed")
 
+        // (a) Ask runs directly on Prime6 v2 RC2 at 4k context (no min-length <eos> ban, no # 計畫： continuation, keeps [ DRY breaker)
+        let rc2Card = ModelCard.load("prime6-v2-rc2")
+        check(rc2Card.name, "prime6-v2-rc2", "RC2 card name")
+        check(rc2Card.onePass?.context, 32768, "RC2 summary context is 32k")
+        check(rc2Card.askContext, 4096, "RC2 Ask context is 4k")
+        check(rc2Card.template.stopIds, Set([1, 106]), "RC2 Ask stop_ids")
+        check(rc2Card.ask.answerTokens, 320, "RC2 Ask answer budget")
+        check(rc2Card.askSampler.dryMultiplier > 0 && rc2Card.askSampler.dryBreakers.contains("["), true, "RC2 Ask keeps [ DRY breaker for [[k]] citations")
+        check(rc2Card.ask.system["zh-Hant"] != nil && rc2Card.ask.system["zh-Hans"] != nil && rc2Card.ask.system["en"] != nil, true, "RC2 Ask prompts present")
+        final class AskCaptureLlm: ReaderLlm {
+            var template: ChatTemplate { ModelCard.load("prime6-v2-rc2").template }
+            var capturedBan: Set<Int>?
+            var capturedHasGuard: Bool?
+            var capturedSampler: ModelCard.Sampler?
+            func tokenize(_ text: String, special: Bool) -> [Int] { Array(repeating: 1, count: max(1, text.count)) }
+            func append(_ tokens: [Int]) -> Int { tokens.count }
+            func generateContinue(maxTokens: Int, stop: String, temp: Float, onToken: (String) -> Void) -> String { "" }
+            func generateGuarded(maxTokens: Int, stop: String, sampler: ModelCard.Sampler, ban: Set<Int>, guard g: GenerationGuard?, onToken: (String) -> Void) -> String {
+                capturedBan = ban; capturedHasGuard = g != nil; capturedSampler = sampler
+                return "結論 [[1]]。"
+            }
+            var seqLength: Int { 0 }
+            func reset() {}
+        }
+        let askLlm = AskCaptureLlm()
+        let askOut = askLlm.generateGuarded(maxTokens: rc2Card.ask.answerTokens, stop: "", sampler: rc2Card.askSampler, ban: [], guard: nil) { _ in }
+        check(askOut, "結論 [[1]]。", "Ask returns answer with citation")
+        check(askLlm.capturedBan, Set<Int>(), "Ask sets no summary min-length <eos> ban")
+        check(askLlm.capturedHasGuard, false, "Ask sets no summary # 計畫： / restart guard")
+        check(askLlm.capturedSampler?.dryBreakers.contains("["), true, "Ask passes [ DRY breaker to sampler")
+
+        // (b) Retired E2B / E4B / E4B-v2 folders (and their XNNPACK weight caches) are cleaned up unconditionally
+        //     (even without RC2 installed, freeing 2.2-5.5 GB on 4 GB phones and before RC2 downloads on tight-storage 6 GB phones)
+        let fm = FileManager.default
+        let tmpRoot = fm.temporaryDirectory.appendingPathComponent("vox-retire-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmpRoot) }
+        for d in ["E2B", "E4B", "E4B-v2", "prime6-2gb", "nemo", "embed-gemma2-270m"] {
+            let u = tmpRoot.appendingPathComponent(d)
+            try! fm.createDirectory(at: u, withIntermediateDirectories: true)
+            try! Data("w".utf8).write(to: u.appendingPathComponent("weights.xnnpack_cache"))
+        }
+        try! Data("g".utf8).write(to: tmpRoot.appendingPathComponent("E2B/prefill_decode_fused.gpu.tflite"))
+        try! Data("c".utf8).write(to: tmpRoot.appendingPathComponent("E2B.xnnpack_cache"))
+        let deleted = ReaderChoice.reclaimRetired(in: tmpRoot)
+        check(Set(deleted), Set(["E2B", "E2B.xnnpack_cache", "E4B", "E4B-v2"]), "retired Gemma folders and caches deleted unconditionally")
+        for d in ["E2B", "E4B", "E4B-v2", "E2B.xnnpack_cache"] {
+            check(fm.fileExists(atPath: tmpRoot.appendingPathComponent(d).path), false, "\(d) removed")
+        }
+        for d in ["prime6-2gb", "nemo", "embed-gemma2-270m"] {
+            check(fm.fileExists(atPath: tmpRoot.appendingPathComponent(d).path), true, "non-Gemma \(d) kept")
+        }
+
+        // (c) Search / Ask pack size counts only EmbedHost (0 extra LLM bytes), and transcription-only phones offer Search-only label
+        let embedTotal: Int64 = 70_257_800 + 89_540_120 + 4_689_013
+        check(DownloadPlan.searchPackBytes(embedReady: false, embedBytes: embedTotal), embedTotal, "Search/Ask pack = EmbedHost only")
+        check(SizeFormat.bytes(DownloadPlan.searchPackBytes(embedReady: false, embedBytes: embedTotal)), "164 MB", "Search/Ask pack formatted size")
+        check(DownloadPlan.searchPackBytes(embedReady: true, embedBytes: embedTotal), 0, "Search/Ask pack 0 when EmbedHost installed")
+        check(DownloadPlan.searchPackLabelKey(summarizerSupported: true), "dl_consent_search_pack", "supported phone shows Search & Ask")
+        check(DownloadPlan.searchPackLabelKey(summarizerSupported: false), "dl_consent_search_only", "4 GB phone shows Search only")
+        check(DownloadPlan.pending(speechReady: true, speechBytes: 0, readerReady: true, readerBytes: 0).total, 0, "no second Ask LLM pending after RC2")
+
         // SpeechCheck
         check(SpeechCheck.hasSpeech([]), false, "no lines")
         check(SpeechCheck.hasSpeech(["[noise]", "  ", "…"]), false, "noise tags and punctuation")

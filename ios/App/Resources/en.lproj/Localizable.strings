@@ -26,7 +26,6 @@
 "archive_of" = "Archive of %@";
 "download_speech" = "Speech models %1$@ / %2$@";
 "download_reader_p" = "Summary model %1$@ / %2$@";
-"download_ask_p" = "Ask & search model %1$@ / %2$@";
 "storage_insufficient" = "Not enough storage: the download needs %1$@ free and the iPhone has %2$@. Free up space and try again.";
 "reader_ready" = "Summary model ready";
 "download_failed" = "Download: %@";
@@ -164,8 +163,6 @@
 "reader_model_e2b" = "Mobile E2B";
 "reader_model_e4b" = "Prime4";
 "reader_model_e4b_v1" = "Mobile E4B v1";
-"reader_model_e4b_ram" = "Prime4 needs a phone with 6 GB of RAM or more.";
-"reader_model_hint" = "Mobile models run on a faster engine with a shorter memory. E2B: %1$@ download, about 1.3 GB RAM. Prime4: %2$@, about 3 GB RAM, fewer mistakes.";
 "reader_model_prime6" = "Prime6 3.5 GB";
 "reader_model_prime6_small" = "Prime6 2 GB";
 "reader_model_prime6_hint" = "Prime6 (v6) reads the whole meeting in one pass, prefilled while you record, and writes the minutes by topic. The 3.5 GB model needs a phone with 8 GB of RAM; smaller phones get the 2 GB model.";
@@ -873,6 +870,7 @@
 "dl_error_unavailable" = "This model cannot be downloaded by this version of the app.";
 "dl_consent_free" = "Free space on this iPhone: %@";
 "dl_consent_search_pack" = "Also get offline Search & Ask (+%@)";
+"dl_consent_search_only" = "Also get offline Search (+%@)";
 "dl_consent_wifi_auto" = "Wi-Fi only — download when connected";
 "queue_corrupt" = "This file cannot be read (damaged or unsupported)";
 "queue_corrupt_export" = "Export original file";

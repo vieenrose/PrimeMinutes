@@ -97,8 +97,6 @@ enum Prefs {
     /// Steps added to the system Dynamic Type size (Android multiplies its scale by the system's
     /// the same way): a fixed size threw away a larger system setting. nil = follow the system.
     static func typeSizeSteps(_ i: Int) -> Int? { [nil, -2, 0, 2, 4][min(max(i, 0), 4)] }
-    /// E4B is offered from the 6 GB class of phone up (the registry's `minPhysicalBytes`).
-    static var e4bAllowed: Bool { ReaderGate.offered(physical: ProcessInfo.processInfo.physicalMemory, minPhysical: ReaderModel.e4bV2.minPhysicalBytes) }
     /// The Settings choices this phone has (ReaderModel.offered: pinned, RAM class).
     static var readerChoices: [(id: String, model: ReaderModel)] { ReaderModel.offered(physical: ProcessInfo.processInfo.physicalMemory) }
     static var readerId: String {
@@ -108,15 +106,9 @@ enum Prefs {
         }
         set { UserDefaults.standard.set(newValue, forKey: "reader") }
     }
-    /// The model the choice stands for today (E4B = mobile-v2, Android `LlmRegistry.current`): what is downloaded.
-    /// Ask runs on the Gemma meeting agent by default until Prime8; Prime6 Ask is behind `askOnV6`.
-    static var askOnV6: Bool {
-        get { UserDefaults.standard.bool(forKey: "askOnV6") }
-        set { UserDefaults.standard.set(newValue, forKey: "askOnV6") }
-    }
-    static var askModel: ReaderModel {
-        ReaderModel.askSpec(reader: reader, askOnV6: askOnV6, installed: { Storage.ready($0) })
-    }
+    /// Ask runs directly on Prime6 v2 RC2 (4096 context, reusing its XNNPACK weight cache) on supported iPhones.
+    static var askModel: ReaderModel { .rc2 }
+    /// The model the choice stands for today (Android `LlmRegistry.current`): what is downloaded.
     static var readerTarget: ReaderModel { .byId(ReaderChoice.current(readerId, replacedBy: ReaderModel.replacements)) }
     /// The model that reads (Android `LlmRegistry.runnable`): the target when installed, else an installed model it
     /// replaced (a phone being migrated from E4B mobile-v1 keeps reading), else the target.
@@ -178,8 +170,10 @@ enum Storage {
         return d.map { Item(url: $0, bytes: size($0)) }.sorted { $0.name < $1.name }
     }
     static func delete(_ i: Item) { try? FileManager.default.removeItem(at: i.url) }
-    /// Replaced notes models (E4B mobile-v1), deleted once their successor is installed AND has loaded once (its
-    /// weight cache exists): until then the old one keeps reading (Android `ModelManager.reclaimReplacedLlm`).
+    /// Replaced legacy v6 notes models (Prime6-3.5GB / Prime6-2GB), deleted once RC2 is installed AND has loaded once
+    /// (its weight cache exists); retired Gemma folders (`models/E2B`, `models/E4B`, `models/E4B-v2`, with their
+    /// XNNPACK weight caches) are deleted unconditionally since nothing loads or borrows files from them (freeing
+    /// 2.2–5.5 GB on upgrade, including 4 GB phones and tight-storage 6 GB phones before downloading RC2).
     static func reclaimReplaced() {
         let gone = ReaderChoice.reclaimable(replacedBy: ReaderModel.replacements) { id in
             ready(.byId(id)) && FileManager.default.fileExists(atPath: modelsRoot.appendingPathComponent(id).appendingPathComponent(ModelStore.weightCache).path)
@@ -187,6 +181,7 @@ enum Storage {
         for id in gone where FileManager.default.fileExists(atPath: modelsRoot.appendingPathComponent(id).path) {
             StatusLog.add("deleting replaced \(id)"); try? FileManager.default.removeItem(at: modelsRoot.appendingPathComponent(id))
         }
+        _ = ReaderChoice.reclaimRetired(in: modelsRoot) { StatusLog.add($0) }
     }
     /// Once the chosen recognizer `running` has loaded: the other variants and the pre-variant pair (with its XNNPACK
     /// cache) are deleted (Android ModelManager.reclaimOtherAsr). Never called with a stand-in.

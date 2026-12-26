@@ -174,6 +174,27 @@ final class OpenCC: @unchecked Sendable {
             }
         }
     }
+
+    /// Polishes an Ask answer to Simplified Chinese (`t2s`) when the target answer language is `"zh-Hans"`
+    /// (eliminating cross-script Traditional bleed from Prime6 v2 RC2), preserving `[[...]]` citation tags untouched.
+    static func polishAskAnswer(_ answer: String, answerKey: String) -> String {
+        guard answerKey == "zh-Hans", !answer.isEmpty else { return answer }
+        let cc = generated(.simplified)
+        let ns = answer as NSString
+        let matches = askTagRx.matches(in: answer, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return cc.convert(answer) }
+        var out = "", last = 0
+        for m in matches {
+            if m.range.location > last {
+                out += cc.convert(ns.substring(with: NSRange(location: last, length: m.range.location - last)))
+            }
+            out += ns.substring(with: m.range)
+            last = m.range.location + m.range.length
+        }
+        if last < ns.length { out += cc.convert(ns.substring(from: last)) }
+        return out
+    }
+    private static let askTagRx = try! NSRegularExpression(pattern: #"\[\[[^\]\n]+\]\]"#)
 }
 
 /// Per-run converter for the chosen script: transcript utterances (cached by text, so only the live tail costs)

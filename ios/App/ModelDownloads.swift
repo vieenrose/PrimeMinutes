@@ -77,7 +77,6 @@ import Network
     private var gate = DownloadPlan.PromptGate()
     private var prefetchTask: Task<Void, Never>?
     private var prefetchSpeech: Task<Bool, Never>?
-    private var askTask: Task<Void, Never>?
     private let monitor = NWPathMonitor()
     @Published private var network = DownloadPlan.Network()
     /// On an unmetered network; nil until the network watch first answers.
@@ -113,7 +112,6 @@ import Network
         failure = (text, { [weak self] in self?.failure = nil; self?.cancelledThisRun = false; retry() })
     }
     private var failureResolved: (@MainActor () -> Bool)?
-    private var askInstalled = false
     /// An old error row has nothing left to retry once what it was fetching is installed.
     private func clearResolvedFailure() {
         if failure != nil, failureResolved?() ?? !pending.any { failure = nil }
@@ -205,10 +203,7 @@ import Network
         guard !cancelledThisRun else { return }
         maybeFetchSearchPack()
         guard prefetchTask == nil else { return }
-        guard DownloadPlan.mayPrefetch(consent, unmetered: unmetered, p) else {
-            maybeFetchAsk()
-            return
-        }
+        guard DownloadPlan.mayPrefetch(consent, unmetered: unmetered, p) else { return }
         prefetchProgress = 0; prefetchTotal = p.total; prefetchSpeechBytes = p.speechBytes
         let reader = Prefs.readerTarget
         let asr = Prefs.asrTarget, base = Storage.downloadBytes(.speech), more = Storage.downloadBytes(asr)
@@ -228,13 +223,16 @@ import Network
         prefetchSpeech = speech
         prefetchTask = Task.detached { [store] in
             if await speech.value, p.readerBytes > 0 {
-                do { try await self.fetch(reader, "prefetch reader", onPause: { self.prefetchPaused = $0 }) { d, t in self.prefetched(2, d, of: t) }; StatusLog.add("prefetch done") }
+                do {
+                    try await self.fetch(reader, "prefetch reader", onPause: { self.prefetchPaused = $0 }) { d, t in self.prefetched(2, d, of: t) }
+                    Storage.reclaimReplaced()
+                    StatusLog.add("prefetch done")
+                }
                 catch { StatusLog.add("prefetch stopped: \(error)"); await MainActor.run { self.failed("download_failed", error) { self.maybePrefetch() } } }
             }
             await MainActor.run {
                 self.prefetchProgress = nil; self.prefetchPaused = false; self.prefetchTask = nil; self.prefetchSpeech = nil
                 self.clearResolvedFailure()
-                self.maybeFetchAsk()
                 self.onReady?()
             }
         }
@@ -247,37 +245,8 @@ import Network
     }
     /// Speech, recognizer, notes model: the planned bytes before each, and where it stands.
     private var prefetchParts: [(before: Int64, run: DownloadPlan.RunProgress)] = []
-    /// Ask keeps the Gemma meeting agent (mirroring Android ModelPrefetch.maybeFetchAsk): fetch it in the
-    /// background when Ask is on (`!askOnV6`), on Wi-Fi (or any network if allowed), once the summarizer is in.
-    func maybeFetchAsk() {
-        guard askTask == nil, !cancelledThisRun, Prefs.askEnabled, !Prefs.askOnV6 else { return }
-        guard DownloadPlan.allows(consent, unmetered: unmetered) else { return }
-        let ask = Prefs.askModel, reader = Prefs.readerTarget
-        askTask = Task.detached { [store] in
-            guard !(await store.isComplete(ask)), await store.isComplete(reader) else { await MainActor.run { self.askTask = nil }; return }
-            StatusLog.add("fetching Ask model \(ask.id)")
-            // Item 247: the Ask model shows its progress in the status line and a failure reaches the UI.
-            do {
-                try await self.fetch(ask, "prefetch ask", onPause: { _ in }) { d, t in self.askProgress(d, of: t) }
-                await MainActor.run { self.askEnded(); self.askInstalled = true; self.clearResolvedFailure() }
-            }
-            catch { StatusLog.add("ask model fetch: \(error)"); await MainActor.run { self.askEnded(); self.failed("download_failed", error, resolved: { self.askInstalled }) { self.maybeFetchAsk() } } }
-        }
-    }
-    /// The status line this download wrote, cleared when it ends however it ends.
-    private var askStatus: String?
-    private func askProgress(_ got: Int64, of total: Int64) {
-        guard let task = askTask, !task.isCancelled else { return }   // a late or cancelled hop is dropped
-        let s = L("download_ask_p", SizeFormat.bytes(got), SizeFormat.bytes(total))
-        askStatus = s; screen.progress(s)
-    }
-    private func askEnded() {
-        if screen.status == askStatus { screen.status = "" }
-        askStatus = nil; askTask = nil
-    }
     /// Cancel button on the progress card: stops both parts of the prefetch (the partial file stays for a resume).
     func cancelPrefetch() {
-        askTask?.cancel()
         guard prefetchTask != nil else { return }
         cancelledThisRun = true
         StatusLog.add("prefetch cancelled")
@@ -311,6 +280,7 @@ import Network
         try await fetch(m, "reader", keep: true, onPause: { self.pausedStatus($0) }) { d, t in
             self.screen.progress(L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)))
         }
+        if m.id == ReaderModel.rc2Id { Storage.reclaimReplaced() }
     }
 
     func downloadSpeech() async -> Bool {
@@ -344,6 +314,7 @@ import Network
         Task.detached {
             do {
                 try await self.fetch(Prefs.readerTarget, "reader", onPause: { self.pausedStatus($0) }) { d, t in self.screen.progress(L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t))) }
+                Storage.reclaimReplaced()
                 await MainActor.run { self.screen.status = L("reader_ready") }
             } catch { await MainActor.run { self.failed("download_failed", error) { self.downloadReader() } } }
         }

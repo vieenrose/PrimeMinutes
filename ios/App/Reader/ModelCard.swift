@@ -318,6 +318,13 @@ struct ModelCard {
     static let askContextCap = 4096
     /// The context Ask (and any short probe) opens for this card.
     var askContext: Int { min(onePass?.context ?? Self.askContextCap, Self.askContextCap) }
+    /// The sampler Ask drives the model with: `ask.sampler` when set, else the card's sampler, with `"["`
+    /// kept as a DRY sequence breaker so `[[k]]` citations are preserved when DRY runs.
+    var askSampler: Sampler {
+        var s = ask.sampler ?? sampler
+        if !s.dryBreakers.contains("[") { s.dryBreakers.append("[") }
+        return s
+    }
 
     /// The primary shipped model card.
     static let `default`: ModelCard = load("prime6-3.5gb-v6")

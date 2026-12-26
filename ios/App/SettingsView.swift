@@ -106,7 +106,7 @@ private struct SettingsModelsPage: View {
                 Section {
                     if !EmbedHost.ready {
                         if let p = m.downloads.embedProgress { Text(L("search_semantic_downloading", p)).foregroundStyle(.secondary) }
-                        else { Button(L("settings_search_model_get", SizeFormat.bytes(ReaderModel.embed.files.reduce(0) { $0 + $1.size }))) { m.downloads.downloadEmbed() } }
+                        else { Button(L("settings_search_model_get", SizeFormat.bytes(DownloadPlan.searchPackBytes(embedReady: false, embedBytes: ReaderModel.embed.totalBytes)))) { m.downloads.downloadEmbed() } }
                     } else {
                         let stale = LibraryIndexer.stale(m.library.sessions).count
                         if indexer.pending > 0 || !indexer.indexing.isEmpty { Text(L("settings_index_pending", indexer.pending + indexer.indexing.count)).foregroundStyle(.secondary) }
@@ -233,11 +233,10 @@ private struct SettingsInferencePage: View {
 enum ReaderChoiceLabel {
     static func text(_ m: ReaderModel) -> String {
         switch m.id {
-        case "E2B": return L("reader_model_e2b")
         case ReaderModel.rc2Id: return L("reader_model_rc2")
         case ReaderModel.prime6Id: return L("reader_model_prime6")
         case ReaderModel.prime6SmallId: return L("reader_model_prime6_small")
-        default: return L("reader_model_e4b")
+        default: return m.id
         }
     }
 }

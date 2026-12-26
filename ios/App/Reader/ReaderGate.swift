@@ -30,8 +30,8 @@ enum ReaderGate {
     }
 }
 
-/// The stored Settings choice against what this phone offers (pure): a choice no longer offered (RAM class, an
-/// unpinned model, an unknown id) reads with E2B, which every phone has.
+/// The stored Settings choice against what this phone offers (pure): a choice no longer offered (retired Gemma
+/// models, an unpinned model, an unknown id) migrates to the first offered model (or `base`, Prime6 v2 RC2).
 enum ReaderChoiceGate {
     static let base = "prime6-v2-rc2"
     static func resolve(_ stored: String, offered: [String]) -> String { offered.contains(stored) ? stored : (offered.first ?? base) }

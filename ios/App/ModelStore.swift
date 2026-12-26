@@ -10,13 +10,11 @@ struct ModelFile { let name: String, remote: String, size: Int64, sha256: String
 struct ReaderModel {
     let id: String, repo: String, rev: String
     let files: [ModelFile]
-    /// The GPU's prefill/decode graph (ML Drift), fetched only when the user tests the GPU; E2B only.
-    var gpu: ModelFile? = nil
     /// How to drive these weights (model_cards/<name>.json): chat template, sampler, budgets, the
-    /// reader protocol and the title/prose/Ask prompts.
+    /// one-pass / brief protocol and the title/Ask prompts.
     var card: ModelCard = .default
-    /// The model that replaces this one (Android `LlmSpec.replacedBy`): not offered any more; it reads on a
-    /// phone that has it until its successor is installed, then its files are deleted.
+    /// The model that replaces this one (Android `LlmSpec.replacedBy`): not offered any more; once its
+    /// successor is installed and has loaded once, its files are deleted.
     var replacedBy: String? = nil
     /// RAM a phone must report (`physicalMemory`) for the model to be offered; 0 = every phone.
     var minPhysicalBytes: UInt64 = 0
@@ -26,20 +24,19 @@ struct ReaderModel {
     /// reads that run (ReaderGate.forLoad); 0 = no check.
     var minAvailableBytes: UInt64 = 0
     var fallback: String? = nil
-    /// The model generation shown next to its name in Settings (`v4` = the Gemma-4 meeting agents, `v6` = Prime6).
-    var generation = "v4"
+    /// The model generation shown next to its name in Settings (`v6` = Prime6, `v8` = Prime8).
+    var generation = "v6"
     /// False while the registry entry still holds placeholder artifacts (revision, sizes, sha256 not yet published):
     /// such a model is never offered, downloaded or loaded (a nil or made-up hash would install unchecked bytes).
     var pinned = true
-    /// The graph the engine loads as its main model, and the SentencePiece file (Android `LlmSpec.mainFile`): the Gemma-4
-    /// mobile names unless the export names them otherwise (Prime6: `prime6_3p5gb_main.tflite`, `tokenizer.spiece`).
-    var mainFile = "prefill_decode_fused.tflite", tokenizerFile = "Section1_SP_Tokenizer.spiece"
+    /// The graph the engine loads as its main model, and the SentencePiece file (Android `LlmSpec.mainFile`).
+    var mainFile = "optC_phaseB_opd80_main.tflite", tokenizerFile = "tokenizer.spiece"
     /// Below this much RAM the summarizer runs after the transcription instead of beside ASR + diarizer (on top of
     /// ReaderGate.readAfterTranscriptionBelow); 0 = the general gate only.
     var liveMinPhysicalBytes: UInt64 = 0
     var template: ChatTemplate { card.template }
     var maxCtx: Int { card.onePass?.context ?? (card.mode == .brief ? 32768 : 4096) }
-    /// Bytes to download for the whole model (the registry's sizes; the GPU graph is not part of it).
+    /// Bytes to download for the whole model (the registry's sizes).
     var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
     func url(_ f: ModelFile) -> URL { URL(string: f.remote.hasPrefix("https://") ? f.remote : "https://huggingface.co/\(repo)/resolve/\(rev)/\(f.remote)")! }
 
@@ -73,60 +70,9 @@ struct ReaderModel {
         ])
     }
 
-    private static let tokSha = "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"
-    private static let promptSha = "406040c70270b5b9d47a4222138fcf2177f361dcbfb79fba164ca2559e0ffbf3"
-    private static let promptShaV2 = "044150e8e18c05f807c88ca88358953f81fcc74fe85959184d66c65d81fd4843"
-    private static func make(_ id: String, _ repo: String, _ rev: String, dir: String, prompt: String, promptSha: String = promptSha, _ g: [(Int64, String)]) -> ReaderModel {
-        ReaderModel(id: id, repo: repo, rev: rev, files: [
-            ModelFile(name: "Section1_SP_Tokenizer.spiece", remote: dir + "/Section1_SP_Tokenizer.spiece", size: 4_689_013, sha256: tokSha),
-            ModelFile(name: "Section2_TFLiteModel_tf_lite_embedder.tflite", remote: dir + "/Section2_TFLiteModel_tf_lite_embedder.tflite", size: g[0].0, sha256: g[0].1),
-            ModelFile(name: "Section3_TFLiteModel_tf_lite_per_layer_embedder.tflite", remote: dir + "/Section3_TFLiteModel_tf_lite_per_layer_embedder.tflite", size: g[1].0, sha256: g[1].1),
-            ModelFile(name: "prefill_decode_fused.tflite", remote: dir + "/prefill_decode_fused.tflite", size: g[2].0, sha256: g[2].1),
-            ModelFile(name: "system_prompt.txt", remote: prompt, size: 1_686, sha256: promptSha),
-        ])
-    }
-    static let e2b: ReaderModel = {
-        var m = make("E2B", "Luigi/gemma-4-E2B-meeting-agent-zh-GGUF", "f47086170552f9b8e8719e9884af9fb9b56156d1",
-            dir: "mobile-v1/mfa", prompt: "mobile-v1/system_prompt.txt", [
-            (103_811_720, "280327ee5720663acd2268c2e5d42caad33f70ba7931eef8c8b3018b4e2a4980"),
-            (1_284_518_392, "dca1e5553b4159558b17073c94fcc7ff16646e99a56a0614728435ac4b571720"),
-            (818_394_320, "6a7555ccc349be490fca4ed63ebf7fdafd8e4a4510012f3ae9c38f8009b5fcae")])
-        m.card = .load("gemma4-meeting-agent-zh")
-        m.gpu = ModelFile(name: "prefill_decode_fused.gpu.tflite",
-            remote: "https://huggingface.co/Luigi/gemma-4-E2B-meeting-agent-zh-GGUF/resolve/0b682ba385e1d635cae685a60a07e8f9e6accbac/mobile-v1/mfa-gpu/prefill_decode_fused.tflite",
-            size: 798_240_440, sha256: "a3504d11e97a346ec81b1db4d47aff55d1acf74bb2cd2129fb016e523b36c4ae")
-        return m
-    }()
-    /// E4B mobile-v1: replaced by `e4bV2` (2026-10-18), kept only to migrate phones that have it.
-    static let e4b: ReaderModel = {
-        var m = make("E4B", "Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT", "70e095dc5db8d4edac901578a6e0f04d994ad95e",
-            dir: "mfa", prompt: "system_prompt.txt", [
-            (170_920_584, "94cf45ffd3d0dd7040d27b22e70845cf1054db90613bf31d8ffc1623d23d4a40"),
-            (836_778_512, "d35fe41db89fa0128f5da9530886a12581cee715369e1b9ed9a3644e43d16a6a"),
-            (2_260_210_576, "34858194f4f596fae132470a2e0f2f0f276e540c7af8502e4ef7cca99e871424")])
-        m.card = .load("gemma4-meeting-agent-zh")
-        m.replacedBy = e4bV2Id
-        m.minPhysicalBytes = e4bMinPhysical; m.minAvailableBytes = e4bMinAvailable; m.fallback = "E2B"
-        return m
-    }()
+    /// Retired Gemma-4 folder id kept only for provenance display and upgrade cleanup (no longer downloadable or runnable).
     static let e4bV2Id = "E4B-v2"
-    /// E4B on the 6 GB class of iPhone and up (a 6 GB 14 Pro Max reports 5637 MB, 4 GB phones about 3.6 GiB: 5 GiB keeps a margin).
-    /// Measured 2026-10-18 on a 14 Pro Max 6 GB, E4B mobile-v2: peak footprint 1.14 GB, at least 3.3 GB still
-    /// available with the increased-memory-limit entitlement; below 2.5 GB available the run reads with E2B.
-    static let e4bMinPhysical: UInt64 = 5 << 30, e4bMinAvailable: UInt64 = 2_500_000_000
-    /// E4B mobile-v2 (Android `gemma4-e4b-meeting-agent-zh-mobile-v2`): a new main graph and system prompt; the
-    /// embedders and tokenizer are byte-identical to mobile-v1 E4B (reused, not downloaded again). Its card sets
-    /// its note cap and prose budget (docs/model-eval-mobile-v2.md). CPU only (no GPU graph).
-    static let e4bV2: ReaderModel = {
-        var m = make(e4bV2Id, "Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT", "389bc2f944f1c5a4d74bc30348e32e13e931d987",
-            dir: "mobile-v2/mfa", prompt: "mobile-v2/system_prompt.txt", promptSha: promptShaV2, [
-            (170_920_584, "94cf45ffd3d0dd7040d27b22e70845cf1054db90613bf31d8ffc1623d23d4a40"),
-            (836_778_512, "d35fe41db89fa0128f5da9530886a12581cee715369e1b9ed9a3644e43d16a6a"),
-            (2_260_210_576, "2d346d0e5f4c1a91ae3ab9df7cea2e29992f4d60a7c661ccbc886e964fe618d0")])
-        m.card = .load("gemma4-meeting-agent-zh-v2")
-        m.minPhysicalBytes = e4bMinPhysical; m.minAvailableBytes = e4bMinAvailable; m.fallback = "E2B"
-        return m
-    }()
+    static let retiredIds = ReaderChoice.retiredGemmaIds
     /// Prime6-3.5GB (Nemotron-3.5-Bolt-E4B D2_S12), the first v6 model: a one-pass 32k summarizer (card `prime6-3.5gb-v6`,
     /// mode one_pass), not a note reader. Split-cache layout: tokenizer, two quantized embedders, main graph +
     /// reduced-vocab .ids and auxiliary.tflite (RoPE, masks, cache update); KV quantized per token by the engine.
@@ -255,10 +201,10 @@ struct ReaderModel {
         return m
     }()
     /// Every notes model the app knows (offered or being migrated away from).
-    static let readers: [ReaderModel] = [.e2b, .e4b, .e4bV2, .rc2, .prime6, .prime6Small]
+    static let readers: [ReaderModel] = [.rc2, .prime6, .prime6Small]
     /// The Settings choices, in order (a replaced model is not one): (choice id, model it stands for).
-    /// RC2 only (owner GO 2026-12-20): Prime6-3.5GB and Prime6-2GB are replaced by it, the Gemma readers retired;
-    /// E4B-v2 (Prime4) and E2B remain in `readers` for Ask-on-Gemma.
+    /// RC2 only (owner GO 2026-12-20): Prime6-3.5GB and Prime6-2GB are replaced by it; Gemma readers (E2B / E4B / E4B-v2)
+    /// are retired and Ask runs directly on RC2.
     static let choices: [(id: String, model: ReaderModel)] = [(rc2Id, .rc2)]
     /// The choices this phone may pick: pinned, and its RAM class allows them (ReaderGate.offered, under any upper bound).
     static func offered(physical: UInt64) -> [(id: String, model: ReaderModel)] {
@@ -266,16 +212,6 @@ struct ReaderModel {
     }
     static var replacements: [String: String] { Dictionary(uniqueKeysWithValues: readers.compactMap { m in m.replacedBy.map { (m.id, $0) } }) }
     static func byId(_ id: String) -> ReaderModel { readers.first { $0.id == id } ?? .rc2 }
-    /// The model Ask runs on: with `askOnV6`, the summarizer (`reader`); otherwise the Gemma meeting
-    /// agent — Prime4 (`e4bV2`) on a phone that fits it AND has it installed, else `e2b`.
-    static func askSpec(reader: ReaderModel, askOnV6: Bool, installed: (ReaderModel) -> Bool) -> ReaderModel {
-        if askOnV6 { return reader }
-        if ReaderGate.offered(physical: ProcessInfo.processInfo.physicalMemory, minPhysical: e4bMinPhysical, maxPhysical: 0),
-           installed(.e4bV2) {
-            return .e4bV2
-        }
-        return .e2b
-    }
 }
 
 enum ModelStoreError: Error, CustomStringConvertible {
@@ -365,21 +301,6 @@ actor ModelStore {
             if p.total > 0 { progress(p.done, p.total) }
         }
         try m.rev.write(to: stamp, atomically: true, encoding: .utf8)
-    }
-
-    /// The GPU graph's path when it is fully there.
-    func gpuGraph(_ m: ReaderModel) -> String? {
-        guard let g = m.gpu else { return nil }
-        let p = dir(m).appendingPathComponent(g.name).path
-        return (try? FileManager.default.attributesOfItem(atPath: p)[.size] as? Int64) == g.size ? p : nil
-    }
-
-    /// Downloads the GPU graph (sha256-checked) next to the CPU files; nil when the model has none.
-    func downloadGpu(_ m: ReaderModel, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> String? {
-        guard let g = m.gpu else { return nil }
-        try FileManager.default.createDirectory(at: dir(m), withIntermediateDirectories: true)
-        try await fetch(m, g) { progress($0, g.size) }
-        return gpuGraph(m)
     }
 
     /// One file, resumed from its `.part`, checked, then moved into place; `progress` gets its bytes so far.

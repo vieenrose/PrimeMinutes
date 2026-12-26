@@ -63,6 +63,15 @@ enum AppLanguage { case test; static let current = AppLanguage.test; var script:
         let simp = "我们讨论了解决方案，乾坤未定。这个文件的权限"
         eq(s.convert(simp), simp, "simp passthrough"); eq(OpenCC.transcript(.simplified).convert(simp), simp, "simp passthrough tr")
         n += 4
+        // Ask zh-Hans t2s polish: eliminates Traditional bleed while leaving [[k]] and [[id@sec]] citation tags untouched.
+        let uuidTag = "[[0C9E7A1B-2D3F-4A5B-8C6D-7E8F9A0B1C2D@95]]"
+        let rawBleed = "會議決定在週五前提交預算報告 [[1]]，由資訊部確認進度 [[2]]。"
+        eq(OpenCC.polishAskAnswer(rawBleed, answerKey: "zh-Hans"), "会议决定在周五前提交预算报告 [[1]]，由信息部确认进度 [[2]]。", "ask zh-Hans polish preserves [[k]]")
+        let expandedBleed = "預算維持不變 \(uuidTag)，詳細說明請見紀錄。"
+        eq(OpenCC.polishAskAnswer(expandedBleed, answerKey: "zh-Hans"), "预算维持不变 \(uuidTag)，详细说明请见纪录。", "ask zh-Hans polish preserves [[id@sec]]")
+        eq(OpenCC.polishAskAnswer(rawBleed, answerKey: "zh-Hant"), rawBleed, "ask zh-Hant untouched")
+        eq(OpenCC.polishAskAnswer("Budget stays unchanged [[1]].", answerKey: "en"), "Budget stays unchanged [[1]].", "ask en untouched")
+        n += 4
         print(fails == 0 ? "opencc: \(n) checks PASS" : "opencc: \(fails) FAIL"); exit(fails == 0 ? 0 : 1)
     }
 }
