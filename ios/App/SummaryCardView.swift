@@ -86,8 +86,7 @@ struct SummaryCardSheet: View {
                     Text(L("card_check")).font(Vox.fontMeta).foregroundStyle(Vox.ink2).frame(maxWidth: .infinity, alignment: .leading)
                     if let image {
                         Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 560)
-                            .clipShape(RoundedRectangle(cornerRadius: Vox.radiusMD))
-                            .overlay(RoundedRectangle(cornerRadius: Vox.radiusMD).stroke(Vox.hairline))
+                            .overlay(Rectangle().stroke(Vox.hairline))   // square, as the picture is (and a clip is dropped on a very tall one)
                             .accessibilityLabel(L("card_a11y", SummaryCardView.spoken(card)))
                             .accessibilityIdentifier("summary-card")
                     }
