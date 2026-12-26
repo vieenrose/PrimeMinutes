@@ -99,6 +99,42 @@ object OnePass {
         return m.groupValues[1] to text.substring(m.range.last + 1).trim()
     }
 
+    private val PLAN_LINE = Regex("""^\s*# ?計畫[：:]""")
+
+    /**
+     * A finished part's reply without the private notes the model sometimes writes after its minutes: whole lines
+     * that are one bracketed note (`（註：…）` / `(註:…)`; the last line of the part may lack its closing bracket, cut
+     * off by the token limit) and any `# 計畫：` line but the leading one ([splitPlan] takes that). Everything else,
+     * a note inside a sentence included, is kept as is; without such a line [text] is returned untouched.
+     * For storage and display only: the decoder and its guards work on the reply as generated.
+     */
+    fun stripSelfNotes(text: String): String {
+        val lines = text.split('\n')
+        val first = lines.indexOfFirst { it.isNotBlank() }
+        val last = lines.indexOfLast { it.isNotBlank() }
+        val out = ArrayList<String>(lines.size)
+        var cut = false          // the lines just before were removed: no second blank line in their place
+        var any = false
+        for ((i, l) in lines.withIndex()) {
+            if (isSelfNote(l.trim(), last = i == last) || (i != first && PLAN_LINE.containsMatchIn(l))) { cut = true; any = true; continue }
+            if (cut && l.isBlank() && (out.isEmpty() || out.last().isBlank())) continue
+            cut = false
+            out += l
+        }
+        return if (any) out.joinToString("\n").trimEnd() else text
+    }
+
+    /** [line] is one note from its first bracket to the matching last one, or never closed on the [last] line. */
+    private fun isSelfNote(line: String, last: Boolean): Boolean {
+        if (!line.startsWith("（註：") && !line.startsWith("(註:")) return false
+        var depth = 0
+        for ((i, c) in line.withIndex()) {
+            if (c == '（' || c == '(') depth++
+            else if ((c == '）' || c == ')') && --depth == 0) return i == line.lastIndex
+        }
+        return last
+    }
+
     private val ANCHOR = Regex("""\s*\[[\d:, ]+\]""")
 
     /** Upstream `nch`: the reply's characters without the plan line and without `[m:ss]` anchors. */

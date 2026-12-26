@@ -9,6 +9,7 @@ import org.robolectric.RobolectricTestRunner
 import studio.primeminutes.core.events.TranscriptEvent.Utterance
 import studio.primeminutes.core.models.ChatTemplate
 import studio.primeminutes.core.models.LlmRegistry
+import studio.primeminutes.core.models.ModelCard
 import studio.primeminutes.core.models.SamplerProfile
 import studio.primeminutes.core.text.OpenCcConverter
 import java.io.File
@@ -52,10 +53,10 @@ class OnePassLaneScriptTest {
 
     private class Run(val blocks: MutableList<String>, val parts: MutableList<String>, val res: OnePassLane.Result)
 
-    private fun run(policy: SummaryScriptPolicy, llm: Llm): Run {
+    private fun run(policy: SummaryScriptPolicy, llm: Llm, postProc: ModelCard.PostProc? = null): Run {
         val blocks = ArrayList<String>(); val parts = ArrayList<String>()
         val c = LlmRegistry.byId(LlmRegistry.PRIME6_ID).card
-        val card = c.copy(onePass = c.onePass!!.copy(prompt = "讀:\n{transcript}\n寫", partTokens = 0, maxTokens = 2000, minChars = 0))
+        val card = c.copy(onePass = c.onePass!!.copy(prompt = "讀:\n{transcript}\n寫", partTokens = 0, maxTokens = 2000, minChars = 0, postProc = postProc ?: c.onePass!!.postProc))
         val lane = OnePassLane(
             llm, card, 32768, {}, executor = Executors.newSingleThreadExecutor(),
             partConverter = policy::converter,
@@ -108,6 +109,19 @@ class OnePassLaneScriptTest {
             val r = run(policy, Llm(reply))
             assertTrue(r.blocks.any { "專案" in it })
             assertEquals(r.res.minutes, policy.convert(r.res.minutes!!))
+        }
+    }
+
+    @Test fun `the model's private notes reach neither the completed part nor the saved minutes`() {
+        val v = org.json.JSONObject(checkNotNull(javaClass.getResourceAsStream("/self_note_vectors.json")).use { it.readBytes().toString(Charsets.UTF_8) })
+        val sample = v.getJSONArray("cases").getJSONObject(0)
+        for (post in ModelCard.PostProc.values()) {
+            val r = run(SummaryScriptPolicy(null, { { it } }), Llm(sample.getString("in")), post)
+            assertTrue("the model streamed them", r.blocks.any { "（註：" in it })
+            for (text in listOf(r.parts.single(), r.res.minutes!!)) {
+                assertTrue("$post $text", "（註：" !in text && "計畫：" !in text)
+                assertTrue("$post $text", text.replace(" [3:31:06]", "").endsWith("一週內書面答覆。"))
+            }
         }
     }
 }

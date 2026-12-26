@@ -264,8 +264,10 @@ class OnePassLane(
         sanitizer.flush()
         raws += raw
         restartCuts += lastRestartCut
-        val (plan, minutes) = if (op.postProc == ModelCard.PostProc.V2_NOCAP) PostProcV2.partProse(raw.substringBefore(llm.template.end), op.maxTopics, op.mergeJoin)
-        else OnePass.cleanPart(raw, known, llm.template.end, op.maxTopics, op.mergeJoin, op.stripLists)
+        // Before merge6, which moves a section's lines and weighs their length.
+        val reply = OnePass.stripSelfNotes(raw.substringBefore(llm.template.end))
+        val (plan, minutes) = if (op.postProc == ModelCard.PostProc.V2_NOCAP) PostProcV2.partProse(reply, op.maxTopics, op.mergeJoin)
+        else OnePass.cleanPart(reply, known, llm.template.end, op.maxTopics, op.mergeJoin, op.stripLists)
         plan?.let(plans::add)
         minutes.takeIf { it.isNotBlank() }?.let { clean ->
             parts += clean
