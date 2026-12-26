@@ -37,12 +37,12 @@
    "out": "## 甲\n（註：未完\n內容。"
   },
   {
-   "name": "mixed widths removed",
+   "name": "half-width bracket, full-width colon",
    "in": "# 計畫：一、預算\n\n## 預算\n(註：總字數控制在 1500 至 1900 字範圍內。)\n下週確認 [1:02]。",
    "out": "# 計畫：一、預算\n\n## 預算\n下週確認 [1:02]。"
   },
   {
-   "name": "mixed widths before a sentence kept",
+   "name": "full-width bracket, half-width colon, sentence kept",
    "in": "# 計畫：一、預算\n\n## 預算\n（註:含稅）的金額另計 [1:10]。\n下週確認 [1:02]。",
    "out": "# 計畫：一、預算\n\n## 預算\n（註:含稅）的金額另計 [1:10]。\n下週確認 [1:02]。"
   }
