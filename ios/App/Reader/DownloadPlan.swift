@@ -69,6 +69,11 @@ enum DownloadPlan {
     static func searchPackBytes(embedReady: Bool, embedBytes: Int64) -> Int64 {
         embedReady ? 0 : embedBytes
     }
+    /// First-launch optional Search / Ask toggle localization key: on transcription-only phones (< 6 GB) where
+    /// Ask is unavailable, offer offline Search only.
+    static func searchPackLabelKey(summarizerSupported: Bool) -> String {
+        summarizerSupported ? "dl_consent_search_pack" : "dl_consent_search_only"
+    }
     /// Before a recording or an import: ask only for what it cannot run without.
     static func decide(_ c: Consent, unmetered: Bool?, _ p: Pending) -> Action {
         if p.blocking <= 0 || allows(c, unmetered: unmetered) { return .proceed }
@@ -133,22 +138,18 @@ enum ReaderChoice {
         replacedBy.keys.sorted().filter { let c = current($0, replacedBy: replacedBy); return c != $0 && installed(c) }
     }
     /// Retired Gemma-4 model folder ids (`models/E2B`, `models/E4B`, `models/E4B-v2`): no longer downloadable or
-    /// runnable; deleted (along with their XNNPACK weight caches) once `prime6-v2-rc2` is installed.
+    /// runnable, and nothing borrows files from them. Deleted unconditionally at startup (including nested
+    /// `weights.xnnpack_cache` and any stray top-level `<id>*.xnnpack_cache` files) so 4 GB phones (where RC2 is
+    /// never offered) and tight-storage 6 GB phones free 2.2–5.5 GB immediately before downloading RC2.
     static let retiredGemmaIds = ["E2B", "E4B", "E4B-v2"]
-    /// Retired model folder ids eligible for cleanup once RC2 is installed.
-    static func reclaimableRetired(retired: [String] = retiredGemmaIds, rc2Ready: Bool) -> [String] {
-        rc2Ready ? retired : []
-    }
     /// Deletes retired Gemma folders (`models/E2B`, `models/E4B`, `models/E4B-v2`, including their nested
-    /// `weights.xnnpack_cache` and any stray top-level `<id>*.xnnpack_cache` files) once `prime6-v2-rc2` is
-    /// installed. Returns the names removed.
+    /// `weights.xnnpack_cache` and any stray top-level `<id>*.xnnpack_cache` files) unconditionally.
+    /// Returns the names removed.
     @discardableResult
-    static func reclaimRetired(in root: URL, retired: [String] = retiredGemmaIds, rc2Ready: Bool, log: (String) -> Void = { _ in }) -> [String] {
-        let targets = reclaimableRetired(retired: retired, rc2Ready: rc2Ready)
-        guard !targets.isEmpty else { return [] }
+    static func reclaimRetired(in root: URL, retired: [String] = retiredGemmaIds, log: (String) -> Void = { _ in }) -> [String] {
         let fm = FileManager.default
         var removed: [String] = []
-        for id in targets {
+        for id in retired {
             let dir = root.appendingPathComponent(id)
             if fm.fileExists(atPath: dir.path) {
                 log("deleting retired \(id)")

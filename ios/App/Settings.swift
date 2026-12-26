@@ -170,9 +170,10 @@ enum Storage {
         return d.map { Item(url: $0, bytes: size($0)) }.sorted { $0.name < $1.name }
     }
     static func delete(_ i: Item) { try? FileManager.default.removeItem(at: i.url) }
-    /// Replaced notes models (Prime6-3.5GB / Prime6-2GB), deleted once their successor is installed AND has loaded once
+    /// Replaced legacy v6 notes models (Prime6-3.5GB / Prime6-2GB), deleted once RC2 is installed AND has loaded once
     /// (its weight cache exists); retired Gemma folders (`models/E2B`, `models/E4B`, `models/E4B-v2`, with their
-    /// XNNPACK weight caches) are deleted as soon as `prime6-v2-rc2` is installed (freeing 2.2–5.5 GB on upgrade).
+    /// XNNPACK weight caches) are deleted unconditionally since nothing loads or borrows files from them (freeing
+    /// 2.2–5.5 GB on upgrade, including 4 GB phones and tight-storage 6 GB phones before downloading RC2).
     static func reclaimReplaced() {
         let gone = ReaderChoice.reclaimable(replacedBy: ReaderModel.replacements) { id in
             ready(.byId(id)) && FileManager.default.fileExists(atPath: modelsRoot.appendingPathComponent(id).appendingPathComponent(ModelStore.weightCache).path)
@@ -180,7 +181,7 @@ enum Storage {
         for id in gone where FileManager.default.fileExists(atPath: modelsRoot.appendingPathComponent(id).path) {
             StatusLog.add("deleting replaced \(id)"); try? FileManager.default.removeItem(at: modelsRoot.appendingPathComponent(id))
         }
-        _ = ReaderChoice.reclaimRetired(in: modelsRoot, rc2Ready: ready(.rc2)) { StatusLog.add($0) }
+        _ = ReaderChoice.reclaimRetired(in: modelsRoot) { StatusLog.add($0) }
     }
     /// Once the chosen recognizer `running` has loaded: the other variants and the pre-variant pair (with its XNNPACK
     /// cache) are deleted (Android ModelManager.reclaimOtherAsr). Never called with a stand-in.

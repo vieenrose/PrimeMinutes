@@ -870,6 +870,7 @@
 "dl_error_unavailable" = "This model cannot be downloaded by this version of the app.";
 "dl_consent_free" = "Free space on this iPhone: %@";
 "dl_consent_search_pack" = "Also get offline Search & Ask (+%@)";
+"dl_consent_search_only" = "Also get offline Search (+%@)";
 "dl_consent_wifi_auto" = "Wi-Fi only — download when connected";
 "queue_corrupt" = "This file cannot be read (damaged or unsupported)";
 "queue_corrupt_export" = "Export original file";

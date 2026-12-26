@@ -51,12 +51,14 @@ final class LocalizationBlacklistTests: XCTestCase {
         for lang in ["zh-Hant", "zh-Hans"] {
             XCTAssertEqual(en.symmetricDifference(try strings(lang).keys).sorted(), [], lang)
         }
-        // Removed second-LLM Ask download status string must not reappear.
+        // Removed second-LLM Ask download status string must not reappear; search-only label exists without Ask.
         for lang in ["en", "zh-Hant", "zh-Hans"] {
             let s = try strings(lang)
             XCTAssertNil(s["download_ask_p"], "\(lang) still defines download_ask_p")
             XCTAssertNil(s["reader_model_e4b_ram"], "\(lang) still defines reader_model_e4b_ram")
             XCTAssertNil(s["reader_model_hint"], "\(lang) still defines reader_model_hint")
+            let searchOnly = try XCTUnwrap(s["dl_consent_search_only"], "\(lang) missing dl_consent_search_only")
+            XCTAssertFalse(searchOnly.contains("Ask") || searchOnly.contains("提問") || searchOnly.contains("提问"), "\(lang) search-only mentions Ask: \(searchOnly)")
         }
     }
 }

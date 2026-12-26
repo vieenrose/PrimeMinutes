@@ -120,23 +120,22 @@ final class Wave2Tests: XCTestCase {
         XCTAssertFalse(MediaCheck.isWork(corrupt: true))
     }
 
-    func testRetiredGemmaFoldersCleanedOnceRc2Installed() throws {
+    func testRetiredGemmaFoldersCleanedUnconditionally() throws {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent("pm-retire-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: tmp) }
-        for d in ["E2B", "E4B", "E4B-v2", "prime6-v2-rc2", "nemo", "embed-gemma2-270m"] {
+        // No prime6-v2-rc2 folder present (e.g. 4 GB iPhone or tight-storage 6 GB iPhone before downloading RC2)
+        for d in ["E2B", "E4B", "E4B-v2", "prime6-2gb", "nemo", "embed-gemma2-270m"] {
             let dir = tmp.appendingPathComponent(d)
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             try Data("cache".utf8).write(to: dir.appendingPathComponent("weights.xnnpack_cache"))
         }
-        XCTAssertEqual(ReaderChoice.reclaimRetired(in: tmp, rc2Ready: false), [])
-        XCTAssertTrue(fm.fileExists(atPath: tmp.appendingPathComponent("E2B").path))
-        let removed = ReaderChoice.reclaimRetired(in: tmp, rc2Ready: true)
+        let removed = ReaderChoice.reclaimRetired(in: tmp)
         XCTAssertEqual(Set(removed), Set(["E2B", "E4B", "E4B-v2"]))
         for d in ["E2B", "E4B", "E4B-v2"] {
             XCTAssertFalse(fm.fileExists(atPath: tmp.appendingPathComponent(d).path), d)
         }
-        for d in ["prime6-v2-rc2", "nemo", "embed-gemma2-270m"] {
+        for d in ["prime6-2gb", "nemo", "embed-gemma2-270m"] {
             XCTAssertTrue(fm.fileExists(atPath: tmp.appendingPathComponent(d).path), d)
         }
     }
@@ -146,6 +145,8 @@ final class Wave2Tests: XCTestCase {
         XCTAssertEqual(DownloadPlan.searchPackBytes(embedReady: false, embedBytes: embedBytes), embedBytes)
         XCTAssertEqual(SizeFormat.bytes(DownloadPlan.searchPackBytes(embedReady: false, embedBytes: embedBytes)), "164 MB")
         XCTAssertEqual(DownloadPlan.searchPackBytes(embedReady: true, embedBytes: embedBytes), 0)
+        XCTAssertEqual(DownloadPlan.searchPackLabelKey(summarizerSupported: true), "dl_consent_search_pack")
+        XCTAssertEqual(DownloadPlan.searchPackLabelKey(summarizerSupported: false), "dl_consent_search_only")
         XCTAssertEqual(ReaderChoiceGate.base, "prime6-v2-rc2")
         XCTAssertEqual(ReaderChoiceGate.resolve("E2B", offered: ["prime6-v2-rc2"]), "prime6-v2-rc2")
         XCTAssertEqual(ReaderChoiceGate.resolve("E4B-v2", offered: ["prime6-v2-rc2"]), "prime6-v2-rc2")

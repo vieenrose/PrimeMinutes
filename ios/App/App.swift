@@ -256,7 +256,7 @@ struct ConsentSheet: View {
                 }
                 let searchBytes = DownloadPlan.searchPackBytes(embedReady: EmbedHost.ready, embedBytes: ReaderModel.embed.totalBytes)
                 if searchBytes > 0 {
-                    Toggle(L("dl_consent_search_pack", SizeFormat.bytes(searchBytes)), isOn: $searchPack).accessibilityIdentifier("searchPackToggle")
+                    Toggle(L(DownloadPlan.searchPackLabelKey(summarizerSupported: Prefs.summarizerSupported), SizeFormat.bytes(searchBytes)), isOn: $searchPack).accessibilityIdentifier("searchPackToggle")
                 }
                 Text(L(Prefs.summarizerSupported ? "dl_consent_body" : "dl_consent_body_speech")).font(.footnote).foregroundStyle(Vox.ink2)
                 if !r.unmetered {

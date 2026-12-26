@@ -162,16 +162,17 @@ import Combine
                         if Task.isCancelled || isBusy() { s.cancel() }
                         if sb.isEmpty { DispatchQueue.main.async { if AskEngine.shared.phase.working { AskEngine.shared.phase = .answering } } }
                         sb += piece
-                        let now = Self.expandTags(sb, pool, pattern: card.ask.citationPattern, current: current)
+                        let now = Self.expandTags(OpenCC.polishAskAnswer(sb, answerKey: want), pool, pattern: card.ask.citationPattern, current: current)
                         DispatchQueue.main.async { AskEngine.shared.publish(now, done: false) }
                     }
                     let st = s.lastStats; StatusLog.add(String(format: "ask answered in %.1f s: prefilled %d (reused %d) in %.1f s, generated %d in %.1f s; seq %d / ctx %d", Date().timeIntervalSince(tPrompt), Int(pre[0]), Int(pre[1]), pre[3], Int(st[2]), st[4], s.seqLength, s.context))
+                    let finalAnswer = Self.expandTags(OpenCC.polishAskAnswer(sb.trimmingCharacters(in: .whitespacesAndNewlines), answerKey: want), pool, pattern: card.ask.citationPattern, current: current)
                     #if VOX_DEV
                     // DEV: the excerpt tags and the answer, so a device run can be checked from status.log (Android logcat).
                     StatusLog.add("ask excerpts: " + excerpts.map { "[[\($0.k)]]=\($0.session.title.prefix(16))@\($0.sec)" }.joined(separator: " "))
-                    StatusLog.add("ask answer: " + Self.expandTags(sb, pool, pattern: card.ask.citationPattern, current: current).replacingOccurrences(of: "\n", with: " ⏎ "))
+                    StatusLog.add("ask answer: " + finalAnswer.replacingOccurrences(of: "\n", with: " ⏎ "))
                     #endif
-                    return .success(Self.expandTags(sb.trimmingCharacters(in: .whitespacesAndNewlines), pool, pattern: card.ask.citationPattern, current: current))
+                    return .success(finalAnswer)
                 } catch { return .failure(error) }
             }
             let result = await withTaskCancellationHandler {

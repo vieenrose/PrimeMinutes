@@ -133,37 +133,34 @@ import Foundation
         check(askLlm.capturedHasGuard, false, "Ask sets no summary # 計畫： / restart guard")
         check(askLlm.capturedSampler?.dryBreakers.contains("["), true, "Ask passes [ DRY breaker to sampler")
 
-        // (b) Retired E2B / E4B / E4B-v2 folders (and their XNNPACK weight caches) are cleaned up once RC2 is installed
-        check(ReaderChoice.reclaimableRetired(rc2Ready: false), [], "retired Gemma kept before RC2 is installed")
-        check(ReaderChoice.reclaimableRetired(rc2Ready: true), ["E2B", "E4B", "E4B-v2"], "retired Gemma list once RC2 is installed")
+        // (b) Retired E2B / E4B / E4B-v2 folders (and their XNNPACK weight caches) are cleaned up unconditionally
+        //     (even without RC2 installed, freeing 2.2-5.5 GB on 4 GB phones and before RC2 downloads on tight-storage 6 GB phones)
         let fm = FileManager.default
         let tmpRoot = fm.temporaryDirectory.appendingPathComponent("vox-retire-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: tmpRoot) }
-        for d in ["E2B", "E4B", "E4B-v2", "prime6-v2-rc2", "nemo", "embed-gemma2-270m"] {
+        for d in ["E2B", "E4B", "E4B-v2", "prime6-2gb", "nemo", "embed-gemma2-270m"] {
             let u = tmpRoot.appendingPathComponent(d)
             try! fm.createDirectory(at: u, withIntermediateDirectories: true)
             try! Data("w".utf8).write(to: u.appendingPathComponent("weights.xnnpack_cache"))
         }
         try! Data("g".utf8).write(to: tmpRoot.appendingPathComponent("E2B/prefill_decode_fused.gpu.tflite"))
         try! Data("c".utf8).write(to: tmpRoot.appendingPathComponent("E2B.xnnpack_cache"))
-        check(ReaderChoice.reclaimRetired(in: tmpRoot, rc2Ready: false), [], "no deletion when RC2 not ready")
-        for d in ["E2B", "E4B", "E4B-v2", "prime6-v2-rc2", "nemo", "embed-gemma2-270m"] {
-            check(fm.fileExists(atPath: tmpRoot.appendingPathComponent(d).path), true, "\(d) kept before RC2")
-        }
-        let deleted = ReaderChoice.reclaimRetired(in: tmpRoot, rc2Ready: true)
-        check(Set(deleted), Set(["E2B", "E2B.xnnpack_cache", "E4B", "E4B-v2"]), "retired Gemma folders and caches deleted once RC2 is ready")
+        let deleted = ReaderChoice.reclaimRetired(in: tmpRoot)
+        check(Set(deleted), Set(["E2B", "E2B.xnnpack_cache", "E4B", "E4B-v2"]), "retired Gemma folders and caches deleted unconditionally")
         for d in ["E2B", "E4B", "E4B-v2", "E2B.xnnpack_cache"] {
             check(fm.fileExists(atPath: tmpRoot.appendingPathComponent(d).path), false, "\(d) removed")
         }
-        for d in ["prime6-v2-rc2", "nemo", "embed-gemma2-270m"] {
-            check(fm.fileExists(atPath: tmpRoot.appendingPathComponent(d).path), true, "active \(d) kept")
+        for d in ["prime6-2gb", "nemo", "embed-gemma2-270m"] {
+            check(fm.fileExists(atPath: tmpRoot.appendingPathComponent(d).path), true, "non-Gemma \(d) kept")
         }
 
-        // (c) Search / Ask pack size counts only EmbedHost (0 extra LLM bytes)
+        // (c) Search / Ask pack size counts only EmbedHost (0 extra LLM bytes), and transcription-only phones offer Search-only label
         let embedTotal: Int64 = 70_257_800 + 89_540_120 + 4_689_013
         check(DownloadPlan.searchPackBytes(embedReady: false, embedBytes: embedTotal), embedTotal, "Search/Ask pack = EmbedHost only")
         check(SizeFormat.bytes(DownloadPlan.searchPackBytes(embedReady: false, embedBytes: embedTotal)), "164 MB", "Search/Ask pack formatted size")
         check(DownloadPlan.searchPackBytes(embedReady: true, embedBytes: embedTotal), 0, "Search/Ask pack 0 when EmbedHost installed")
+        check(DownloadPlan.searchPackLabelKey(summarizerSupported: true), "dl_consent_search_pack", "supported phone shows Search & Ask")
+        check(DownloadPlan.searchPackLabelKey(summarizerSupported: false), "dl_consent_search_only", "4 GB phone shows Search only")
         check(DownloadPlan.pending(speechReady: true, speechBytes: 0, readerReady: true, readerBytes: 0).total, 0, "no second Ask LLM pending after RC2")
 
         // SpeechCheck

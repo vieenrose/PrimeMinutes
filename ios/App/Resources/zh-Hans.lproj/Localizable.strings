@@ -870,6 +870,7 @@
 "dl_error_unavailable" = "此版本的 App 无法下载这个模型。";
 "dl_consent_free" = "iPhone 可用空间：%@";
 "dl_consent_search_pack" = "一并下载离线搜索与提问（+%@）";
+"dl_consent_search_only" = "一并下载离线搜索（+%@）";
 "dl_consent_wifi_auto" = "连上 Wi-Fi 时自动下载";
 "queue_corrupt" = "无法读取此文件（已损坏或格式不支持）";
 "queue_corrupt_export" = "导出原文件";
