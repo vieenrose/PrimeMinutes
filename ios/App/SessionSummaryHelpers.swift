@@ -273,12 +273,14 @@ struct SessionNotesSection: View {
 struct CardActionItems: View {
     let onCopy: () -> Void
     let onEdit: () -> Void
-    /// Set on a summary paragraph: Copy and Edit then say that they are for the whole summary.
+    /// On a summary paragraph: Copy and Edit say that they are for the whole summary.
+    var wholeSummary = false
+    /// Set on a paragraph that has something to read.
     var onShareCard: (() -> Void)? = nil
     var body: some View {
         if let onShareCard { Button { onShareCard() } label: { Label(L("card_share"), systemImage: "photo") } }
-        Button { onCopy() } label: { Label(L(onShareCard == nil ? "copy" : "cd_copy_summary"), systemImage: "doc.on.doc") }
-        Button { onEdit() } label: { Label(L(onShareCard == nil ? "cd_edit" : "summary_edit"), systemImage: "pencil") }
+        Button { onCopy() } label: { Label(L(wholeSummary ? "cd_copy_summary" : "copy"), systemImage: "doc.on.doc") }
+        Button { onEdit() } label: { Label(L(wholeSummary ? "summary_edit" : "cd_edit"), systemImage: "pencil") }
     }
 }
 

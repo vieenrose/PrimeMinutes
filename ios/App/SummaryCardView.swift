@@ -18,7 +18,7 @@ struct SummaryParagraphs: View {
                 CiteText(Markdown.render(refs(p.text), anchors: citable ? Vox.accent : nil, speakers: names))
                     .font(Vox.fontBody).lineSpacing(6).foregroundStyle(Vox.ink)
                     .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    .contextMenu { CardActionItems(onCopy: onCopy, onEdit: onEdit, onShareCard: made(p.text).map { c in { card = c } }) }
+                    .contextMenu { CardActionItems(onCopy: onCopy, onEdit: onEdit, wholeSummary: true, onShareCard: made(p.text).map { c in { card = c } }) }
                     .padding(.top, p.spaced ? blankLine : 0)
             }
         }
