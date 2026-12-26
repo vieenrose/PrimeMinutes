@@ -48,6 +48,40 @@ final class FakeOnePass: OnePassLlm {
 
 @main struct OnePassTests {
     static var fails = 0
+
+    /// The model's private notes stay out of the summary (vectors shared with Android).
+    static func selfNotes() {
+        struct V: Decodable { struct Case: Decodable { let name: String, `in`: String, out: String }; let cases: [Case] }   // shared with Android
+        let golden = (ProcessInfo.processInfo.environment["VOX_RG_VECTORS"] ?? "") + "/.."
+        guard let d = FileManager.default.contents(atPath: golden + "/self_note_vectors.json"), let vs = (try? JSONDecoder().decode(V.self, from: d))?.cases, !vs.isEmpty
+        else { return check(false, "self_note_vectors.json") }
+        for v in vs { let o = SelfNotes.strip(v.in); check(o == v.out, "self notes, \(v.name): \(o.suffix(200).debugDescription)") }
+        // Gate A calls partProse directly: it stays the reference's, notes included.
+        check(PostProcV2.partProse("# 計畫：甲\n\n## 甲\n內容。\n\n（註：不推測。）", maxTopics: 6, join: "；").prose == "## 甲\n內容。\n\n（註：不推測。）", "partProse itself keeps the notes")
+        // Where they came from: the restart guard keeps notes of the first pass; a meta cut keeps a second plan line.
+        let sample = vs[0].in, first = String(sample[..<sample.range(of: "\n\n# 計畫", options: .backwards)!.lowerBound])
+        check(RestartGuard.cutV21(sample + "\n\n## 重複\n內容").text.hasSuffix("（註：不推測，僅基於逐字稿明確內容撰寫。）") && RestartGuard.cutV21(first).reason == nil, "the first pass keeps its notes")
+        let card = ModelCard.load("prime6-v2-rc2"), op = card.onePass!
+        check(OnePassLane.metaGuard("\n\n# 計畫：甲\n\n（註：依據要求）", try! NSRegularExpression(pattern: op.metaGuard!.pattern, options: [.anchorsMatchLines])) == ("\n\n# 計畫：甲", true), "the meta cut keeps a plan line")
+        // The stored minutes, and the part the screen shows once it is finished
+        let line = Line(startS: 0, speaker: "S1", text: "a")
+        for raw in [sample, sample + card.template.end] {
+            let m = OnePassLane.compose([(raw, [line]), (raw, [line])], card: op, turnEnd: card.template.end)
+            check(!m.contains("註：") && !m.contains("# 計畫") && m.contains("一週內書面答覆 [3:31:06]。"), "minutes without notes: \(m.suffix(120).debugDescription)")
+        }
+        for name in ["prime6-v2-rc2", "prime6-3.5gb-v6"] {
+            let c = ModelCard.load(name), llm = FakeOnePass()
+            // The first pass ends with a note, the continuation writes the plan again and is cut at its own note
+            llm.reply = { $0 == 1 ? "# 計畫：甲（0:00–0:10）\n\n## 甲\n內容 [0:00]。\n\n（註：不推測。）" : "\n\n# 計畫：甲（0:00–0:10）\n\n（註：字數）" }
+            var shown: [String] = []
+            let lane = OnePassLane(llm: llm, card: c, events: { if case let .partReady(_, _, md) = $0 { shown.append(md) } })
+            try! lane.start(); try! lane.offer(line)
+            let r = try! lane.finish()
+            if name == "prime6-v2-rc2" { check(lane.replies[0].raw.hasSuffix("（註：不推測。）\n\n# 計畫：甲（0:00–0:10）"), "the raw reply has both: \(lane.replies[0].raw.debugDescription)") }
+            check(shown.count == 1 && !shown[0].contains("註：") && !shown[0].contains("計畫") && shown[0].contains("內容 [0:00]。"), "\(name): shown part \(shown)")
+            check(!r.minutes.contains("註：") && !r.minutes.contains("計畫") && r.minutes.contains("內容 [0:00]。"), "\(name): minutes \(r.minutes.debugDescription)")
+        }
+    }
     static func check(_ c: Bool, _ what: String) { if !c { fails += 1; print("FAIL \(what)") } }
     static func main() {
         let prime = ModelCard.load("prime6-3.5gb-v6"), v2 = ModelCard.load("gemma4-meeting-agent-zh-v2")
@@ -313,6 +347,7 @@ final class FakeOnePass: OnePassLlm {
                 }
             } else { check(false, "moneyshow golden vector at \(vp.path)") }
         }
+        selfNotes()
         print(fails == 0 ? "one-pass: all passed" : "one-pass: \(fails) failed"); exit(fails == 0 ? 0 : 1)
     }
 }

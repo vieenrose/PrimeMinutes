@@ -129,3 +129,47 @@ enum PostProcV2 {
         return (plan, merge6(body, maxTopics: maxTopics, join: join))
     }
 }
+
+/// The model's private notes, taken out of a finished reply before the parts are merged for storage and display. Twin of the
+/// Android `OnePass.stripSelfNotes`, same rule and vectors (ios/tests/golden/self_note_vectors.json). The decoder and Gate A
+/// (`Rc2Parity`) never see it.
+///
+/// Removed, whole lines only:
+///  - one bracketed note, `（註：…）` or `(註:…)`; the part's last line may lack its closing bracket (cut by the token limit);
+///  - any `# 計畫：` line but the part's first line (`PostProcV2.partProse` takes that one off, as before).
+/// Every other line stays as it is, a note inside a sentence included; a reply without such lines is returned unchanged.
+/// The card's `meta_cut` is not used here: it also matches real sentences (字數, 備註…).
+enum SelfNotes {
+    static func strip(_ reply: String) -> String {
+        let ls = reply.components(separatedBy: "\n")
+        func blank(_ l: String) -> Bool { trim(l).isEmpty }
+        let first = ls.firstIndex { !blank($0) }, last = ls.lastIndex { !blank($0) }
+        var out: [String] = [], cut = false, any = false   // cut: the lines just before were removed, so no second blank line there
+        for (i, l) in ls.enumerated() {
+            if isNote(trim(l), last: i == last) || (i != first && RestartGuard.matches(RestartGuard.planStart, l)) { cut = true; any = true; continue }
+            if cut && blank(l) && (out.last.map(blank) ?? true) { continue }
+            cut = false
+            out.append(l)
+        }
+        guard any else { return reply }
+        var s = out.joined(separator: "\n")[...]
+        while let c = s.last, c.isWhitespace { s.removeLast() }
+        return String(s)
+    }
+
+    private static func trim(_ l: String) -> String { l.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// One note from its first bracket to the matching last one, or never closed on the `last` line.
+    private static func isNote(_ line: String, last: Bool) -> Bool {
+        guard line.hasPrefix("（註：") || line.hasPrefix("(註:") else { return false }
+        let cs = Array(line.unicodeScalars)
+        var depth = 0
+        for (i, c) in cs.enumerated() {
+            if c == "（" || c == "(" { depth += 1 } else if c == "）" || c == ")" {
+                depth -= 1
+                if depth == 0 { return i == cs.count - 1 }
+            }
+        }
+        return last
+    }
+}
