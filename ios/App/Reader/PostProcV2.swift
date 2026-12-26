@@ -131,50 +131,45 @@ enum PostProcV2 {
 }
 
 /// The model's private notes, taken out of a finished reply before the parts are merged for storage and display. Twin of the
-/// Android rule (same test vectors, ios/tests/golden/self_notes.json). The decoder and Gate A (`Rc2Parity`) never see it.
+/// Android `OnePass.stripSelfNotes`, same rule and vectors (ios/tests/golden/self_note_vectors.json). The decoder and Gate A
+/// (`Rc2Parity`) never see it.
 ///
 /// Removed, whole lines only:
-///  - a self-note in brackets, `（註：…）` or `(註: …)`; without its closing bracket only as the part's last line (cut off);
-///  - a `# 計畫：` line that is not the part's leading plan line (`PostProcV2.partProse` takes that one off, as before).
-/// Every other line stays as it is, `（註：…）` inside a sentence included; a reply without such lines is returned unchanged.
+///  - one bracketed note, `（註：…）` or `(註:…)`; the part's last line may lack its closing bracket (cut by the token limit);
+///  - any `# 計畫：` line but the part's first line (`PostProcV2.partProse` takes that one off, as before).
+/// Every other line stays as it is, a note inside a sentence included; a reply without such lines is returned unchanged.
 /// The card's `meta_cut` is not used here: it also matches real sentences (字數, 備註…).
 enum SelfNotes {
-    private static let note = rx("^[（(]註[：:]")
-
     static func strip(_ reply: String) -> String {
         let ls = reply.components(separatedBy: "\n")
-        func blank(_ l: String) -> Bool { RestartGuard.pyStrip(l).isEmpty }
-        let isPlan = ls.map { RestartGuard.matches(RestartGuard.planStart, $0) }
-        let kind = ls.map(noteKind)
-        var drop = kind.map { $0 == .closed }
-        if let first = ls.indices.first(where: { !drop[$0] && !blank(ls[$0]) }) {
-            for i in ls.indices where i > first && isPlan[i] { drop[i] = true }
-        }
-        if let last = ls.indices.last(where: { !drop[$0] && !blank(ls[$0]) }), kind[last] == .open { drop[last] = true }
-        guard drop.contains(true) else { return reply }
-        var out: [String] = [], gap = false
+        func blank(_ l: String) -> Bool { trim(l).isEmpty }
+        let first = ls.firstIndex { !blank($0) }, last = ls.lastIndex { !blank($0) }
+        var out: [String] = [], cut = false, any = false   // cut: the lines just before were removed, so no second blank line there
         for (i, l) in ls.enumerated() {
-            if drop[i] { gap = true; continue }
-            if gap && blank(l) && (out.last.map(blank) ?? true) { continue }   // one blank line where the notes were
-            if !blank(l) { gap = false }
+            if isNote(trim(l), last: i == last) || (i != first && RestartGuard.matches(RestartGuard.planStart, l)) { cut = true; any = true; continue }
+            if cut && blank(l) && (out.last.map(blank) ?? true) { continue }
+            cut = false
             out.append(l)
         }
-        while let l = out.last, blank(l) { out.removeLast() }
-        return out.joined(separator: "\n")
+        guard any else { return reply }
+        var s = out.joined(separator: "\n")[...]
+        while let c = s.last, c.isWhitespace { s.removeLast() }
+        return String(s)
     }
 
-    private enum Kind { case none, closed, open }
+    private static func trim(_ l: String) -> String { l.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// `closed`: the bracket opened by the note closes at the end of the line; `open`: it never closes; `none`: text follows it.
-    private static func noteKind(_ line: String) -> Kind {
-        let s = RestartGuard.pyStrip(line)
-        guard RestartGuard.matches(note, s) else { return .none }
+    /// One note from its first bracket to the matching last one, or never closed on the `last` line.
+    private static func isNote(_ line: String, last: Bool) -> Bool {
+        guard line.hasPrefix("（註：") || line.hasPrefix("(註:") else { return false }
+        let cs = Array(line.unicodeScalars)
         var depth = 0
-        let cs = Array(s.unicodeScalars)
         for (i, c) in cs.enumerated() {
-            if c == "（" || c == "(" { depth += 1 } else if c == "）" || c == ")" { depth -= 1 }
-            if depth == 0 { return i == cs.count - 1 ? .closed : .none }
+            if c == "（" || c == "(" { depth += 1 } else if c == "）" || c == ")" {
+                depth -= 1
+                if depth == 0 { return i == cs.count - 1 }
+            }
         }
-        return .open
+        return last
     }
 }

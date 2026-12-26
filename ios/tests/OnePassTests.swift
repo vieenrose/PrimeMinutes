@@ -51,13 +51,15 @@ final class FakeOnePass: OnePassLlm {
 
     /// The model's private notes stay out of the summary (vectors shared with Android).
     static func selfNotes() {
-        struct V: Decodable { let name, input, output: String }
+        struct V: Decodable { struct Case: Decodable { let name: String, `in`: String, out: String }; let cases: [Case] }   // shared with Android
         let golden = (ProcessInfo.processInfo.environment["VOX_RG_VECTORS"] ?? "") + "/.."
-        guard let d = FileManager.default.contents(atPath: golden + "/self_notes.json"), let vs = try? JSONDecoder().decode([V].self, from: d), !vs.isEmpty
-        else { return check(false, "self_notes.json") }
-        for v in vs { let o = SelfNotes.strip(v.input); check(o == v.output, "self notes, \(v.name): \(o.suffix(200).debugDescription)") }
+        guard let d = FileManager.default.contents(atPath: golden + "/self_note_vectors.json"), let vs = (try? JSONDecoder().decode(V.self, from: d))?.cases, !vs.isEmpty
+        else { return check(false, "self_note_vectors.json") }
+        for v in vs { let o = SelfNotes.strip(v.in); check(o == v.out, "self notes, \(v.name): \(o.suffix(200).debugDescription)") }
+        // Gate A calls partProse directly: it stays the reference's, notes included.
+        check(PostProcV2.partProse("# 計畫：甲\n\n## 甲\n內容。\n\n（註：不推測。）", maxTopics: 6, join: "；").prose == "## 甲\n內容。\n\n（註：不推測。）", "partProse itself keeps the notes")
         // Where they came from: the restart guard keeps notes of the first pass; a meta cut keeps a second plan line.
-        let sample = vs[0].input, first = String(sample[..<sample.range(of: "\n\n# 計畫", options: .backwards)!.lowerBound])
+        let sample = vs[0].in, first = String(sample[..<sample.range(of: "\n\n# 計畫", options: .backwards)!.lowerBound])
         check(RestartGuard.cutV21(sample + "\n\n## 重複\n內容").text.hasSuffix("（註：不推測，僅基於逐字稿明確內容撰寫。）") && RestartGuard.cutV21(first).reason == nil, "the first pass keeps its notes")
         let card = ModelCard.load("prime6-v2-rc2"), op = card.onePass!
         check(OnePassLane.metaGuard("\n\n# 計畫：甲\n\n（註：依據要求）", try! NSRegularExpression(pattern: op.metaGuard!.pattern, options: [.anchorsMatchLines])) == ("\n\n# 計畫：甲", true), "the meta cut keeps a plan line")
