@@ -150,6 +150,95 @@ class ReaderWorkerStopTest {
         assertEquals(emptyList<TranscriptEvent>(), heard.drop(told))
     }
 
+    /** Stopped while its model downloads, or while the weight cache is built: the status line stays the Stop's. */
+    @Test fun nothingIsSaidOfADownloadAfterItsStop() {
+        val gen = 7006
+        val said = Collections.synchronizedList(ArrayList<String>())
+        val seen = eventsOf(gen)
+        val inert = inertReaderHost(ctx)
+        val w = ReaderWorker(object : ReaderWorker.Host by inert {
+            override suspend fun emitDownloadStatus(text: String) { said += "status" }
+            override fun reportDownload(gen: Int, key: String, msgRes: Int, frac: Float) { said += "$frac" }
+            override fun dlEnd(key: String) { said += "end" }
+            override fun downloadsDone(gen: Int) { said += "back to work" }
+            override fun releaseDownloadLine() { said += "released" }
+        })
+        val spec = LlmRegistry.byId(LlmRegistry.RC2_ID)
+        val cache = File(ctx.cacheDir, "weights.test").apply { delete() }
+        fun task() = w.ReadTask(gen, null, true, fromRecording = false)
+        kotlinx.coroutines.runBlocking(RunGen(gen)) {
+            val t = task()
+            w.fetchModel(t, spec, 10) { report -> report(0.1f); w.abortRead(t); report(0.2f)
+                assertEquals("the percentage goes at the Stop, not when the file is in", listOf("status", "0.1", "end", "released"), said.toList())
+                report(0.3f)
+            }
+            assertEquals(listOf("status", "0.1", "end", "released"), said.toList())
+            assertEquals(emptyList<TranscriptEvent>(), seen.toList())
+            said.clear(); w.prepareWeights(t, spec, cache) { said += "built" }
+            assertEquals("already stopped", emptyList<String>(), said.toList())
+            val u = task()
+            said.clear(); w.prepareWeights(u, spec, cache) { w.abortRead(u) }
+            assertEquals("stopped during the build", listOf("status", "released"), said.toList())
+            // Not stopped: as before.
+            said.clear(); w.fetchModel(task(), spec, 10) { report -> report(0.5f) }; w.prepareWeights(task(), spec, cache) {}
+            assertEquals(listOf("status", "0.5", "end", "back to work", "status", "back to work"), said.toList())
+        }
+    }
+
+    /** Neither load of the engine starts once the reading is stopped, however it was; the downloaded file stays. */
+    @Test fun aStopWhileTheModelComesInStartsNoLoad() {
+        val did = ArrayList<String>()
+        lateinit var w: ReaderWorker; lateinit var task: ReaderWorker.ReadTask
+        var stopAt = ""; var stop = {}
+        fun step(name: String) { did += name; if (name == stopAt) stop() }
+        val file = File(ctx.cacheDir, "fetched.test")
+        w = ReaderWorker(inertReaderHost(ctx), loads = object : ReaderWorker.Loads() {
+            override suspend fun download(spec: studio.primeminutes.core.models.LlmSpec, models: studio.primeminutes.core.models.ModelManager, report: (Float) -> Unit) {
+                file.writeText("weights"); step("download")
+            }
+            override fun buildWeights(spec: studio.primeminutes.core.models.LlmSpec, dir: File, cache: File, threads: Int) = step("build")
+            override fun open(spec: studio.primeminutes.core.models.LlmSpec, models: studio.primeminutes.core.models.ModelManager, threads: Int): ReaderWorker.ReaderModel {
+                step("open"); return ReaderWorker.ReaderModel(spec.id, Llm(), spec.card, spec.maxCtx, threads, {}, {}, {})
+            }
+        })
+        fun load(at: String): Result<Any> {
+            did.clear(); stopAt = at
+            task = w.ReadTask(7007, null, true, fromRecording = false)
+            return runCatching { kotlinx.coroutines.runBlocking(RunGen(7007)) { w.loadReaderModel(task, 1) } }
+        }
+        for (how in listOf({ w.abortRead(task) }, { task.preempted = true })) {
+            stop = how
+            assertTrue(load("download").exceptionOrNull() is kotlinx.coroutines.CancellationException)
+            assertEquals(listOf("download"), did.toList())
+            assertTrue(file.exists())
+            assertTrue(load("build").exceptionOrNull() is kotlinx.coroutines.CancellationException)
+            assertEquals(listOf("download", "build"), did.toList())
+        }
+        assertTrue(load("never").isSuccess)
+        assertEquals(listOf("download", "build", "open"), did.toList())
+    }
+
+    /** A phone without a summarizer: its explanation does not replace the word of a Stop. */
+    @Test fun aStoppedReadingDoesNotExplainThatThereIsNoSummary() {
+        val am = org.robolectric.Shadows.shadowOf(ctx.getSystemService(android.app.ActivityManager::class.java))
+        val before = android.app.ActivityManager.MemoryInfo().also { ctx.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(it) }
+        am.setMemoryInfo(android.app.ActivityManager.MemoryInfo().apply { totalMem = 4L shl 30 })
+        try {
+            val gen = 7008
+            val seen = eventsOf(gen)
+            val w = worker(Llm())
+            fun read(stopped: Boolean) = kotlinx.coroutines.runBlocking {
+                val t = w.ReadTask(gen, null, true, fromRecording = false)
+                if (stopped) w.abortRead(t) else t.complete(talk)
+                w.readOnce(t)
+            }
+            read(stopped = true)
+            assertEquals(emptyList<TranscriptEvent>(), seen.toList())
+            read(stopped = false)
+            assertTrue(seen.toList().single() is TranscriptEvent.Status)
+        } finally { am.setMemoryInfo(before) }
+    }
+
     /** Stopped while the model loads: the model's cancel is lifted for the next reading, this one must not run. */
     @Test fun aReSummarizeStoppedBeforeItStartsNeverRunsTheModel() {
         var ran = false

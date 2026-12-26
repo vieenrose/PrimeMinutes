@@ -264,9 +264,13 @@ internal class ImportPipeline(private val host: PipelineHost) {
         }
 
         // Live mode: the reader loads now and reads the transcript while it is being recognized.
-        val live = if (summarizeAfter) host.reader.startLiveReader(entryMarks) else null
+        // Not for a run stopped meanwhile: it ends just below, before it loads anything.
+        val live = if (summarizeAfter && kotlin.coroutines.coroutineContext.isActive) host.reader.startLiveReader(entryMarks) else null
         var failure: Throwable? = null
         try {
+        // Stopped during the metadata reads above (blocking, and nothing to bank yet): no engine to load, the
+        // finally below keeps the source.
+        kotlin.coroutines.coroutineContext.ensureActive()
         val engine = try {
             host.createEngine(models)
         } catch (t: Throwable) {
@@ -385,9 +389,7 @@ internal class ImportPipeline(private val host: PipelineHost) {
             val nothingInIt = failure is studio.primeminutes.core.audio.UndecodableMediaException ||
                 (decodedAll.get() && wav.length() <= WavIo.HEADER + WavIo.SAMPLE_RATE * 2L)
             val onlyCopy = (entry ?: inFlight.savedEntry) == null && importCopy?.isFile == true && !nothingInIt
-            if (foreground && !onlyCopy) ImportRecovery.keptPath(ctx).let { kept ->
-                if (kept == null || kept == srcFile?.absolutePath) ImportRecovery.clear(ctx)
-            }
+            if (foreground && !onlyCopy) ImportRecovery.clearOwn(ctx, srcFile)
             // Decoded to the end and banked: the import copy (audio/shared_*) has no further use — it
             // used to stay until the next cold start, also after its session was deleted.
             if (foreground && decodedAll.get() && (entry ?: inFlight.savedEntry) != null) importCopy?.let { c ->

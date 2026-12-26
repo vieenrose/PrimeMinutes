@@ -147,6 +147,9 @@ internal class InFlightImport(
             // The row then shows the meeting's length (the source's), not the decoded prefix: Resume covers
             // the whole file, and a 7:38 meeting listed as 5:35 read as lost audio.
             val src = source
+            // Decoded to the end: the copy has no further use, and it must not wait for the pipeline to unwind. A kill
+            // before that left it with its marker, and the next launch imported the same file a second time.
+            if (decoded) src?.delete()
             if (!decoded && src != null && src.isFile && keepSource(entry, src) && durationSec > entry.durationSec) {
                 SessionLibrary.setDuration(entry, durationSec)?.let { savedEntry = it; source = null; return it }
             }

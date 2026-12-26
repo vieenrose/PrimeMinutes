@@ -62,6 +62,7 @@ internal fun inertReaderHost(ctx: Context) = object : ReaderWorker.Host {
     override fun dlEnd(key: String) {}
     override fun reportDownload(gen: Int, key: String, msgRes: Int, frac: Float) {}
     override fun downloadsDone(gen: Int) {}
+    override fun releaseDownloadLine() {}
     override fun transcriptFingerprint(cfg: TranscriptionConfig) = FakePipelineHost.FP
     override fun outputConverter(cfg: TranscriptionConfig): OpenCcConverter? = null
     override fun threads() = 1
@@ -142,7 +143,9 @@ internal class FakePipelineHost(
     override fun transcriptConverter(): OpenCcConverter? = null
     override suspend fun ensureEngineModels(models: ModelManager) = onEnsureModels()
     override fun createEngine(models: ModelManager): LiveAsrEngine { enginesCreated++; return nextEngine() }
-    override fun probeDurationSec(uri: Uri) = durationSec
+    /** Runs as the source's length is read, before anything is decoded. */
+    @Volatile var onProbe: () -> Unit = {}
+    override fun probeDurationSec(uri: Uri): Double { onProbe(); return durationSec }
     override fun notifyItemFailed(title: String) { failedItems += title }
     override val keywordAlerts = RecordingAlerts()
 

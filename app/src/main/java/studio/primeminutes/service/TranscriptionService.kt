@@ -360,7 +360,7 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
 
     /** The last download of a burst was a superseded run's: it has no word to say, but its percentage, still
      *  shown by the downloads beside it, must not stay up. */
-    @Synchronized private fun releaseDownloadLine() {
+    @Synchronized override fun releaseDownloadLine() {
         if (downloads.isIdle() && notifText == downloadLine && (currentRun != null || reader.readerBusy())) updateNotification(phaseLine())
     }
 
