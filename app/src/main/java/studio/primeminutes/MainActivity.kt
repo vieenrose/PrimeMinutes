@@ -1819,6 +1819,21 @@ private fun TranscribeScreen(
         copySummaryHaptic.confirm()
         scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.summary_copied)) }
     }
+    /** The summary paragraph whose picture is previewed (issue #102), as shown on screen. */
+    var cardParagraph by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { studio.primeminutes.core.share.ParagraphCard.deleteOld(File(context.cacheDir, "share_out")) }
+    }
+    val paragraphActions = studio.primeminutes.ui.ParagraphActions(
+        onCopy = { p ->
+            context.getSystemService(android.content.ClipboardManager::class.java)
+                ?.setPrimaryClip(android.content.ClipData.newPlainText("Prime Minutes summary", studio.primeminutes.core.share.ParagraphCard.clean(p)))
+            copySummaryHaptic.confirm()
+            scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.paragraph_copied)) }
+        },
+        onEdit = if (!s.running) ({ vm.editSummary(true) }) else null,
+        onShareCard = { cardParagraph = it },
+    )
     val summaryCards: @Composable () -> Unit = {
         CompositionLocalProvider(
             studio.primeminutes.ui.LocalSpeakerRefs provides { t -> refs(t, screen = true) ?: t },
@@ -1916,7 +1931,7 @@ private fun TranscribeScreen(
             } else {
                 s.summary?.let { sm ->
                     if (s.editingSummary) UtteranceTextEditor(initial = sm, onSave = { vm.saveSummary(it) }, onCancel = { vm.editSummary(false) }, minLines = 4)
-                    else SummaryProse(studio.primeminutes.ui.LocalSpeakerRefs.current(sm), anchorSeek)
+                    else SummaryProse(studio.primeminutes.ui.LocalSpeakerRefs.current(sm), anchorSeek, paragraphActions)
                 }
             }
             if (stats.perSpeaker.isNotEmpty()) SectionCard {
@@ -2150,6 +2165,24 @@ private fun TranscribeScreen(
         if (s.utterances.isEmpty() || s.libraryDir == null || s.running) return@LaunchedEffect
         delay(3_000); devShareAsked = true
         SessionLibrary.byId(context, s.libraryDir!!.name)?.let { openShare(it) }
+    }
+    cardParagraph?.let { p ->
+        // The title as the screen shows it.
+        val title = refs(s.title?.takeIf { it.isNotBlank() }) ?: meetingEntry?.let(::shareTitle).orEmpty()
+        val card = remember(p, title) { studio.primeminutes.core.share.ParagraphCard.content(title, p) }
+        studio.primeminutes.ui.ParagraphCardPreview(card, configuration.locales[0],
+            onShare = { pictures ->
+                cardParagraph = null
+                scope.launch {
+                    val files = withContext(Dispatchers.IO) {
+                        runCatching { studio.primeminutes.core.share.ParagraphCard.write(File(context.cacheDir, "share_out"), pictures) }.getOrNull()
+                    }
+                    val sent = files != null && sendIntent(files.map { it to "image/png" }, title)
+                        ?.let { runCatching { context.startActivity(Intent.createChooser(it, null)) }.isSuccess } == true
+                    if (!sent) vm.notify(resources.getString(R.string.card_failed))
+                }
+            },
+            onDismiss = { cardParagraph = null })
     }
     if (sharePrep != null) AlertDialog(
         onDismissRequest = {},

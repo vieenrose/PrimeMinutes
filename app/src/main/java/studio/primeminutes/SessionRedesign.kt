@@ -201,20 +201,22 @@ internal fun AgentStatusLine(
 
 /** The summary as prose: reading body (15.5 / 1.8), citation pills that seek, the AI disclaimer under it. */
 @Composable
-internal fun SummaryProse(summary: String, onSeek: ((Int) -> Unit)?) {
+internal fun SummaryProse(summary: String, onSeek: ((Int) -> Unit)?, actions: studio.primeminutes.ui.ParagraphActions? = null) {
     val pal = LocalPrimeMinutesPalette.current
     Column(Modifier.fillMaxWidth()) {
         summary.split(Regex("\n\\s*\n")).filter { it.isNotBlank() }.forEachIndexed { idx, para ->
             androidx.compose.runtime.key("summary_blk_$idx") {
-                studio.primeminutes.ui.CiteText(
-                    studio.primeminutes.ui.colorSpeakerNames(
-                        renderMarkdown(para.trim(), anchorColor = if (onSeek != null) pal.Sky else null, onSeek = onSeek),
-                        studio.primeminutes.ui.LocalSpeakerNames.current,
-                    ) { id -> Color(speakerColorOn(id, pal.isDark)) },
-                    anchorColor = if (onSeek != null) pal.Sky else null,
-                    style = TypeRole.readingBody(), color = pal.Slate200,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.md),
-                )
+                studio.primeminutes.ui.ParagraphMenuBox(para.trim(), actions, Modifier.fillMaxWidth().padding(bottom = Spacing.md)) { m ->
+                    studio.primeminutes.ui.CiteText(
+                        studio.primeminutes.ui.colorSpeakerNames(
+                            renderMarkdown(para.trim(), anchorColor = if (onSeek != null) pal.Sky else null, onSeek = onSeek),
+                            studio.primeminutes.ui.LocalSpeakerNames.current,
+                        ) { id -> Color(speakerColorOn(id, pal.isDark)) },
+                        anchorColor = if (onSeek != null) pal.Sky else null,
+                        style = TypeRole.readingBody(), color = pal.Slate200,
+                        modifier = m.fillMaxWidth(),
+                    )
+                }
             }
         }
         Text(stringResource(R.string.summary_ai_caution), style = TypeRole.meta(), color = pal.Ink3)

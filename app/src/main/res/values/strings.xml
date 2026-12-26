@@ -955,4 +955,12 @@
     <string name="bookmark_done">Marked %1$s</string>
     <string name="bookmark_marked">Bookmarked</string>
     <string name="player_skip_silence">Skip silence</string>
+    <string name="cd_paragraph_actions">Paragraph actions</string>
+    <string name="paragraph_copy">Copy paragraph</string>
+    <string name="paragraph_copied">Paragraph copied</string>
+    <string name="paragraph_share_card">Share as image</string>
+    <string name="card_preview_title">Image preview</string>
+    <string name="card_preview_desc">Image card: %1$s</string>
+    <string name="card_pages">Long paragraph: shared as %1$d images</string>
+    <string name="card_failed">Couldn\'t create the image</string>
 </resources>
