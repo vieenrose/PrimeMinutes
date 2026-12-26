@@ -66,19 +66,19 @@ class ParagraphCardUiTest {
     }
 
     @Test fun thePreviewSpeaksTheCardAndSharesItWithLargeText() {
-        var sent = 0
+        var sent = 0; var times = 0
         val root = File(ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir, "card_preview_test")
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                 MaterialTheme {
-                    ParagraphCardPreview(ParagraphCard.content("Weekly", "Budget approved [1:48]."), Locale.US, root, onShare = { sent = it.count { p -> p.file.length() > 0 } }, onDismiss = {})
+                    ParagraphCardPreview(ParagraphCard.content("Weekly", "Budget approved [1:48]."), Locale.US, root, onShare = { times++; sent = it.count { p -> p.file.length() > 0 } }, onDismiss = {})
                 }
             }
         }
         compose.waitUntil(5_000) { runCatching { compose.onNodeWithTag("card-share").assertIsEnabled() }.isSuccess }
         compose.onNodeWithContentDescription("Budget approved.\n1:48", substring = true).assertExists()
-        compose.onNodeWithTag("card-share").assertIsDisplayed().performClick()
-        assertTrue(sent == 1)
+        compose.onNodeWithTag("card-share").assertIsDisplayed().performClick().performClick()
+        assertEquals("a second tap sends nothing again", 1 to 1, sent to times)
         root.deleteRecursively()
     }
 }

@@ -320,7 +320,8 @@ private fun computeNormalizeGainMb(context: android.content.Context, uri: Uri): 
  * captures). Every library session keeps its own durable copy elsewhere, so on a cold start these
  * are all disposable — except the WAVs interrupted recordings will be recovered from (named by the
  * recovery marker) and their marks, which are kept. Call only when no pipeline is running. What was written
- * since [before] stays: a file shared at launch is being copied while this runs.
+ * since [before] stays: a file shared at launch is being copied while this runs. Within a second of it too: Android
+ * 8 gives file times in whole seconds.
  */
 internal fun reclaimAudioTemps(context: android.content.Context, before: Long = Long.MAX_VALUE) {
     val dir = File(context.filesDir, "audio")
@@ -330,7 +331,7 @@ internal fun reclaimAudioTemps(context: android.content.Context, before: Long = 
     ImportRecovery.keptPath(context)?.let(keep::add)   // a shared file a kill interrupted
     ImportRecovery.askedPath(context)?.let(keep::add)  // or one that was waiting for an answer
     dir.listFiles()?.forEach { f ->
-        if (f.absolutePath !in keep && f.lastModified() < before) runCatching { f.delete() }
+        if (f.absolutePath !in keep && f.lastModified() < before - 1_000) runCatching { f.delete() }
     }
 }
 
@@ -858,7 +859,6 @@ private fun TranscribeScreen(
     val shareAtLaunch = remember { MainActivity.sharedAudioUri.value != null }
     // A share/open-with import that arrived while a recording or run is active — confirm before it
     // supersedes (a co-installed app firing ACTION_SEND/VIEW must not silently kill a live capture).
-    var importConfirm by remember { mutableStateOf<SharedImport?>(null) }
     val sharedImports = remember { SharedImports(context, recoveryNotices) }
 
     val scope = rememberCoroutineScope()
@@ -1096,7 +1096,10 @@ private fun TranscribeScreen(
             val p = withContext(Dispatchers.IO) { ModelPrefetch.pending(context) }
             val unmetered = ModelPrefetch.unmetered(context)
             if (DownloadPlan.decide(ModelPrefetch.consent(context), unmetered, p) == DownloadPlan.Action.PROCEED) action()
-            else { dlUnmetered = unmetered; dlAsk = DownloadAsk(p, action, onWait, onLater) }
+            else {
+                dlAsk?.onLater?.invoke()   // the question this one takes the place of can no longer be answered
+                dlUnmetered = unmetered; dlAsk = DownloadAsk(p, action, onWait, onLater)
+            }
         }
     }
     // PM-03: meetings recorded before the models arrived wait in the queue. It starts when they do,
@@ -1123,7 +1126,7 @@ private fun TranscribeScreen(
             seenQueued = queued
             val p = withContext(Dispatchers.IO) { ModelPrefetch.pending(context) }
             val unmetered = ModelPrefetch.unmetered(context)
-            if (DownloadPlan.decide(ModelPrefetch.consent(context), unmetered, p) == DownloadPlan.Action.ASK) {
+            if (DownloadPlan.decide(ModelPrefetch.consent(context), unmetered, p) == DownloadPlan.Action.ASK && dlAsk == null) {
                 dlUnmetered = unmetered; dlAsk = DownloadAsk(p)
             }
         } else if (idle) seenQueued = queued
@@ -1153,33 +1156,33 @@ private fun TranscribeScreen(
     }
     /** A recording or a run an import would end without asking (the queue only makes way). */
     fun workUnderWay() = vm.now.isRecording || (vm.now.running && !vm.now.watchingQueue)
+    fun declineImport(file: SharedImport) { sharedImports.decline(file); if (!workUnderWay()) vm.setStatus("") }
     /** Import a shared [file]; it waits in the library when its models may not be fetched now. [confirmed]: the
      *  user agreed to end what is running. */
     fun startImport(file: SharedImport, confirmed: Boolean = false) {
         withModels(onWait = { sharedImports.dropRepeated(file.copy); queueImport(file.copy) },
-            onLater = { sharedImports.decline(file); if (!workUnderWay()) vm.setStatus("") }) {
+            onLater = { declineImport(file) }) {
             scope.launch {
                 // Something may have started since the file came, behind the model question.
                 if (!sharedImports.start(file, mayStart = { confirmed || !workUnderWay() }) { vm.launchAudio(Uri.fromFile(file.copy)) })
-                    importConfirm = file
+                    sharedImports.ask(file)
             }
         }
     }
-    importConfirm?.let { file ->
+    sharedImports.asking?.let { file ->
         AlertDialog(
-            onDismissRequest = { importConfirm = null; sharedImports.decline(file) },
+            onDismissRequest = { if (sharedImports.answered(file)) declineImport(file) },
             title = { Text(stringResource(R.string.import_confirm_title)) },
             text = { Text(stringResource(if (s.isRecording) R.string.import_confirm_recording else R.string.import_confirm_running)) },
             confirmButton = {
                 TextButton(onClick = {
-                    importConfirm = null
-                    startImport(file, confirmed = true)
+                    if (sharedImports.answered(file)) startImport(file, confirmed = true)
                 }) {
                     Text(stringResource(R.string.import_confirm_ok))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { importConfirm = null; sharedImports.decline(file) }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { if (sharedImports.answered(file)) declineImport(file) }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -1352,7 +1355,10 @@ private fun TranscribeScreen(
         val off = ModelPrefetch.watchNetwork(context)
         onDispose { off() }
     }
-    dlAsk?.let { (p, action, onWait, onLater) ->
+    dlAsk?.let { ask ->
+        val (p, action, onWait, onLater) = ask
+        /** False for a second tap, or one on a question another has just replaced. */
+        fun answered() = (dlAsk === ask).also { if (it) dlAsk = null }
         DownloadConsentDialog(
             pending = p, unmetered = dlUnmetered,
             askBytes = studio.primeminutes.core.ask.AskEngine.askSpec(context)
@@ -1360,15 +1366,15 @@ private fun TranscribeScreen(
                     studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) }
                 ?.totalBytes ?: 0L,
             summarize = studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)),
-            onNow = {
-                dlAsk = null
+            onNow = now@{
+                if (!answered()) return@now
                 // "Download now" on Wi-Fi is no leave to use mobile data later: that is asked when it comes up.
                 ModelPrefetch.setConsent(context, if (dlUnmetered) DownloadPlan.Consent.WIFI_ONLY else DownloadPlan.Consent.ANY_NETWORK)
                 // With a run waiting, the run fetches what it needs (with its own progress); else prefetch now.
                 if (action != null) action() else ModelPrefetch.maybeStart(context, userAsked = true)
             },
-            onWifiOnly = {
-                dlAsk = null
+            onWifiOnly = wifi@{
+                if (!answered()) return@wifi
                 ModelPrefetch.setConsent(context, DownloadPlan.Consent.WIFI_ONLY)
                 if (dlUnmetered) { if (action != null) action() else ModelPrefetch.maybeStart(context, userAsked = true) }
                 else {
@@ -1379,7 +1385,7 @@ private fun TranscribeScreen(
                     studio.primeminutes.ui.AppSnackbar.show(context, R.string.dl_consent_waiting_wifi)
                 }
             },
-            onLater = { dlAsk = null; ModelPrefetch.laterThisRun = true; onLater() },
+            onLater = { if (answered()) { ModelPrefetch.laterThisRun = true; onLater() } },
         )
     }
 
@@ -1479,7 +1485,7 @@ private fun TranscribeScreen(
                 sharedImports.arrived(file)
                 // Importing supersedes the open session/recording: a share arriving mid-recording
                 // must not silently kill a live capture — confirm first.
-                if (workUnderWay()) importConfirm = file else startImport(file)
+                if (workUnderWay()) sharedImports.ask(file) else startImport(file)
             } else {
                 vm.setStatus(currentResources.getString(R.string.empty_status))
                 vm.notify(currentResources.getString(R.string.import_failed))
@@ -1852,7 +1858,7 @@ private fun TranscribeScreen(
     // Old cards go at launch and on every return to the app.
     val cardLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(cardLifecycle) {
-        withContext(Dispatchers.IO) { studio.primeminutes.core.share.ParagraphCard.deleteOld(cardStages) }   // left by a kill; not on a return: one may be on screen
+        withContext(Dispatchers.IO) { studio.primeminutes.core.share.ParagraphCard.deleteStages(cardStages) }   // left by a kill
         cardLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             withContext(Dispatchers.IO) { studio.primeminutes.core.share.ParagraphCard.deleteOld(File(context.cacheDir, "share_out")) }
         }

@@ -145,6 +145,46 @@ class SharedImportsTest {
         assertTrue("before the first suspension", launched)
     }
 
+    /** A second share during the question: the first file can no longer be answered for. */
+    @Test fun aSecondShareDuringTheQuestionTakesTheFirstCopyAway() = runBlocking {
+        val old = interrupted("old"); val first = shared("first"); val second = shared("second")
+        imports.launchRecovered()
+        imports.arrived(first); imports.ask(first)
+        imports.arrived(second); imports.ask(second)
+        assertFalse(first.copy.exists())
+        assertTrue(second.copy.exists())
+        assertEquals(second.copy.absolutePath, ImportRecovery.askedPath(ctx))
+        assertStillOffered(old)
+        assertFalse("a late tap on the first question", imports.answered(first))
+        assertEquals(second, imports.asking)
+        assertTrue(imports.answered(second))
+        assertFalse("a second tap", imports.answered(second))
+    }
+
+    /** Agreed to, the first file is being imported, or on its way there: a later share leaves it alone. */
+    @Test fun aSecondShareLeavesAnAgreedImportAlone() = runBlocking {
+        val first = shared("first"); val second = shared("second")
+        imports.launchRecovered()
+        imports.arrived(first); imports.ask(first)
+        assertTrue(imports.answered(first))
+        imports.arrived(second); imports.ask(second)
+        assertTrue(first.copy.exists())
+        assertTrue(imports.start(first, mayStart = { true }) {})
+        imports.decline(first)
+        assertTrue("in use", first.copy.exists())
+        assertEquals(first.copy.absolutePath, ImportRecovery.keptPath(ctx))
+        assertTrue(second.copy.exists())
+    }
+
+    /** Android 8 gives file times in whole seconds: a file written after the launch can seem older than it. */
+    @Test fun theSweepLeavesAFileWhoseTimeWasCutToTheSecond() {
+        val fresh = shared("fresh"); val stale = shared("stale")
+        fresh.copy.setLastModified(2_000_000L); stale.copy.setLastModified(1_999_000L)
+        studio.primeminutes.reclaimAudioTemps(ctx, before = 2_000_650L)
+        assertTrue(fresh.copy.exists())
+        assertFalse(stale.copy.exists())
+    }
+
     /** The launch sweep runs beside the copy of a file shared at launch. */
     @Test fun theSweepLeavesWhatCameSinceTheLaunch() {
         val stale = shared("stale"); val fresh = shared("fresh")

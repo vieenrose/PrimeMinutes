@@ -146,7 +146,15 @@ object ParagraphCard {
     }
 
     /** A directory of its own under [root] for one card's [write]. */
-    fun stage(root: File) = File(root, PREFIX + UUID.randomUUID())
+    fun stage(root: File) = File(root, "$run-${UUID.randomUUID()}")
+
+    /** Names this process's stages. */
+    private val run = PREFIX + UUID.randomUUID().toString().take(8)
+
+    /** Removes the stages a killed process left under [root]: a preview of this one may be on screen. */
+    fun deleteStages(root: File) {
+        root.listFiles()?.filterNot { it.name.startsWith("$run-") }?.forEach { it.deleteRecursively() }
+    }
 
     /** The previewed [pictures] themselves become what is sent: moved into [dir], emptied first. */
     fun publish(dir: File, pictures: List<Picture>): List<File> {
@@ -158,8 +166,7 @@ object ParagraphCard {
         }.also { pictures.firstOrNull()?.file?.parentFile?.delete() }
     }
 
-    /** Removes the cards sent (or previewed, by a run that was killed) more than [age] ago: the app that received
-     *  one has long read it. */
+    /** Removes the cards sent more than [age] ago: the app that received one has long read it. */
     fun deleteOld(dir: File, now: Long = System.currentTimeMillis(), age: Long = 60 * 60_000L) {
         dir.listFiles()?.filter { it.name.startsWith(PREFIX) && now - it.lastModified() > age }?.forEach { it.deleteRecursively() }
     }
