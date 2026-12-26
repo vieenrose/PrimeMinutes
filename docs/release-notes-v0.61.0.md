@@ -1,4 +1,4 @@
-# Prime Minutes iOS 0.61.0 (53)
+# Prime Minutes iOS 0.61.0 (54)
 
 New since 0.60.3:
 
