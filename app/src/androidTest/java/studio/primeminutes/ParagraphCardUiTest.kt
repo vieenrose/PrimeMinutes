@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -24,6 +25,7 @@ import org.junit.runner.RunWith
 import studio.primeminutes.core.share.ParagraphCard
 import studio.primeminutes.ui.ParagraphActions
 import studio.primeminutes.ui.ParagraphCardPreview
+import java.io.File
 import java.util.Locale
 
 /** Issue #102: a paragraph's long-press menu, and the picture seen before it is sent. */
@@ -65,10 +67,11 @@ class ParagraphCardUiTest {
 
     @Test fun thePreviewSpeaksTheCardAndSharesItWithLargeText() {
         var sent = 0
+        val root = File(ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir, "card_preview_test")
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                 MaterialTheme {
-                    ParagraphCardPreview(ParagraphCard.content("Weekly", "Budget approved [1:48]."), Locale.US, onShare = { sent = it.size }, onDismiss = {})
+                    ParagraphCardPreview(ParagraphCard.content("Weekly", "Budget approved [1:48]."), Locale.US, root, onShare = { sent = it.count { p -> p.file.length() > 0 } }, onDismiss = {})
                 }
             }
         }
@@ -76,5 +79,6 @@ class ParagraphCardUiTest {
         compose.onNodeWithContentDescription("Budget approved.\n1:48", substring = true).assertExists()
         compose.onNodeWithTag("card-share").assertIsDisplayed().performClick()
         assertTrue(sent == 1)
+        root.deleteRecursively()
     }
 }

@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import studio.primeminutes.ui.joinHan
 import studio.primeminutes.ui.renderMarkdown
 import studio.primeminutes.ui.splitAnchors
@@ -28,6 +29,8 @@ object ParagraphCard {
     const val WIDTH = 1080
     /** Tallest picture (2.2 times as tall as wide): about 750 Han characters. */
     const val MAX_HEIGHT = 2400
+    /** A longer title ends with an ellipsis: it is on every picture. */
+    private const val TITLE_LINES = 3
     private const val MARGIN = 72
     private const val GAP = 36
     private const val PREFIX = "card-"
@@ -44,40 +47,73 @@ object ParagraphCard {
     /** The characters the screen adds to hold a name on one line are of no use outside it. */
     fun clean(text: String): String = joinHan(text.replace("\u2060", "").replace('\u00A0', ' ').trim())
 
-    /** The card's pictures, most often one. Too long for one: the paragraph goes on, nothing is dropped. */
-    fun render(card: Content, appName: String, locale: Locale): List<Bitmap> {
+    /** One picture of a card, written to [file], and the words drawn on it. */
+    data class Picture(val file: File, val width: Int, val height: Int, val text: String)
+
+    /** The lines of the paragraph and of the times one picture shows. */
+    private class Page(val body: IntRange?, val times: IntRange?)
+
+    /**
+     * Draws the card's pictures, most often one, and gives each to [each]. A picture is let go before the next is
+     * drawn: however long the paragraph, one is in memory. Too long for one, the paragraph goes on in the next,
+     * then its times; nothing of them is dropped and none is taller than [MAX_HEIGHT]. Only a title of more than
+     * [TITLE_LINES] lines is shortened.
+     */
+    fun draw(card: Content, appName: String, locale: Locale, each: (Bitmap, String) -> Unit) {
         val inner = WIDTH - 2 * MARGIN
-        val title = layout(card.title, paint(46f, 0xFF0F172A.toInt(), locale, bold = true), inner, 1.2f)
+        val title = layout(card.title.replace(Regex("\\s+"), " "), paint(46f, 0xFF0F172A.toInt(), locale, bold = true), inner, 1.2f, TITLE_LINES)
         val body = layout(card.text, paint(44f, 0xFF1E293B.toInt(), locale), inner, 1.45f)
         val times = layout(card.times.joinToString("  ·  "), paint(34f, 0xFF0369A1.toInt(), locale), inner, 1.3f)
         val foot = paint(30f, 0xFF64748B.toInt(), locale)
         val titleH = if (card.title.isEmpty()) 0 else title.height + GAP
-        val timesH = if (card.times.isEmpty()) 0 else GAP + times.height
         val footH = GAP + 2 + GAP + layout(appName, foot, inner, 1f).height
-        // A title edited to fill a whole picture must still leave the paragraph room to advance.
-        val room = maxOf(MAX_HEIGHT - 2 * MARGIN - titleH - timesH - footH, MAX_HEIGHT / 3)
-        val pages = pages(body.lineCount, room) { a, b -> body.getLineBottom(b) - body.getLineTop(a) }
-        return pages.mapIndexed { i, lines ->
-            val top = body.getLineTop(lines.first)
-            val h = body.getLineBottom(lines.last) - top
-            val last = i == pages.lastIndex
-            val bmp = Bitmap.createBitmap(WIDTH, 2 * MARGIN + titleH + h + (if (last) timesH else 0) + footH, Bitmap.Config.ARGB_8888)
-            val c = Canvas(bmp)
-            c.drawColor(Color.WHITE)
-            c.translate(MARGIN.toFloat(), MARGIN.toFloat())
-            if (titleH > 0) { title.draw(c); c.translate(0f, titleH.toFloat()) }
-            c.save()
-            c.clipRect(0, 0, inner, h)
-            c.translate(0f, -top.toFloat())
-            body.draw(c)
-            c.restore()
-            c.translate(0f, h.toFloat())
-            if (last && timesH > 0) { c.translate(0f, GAP.toFloat()); times.draw(c); c.translate(0f, times.height.toFloat()) }
-            c.drawRect(0f, GAP.toFloat(), inner.toFloat(), GAP + 2f, paint(1f, 0xFFE2E8F0.toInt(), locale))
-            c.translate(0f, 2f * GAP + 2)
-            layout(if (pages.size > 1) "$appName  ·  ${i + 1}/${pages.size}" else appName, foot, inner, 1f).draw(c)
-            bmp
+        val room = MAX_HEIGHT - 2 * MARGIN - titleH - footH
+        val pages = pages(body.lineCount, room) { a, b -> span(body, a..b) }.mapTo(ArrayList()) { Page(it, null) }
+        if (card.times.isNotEmpty()) {
+            val all = 0 until times.lineCount
+            val last = pages.last().body!!
+            if (span(body, last) + GAP + span(times, all) <= room) pages[pages.lastIndex] = Page(last, all)
+            else pages(times.lineCount, room) { a, b -> span(times, a..b) }.mapTo(pages) { Page(null, it) }
         }
+        pages.forEachIndexed { i, page ->
+            val gap = if (page.body != null && page.times != null) GAP else 0
+            val h = (page.body?.let { span(body, it) } ?: 0) + gap + (page.times?.let { span(times, it) } ?: 0)
+            val name = if (pages.size > 1) "$appName  ·  ${i + 1}/${pages.size}" else appName
+            val bmp = Bitmap.createBitmap(WIDTH, 2 * MARGIN + titleH + h + footH, Bitmap.Config.ARGB_8888)
+            try {
+                val c = Canvas(bmp)
+                c.drawColor(Color.WHITE)
+                c.translate(MARGIN.toFloat(), MARGIN.toFloat())
+                if (titleH > 0) { title.draw(c); c.translate(0f, titleH.toFloat()) }
+                page.body?.let { c.lines(body, it) }
+                c.translate(0f, gap.toFloat())
+                page.times?.let { c.lines(times, it) }
+                c.drawRect(0f, GAP.toFloat(), inner.toFloat(), GAP + 2f, paint(1f, 0xFFE2E8F0.toInt(), locale))
+                c.translate(0f, 2f * GAP + 2)
+                layout(name, foot, inner, 1f).draw(c)
+                each(bmp, listOf(title.shown(), page.body?.let { words(body, it) }, page.times?.let { words(times, it) }, name)
+                    .filterNot { it.isNullOrBlank() }.joinToString("\n"))
+            } finally { bmp.recycle() }
+        }
+    }
+
+    private fun span(of: Layout, lines: IntRange) = of.getLineBottom(lines.last) - of.getLineTop(lines.first)
+    private fun words(of: Layout, lines: IntRange) = of.text.substring(of.getLineStart(lines.first), of.getLineEnd(lines.last))
+
+    /** The text as drawn, an ellipsis in place of what did not fit. */
+    private fun Layout.shown(): String {
+        val last = lineCount - 1
+        return if (getEllipsisCount(last) == 0) text.toString() else text.substring(0, getLineStart(last) + getEllipsisStart(last)) + "…"
+    }
+
+    /** Draws only [lines] of [of], and moves below them. */
+    private fun Canvas.lines(of: StaticLayout, lines: IntRange) {
+        save()
+        clipRect(0, 0, of.width, span(of, lines))
+        translate(0f, -of.getLineTop(lines.first).toFloat())
+        of.draw(this)
+        restore()
+        translate(0f, span(of, lines).toFloat())
     }
 
     /** Lines 0 until [count] in runs no taller than [room]; every line is in exactly one run. */
@@ -88,22 +124,49 @@ object ParagraphCard {
         return out + listOf(from..maxOf(from, count - 1))
     }
 
-    /** Writes [pictures] into [dir], emptied first. The names say nothing of the meeting, nor when it was sent. */
-    fun write(dir: File, pictures: List<Bitmap>): List<File> {
-        dir.mkdirs()
-        dir.listFiles()?.forEach { it.delete() }
+    /**
+     * Writes the card's pictures into [dir], a new directory for this card alone, removed if one fails or
+     * [before] a picture throws. The names say nothing of the meeting, nor when it was sent.
+     */
+    fun write(dir: File, card: Content, appName: String, locale: Locale, before: () -> Unit = {}): List<Picture> {
         val id = UUID.randomUUID().toString().take(8)
-        return pictures.mapIndexed { i, b ->
-            File(dir, "$PREFIX$id-${i + 1}.png").also { f ->
+        val out = ArrayList<Picture>()
+        var done = false
+        try {
+            check(dir.mkdirs() || dir.isDirectory) { "directory" }
+            draw(card, appName, locale) { b, text ->
+                before()
+                val f = File(dir, "$PREFIX$id-${out.size + 1}.png")
                 f.outputStream().use { check(b.compress(Bitmap.CompressFormat.PNG, 100, it)) { "PNG" } }
+                out += Picture(f, b.width, b.height, text)
             }
-        }
+            done = true
+        } finally { if (!done) dir.deleteRecursively() }
+        return out
     }
 
-    /** Removes the cards sent more than [age] ago: the app that received one has long read it. */
-    fun deleteOld(dir: File, now: Long = System.currentTimeMillis(), age: Long = 60 * 60_000L) {
-        dir.listFiles()?.filter { it.name.startsWith(PREFIX) && now - it.lastModified() > age }?.forEach { it.delete() }
+    /** A directory of its own under [root] for one card's [write]. */
+    fun stage(root: File) = File(root, PREFIX + UUID.randomUUID())
+
+    /** The previewed [pictures] themselves become what is sent: moved into [dir], emptied first. */
+    fun publish(dir: File, pictures: List<Picture>): List<File> {
+        dir.mkdirs()
+        dir.listFiles()?.forEach { it.delete() }
+        val now = System.currentTimeMillis()
+        return pictures.map { p ->
+            File(dir, p.file.name).also { check(p.file.renameTo(it)) { "move" }; it.setLastModified(now) }   // sent now, for [deleteOld]
+        }.also { pictures.firstOrNull()?.file?.parentFile?.delete() }
     }
+
+    /** Removes the cards sent (or previewed, by a run that was killed) more than [age] ago: the app that received
+     *  one has long read it. */
+    fun deleteOld(dir: File, now: Long = System.currentTimeMillis(), age: Long = 60 * 60_000L) {
+        dir.listFiles()?.filter { it.name.startsWith(PREFIX) && now - it.lastModified() > age }?.forEach { it.deleteRecursively() }
+    }
+
+    /** The locale that picks the Han glyphs: the one the screen draws the summary with ([onScreen], the script of
+     *  generated text), whatever the interface language [ui]. */
+    fun locale(onScreen: String?, ui: Locale): Locale = onScreen?.let(Locale::forLanguageTag) ?: ui
 
     private fun paint(size: Float, ink: Int, locale: Locale, bold: Boolean = false) = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
         textLocale = locale
@@ -112,7 +175,8 @@ object ParagraphCard {
         typeface = if (bold) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.DEFAULT
     }
 
-    private fun layout(text: String, paint: TextPaint, width: Int, spacing: Float): StaticLayout =
+    private fun layout(text: String, paint: TextPaint, width: Int, spacing: Float, maxLines: Int = Int.MAX_VALUE): StaticLayout =
         StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setLineSpacing(0f, spacing).setIncludePad(true).build()
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setLineSpacing(0f, spacing).setIncludePad(true)
+            .setMaxLines(maxLines).setEllipsize(if (maxLines == Int.MAX_VALUE) null else TextUtils.TruncateAt.END).build()
 }

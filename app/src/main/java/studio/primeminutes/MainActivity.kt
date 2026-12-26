@@ -1820,9 +1820,15 @@ private fun TranscribeScreen(
         scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.summary_copied)) }
     }
     /** The summary paragraph whose picture is previewed (issue #102), as shown on screen. */
-    var cardParagraph by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { studio.primeminutes.core.share.ParagraphCard.deleteOld(File(context.cacheDir, "share_out")) }
+    var cardParagraph by rememberSaveable(s.sessionGen) { mutableStateOf<String?>(null) }
+    val cardStages = remember { File(context.cacheDir, "card_preview") }
+    // Old cards go at launch and on every return to the app.
+    val cardLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(cardLifecycle) {
+        withContext(Dispatchers.IO) { studio.primeminutes.core.share.ParagraphCard.deleteOld(cardStages) }   // left by a kill; not on a return: one may be on screen
+        cardLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            withContext(Dispatchers.IO) { studio.primeminutes.core.share.ParagraphCard.deleteOld(File(context.cacheDir, "share_out")) }
+        }
     }
     val paragraphActions = studio.primeminutes.ui.ParagraphActions(
         onCopy = { p ->
@@ -2170,12 +2176,13 @@ private fun TranscribeScreen(
         // The title as the screen shows it.
         val title = refs(s.title?.takeIf { it.isNotBlank() }) ?: meetingEntry?.let(::shareTitle).orEmpty()
         val card = remember(p, title) { studio.primeminutes.core.share.ParagraphCard.content(title, p) }
-        studio.primeminutes.ui.ParagraphCardPreview(card, configuration.locales[0],
+        val onScreen = MaterialTheme.typography.bodyLarge.localeList?.firstOrNull()?.toLanguageTag()
+        studio.primeminutes.ui.ParagraphCardPreview(card, studio.primeminutes.core.share.ParagraphCard.locale(onScreen, configuration.locales[0]), cardStages,
             onShare = { pictures ->
                 cardParagraph = null
                 scope.launch {
                     val files = withContext(Dispatchers.IO) {
-                        runCatching { studio.primeminutes.core.share.ParagraphCard.write(File(context.cacheDir, "share_out"), pictures) }.getOrNull()
+                        runCatching { studio.primeminutes.core.share.ParagraphCard.publish(File(context.cacheDir, "share_out"), pictures) }.getOrNull()
                     }
                     val sent = files != null && sendIntent(files.map { it to "image/png" }, title)
                         ?.let { runCatching { context.startActivity(Intent.createChooser(it, null)) }.isSuccess } == true

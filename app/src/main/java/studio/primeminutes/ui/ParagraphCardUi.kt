@@ -1,17 +1,19 @@
 package studio.primeminutes.ui
 
-import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
@@ -32,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -40,19 +43,24 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import studio.primeminutes.R
 import studio.primeminutes.core.share.ParagraphCard
 import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
 import studio.primeminutes.ui.theme.Spacing
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** What a long press on a summary paragraph offers; each gets the paragraph as shown. */
 class ParagraphActions(
@@ -88,43 +96,59 @@ internal fun ParagraphMenuBox(paragraph: String, actions: ParagraphActions?, mod
     }
 }
 
-/** The very pictures that will be sent, seen before any other app is. */
+/**
+ * The very pictures that will be sent, seen before any other app is: written to files under [root], shown from
+ * them, and those files are handed to [onShare]. Closed otherwise, they go.
+ */
 @Composable
-internal fun ParagraphCardPreview(card: ParagraphCard.Content, locale: Locale, onShare: (List<Bitmap>) -> Unit, onDismiss: () -> Unit) {
+internal fun ParagraphCardPreview(card: ParagraphCard.Content, locale: Locale, root: File, onShare: (List<ParagraphCard.Picture>) -> Unit, onDismiss: () -> Unit) {
     val appName = stringResource(R.string.app_name)
     val pal = LocalPrimeMinutesPalette.current
-    val drawn by produceState<Result<List<Bitmap>>?>(null, card, locale) {
-        value = withContext(Dispatchers.Default) { runCatching { ParagraphCard.render(card, appName, locale) } }
+    val handedOver = remember { AtomicBoolean() }
+    val drawn by produceState<Result<List<ParagraphCard.Picture>>?>(null, card, locale) {
+        value = null
+        val dir = ParagraphCard.stage(root)
+        try {
+            value = try {
+                Result.success(withContext(Dispatchers.IO) { ParagraphCard.write(dir, card, appName, locale) { ensureActive() } })
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { Log.w("ParagraphCard", "no picture", e); Result.failure(e) }   // an Error is not one of ours to hide
+            awaitCancellation()
+        } finally {
+            if (!handedOver.get()) withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
+        }
     }
     val pictures = drawn?.getOrNull()
-    val spoken = stringResource(R.string.card_preview_desc,
-        (listOf(card.title, card.text) + card.times + appName).filter { it.isNotBlank() }.joinToString("\n"))
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.card_preview_title)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                if (drawn == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (drawn?.isFailure == true) Text(stringResource(R.string.card_failed))
+            LazyColumn(Modifier.testTag("card-preview"), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                if (drawn == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if (drawn?.isFailure == true) item { Text(stringResource(R.string.card_failed)) }
                 if (pictures != null) {
-                    if (pictures.size > 1) Text(stringResource(R.string.card_pages, pictures.size), style = MaterialTheme.typography.bodyMedium)
-                    Column(
-                        Modifier.testTag("card-preview").clearAndSetSemantics { contentDescription = spoken },
-                        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-                    ) {
-                        pictures.forEach {
-                            Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.FillWidth,
-                                modifier = Modifier.fillMaxWidth().border(1.dp, pal.Hairline))
-                        }
-                    }
+                    if (pictures.size > 1) item { Text(stringResource(R.string.card_pages, pictures.size), style = MaterialTheme.typography.bodyMedium) }
+                    items(pictures, key = { it.file.name }) { CardPicture(it, Modifier.border(1.dp, pal.Hairline)) }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { pictures?.let(onShare) }, enabled = pictures != null, modifier = Modifier.testTag("card-share")) {
+            TextButton(onClick = { pictures?.let { handedOver.set(true); onShare(it) } }, enabled = pictures != null, modifier = Modifier.testTag("card-share")) {
                 Text(stringResource(R.string.share_go))
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+/** One picture at half size, read only while it is on screen; TalkBack reads the words on it. */
+@Composable
+private fun CardPicture(p: ParagraphCard.Picture, modifier: Modifier) {
+    val spoken = stringResource(R.string.card_preview_desc, p.text)
+    val shown by produceState<ImageBitmap?>(null, p) {
+        value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(p.file.path, BitmapFactory.Options().apply { inSampleSize = 2 }) }?.asImageBitmap()
+    }
+    Box(modifier.fillMaxWidth().aspectRatio(p.width.toFloat() / p.height).semantics { contentDescription = spoken }) {
+        shown?.let { Image(it, contentDescription = null, contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxSize()) }
+    }
 }
