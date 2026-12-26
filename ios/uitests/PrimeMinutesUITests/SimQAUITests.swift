@@ -202,6 +202,23 @@ final class SimQAUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sim QA meeting"].firstMatch.waitForExistence(timeout: 10), "back in the library")
     }
 
+    /// #102: a long press on a summary paragraph shows its image card (all of its text, spoken), then the system share sheet.
+    func testSummaryCard() {
+        launch(["VOX_OPEN": "id:D0AB1E00", "VOX_THEME": "dark"])
+        let p = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'agreed the budget'")).firstMatch
+        XCTAssertTrue(p.waitForExistence(timeout: 20), "the summary"); p.press(forDuration: 1.2)
+        let item = app.buttons["Share as image"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "in the paragraph's menu"); shot("card-menu"); item.tap()
+        let card = app.images["summary-card"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "the card is shown first"); shot("card-preview")
+        XCTAssertEqual(card.label, "Image preview. Sim QA meeting\nWe agreed the budget. The launch moves to March.\n0:06 · 0:12 · 0:18\nPrime Minutes")
+        app.buttons["summary-card-share"].tap()
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 15), "the system share sheet"); shot("card-share")
+        // The sheet speaks the simulator's language, not the app's.
+        for l in ["Save Image", "儲存影像", "存储图像"] { XCTAssertFalse(app.descendants(matching: .any)[l].exists, "no Photos: the app has no usage text for it") }
+        assertNoAlerts("while sharing")
+    }
+
     // MARK: Name and keyword alerts (#53) and find in the live transcript (#54)
 
     /// Settings › Name and keyword alerts: the name field, a keyword added from the field (typed with the Return key) shows as a row
