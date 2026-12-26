@@ -150,7 +150,7 @@ final class OnePassLane: LineReader {
         try flush()
         if !partLines.isEmpty { try closePart(last: true, until: .max) }
         events(.state(.summarizing, ctxMax: op.context))
-        let minutes = Self.compose(replies.map { ($0.raw, $0.lines) }, card: op)
+        let minutes = Self.compose(replies.map { ($0.raw, $0.lines) }, card: op, turnEnd: card.template.end)
         let totalParts = max(estimatedParts, replies.count)
         events(.phase(.generatingTitle, part: replies.count, totalPartsEst: totalParts))
         let title = minutes.isEmpty ? nil : self.title(minutes)

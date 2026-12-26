@@ -135,7 +135,7 @@ enum PostProcV2 {
 /// (`Rc2Parity`) never see it.
 ///
 /// Removed, whole lines only:
-///  - one bracketed note, `（註：…）` or `(註:…)`; the part's last line may lack its closing bracket (cut by the token limit);
+///  - one bracketed note, `（註：…）` or `(註:…)`, widths mixed or not; the part's last line may lack its closing bracket (cut by the token limit);
 ///  - any `# 計畫：` line but the part's first line (`PostProcV2.partProse` takes that one off, as before).
 /// Every other line stays as it is, a note inside a sentence included; a reply without such lines is returned unchanged.
 /// The card's `meta_cut` is not used here: it also matches real sentences (字數, 備註…).
@@ -152,17 +152,16 @@ enum SelfNotes {
             out.append(l)
         }
         guard any else { return reply }
-        var s = out.joined(separator: "\n")[...]
-        while let c = s.last, c.isWhitespace { s.removeLast() }
-        return String(s)
+        return RestartGuard.pyRstrip(out.joined(separator: "\n"))
     }
 
-    private static func trim(_ l: String) -> String { l.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private static func trim(_ l: String) -> String { RestartGuard.pyStrip(l) }
+    private static let openings = ["（註：", "（註:", "(註：", "(註:"].map { Array($0.unicodeScalars) }
 
     /// One note from its first bracket to the matching last one, or never closed on the `last` line.
     private static func isNote(_ line: String, last: Bool) -> Bool {
-        guard line.hasPrefix("（註：") || line.hasPrefix("(註:") else { return false }
-        let cs = Array(line.unicodeScalars)
+        let cs = Array(line.unicodeScalars)   // scalars, as Android: a combining mark after the colon does not hide the note
+        guard openings.contains(where: { cs.starts(with: $0) }) else { return false }
         var depth = 0
         for (i, c) in cs.enumerated() {
             if c == "（" || c == "(" { depth += 1 } else if c == "）" || c == ")" {
