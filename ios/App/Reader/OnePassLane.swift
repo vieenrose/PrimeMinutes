@@ -150,7 +150,7 @@ final class OnePassLane: LineReader {
         try flush()
         if !partLines.isEmpty { try closePart(last: true, until: .max) }
         events(.state(.summarizing, ctxMax: op.context))
-        let minutes = Self.compose(replies.map { ($0.raw, $0.lines) }, card: op)
+        let minutes = Self.compose(replies.map { ($0.raw, $0.lines) }, card: op, turnEnd: card.template.end)
         let totalParts = max(estimatedParts, replies.count)
         events(.phase(.generatingTitle, part: replies.count, totalPartsEst: totalParts))
         let title = minutes.isEmpty ? nil : self.title(minutes)
@@ -396,7 +396,7 @@ final class OnePassLane: LineReader {
 
     /// The parts' replies as minutes: each part cleaned (`cleanPart`: plan out, anchors repaired, merge6, lists out),
     /// then joined in order with a blank line (`v5_budget_merge merge`).
-    static func compose(_ parts: [(raw: String, lines: [Line])], card op: OnePassCard, turnEnd: String = "<turn|>") -> String {
+    static func compose(_ parts: [(raw: String, lines: [Line])], card op: OnePassCard, turnEnd: String) -> String {
         if op.postProc == .v2NoCap {   // the Option C chain: merge6 per part, then merge_meeting without a ceiling
             let proses = parts.map { PostProcV2.partProse(SelfNotes.strip($0.raw.components(separatedBy: turnEnd)[0]), maxTopics: op.maxTopics, join: op.mergeJoin).prose }
                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -409,7 +409,7 @@ final class OnePassLane: LineReader {
 
     /// A part's reply made into minutes: cut at end-of-turn, plan line removed, timestamps checked against the part's
     /// line times (`ReaderProtocol.repairTimestamps`), merge6, list markers out.
-    static func cleanPart(_ raw: String, known: [String], card op: OnePassCard, turnEnd: String = "<turn|>") -> (plan: String?, minutes: String) {
+    static func cleanPart(_ raw: String, known: [String], card op: OnePassCard, turnEnd: String) -> (plan: String?, minutes: String) {
         let (plan, body) = splitPlan(SelfNotes.strip(raw.components(separatedBy: turnEnd)[0]).trimmingCharacters(in: .whitespacesAndNewlines))
         var t = ReaderProtocol.repairTimestamps(body, known: known)
             .replacingOccurrences(of: #"[ \t]+([。，、；：！？.,;:!?])"#, with: "$1", options: .regularExpression)

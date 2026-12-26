@@ -12,6 +12,8 @@ import SwiftUI
     @Published var title = ""
     @Published var summary = ""
     @Published var status = L("app_ready") { didSet { StatusLog.add(status) } }
+    /// A progress report: dropped once the run is stopping.
+    func progress(_ text: String) { RunProgress.tell(text, stopping: StopFlag.on) { status = $0 } }
     /// A speaker's label as the live rows show it (Android speakerLabel): the confirmed name, else "Speaker n".
     func name(_ spk: Int) -> String { LiveNames.label(names, spk, numbered: { L("speaker_n", $0 + 1) }) }
     /// A new recording or run starts from an empty page.

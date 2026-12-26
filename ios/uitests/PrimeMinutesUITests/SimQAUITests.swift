@@ -202,6 +202,42 @@ final class SimQAUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sim QA meeting"].firstMatch.waitForExistence(timeout: 10), "back in the library")
     }
 
+    /// #102: a long press on a summary paragraph shows its image card (all of its text, spoken), then the system share sheet.
+    func testSummaryCard() {
+        launch(["VOX_OPEN": "id:D0AB1E00", "VOX_THEME": "dark"])
+        let p = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'agreed the budget'")).firstMatch
+        XCTAssertTrue(p.waitForExistence(timeout: 20), "the summary"); p.press(forDuration: 1.2)
+        let item = app.buttons["Share as image"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "in the paragraph's menu"); shot("card-menu"); item.tap()
+        let card = app.images["summary-card-1"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "the card is shown first"); shot("card-preview")
+        XCTAssertEqual(card.label, "Image preview. Sim QA meeting\nWe agreed the budget. The launch moves to March.\n0:06 · 0:12 · 0:18\nPrime Minutes")
+        app.buttons["summary-card-share"].tap()
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 15), "the system share sheet"); shot("card-share")
+        // The sheet speaks the simulator's language, not the app's.
+        for l in ["Save Image", "儲存影像", "存储图像"] { XCTAssertFalse(app.descendants(matching: .any)[l].exists, "no Photos: the app has no usage text for it") }
+        assertNoAlerts("while sharing")
+    }
+
+    /// A very long paragraph: numbered pictures, drawn as they are scrolled to, and all of them handed to the share sheet.
+    func testLongSummaryCard() {
+        launch(["VOX_OPEN": "id:D0AB1E01", "VOX_ONLY": "D0AB1E01"])
+        let p = app.staticTexts.containing(NSPredicate(format: "label CONTAINS '各組回報進度'")).firstMatch
+        XCTAssertTrue(p.waitForExistence(timeout: 20), "the summary"); p.press(forDuration: 1.2)
+        let item = app.buttons["Share as image"]
+        XCTAssertTrue(item.waitForExistence(timeout: 10), "in the paragraph's menu"); item.tap()
+        let first = app.images["summary-card-1"], second = app.images["summary-card-2"]
+        XCTAssertTrue(first.waitForExistence(timeout: 15), "the first picture"); shot("long-card-1")
+        let n = Int(first.label.components(separatedBy: "/").last ?? "") ?? 0
+        XCTAssertGreaterThan(n, 3, "numbered: \(first.label.suffix(40))")
+        XCTAssertFalse(app.images["summary-card-\(n)"].exists, "the last picture is not drawn yet")
+        for _ in 0..<4 where !second.exists || !second.isHittable { app.swipeUp() }
+        XCTAssertTrue(second.exists && second.label.hasSuffix("2/\(n)"), "the second picture"); shot("long-card-2")
+        app.buttons["summary-card-share"].tap()
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 30), "the system share sheet"); shot("long-card-share")
+        assertNoAlerts("while sharing")
+    }
+
     // MARK: Name and keyword alerts (#53) and find in the live transcript (#54)
 
     /// Settings › Name and keyword alerts: the name field, a keyword added from the field (typed with the Return key) shows as a row

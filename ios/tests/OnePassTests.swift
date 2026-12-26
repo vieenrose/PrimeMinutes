@@ -56,6 +56,8 @@ final class FakeOnePass: OnePassLlm {
         guard let d = FileManager.default.contents(atPath: golden + "/self_note_vectors.json"), let vs = (try? JSONDecoder().decode(V.self, from: d))?.cases, !vs.isEmpty
         else { return check(false, "self_note_vectors.json") }
         for v in vs { let o = SelfNotes.strip(v.in); check(o == v.out, "self notes, \(v.name): \(o.suffix(200).debugDescription)") }
+        check(SelfNotes.strip("甲\n(註:\u{0301}不推測)") == "甲", "a combining mark after the colon")
+        check(SelfNotes.strip("\u{1C}\n# 計畫：甲\n乙\n# 計畫：甲") == "\u{1C}\n# 計畫：甲\n乙", "the first line is found past a control character")
         // Gate A calls partProse directly: it stays the reference's, notes included.
         check(PostProcV2.partProse("# 計畫：甲\n\n## 甲\n內容。\n\n（註：不推測。）", maxTopics: 6, join: "；").prose == "## 甲\n內容。\n\n（註：不推測。）", "partProse itself keeps the notes")
         // Where they came from: the restart guard keeps notes of the first pass; a meta cut keeps a second plan line.
@@ -80,6 +82,17 @@ final class FakeOnePass: OnePassLlm {
             if name == "prime6-v2-rc2" { check(lane.replies[0].raw.hasSuffix("（註：不推測。）\n\n# 計畫：甲（0:00–0:10）"), "the raw reply has both: \(lane.replies[0].raw.debugDescription)") }
             check(shown.count == 1 && !shown[0].contains("註：") && !shown[0].contains("計畫") && shown[0].contains("內容 [0:00]。"), "\(name): shown part \(shown)")
             check(!r.minutes.contains("註：") && !r.minutes.contains("計畫") && r.minutes.contains("內容 [0:00]。"), "\(name): minutes \(r.minutes.debugDescription)")
+        }
+        // A card with another end-of-turn mark: the stored minutes are cut at it too, so its note goes.
+        for name in ["prime6-v2-rc2", "prime6-3.5gb-v6"] {
+            let path = ProcessInfo.processInfo.environment["VOX_MODEL_CARDS"]! + "/\(name).json"
+            let json = try! String(contentsOfFile: path, encoding: .utf8).replacingOccurrences(of: "<turn|>", with: "<end_of_turn>")
+            let c = try! ModelCard.parse(Data(json.utf8)), llm = FakeOnePass()
+            llm.reply = { _ in "# 計畫：甲（0:00–0:10）\n\n## 甲\n內容 [0:00]。\n\n（註：不推測。）<end_of_turn>" }
+            let lane = OnePassLane(llm: llm, card: c)
+            try! lane.start(); try! lane.offer(line)
+            let m = try! lane.finish().minutes
+            check(c.template.end == "<end_of_turn>" && m.hasSuffix("內容 [0:00]。"), "\(name): minutes with another end mark \(m.debugDescription)")
         }
     }
     static func check(_ c: Bool, _ what: String) { if !c { fails += 1; print("FAIL \(what)") } }
@@ -148,7 +161,7 @@ final class FakeOnePass: OnePassLlm {
 
         // Post-processing (Android OnePass)
         let raw = "# 計畫：甲（0:00–1:00）；乙（1:00–2:00）\n\n## 甲\n\n- 第一句 [0:01]。\n\n## 乙\n\n第二句 [1:59]。"
-        let cp = OnePassLane.cleanPart(raw, known: ["0:01", "1:00", "2:00"], card: op)
+        let cp = OnePassLane.cleanPart(raw, known: ["0:01", "1:00", "2:00"], card: op, turnEnd: "<turn|>")
         check(cp.plan == "# 計畫：甲（0:00–1:00）；乙（1:00–2:00）" && !cp.minutes.contains("計畫"), "plan split out")
         check(cp.minutes.contains("[2:00]") && !cp.minutes.contains("[1:59]"), "timestamps snapped to line times")
         check(cp.minutes.contains("## 甲\n\n第一句"), "list marker stripped")
@@ -158,7 +171,7 @@ final class FakeOnePass: OnePassLlm {
         check(g.1 && g.0 == "續寫一句 [1:00]。", "meta guard keeps up to the line before: \(g.0.debugDescription)")
         check(OnePassLane.metaGuard("（備註）", op.metaGuard) == ("", true) && OnePassLane.metaGuard("正常 [1:00]。", op.metaGuard) == ("正常 [1:00]。", false), "meta guard edges")
         check(OnePassLane.dropDividers("a\n---\n") == "a", "dividers dropped")
-        let m = OnePassLane.compose([(raw, [L(1, "S1", "a"), L(60, "S2", "b"), L(120, "S1", "c")]), ("## 丙\n\n第三句 [3:00]。", [L(180, "S1", "d")])], card: op)
+        let m = OnePassLane.compose([(raw, [L(1, "S1", "a"), L(60, "S2", "b"), L(120, "S1", "c")]), ("## 丙\n\n第三句 [3:00]。", [L(180, "S1", "d")])], card: op, turnEnd: "<turn|>")
         check(m.hasPrefix("## 甲") && m.hasSuffix("## 丙\n\n第三句 [3:00]。") && m.contains("[2:00]。\n\n## 丙"), "parts joined with a blank line: \(m.debugDescription)")
         typealias S = OnePassLane.Section
         let topics = (0..<8).map { S(title: "T\($0)", body: String(repeating: "字", count: [9, 3, 4, 8, 7, 2, 2, 9][$0]) + " [0:0\($0)]") }

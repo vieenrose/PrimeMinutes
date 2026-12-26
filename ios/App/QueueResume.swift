@@ -233,6 +233,12 @@ enum StopWait {
     }
 }
 
+/// How far a run is, in the status line. Once a stop is asked for, the line says so until the run has ended: a transfer or
+/// a reading takes a moment to hear of it, and its reports used to put the progress back.
+enum RunProgress {
+    static func tell(_ text: String, stopping: Bool, show: (String) -> Void) { if !stopping { show(text) } }
+}
+
 /// One transfer per model, whoever asks for it: a second caller joins the one under way, since two would write the same
 /// partial file. Each caller waits for itself: cancelled, it returns at once and hears no more of the transfer.
 @MainActor final class SharedDownloads {

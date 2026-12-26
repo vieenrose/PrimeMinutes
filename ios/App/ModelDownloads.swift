@@ -108,7 +108,7 @@ import Network
     private func failed(_ text: String, _ e: Error, resolved: (@MainActor () -> Bool)? = nil, retry: @escaping @MainActor () -> Void) {
         guard !(e is CancellationError), (e as? URLError)?.code != .cancelled else { return }
         let text = L(text, (e as? ModelStoreError)?.description ?? e.localizedDescription)
-        screen.status = text
+        screen.progress(text)   // a stopping run keeps saying so; the Retry row tells the error
         failureResolved = resolved
         failure = (text, { [weak self] in self?.failure = nil; self?.cancelledThisRun = false; retry() })
     }
@@ -269,7 +269,7 @@ import Network
     private func askProgress(_ got: Int64, of total: Int64) {
         guard let task = askTask, !task.isCancelled else { return }   // a late or cancelled hop is dropped
         let s = L("download_ask_p", SizeFormat.bytes(got), SizeFormat.bytes(total))
-        askStatus = s; screen.status = s
+        askStatus = s; screen.progress(s)
     }
     private func askEnded() {
         if screen.status == askStatus { screen.status = "" }
@@ -304,12 +304,12 @@ import Network
         }
     }
     /// Run downloads (a recording, an import, the notes model) say "Paused" in the status line while they wait.
-    func pausedStatus(_ on: Bool) { if on { screen.status = L("download_paused") } }
+    func pausedStatus(_ on: Bool) { if on { screen.progress(L("download_paused")) } }
 
     /// The notes model, for the run that needs it now. Like `downloadSpeech`, it goes on after a Stop or an expired window.
     func fetchForRun(_ m: ReaderModel) async throws {
         try await fetch(m, "reader", keep: true, onPause: { self.pausedStatus($0) }) { d, t in
-            self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t))
+            self.screen.progress(L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)))
         }
     }
 
@@ -321,7 +321,7 @@ import Network
         do {
             for (m, name) in [(ReaderModel.speech, "speech"), (Prefs.asrTarget, "recognizer")] {
                 try await fetch(m, name, keep: true, onPause: { self.pausedStatus($0) }) { d, t in
-                    self.screen.status = L("download_speech", SizeFormat.bytes(d), SizeFormat.bytes(t))
+                    self.screen.progress(L("download_speech", SizeFormat.bytes(d), SizeFormat.bytes(t)))
                 }
             }
             return true
@@ -343,7 +343,7 @@ import Network
         screen.status = L("download_reader")
         Task.detached {
             do {
-                try await self.fetch(Prefs.readerTarget, "reader", onPause: { self.pausedStatus($0) }) { d, t in self.screen.status = L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t)) }
+                try await self.fetch(Prefs.readerTarget, "reader", onPause: { self.pausedStatus($0) }) { d, t in self.screen.progress(L("download_reader_p", SizeFormat.bytes(d), SizeFormat.bytes(t))) }
                 await MainActor.run { self.screen.status = L("reader_ready") }
             } catch { await MainActor.run { self.failed("download_failed", error) { self.downloadReader() } } }
         }

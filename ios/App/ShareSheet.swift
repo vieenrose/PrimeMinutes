@@ -238,9 +238,14 @@ struct MeetingShareSheet: View {
                                                 .openInIBooks, .markupAsPDF, .sharePlay, .collaborationInviteWithLink, .collaborationCopyLink]
             if #available(iOS 17.0, *) { x.append(.addToHomeScreen) }
             v.excludedActivityTypes = x
+        } else if files.contains(where: { $0.pathExtension == "png" }) {
+            v.excludedActivityTypes = [.saveToCameraRoll, .assignToContact]   // Photos: iOS ends an app that has no usage text for it
         }
         v.completionWithItemsHandler = { _, ok, _, _ in MainActor.assumeIsolated { done(ok) } }
-        v.popoverPresentationController?.sourceView = top.view
+        if let pop = v.popoverPresentationController {   // points at the bottom, where the Share buttons are
+            pop.sourceView = top.view
+            pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - 40, width: 1, height: 1)
+        }
         top.present(v, animated: true)
     }
     private static func mime(_ u: URL) -> String {

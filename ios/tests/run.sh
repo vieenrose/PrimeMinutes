@@ -27,6 +27,8 @@ swiftc -parse-as-library -O $D/../App/People.swift $D/../App/Voice.swift $D/../A
 $O/voice-gen-tests
 swiftc -parse-as-library -O $D/../App/NoteCites.swift $D/../App/ShareCore.swift $D/../App/ShareDocx.swift $D/ShareCoreTests.swift -o $O/share-core-tests
 SHARE_DOCX_OUT=$O/sample.docx $O/share-core-tests
+swiftc -parse-as-library -O $D/../App/SummaryCard.swift $D/../App/SummaryCardPages.swift $D/SummaryCardTests.swift -o $O/summary-card-tests
+$O/summary-card-tests
 swiftc -parse-as-library -O $D/../App/MeetingSearch.swift $D/MeetingSearchTests.swift -o $O/meeting-search-tests
 $O/meeting-search-tests
 swiftc -parse-as-library -O $D/../App/EmbedGate.swift $D/EmbedGateTests.swift -o $O/embed-gate-tests

@@ -209,6 +209,23 @@ import Foundation
         _ = await StopWait.value(stopped: { stop }) { await gate.value; told = Task.isCancelled }
         await until("the waiter is told") { told != nil }
         check(told == true, "the waiter is cancelled by the stop")
+        // Stop: the status line says "stopping" until the run has ended, whatever the transfer still reports.
+        stop = false; x.go = false
+        var line = "", reports = 0
+        let halted = Task { await NotesDownload.run(missing: { true }, stopped: { stop }, fetch: {
+            try await runs.join("s", keep: true, .init(progress: { d, _ in reports += 1; RunProgress.tell("\(d) MB", stopping: stop) { line = $0 } },
+                                                       paused: { _ in reports += 1; RunProgress.tell("paused", stopping: stop) { line = $0 } })) { report in
+                await MainActor.run { all = report }
+                try await transfer()
+            }
+        }) }
+        await until("the transfer reports") { all?.progress(1, 2); return line == "1 MB" }
+        stop = true; line = "stopping"; reports = 0
+        all?.progress(2, 2); all?.paused(true)
+        check(reports == 2 && line == "stopping", "the run is still told, the line stays: \(reports), \(line)")
+        if case .stopped = await halted.value {} else { check(false, "stopped") }
+        check(line == "stopping", "until the end: \(line)")
+        x.go = true
         // A failed download is over: the next run starts another.
         x.fails = true; x.starts = 0
         for _ in 0..<2 { do { try await join("m"); check(false, "the error is lost") } catch {} }
