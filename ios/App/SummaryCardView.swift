@@ -120,7 +120,7 @@ struct SummaryCardSheet: View {
                     SessionFile.clearShareDir()
                     if ok { onDone() }
                 }
-            } catch is CancellationError {
+            } catch where Task.isCancelled || error is CancellationError {   // closing the sheet empties the folder under the write
             } catch { StatusLog.add("share card: \(error.localizedDescription)"); failed = true }
         }
     }
