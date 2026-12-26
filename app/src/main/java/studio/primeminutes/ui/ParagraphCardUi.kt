@@ -96,6 +96,14 @@ internal fun ParagraphMenuBox(paragraph: String, actions: ParagraphActions?, mod
     }
 }
 
+/** What one drawing of [card] gave; its files go when the preview is done with them, unless handed over. */
+internal class StagedCard(private val card: ParagraphCard.Content, private val locale: Locale, val result: Result<List<ParagraphCard.Picture>>, private val handedOver: AtomicBoolean) {
+    fun shows(card: ParagraphCard.Content, locale: Locale) = this.card == card && this.locale == locale
+
+    /** The pictures, to the first who asks: a second tap would empty what the first one is sending. */
+    fun handOver(): List<ParagraphCard.Picture>? = result.getOrNull()?.takeIf { handedOver.compareAndSet(false, true) }
+}
+
 /**
  * The very pictures that will be sent, seen before any other app is: written to files under [root], shown from
  * them, and those files are handed to [onShare]. Closed otherwise, they go.
@@ -104,28 +112,31 @@ internal fun ParagraphMenuBox(paragraph: String, actions: ParagraphActions?, mod
 internal fun ParagraphCardPreview(card: ParagraphCard.Content, locale: Locale, root: File, onShare: (List<ParagraphCard.Picture>) -> Unit, onDismiss: () -> Unit) {
     val appName = stringResource(R.string.app_name)
     val pal = LocalPrimeMinutesPalette.current
-    val handedOver = remember { AtomicBoolean() }
-    val drawn by produceState<Result<List<ParagraphCard.Picture>>?>(null, card, locale) {
+    val staged by produceState<StagedCard?>(null, card, locale) {
         value = null
+        val handedOver = AtomicBoolean()
         val dir = ParagraphCard.stage(root)
         try {
-            value = try {
+            val result = try {
                 Result.success(withContext(Dispatchers.IO) { ParagraphCard.write(dir, card, appName, locale) { ensureActive() } })
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { Log.w("ParagraphCard", "no picture", e); Result.failure(e) }   // an Error is not one of ours to hide
+            value = StagedCard(card, locale, result, handedOver)
             awaitCancellation()
         } finally {
             if (!handedOver.get()) withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
         }
     }
-    val pictures = drawn?.getOrNull()
+    // Until the state above starts over, it still holds the pictures of the card before.
+    val current = staged?.takeIf { it.shows(card, locale) }
+    val pictures = current?.result?.getOrNull()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.card_preview_title)) },
         text = {
             LazyColumn(Modifier.testTag("card-preview"), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                if (drawn == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                if (drawn?.isFailure == true) item { Text(stringResource(R.string.card_failed)) }
+                if (current == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if (current?.result?.isFailure == true) item { Text(stringResource(R.string.card_failed)) }
                 if (pictures != null) {
                     if (pictures.size > 1) item { Text(stringResource(R.string.card_pages, pictures.size), style = MaterialTheme.typography.bodyMedium) }
                     items(pictures, key = { it.file.name }) { CardPicture(it, Modifier.border(1.dp, pal.Hairline)) }
@@ -133,7 +144,7 @@ internal fun ParagraphCardPreview(card: ParagraphCard.Content, locale: Locale, r
             }
         },
         confirmButton = {
-            TextButton(onClick = { pictures?.let { handedOver.set(true); onShare(it) } }, enabled = pictures != null, modifier = Modifier.testTag("card-share")) {
+            TextButton(onClick = { current?.handOver()?.let(onShare) }, enabled = pictures != null, modifier = Modifier.testTag("card-share")) {
                 Text(stringResource(R.string.share_go))
             }
         },

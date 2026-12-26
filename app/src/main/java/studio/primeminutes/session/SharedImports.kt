@@ -1,6 +1,9 @@
 package studio.primeminutes.session
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,8 +31,23 @@ internal class SharedImports(private val context: Context, private val offers: M
         withContext(Dispatchers.IO) { ImportRecovery.markAsked(context, file.copy, file.name) }
     }
 
-    /** The user said no: the copy goes, nothing else. */
-    fun decline(file: SharedImport) = ImportRecovery.discard(context, file.copy)
+    /** The file "import anyway?" is asked about. */
+    var asking by mutableStateOf<SharedImport?>(null)
+        private set
+
+    /** Ask about [file]. A question it takes the place of can no longer be answered: that copy goes. */
+    fun ask(file: SharedImport) {
+        asking?.takeIf { it.copy != file.copy }?.let(::decline)
+        asking = file
+    }
+
+    /** The question about [file] is over. False if it was already, or if another file's took its place. */
+    fun answered(file: SharedImport): Boolean = (asking == file).also { if (it) asking = null }
+
+    /** The user said no: the copy goes, nothing else. Never that of an import that did start. */
+    fun decline(file: SharedImport) {
+        if (ImportRecovery.keptPath(context) != file.copy.absolutePath) ImportRecovery.discard(context, file.copy)
+    }
 
     /**
      * Import [file] with [launch], unless [mayStart] says no once an offer was compared. The offer to finish an

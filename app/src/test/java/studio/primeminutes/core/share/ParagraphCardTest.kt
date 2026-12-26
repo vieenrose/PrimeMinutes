@@ -6,6 +6,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -15,8 +16,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import studio.primeminutes.ui.StagedCard
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Issue #102: what a paragraph's card says, that nothing of a long one is lost, and that old files go. */
 @RunWith(RobolectricTestRunner::class)
@@ -114,6 +117,31 @@ class ParagraphCardTest {
         assertFalse(first.exists())
         assertNotEquals("a receiver must not show the previous card from its cache", first.name, second.name)
         assertTrue(second.name, Regex("card-[0-9a-f]{8}-1\\.png").matches(second.name))
+    }
+
+    /** A quick second tap on Share: sending again would first empty what the open share sheet points at. */
+    @Test fun aCardIsHandedOverOnce() {
+        val card = ParagraphCard.content("Weekly", "Text."); val pictures = write(card)
+        val staged = StagedCard(card, Locale.US, Result.success(pictures), AtomicBoolean())
+        assertEquals(pictures, staged.handOver())
+        assertNull(staged.handOver())
+    }
+
+    @Test fun thePicturesOfTheCardBeforeAreNotShownForTheNext() {
+        val card = ParagraphCard.content("Weekly", "Text.")
+        val staged = StagedCard(card, Locale.US, Result.success(emptyList()), AtomicBoolean())
+        assertTrue(staged.shows(ParagraphCard.content("Weekly", "Text."), Locale.US))
+        assertFalse(staged.shows(card.copy(title = "Renamed"), Locale.US))
+        assertFalse(staged.shows(card, Locale.TAIWAN))
+    }
+
+    @Test fun whatAKilledPreviewLeftGoesAtOnceAndAnOpenOneStays() {
+        val root = File(tmp.root, "card_preview")
+        val left = File(root, "card-" + java.util.UUID.randomUUID()).apply { mkdirs(); File(this, "card-1.png").writeText("x") }
+        val open = write(ParagraphCard.content("Weekly", "Text."), ParagraphCard.stage(root)).single()
+        ParagraphCard.deleteStages(root)
+        assertFalse(left.exists())
+        assertTrue(open.file.exists())
     }
 
     @Test fun aCancelledCardLeavesNoFileAndIsNoFailure() {
