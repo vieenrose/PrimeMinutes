@@ -238,6 +238,8 @@ struct MeetingShareSheet: View {
                                                 .openInIBooks, .markupAsPDF, .sharePlay, .collaborationInviteWithLink, .collaborationCopyLink]
             if #available(iOS 17.0, *) { x.append(.addToHomeScreen) }
             v.excludedActivityTypes = x
+        } else if files.contains(where: { $0.pathExtension == "png" }) {
+            v.excludedActivityTypes = [.saveToCameraRoll, .assignToContact]   // Photos: iOS ends an app that has no usage text for it
         }
         v.completionWithItemsHandler = { _, ok, _, _ in MainActor.assumeIsolated { done(ok) } }
         v.popoverPresentationController?.sourceView = top.view

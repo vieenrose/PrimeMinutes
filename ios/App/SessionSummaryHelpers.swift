@@ -137,11 +137,10 @@ private struct StaticSessionSummaryBody: View {
             if !session.summary.isEmpty && !running { VStack(alignment: .leading, spacing: 10) {
                 // No card, no heading: the prose sits on the page; citations are pills (seek + play). Copy / Edit are in ⋯
                 // and on long press.
-                CiteText(Markdown.render(refs(session.summary), anchors: playerAvailable ? Vox.accent : nil, speakers: names)).font(Vox.fontBody).lineSpacing(6).foregroundStyle(Vox.ink).environment(\.openURL, OpenURLAction { u in
+                SummaryParagraphs(session: session, refs: refs, names: names, citable: playerAvailable, onCopy: onCopySummary, onEdit: onEditSummary)
+                    .environment(\.openURL, OpenURLAction { u in
                     if u.scheme == "vox", let t = Double(u.host ?? "") { onSeekPlay(t); return .handled }
                     return .systemAction })
-                    .contextMenu { CardActionItems(onCopy: onCopySummary, onEdit: onEditSummary) }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text(L("ai_disclaimer")).font(Vox.fontMeta).foregroundStyle(Vox.ink3)
             } }
             if !running, let ag = agent, ag.phase == .failed {
@@ -274,9 +273,12 @@ struct SessionNotesSection: View {
 struct CardActionItems: View {
     let onCopy: () -> Void
     let onEdit: () -> Void
+    /// Set on a summary paragraph: Copy and Edit then say that they are for the whole summary.
+    var onShareCard: (() -> Void)? = nil
     var body: some View {
-        Button { onCopy() } label: { Label(L("copy"), systemImage: "doc.on.doc") }
-        Button { onEdit() } label: { Label(L("cd_edit"), systemImage: "pencil") }
+        if let onShareCard { Button { onShareCard() } label: { Label(L("card_share"), systemImage: "photo") } }
+        Button { onCopy() } label: { Label(L(onShareCard == nil ? "copy" : "cd_copy_summary"), systemImage: "doc.on.doc") }
+        Button { onEdit() } label: { Label(L(onShareCard == nil ? "cd_edit" : "summary_edit"), systemImage: "pencil") }
     }
 }
 

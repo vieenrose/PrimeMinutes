@@ -722,6 +722,9 @@
 "cd_play_from" = "Play from %@";
 "now_playing_jump" = "Now playing";
 "share_go" = "Share…";
+"card_share" = "Share as image";
+"card_check" = "This is exactly what will be shared. Check it for confidential content first.";
+"card_a11y" = "Image preview. %@";
 "cd_speed" = "Playback speed";
 "cd_player_more" = "More player controls";
 "cd_player_less" = "Fewer player controls";
