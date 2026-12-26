@@ -290,15 +290,15 @@ object AskEngine {
     /** The language of the conversation's system prompt: the first question's ([answerLanguage]). */
     @Volatile private var convLang: String? = null
 
-    /** The loaded-model holder: the embedder of the search index must be present. */
+    /** Ask is ready once the phone supports the summarizer (RAM >= 7 GiB) and both the search
+     *  embedding model and the installed summarizer (Prime6 v2 RC2) are present. */
     fun available(context: Context): Boolean =
-        EmbedHost.ready(context) && ModelManager(context).llmReady(askSpec(context))
+        LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) &&
+            EmbedHost.ready(context) && ModelManager(context).llmReady(askSpec(context))
 
-    /** The model Ask runs on ([LlmRegistry.askSpec]): the Gemma meeting agent, or Prime6 behind the `askOnV6` flag. */
-    fun askSpec(context: Context): studio.primeminutes.core.models.LlmSpec {
-        val c = studio.primeminutes.core.config.TranscriptionConfig.Holder.config
-        return LlmRegistry.askSpec(c.llmModelId, studio.primeminutes.core.config.ConfigStore.totalMem(context), c.askOnV6, ModelManager(context)::llmReady)
-    }
+    /** The model Ask runs on: directly the installed summarizer (Prime6 v2 RC2, loaded at its 4k auxCtx). */
+    fun askSpec(context: Context): studio.primeminutes.core.models.LlmSpec =
+        ModelManager(context).readerSpec(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)
 
     fun busy(): Boolean = studio.primeminutes.service.RunRegistry.busy
 
@@ -375,8 +375,10 @@ object AskEngine {
                     var tFirst = 0L
                     var cut = false
                     // Prime6's vocabulary has no `[[` / `]]` tokens: `[` breaks DRY sequences so the [[k]] tags can repeat.
-                    val askSampler = card.ask.sampler ?: card.sampler
-                    s.generateWith(card.ask.answerTokens, "", askSampler.copy(dryBreakers = askSampler.dryBreakers + "[")) { piece ->
+                    // generateWith passes controls=null (minProse=0, ban=emptySet()), so Ask never triggers summary-only
+                    // min-length <eos> bans or `# 計畫：` continuation.
+                    val askSampler = askSamplerFor(card)
+                    s.generateWith(card.ask.answerTokens, "", askSampler) { piece ->
                         if (busy()) { cut = true; s.cancel() }   // a job started: the pipeline wins
                         if (tFirst == 0L) { tFirst = System.nanoTime(); _phase.value = Phase.Answering }
                         sb.append(piece); publish(expandTags(sb.toString(), pool, card.ask.citationPattern), done = false)
@@ -640,10 +642,18 @@ object AskEngine {
         return question.trim() + tail
     }
 
-    /** The card of the model loaded for Ask (else the chosen one). */
-    internal fun card(app: Context? = null) = modelId?.let(LlmRegistry::anyById)?.card ?: app?.let { askSpec(it).card } ?: studio.primeminutes.core.config.TranscriptionConfig.Holder.config.let { c ->
-        LlmRegistry.askSpec(c.llmModelId, 0L, c.askOnV6) { false }.card
+    /** The sampler Ask passes to [MfaSession.generateWith]: the card's Ask sampler (or default sampler)
+     *  with `[` always preserved as a DRY breaker so `[[k]]` citations are never penalized. */
+    internal fun askSamplerFor(card: ModelCard): studio.primeminutes.core.models.SamplerProfile {
+        val base = card.ask.sampler ?: card.sampler
+        return base.copy(dryBreakers = (base.dryBreakers + "[").distinct())
     }
+
+    /** The card of the model loaded for Ask (else the active summarizer). */
+    internal fun card(app: Context? = null) =
+        modelId?.let(LlmRegistry::byId)?.card
+            ?: app?.let { askSpec(it).card }
+            ?: LlmRegistry.runnable(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId) { false }.card
 
     private fun tokenizer(app: Context): SpTokenizer {
         tok?.let { return it }
@@ -651,7 +661,7 @@ object AskEngine {
         return SpTokenizer.load(ModelManager(app).llmTokenizer(spec).path).also { tok = it }
     }
 
-    /** Loads the reader model (CPU, the XNNPACK weight cache the reader built). */
+    /** Loads the summarizer model at `spec.auxCtx` (4096) on CPU, reusing its XNNPACK weight cache. */
     private fun open(app: Context): MfaSession {
         val spec = askSpec(app)
         session?.takeIf { modelId == spec.id }?.let { return it }
@@ -660,7 +670,7 @@ object AskEngine {
         check(mm.llmReady(spec)) { "Ask model not downloaded" }
         val dir = mm.llmDir(spec)
         val t0 = System.nanoTime()
-        // The engine wants the directory of the fused graph (mobile-v1/mfa), the cache sits at the spec root.
+        // The engine wants the directory of the main graph (e.g. v2-rc2/), while the weight cache sits at the spec root.
         val e = MfaEngine.load(
             File(dir, spec.mainFile).parentFile!!.path, ctx = spec.auxCtx, threads = HwInfo.threads(app),
             weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, main = File(dir, spec.mainFile).path, stopIds = spec.template.stopIds,

@@ -25,7 +25,9 @@ class SizeFormatTest {
     }
 
     @Test fun registrySizesReadTheSameEverywhere() {
+        assertEquals("3.7 GB", SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.RC2_ID).totalBytes))
         assertEquals("4.4 GB", SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.PRIME6_ID).totalBytes))
         assertEquals("3.4 GB", SizeFormat.bytes(LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID).totalBytes))
+        assertEquals("164 MB", SizeFormat.bytes(studio.primeminutes.core.embed.EmbedRegistry.byId(studio.primeminutes.core.embed.EmbedRegistry.DEFAULT_ID).totalBytes))
     }
 }

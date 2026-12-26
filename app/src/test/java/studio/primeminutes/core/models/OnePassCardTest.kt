@@ -17,7 +17,7 @@ class OnePassCardTest {
         assertEquals("v6", prime6.generation)
         assertEquals(32768, prime6.maxCtx)
         assertEquals(4096, prime6.auxCtx)                 // Ask, bench, probes
-        assertEquals(4096, LlmRegistry.anyById(LlmRegistry.E2B_MOBILE_ID).auxCtx)
+        assertEquals(4096, LlmRegistry.byId(LlmRegistry.RC2_ID).auxCtx)
         assertTrue(prime6.isOnePass)
         val op = assertNotNull(prime6.card.onePass).let { prime6.card.onePass!! }
         assertTrue(op.prompt.contains("{transcript}"))
@@ -191,8 +191,8 @@ class OnePassCardTest {
         assertEquals(" tail", c.onePass!!.tail)
         assertEquals(70, c.onePass!!.minReplyChars(1000))   // 7 % of a short part
         assertEquals(1500, c.onePass!!.minReplyChars(100_000))
-        // A card without a mode is a v4 reader card, read for Ask only; an unknown mode is refused.
-        assertEquals(ModelCard.Mode.READER, ModelCard.parse(text.replace("\"mode\":\"one_pass\",", "")).mode)
+        // A card without a mode or with an unknown mode is refused (v4 reader cards are gone).
+        assertTrue(runCatching { ModelCard.parse(text.replace("\"mode\":\"one_pass\",", "")) }.isFailure)
         assertTrue(runCatching { ModelCard.parse(text.replace("one_pass\",", "notes\",")) }.isFailure)
     }
 

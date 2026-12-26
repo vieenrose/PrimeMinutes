@@ -32,8 +32,6 @@ fun DownloadConsentDialog(
     pending: DownloadPlan.Pending,
     unmetered: Boolean,
     summarize: Boolean = true,
-    /** The model Ask fetches by itself after these, 0 when it fetches none. */
-    askBytes: Long = 0L,
     onNow: () -> Unit,
     onWifiOnly: () -> Unit,
     onLater: () -> Unit,
@@ -49,8 +47,8 @@ fun DownloadConsentDialog(
                 Spacer(Modifier.height(Spacing.sm))
                 if (pending.speechBytes > 0) Text(stringResource(R.string.dl_consent_speech, SizeFormat.bytes(pending.speechBytes)))
                 if (pending.readerBytes > 0) Text(stringResource(R.string.dl_consent_reader, SizeFormat.bytes(pending.readerBytes)))
-                if (askBytes > 0) Text(stringResource(R.string.dl_consent_ask, SizeFormat.bytes(askBytes)))
-                Text(stringResource(R.string.dl_consent_search, SizeFormat.bytes(EmbedRegistry.byId(EmbedRegistry.DEFAULT_ID).totalBytes)),
+                val searchPackBytes = DownloadPlan.searchPackBytes(false, EmbedRegistry.byId(EmbedRegistry.DEFAULT_ID).totalBytes)
+                Text(stringResource(R.string.dl_consent_search, SizeFormat.bytes(searchPackBytes)),
                     style = MaterialTheme.typography.bodySmall, color = pal.Slate400)
                 Spacer(Modifier.height(Spacing.sm))
                 Text(stringResource(if (summarize) R.string.dl_consent_body else R.string.dl_consent_body_speech), style = MaterialTheme.typography.bodySmall, color = pal.Slate400)

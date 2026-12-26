@@ -442,8 +442,6 @@ private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (S
 
 /** The chip label of a listed reader model, null for one Settings does not show. */
 private fun readerModelLabel(id: String): Int? = when (id) {
-    LlmRegistry.E2B_MOBILE_ID -> R.string.reader_model_e2b
-    LlmRegistry.E4B_MOBILE_V2_ID -> R.string.reader_model_e4b
     LlmRegistry.RC2_ID -> R.string.reader_model_rc2
     LlmRegistry.PRIME6_ID -> R.string.reader_model_prime6
     LlmRegistry.PRIME6_2GB_ID -> R.string.reader_model_prime6_2gb
@@ -583,11 +581,8 @@ private fun prettyModelName(name: String): String {
     val i = name.indexOf(".xnnpack_cache")
     if (i > 0) return stringResource(R.string.storage_compile_cache, name.substring(0, i))
     if (name == "nemo") return "X-ASR + Nemotron-3"
-    // A reader model folder: its chip name (行動版 E2B / 行動版 E4B), not the folder.
-    when ((LlmRegistry.ALL + LlmRegistry.ASK_MODELS).firstOrNull { it.dirName == name }?.id) {
-        LlmRegistry.E2B_MOBILE_ID -> return stringResource(R.string.reader_model_e2b)
-        LlmRegistry.E4B_MOBILE_ID -> return stringResource(R.string.reader_model_e4b_v1)
-        LlmRegistry.E4B_MOBILE_V2_ID -> return stringResource(R.string.reader_model_e4b)
+    // A reader model folder: its chip name, not the folder.
+    when (LlmRegistry.ALL.firstOrNull { it.dirName == name }?.id) {
         LlmRegistry.RC2_ID -> return stringResource(R.string.reader_model_rc2)
         LlmRegistry.PRIME6_ID -> return stringResource(R.string.reader_model_prime6)
         LlmRegistry.PRIME6_2GB_ID -> return stringResource(R.string.reader_model_prime6_2gb)

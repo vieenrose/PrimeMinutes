@@ -28,7 +28,6 @@ class DecodingParityCardTest {
             assertTrue(c.sampler.chain)
             assertEquals(RestartGuard.Mode.NONE, c.onePass!!.restartGuard)
         }
-        LlmRegistry.ASK_MODELS.forEach { assertEquals(null, it.card.onePass) }
         assertEquals(RestartGuard.Mode.NONE, LlmRegistry.byId(LlmRegistry.PRIME8_ID).card.onePass?.restartGuard ?: RestartGuard.Mode.NONE)
     }
 

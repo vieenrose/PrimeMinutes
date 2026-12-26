@@ -198,16 +198,30 @@ class ModelManager(context: Context) {
         listOf(XASR_FILE, DIAR_FILE).forEach { File(nemoDir, it).takeIf(File::exists)?.delete() }
     }
 
-    /** Superseded reader models, deleted only once the current one verifies (a failed download
-     *  never leaves the device without a summarizer). */
-    private fun reclaimRetiredLlm() {
-        RETIRED_LLM_DIRS.forEach { File(modelsDir, it).takeIf(File::exists)?.deleteRecursively() }
-        reclaimReplacedLlm()
+    /** Superseded Gemma / legacy reader models, deleted only once RC2 is installed (a failed download
+     *  never leaves the device without a summarizer). Reclaims both the model directories (including
+     *  their internal `weights.xnnpack_cache`) and any sibling `.wcache` files. */
+    fun reclaimRetiredLlm() {
+        if (!llmReady(LlmRegistry.byId(LlmRegistry.RC2_ID))) return
+        RETIRED_LLM_DIRS.forEach { name ->
+            File(modelsDir, name).takeIf(File::exists)?.deleteRecursively()
+            File(modelsDir, "$name.wcache").takeIf(File::exists)?.delete()
+        }
+        reclaimReplacedLlmOnly()
     }
 
-    /** Replaced reader models (E4B mobile-v1), deleted once their successor is installed AND has loaded
-     *  once (its weight cache exists): until then the reader keeps running the old one. */
+    /** Replaced reader models (legacy v6 models) and retired Gemma directories once RC2 is installed. */
     fun reclaimReplacedLlm() {
+        reclaimReplacedLlmOnly()
+        if (llmReady(LlmRegistry.byId(LlmRegistry.RC2_ID))) {
+            RETIRED_LLM_DIRS.forEach { name ->
+                File(modelsDir, name).takeIf(File::exists)?.deleteRecursively()
+                File(modelsDir, "$name.wcache").takeIf(File::exists)?.delete()
+            }
+        }
+    }
+
+    private fun reclaimReplacedLlmOnly() {
         LlmRegistry.reclaimable { llmReady(it) && File(llmDir(it), WEIGHT_CACHE).exists() }.forEach { old ->
             llmDir(old).takeIf(File::exists)?.let { android.util.Log.i("primeminutes-models", "deleting replaced ${old.id}"); it.deleteRecursively() }
         }
@@ -215,6 +229,12 @@ class ModelManager(context: Context) {
 
     /** The reader model to run for the saved choice [id] (see [LlmRegistry.runnable]). */
     fun readerSpec(id: String): LlmSpec = LlmRegistry.runnable(id, ::llmReady)
+
+    /** Bytes still to fetch for the optional Search & Ask pack: ONLY the EmbedHost model (0 extra LLM bytes). */
+    fun searchPackDownloadBytes(): Long {
+        val spec = EmbedRegistry.byId(EmbedRegistry.DEFAULT_ID)
+        return DownloadPlan.searchPackBytes(embedReady(spec), spec.totalBytes)
+    }
 
     /** Bytes [spec] still has to download: its files not yet in its folder and not lent by an installed model. */
     fun llmDownloadBytes(spec: LlmSpec): Long {
@@ -224,7 +244,7 @@ class ModelManager(context: Context) {
         val marked = read(REVISION_MARKER) == spec.revision || read(FETCHING_MARKER) == spec.revision
         return spec.files.entries.sumOf { (rel, meta) ->
             val have = marked && File(llmDir(spec), rel).length() == meta.first
-            if (have || reuseSource(spec, rel, LlmRegistry.ALL + LlmRegistry.ASK_MODELS, ::llmDir) { llmReady(it) } != null) 0L else meta.first
+            if (have || reuseSource(spec, rel, LlmRegistry.ALL, ::llmDir) { llmReady(it) } != null) 0L else meta.first
         }
     }
 
@@ -350,7 +370,7 @@ class ModelManager(context: Context) {
         val n = name.lowercase()
         return when {
             n == NEMO_DIR -> ModelKind.ASR
-            (LlmRegistry.ALL + LlmRegistry.ASK_MODELS).any { it.dirName == n } -> ModelKind.LLM
+            LlmRegistry.ALL.any { it.dirName == n } || n in RETIRED_LLM_DIRS -> ModelKind.LLM
             EmbedRegistry.ALL.any { it.dirName == n } -> ModelKind.EMBED
             // MOSS-TD is an ASR model that happens to ship as a .gguf — classify it before the
             // generic gguf→LLM rule below, or Settings lists it as a summary model.
@@ -393,10 +413,10 @@ class ModelManager(context: Context) {
         if (wanted.isNotEmpty()) File(dir, WEIGHT_CACHE).delete()
         provisionFiles(
             wanted.mapValues { it.value.first }, planned,
-            // The same file in another installed model (mobile-v2 E4B shares mobile-v1's embedders and
+            // The same file in another installed model (e.g. legacy Prime6 shares RC2's embedders and
             // tokenizer, byte for byte): copied, checked, and not downloaded again.
             reuse = { rel ->
-                val local = reuseSource(spec, rel, LlmRegistry.ALL + LlmRegistry.ASK_MODELS, ::llmDir) { llmReady(it) }
+                val local = reuseSource(spec, rel, LlmRegistry.ALL, ::llmDir) { llmReady(it) }
                 local != null && copyVerified(local, File(dir, rel), spec.files.getValue(rel).second)
             },
             fetch = { rel, report -> download("${spec.revision}/$rel", File(dir, rel), spec.files.getValue(rel).second, report) },
@@ -698,11 +718,18 @@ class ModelManager(context: Context) {
             "minicpm5-cursor-gguf", "granite-verifier-gguf",
         )
 
-        /** Earlier meeting-agent versions (v3 root GGUF, v5), replaced by v11; reclaimed after v11 verifies. */
-        private val RETIRED_LLM_DIRS = listOf("gemma4-meeting-agent-gguf", "gemma4-meeting-agent", "gemma4-meeting-agent-v5-gguf", "gemma4-meeting-agent-v11-gguf",
-            // E4B mobile-v1, replaced by mobile-v2. E2B mobile-v1 and E4B mobile-v2 are Ask's models (LlmRegistry.ASK_MODELS):
-            // kept (owner decision 2026-12-06: Ask keeps Gemma until Prime8).
-            "gemma4-meeting-agent-e4b-mobile")
+        /** Retired Gemma meeting-agent directories (including E2B mobile-v1, E4B mobile-v1 and E4B mobile-v2 / Prime4):
+         *  deleted once Prime6 v2 RC2 is installed (Ask now runs directly on RC2, freeing 2.2–5.5 GB on upgrade). */
+        internal val RETIRED_LLM_DIRS = listOf(
+            "gemma4-meeting-agent-gguf",
+            "gemma4-meeting-agent",
+            "gemma4-meeting-agent-v5-gguf",
+            "gemma4-meeting-agent-v11-gguf",
+            "gemma4-meeting-agent-e2b-mobile-v1",
+            "gemma4-meeting-agent-e4b-mobile",
+            "gemma4-meeting-agent-e4b-mobile-v1",
+            "gemma4-meeting-agent-e4b-mobile-v2",
+        )
 
         /** Retired by the nemo switch; reclaimed only after the new models verify. */
         private val LITERT_RETIRED = setOf(
