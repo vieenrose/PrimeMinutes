@@ -270,7 +270,7 @@ final class OnePassLane: LineReader {
             events(.streamUpdate(part: k, settledBlocks: finalSnap.settledBlocks, activeTail: finalSnap.activeTail, decodedChars: finalDecodedChars))
         }
         let cleanedPart = postProcessPart(op.postProc == .v2NoCap
-            ? PostProcV2.partProse(raw.components(separatedBy: card.template.end)[0], maxTopics: op.maxTopics, join: op.mergeJoin).prose
+            ? PostProcV2.partProse(SelfNotes.strip(raw.components(separatedBy: card.template.end)[0]), maxTopics: op.maxTopics, join: op.mergeJoin).prose
             : Self.cleanPart(raw, known: partLines.map { ReaderProtocol.formatTs($0.startS) }, card: op, turnEnd: card.template.end).minutes)
         events(.partReady(part: k, totalPartsEst: totalParts, cleanMarkdown: cleanedPart))
         events(.turnDone(window: k, reply: raw, kept: 0, ms: Int((clock() - t0) / 1_000_000)))
@@ -398,7 +398,7 @@ final class OnePassLane: LineReader {
     /// then joined in order with a blank line (`v5_budget_merge merge`).
     static func compose(_ parts: [(raw: String, lines: [Line])], card op: OnePassCard, turnEnd: String = "<turn|>") -> String {
         if op.postProc == .v2NoCap {   // the Option C chain: merge6 per part, then merge_meeting without a ceiling
-            let proses = parts.map { PostProcV2.partProse($0.raw.components(separatedBy: turnEnd)[0], maxTopics: op.maxTopics, join: op.mergeJoin).prose }
+            let proses = parts.map { PostProcV2.partProse(SelfNotes.strip($0.raw.components(separatedBy: turnEnd)[0]), maxTopics: op.maxTopics, join: op.mergeJoin).prose }
                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             return PostProcV2.mergeMeeting(proses).trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -410,7 +410,7 @@ final class OnePassLane: LineReader {
     /// A part's reply made into minutes: cut at end-of-turn, plan line removed, timestamps checked against the part's
     /// line times (`ReaderProtocol.repairTimestamps`), merge6, list markers out.
     static func cleanPart(_ raw: String, known: [String], card op: OnePassCard, turnEnd: String = "<turn|>") -> (plan: String?, minutes: String) {
-        let (plan, body) = splitPlan(raw.components(separatedBy: turnEnd)[0].trimmingCharacters(in: .whitespacesAndNewlines))
+        let (plan, body) = splitPlan(SelfNotes.strip(raw.components(separatedBy: turnEnd)[0]).trimmingCharacters(in: .whitespacesAndNewlines))
         var t = ReaderProtocol.repairTimestamps(body, known: known)
             .replacingOccurrences(of: #"[ \t]+([。，、；：！？.,;:!?])"#, with: "$1", options: .regularExpression)
         t = merge(t, maxTopics: op.maxTopics, join: op.mergeJoin)
