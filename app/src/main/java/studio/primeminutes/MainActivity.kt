@@ -733,6 +733,8 @@ private fun TranscribeScreen(
     }
     // Speaker-boundary editor: the seam (index of the line that starts the new speaker) or the line to split.
     var boundarySeam by remember { mutableStateOf<Int?>(null) }
+    // "Find and replace" is open, starting from this text (null: closed).
+    var replaceFrom by remember(s.sessionGen) { mutableStateOf<String?>(null) }
     var splitLineAt by remember { mutableStateOf<Int?>(null) }
     // DEV (debug builds only): `am start … --es vox_query "…" --es vox_ask "…"` pre-fills the Studio
     // search or opens Ask with a question, so screenshots and device checks need no CJK typing;
@@ -1578,14 +1580,22 @@ private fun TranscribeScreen(
     val overviewScroll = remember(s.sessionGen) { androidx.compose.foundation.ScrollState(0) }
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = if (sessTab == 0) 0 else 1) { 2 }
     val headerCount = 0   // tabs (portrait) and the left pane (landscape) own the overview now
-    // Matches for find-in-transcript; recompute when the query or transcript length changes.
-    val searchMatches = remember(s.searchQuery, utterances.size, semanticTargets) {
+    // Matches for find-in-transcript; recompute when the query or the transcript changes.
+    val searchMatches = remember(s.searchQuery, utterances, semanticTargets) {
         if (s.searchQuery.isBlank()) emptyList()
         else {
             val lex = utterances.indices.filter { utterances[it].text.contains(s.searchQuery, ignoreCase = true) }
             if (semanticTargets.isEmpty()) lex
             else (lex + semanticTargets.filter { it in utterances.indices }).distinct().sorted()
         }
+    }
+    // A run rewrites the texts, so a replacement made now would be lost (like every line edit).
+    val canReplace = utterances.isNotEmpty() && !s.running && !s.isRecording
+    // DEV: `--es vox_replace "佩"` (with vox_open) opens "Find and replace" on that text; `--es vox_replace_with "…"` fills the other field.
+    var devReplaceAsked by remember { mutableStateOf(false) }
+    if (devExtras?.getString("vox_replace") != null && !devReplaceAsked) LaunchedEffect(s.utterances.size) {
+        if (s.utterances.isEmpty()) return@LaunchedEffect
+        delay(1_500); devReplaceAsked = true; sessTab = 2; replaceFrom = devExtras.getString("vox_replace")
     }
     // Dense pass over the open session's index (index.bin next to its session file). Only for a
     // library session with the model present; the index is requested when it is missing.
@@ -1616,7 +1626,7 @@ private fun TranscribeScreen(
         semanticTargets = ps.filter { it.kind == SessionIndex.Kind.CHUNK }.map { it.uttIndex }
     }
     // The results list under the bar: AI notes then lines, the meaning-only ones when ≈ is on.
-    val meetingResults = remember(s.searchQuery, utterances.size, densePassages, s.searchActive) {
+    val meetingResults = remember(s.searchQuery, utterances, densePassages, s.searchActive) {
         if (!s.searchActive) emptyList()
         else studio.primeminutes.core.embed.MeetingSearch.results(s.searchQuery, utterances, emptyList(), densePassages)
     }
@@ -2496,6 +2506,7 @@ private fun TranscribeScreen(
                 scrollBehavior = sessionBarScroll,
                 // Redesign: the title sits in the content header (portrait); ⋯ gains rename, copy/edit summary, delete.
                 showTitle = twoPane,
+                onReplace = if (canReplace) ({ replaceFrom = "" }) else null,
                 onRename = if (titleToEdit != null) ({ vm.editTitle(titleToEdit ?: s.title) }) else null,
                 onCopySummary = if (s.summary != null && !s.editingSummary) ({ copySummary() }) else null,
                 onEditSummary = if (s.summary != null && !s.running && !s.editingSummary) ({ sessTab = 0; vm.editSummary(true) }) else null,
@@ -2634,6 +2645,7 @@ private fun TranscribeScreen(
                             onSemantic = { semanticSearch = !semanticSearch }, indexing = semanticIndexing,
                             resultsOpen = resultsOpen && (meetingResults.isNotEmpty() || semanticIndexing), onToggleResults = { resultsOpen = !resultsOpen },
                             onAsk = if (askMeetingAvailable) ({ askMeeting = s.searchQuery.trim() }) else null,
+                            onReplace = if (canReplace) ({ replaceFrom = s.searchQuery.trim() }) else null,
                         )
                         if (s.searchActive && resultsOpen && (meetingResults.isNotEmpty() || semanticIndexing)) studio.primeminutes.ui.MeetingSearchResults(
                             meetingResults, s.searchQuery, speakerName = { speakerLabel(it) }, onPick = { pickResult(it) },
@@ -2702,6 +2714,7 @@ private fun TranscribeScreen(
                             onSemantic = { semanticSearch = !semanticSearch }, indexing = semanticIndexing,
                             resultsOpen = resultsOpen && (meetingResults.isNotEmpty() || semanticIndexing), onToggleResults = { resultsOpen = !resultsOpen },
                             onAsk = if (askMeetingAvailable) ({ askMeeting = s.searchQuery.trim() }) else null,
+                            onReplace = if (canReplace) ({ replaceFrom = s.searchQuery.trim() }) else null,
                         )
                         if (s.searchActive && resultsOpen && (meetingResults.isNotEmpty() || semanticIndexing)) studio.primeminutes.ui.MeetingSearchResults(
                             meetingResults, s.searchQuery, speakerName = { speakerLabel(it) }, onPick = { pickResult(it) },
@@ -2881,6 +2894,16 @@ private fun TranscribeScreen(
     }
     if (s.showPodcastSheet) androidx.compose.runtime.CompositionLocalProvider(studio.primeminutes.ui.LocalScreenScript provides screenScript) {
         PodcastSheet(onDismiss = { vm.showPodcastSheet(false) }, onOpenShow = { subsOpenId = it; subsOpen = true })
+    }
+    replaceFrom?.let { from ->
+        if (!canReplace) { replaceFrom = null; return@let }
+        val sources = remember(s.utterances, s.title, s.summary, s.actionItems) { studio.primeminutes.session.SessionReducer.replaceSources(s) }
+        studio.primeminutes.ui.FindReplaceSheet(
+            initialFind = from, initialReplacement = devExtras?.getString("vox_replace_with") ?: "",
+            sources = sources, utterances = s.utterances, speakerName = speakerLabel, refs = { refs(it, screen = true) ?: it }, script = screenScript,
+            onApply = { ms, to -> replaceFrom = null; vm.replaceAll(sources, ms, to) },
+            onDismiss = { replaceFrom = null },
+        )
     }
     boundarySeam?.let { seamIdx ->
         val us = s.utterances

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -122,6 +123,7 @@ fun SessionTopBar(
     onCopySummary: (() -> Unit)? = null,
     onEditSummary: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    onReplace: (() -> Unit)? = null,
     /** Redesign: the title lives in the content header, the bar keeps back · search · share · ⋯. */
     showTitle: Boolean = true,
     summaryPhase: SummaryPhase = SummaryPhase.IDLE,
@@ -197,7 +199,7 @@ fun SessionTopBar(
                     canReTranscribe, onReTranscribe, canReSummarize, onReSummarize,
                     canResume, onResume,
                     canExport, onSettings, onAskMeeting, onShare,
-                    onRename, onCopySummary, onEditSummary, onDelete,
+                    onRename, onCopySummary, onEditSummary, onDelete, onReplace,
                     adjustingSpeakers, onAdjustSpeakers,
                 )
             },
@@ -309,6 +311,7 @@ private fun OverflowMenu(
     onCopySummary: (() -> Unit)? = null,
     onEditSummary: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    onReplace: (() -> Unit)? = null,
     adjustingSpeakers: Boolean = false,
     onAdjustSpeakers: (() -> Unit)? = null,
 ) {
@@ -327,7 +330,9 @@ private fun OverflowMenu(
                 text = { Text(stringResource(R.string.cd_copy_summary)) }, onClick = pick(onCopySummary))
             if (onEditSummary != null) DropdownMenuItem(leadingIcon = { Icon(Icons.Filled.Edit, null, Modifier.size(18.dp)) },
                 text = { Text(stringResource(R.string.cd_edit_summary)) }, onClick = pick(onEditSummary))
-            if (onRename != null || onCopySummary != null || onEditSummary != null) HorizontalDivider()
+            if (onReplace != null) DropdownMenuItem(leadingIcon = { Icon(Icons.Filled.FindReplace, null, Modifier.size(18.dp)) },
+                text = { Text(stringResource(R.string.replace_title)) }, onClick = pick(onReplace), modifier = Modifier.testTag("menu-find-replace"))
+            if (onRename != null || onCopySummary != null || onEditSummary != null || onReplace != null) HorizontalDivider()
             // --- re-run ---
             if (canResume) DropdownMenuItem(leadingIcon = { Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)) },
                 text = { Text(stringResource(R.string.action_resume)) }, onClick = pick(onResume))

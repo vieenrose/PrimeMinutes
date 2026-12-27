@@ -88,6 +88,8 @@ sealed interface SessionEffect {
         val after: List<TranscriptEvent.Utterance>,
         val nameOnly: Boolean = false,
     ) : SessionEffect
+    /** [message] ("12 replaced") with Undo of [step]. Kept and [lines] changed → the summary is stale, as after a line edit. */
+    data class OfferReplaceUndo(val message: String, val gen: Int, val step: TranscriptEdit, val lines: Boolean) : SessionEffect
     /** A failed run's error with Retry (same source) while still on session [gen]. */
     data class OfferRetry(val message: String, val source: Uri, val gen: Int) : SessionEffect
     /** The service finished an export: share chooser or "saved as" feedback. */

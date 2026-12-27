@@ -959,4 +959,27 @@
     <string name="card_pages">Long paragraph: shared as %1$d images</string>
     <string name="card_failed">Couldn\'t create the image</string>
     <string name="card_ai_notice">AI summary — may contain errors</string>
+    <!-- Find and replace in one meeting -->
+    <string name="replace_title">Find and replace</string>
+    <string name="replace_find">Find</string>
+    <string name="replace_with">Replace with</string>
+    <string name="replace_intro">Every match is listed here before anything changes.</string>
+    <string name="replace_select_none">Select none</string>
+    <string name="replace_inside_words">Also inside longer words (%1$d)</string>
+    <string name="replace_empty_note">Nothing to put instead: the selected text will be deleted.</string>
+    <string name="replace_kept_blank">Nothing would be left, so this one stays.</string>
+    <string name="replace_group_title">Title</string>
+    <string name="replace_apply_none">Replace</string>
+    <plurals name="replace_matches">
+        <item quantity="one">%1$d match · %2$d selected</item>
+        <item quantity="other">%1$d matches · %2$d selected</item>
+    </plurals>
+    <plurals name="replace_apply">
+        <item quantity="one">Replace %1$d match</item>
+        <item quantity="other">Replace %1$d matches</item>
+    </plurals>
+    <plurals name="replace_done">
+        <item quantity="one">%1$d replaced</item>
+        <item quantity="other">%1$d replaced</item>
+    </plurals>
 </resources>
