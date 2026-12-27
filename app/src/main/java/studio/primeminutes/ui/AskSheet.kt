@@ -33,7 +33,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -48,6 +50,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import android.content.ClipData
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -86,6 +92,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.launch
 import studio.primeminutes.core.library.SessionLibrary
+import studio.primeminutes.core.share.ShareKit
 import studio.primeminutes.core.reader.ReaderProtocol
 import studio.primeminutes.ui.theme.LocalPrimeMinutesPalette
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -105,6 +112,24 @@ private val OPEN_TAG_RE = Regex("""\[\[[^\]\n]*$""")
 private val BOGUS_TAG_RE = Regex("""\[\[[^@\]\n]*]]""")
 /** Markdown bullets (`* `, `- `) the reader sometimes writes; the answer is plain text. */
 private val BULLET_RE = Regex("""(?m)^[ \t]*[*-][ \t]+""")
+
+/** Selectable AI-written text: whatever part of it is copied ends with [notice]. */
+@Composable
+internal fun AiSelection(notice: String, content: @Composable () -> Unit) {
+    val system = LocalClipboard.current
+    val clipboard = remember(system, notice) {
+        object : Clipboard by system {
+            override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                val text = clipEntry?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+                system.setClipEntry(
+                    if (text.isNullOrEmpty()) clipEntry
+                    else ClipEntry(ClipData.newPlainText("Prime Minutes answer", ShareKit.withNotice(text.toString(), notice))),
+                )
+            }
+        }
+    }
+    CompositionLocalProvider(LocalClipboard provides clipboard) { SelectionContainer(content = content) }
+}
 
 /**
  * Ask (RAG, experimental): one conversation over the whole library. Opens with [question]
@@ -291,7 +316,7 @@ fun AskSheet(
                     val jumps = cited.map { x ->
                         CustomAccessibilityAction(stringResource(R.string.ask_source_cd, x.sec / 60, x.sec % 60)) { onOpenAt(x.entry, x.at); true }
                     }
-                    if (t.answer.isNotBlank()) androidx.compose.foundation.text.selection.SelectionContainer {
+                    if (t.answer.isNotBlank()) AiSelection(stringResource(R.string.ask_ai_notice)) {
                         Text(
                             answerText(gen(answer), t.pool, cited, pal.Sky, onOpenAt,
                                 speakerN = { n -> resources.getString(R.string.speaker_n, n) }),

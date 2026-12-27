@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Config(sdk = [34])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ParagraphCardTest {
+    private companion object { const val NOTICE = "AI 摘要，可能有誤" }
     @get:Rule val tmp = TemporaryFolder()
 
     @Test fun theTimesLeaveTheTextAndAreListedOnce() {
@@ -45,7 +46,7 @@ class ParagraphCardTest {
     /** Every picture of a card. Each must be let go before the next: one in memory, however many there are. */
     private fun drawn(card: ParagraphCard.Content): List<Drawn> {
         val out = ArrayList<Drawn>(); var before: Bitmap? = null
-        ParagraphCard.draw(card, "Prime Minutes", Locale.TAIWAN) { b, text ->
+        ParagraphCard.draw(card, "Prime Minutes", Locale.TAIWAN, NOTICE) { b, text ->
             assertTrue("the picture before is still in memory", before?.isRecycled != false)
             before = b
             out += Drawn(b.width, b.height, b.getPixel(0, 0), text)
@@ -59,13 +60,14 @@ class ParagraphCardTest {
         val b = drawn(ParagraphCard.content("週會", "預算通過，五月上線。".repeat(20) + "[1:48]")).single()
         assertEquals(ParagraphCard.WIDTH, b.width)
         assertEquals("a light background in any theme", android.graphics.Color.WHITE, b.corner)
-        assertTrue(b.text, b.text.startsWith("週會\n預算通過") && b.text.endsWith("\n1:48\nPrime Minutes"))
+        assertTrue(b.text, b.text.startsWith("週會\n預算通過") && b.text.endsWith("\n1:48\nPrime Minutes\n$NOTICE"))
     }
 
     @Test fun aVeryLongParagraphIsDrawnOnePictureAtATimeAndLosesNothing() {
         val lines = (1..600).map { "• 第 $it 項：預算通過，五月上線。" }
         val b = drawn(ParagraphCard.Content("週會", lines.joinToString("\n"), emptyList()))
         assertTrue("${b.size} pictures", b.size > 10)
+        assertTrue("each can be sent on alone", b.all { it.text.endsWith("\n$NOTICE") })
         assertEquals(lines, b.flatMap { it.text.lines() }.filter { it.startsWith("• ") })
     }
 
@@ -100,7 +102,7 @@ class ParagraphCardTest {
     }
 
     private fun write(card: ParagraphCard.Content, dir: File = ParagraphCard.stage(tmp.root), before: () -> Unit = {}) =
-        ParagraphCard.write(dir, card, "Prime Minutes", Locale.US, before)
+        ParagraphCard.write(dir, card, "Prime Minutes", Locale.US, NOTICE, before)
 
     @Test fun whatIsPreviewedIsWhatIsSent() {
         val dir = File(tmp.root, "share_out")

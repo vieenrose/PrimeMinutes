@@ -1845,7 +1845,7 @@ private fun TranscribeScreen(
     fun copySummary() {
         val sm = s.summary ?: return
         val cm = context.getSystemService(android.content.ClipboardManager::class.java)
-        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Prime Minutes summary", refs(sm)))
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Prime Minutes summary", studio.primeminutes.core.share.ShareKit.withNotice(refs(sm) ?: sm, resources.getString(R.string.summary_ai_caution))))
         copySummaryHaptic.confirm()
         scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.summary_copied)) }
     }
@@ -1863,7 +1863,7 @@ private fun TranscribeScreen(
     val paragraphActions = studio.primeminutes.ui.ParagraphActions(
         onCopy = { p ->
             context.getSystemService(android.content.ClipboardManager::class.java)
-                ?.setPrimaryClip(android.content.ClipData.newPlainText("Prime Minutes summary", studio.primeminutes.core.share.ParagraphCard.clean(p)))
+                ?.setPrimaryClip(android.content.ClipData.newPlainText("Prime Minutes summary", studio.primeminutes.core.share.ShareKit.withNotice(studio.primeminutes.core.share.ParagraphCard.clean(p), resources.getString(R.string.card_ai_notice))))
             copySummaryHaptic.confirm()
             scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.paragraph_copied)) }
         },
@@ -2034,10 +2034,11 @@ private fun TranscribeScreen(
         val sumH = resources.getString(R.string.export_heading_summary)
         val txH = resources.getString(R.string.export_heading_transcript)
         val back = resources.getString(R.string.share_pdf_back)
+        val notice = resources.getString(R.string.summary_ai_caution)
         if (open) {
             utts = s.utterances; label = speakerLabel
             doc = studio.primeminutes.core.export.PdfExport.Doc(utts, label, refs(s.title) ?: shareTitle(e), emptyList(), refs(s.summary), sumH, txH,
-                exportActions(), back, loc)
+                exportActions(), back, loc, notice)
         } else {
             val c = withContext(Dispatchers.IO) { PrimeMinutesSession.peek(e.sessionFile)?.let { SessionLibrary.Content.of(it) } } ?: return null
             utts = c.utterances
@@ -2055,7 +2056,7 @@ private fun TranscribeScreen(
                 ?: c.notes?.let { studio.primeminutes.core.llm.MeetingNotes.parse(it) }?.actions?.takeIf { it.isNotEmpty() }
                     ?.let { l -> studio.primeminutes.core.export.ExportNotes.actions(actH, l.joinToString("\n") { "- $it" }) { r(it) ?: it } }
             doc = studio.primeminutes.core.export.PdfExport.Doc(utts, label, r(c.title ?: e.title) ?: shareTitle(e), emptyList(), r(c.summary), sumH, txH,
-                acts, back, loc)
+                acts, back, loc, notice)
         }
         val start = SessionLibrary.meetingStart(e) ?: e.createdAt
         val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.LONG, java.text.DateFormat.SHORT, loc).format(java.util.Date(start))

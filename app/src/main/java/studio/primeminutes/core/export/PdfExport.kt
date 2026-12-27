@@ -19,7 +19,8 @@ import java.util.Locale
  * the system Noto CJK glyphs travel inside the file. A4 at 72 dpi, line-by-line pagination, a page
  * number in every footer.
  *
- * Layout: a title block (title, then the meta lines: date · duration, speakers), the summary, the
+ * Layout: a title block (title, then the meta lines: date · duration, speakers), the summary (under
+ * its heading, one grey line says that AI wrote it and that it may be wrong), the
  * action items (no AI notes: they stay in the .pmin), then the transcript as speaker turns (grey clock gutter, hanging
  * indent). Every cited sentence of the summary / action items is an internal link to the
  * transcript turn its first `[m:ss]` points at (a multi-time cite: each time links to its own turn);
@@ -51,7 +52,14 @@ object PdfExport {
         val backLabel: String = "↑",
         /** The interface language: picks the Han glyph variants (zh-CN and zh-TW draw some characters differently). */
         val locale: Locale = Locale.getDefault(),
-    )
+        /** Said once, under the first heading of what AI wrote (the summary, or the action items alone). */
+        val aiNotice: String? = null,
+    ) {
+        private val notice get() = aiNotice?.trim()?.takeIf { it.isNotEmpty() }
+        val hasSummary get() = !summary.isNullOrBlank()
+        val summaryNotice get() = notice.takeIf { hasSummary }
+        val actionsNotice get() = notice.takeIf { !hasSummary && actions != null }
+    }
 
     fun write(out: OutputStream, d: Doc) {
         val loc = d.locale
@@ -76,20 +84,21 @@ object PdfExport {
         d.meta.filter { it.isNotBlank() }.forEach { pager.block(it, metaPaint); pager.gap(2f) }
         pager.gap(8f); pager.rule(); pager.gap(14f)
 
-        fun heading(h: String) {
-            pager.keep(48f)
-            pager.block(h, headingPaint); pager.gap(7f)
+        fun heading(h: String, notice: String? = null) {
+            pager.keep(if (notice == null) 48f else 80f)   // with the notice (two lines at most) and a line of text
+            pager.block(h, headingPaint); pager.gap(if (notice == null) 7f else 3f)
+            notice?.let { pager.block(it, metaPaint); pager.gap(8f) }
         }
 
         d.summary?.trim()?.takeIf { it.isNotEmpty() }?.let { sm ->
-            heading(d.summaryHeading)
+            heading(d.summaryHeading, d.summaryNotice)
             ExportNotes.paragraphs(sm).flatMap { it.split('\n') }.map { it.trim() }.filter { it.isNotEmpty() }.forEach { p ->
                 pager.para(p, bodyPaint, linkPaint, 0f, 0f, 0f, null, cites = true); pager.gap(7f)
             }
             pager.gap(12f)
         }
         fun section(sec: ExportNotes.Section) {
-            heading(sec.heading)
+            heading(sec.heading, d.actionsNotice)
             val bullet = "•"
             val indent = bodyPaint.measureText(bullet) + 8f
             for (g in sec.groups) {

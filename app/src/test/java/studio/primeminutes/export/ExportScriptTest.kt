@@ -33,7 +33,7 @@ class ExportScriptTest {
     private val names = mapOf(0 to "陳經理", 1 to "劉專員")
     private val doc = PdfExport.Doc(utts, { names.getValue(it) }, "週會紀錄", listOf("說話者：陳經理、劉專員"),
         "會議討論了資料傳送 [0:10]。後續見 [1:30]。", "摘要", "逐字稿",
-        actions = ExportNotes.actions("待辦事項", "- 劉專員寄出報告 [0:10]"), backLabel = "↑ 摘要")
+        actions = ExportNotes.actions("待辦事項", "- 劉專員寄出報告 [0:10]"), backLabel = "↑ 摘要", aiNotice = "AI 摘要，可能有誤，請對照逐字稿確認。")
 
     private fun docXml(d: PdfExport.Doc, zh: String): String {
         val out = ByteArrayOutputStream(); DocxExport.write(out, d, zh)
@@ -56,6 +56,7 @@ class ExportScriptTest {
         assertEquals("Let's ship it.", d.utterances[2].text)   // English unchanged
         assertEquals("刘专员寄出报告", d.actions!!.groups[0].items[0].text)
         assertEquals("说话者：陈经理、刘专员", d.meta[0])
+        assertEquals("AI 摘要，可能有误，请对照逐字稿确认。", d.aiNotice)
         val xml = docXml(d, "zh-CN")
         assertFalse(xml.contains("會議")); assertTrue(xml.contains("会议"))
         // Same links as the unconverted document, and every one lands on a bookmark.
@@ -67,7 +68,7 @@ class ExportScriptTest {
 
     @Test fun traditionalSettingLeavesItAsIs() {
         val d = ExportScript.apply(doc, conv.first::convert, conv.second::convert)
-        assertEquals(doc.title, d.title); assertEquals(doc.summary, d.summary); assertEquals(doc.meta, d.meta)
+        assertEquals(doc.title, d.title); assertEquals(doc.summary, d.summary); assertEquals(doc.meta, d.meta); assertEquals(doc.aiNotice, d.aiNotice)
         assertEquals(doc.utterances.map { it.text }, d.utterances.map { it.text })
         assertEquals("陳經理", d.label(0))
         assertEquals(docXml(doc, "zh-TW"), docXml(d, "zh-TW"))

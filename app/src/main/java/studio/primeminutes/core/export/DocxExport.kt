@@ -7,7 +7,7 @@ import java.util.zip.ZipOutputStream
 /**
  * The meeting as a Word document (the Share sheet's "Word" format): WordprocessingML written by
  * hand into a zip, no library, offline. Same content and order as the PDF ([PdfExport]): title
- * block, summary, action items, transcript. Real styles (Title, Heading1/2, Normal, a "Speaker"
+ * block, summary (with its AI notice), action items, transcript. Real styles (Title, Heading1/2, Normal, a "Speaker"
  * character style, a grey "Timestamp" one); every cite in the summary / action items is a
  * `w:hyperlink w:anchor` to the bookmark on its transcript turn, and a cited turn ends with a
  * "↑ Summary" link back to a bookmark on the paragraph that first cites it. Pure (no Android).
@@ -91,11 +91,13 @@ object DocxExport {
         d.meta.filter { it.isNotBlank() }.forEach { para("Meta", run(it)) }
         d.summary?.trim()?.takeIf { it.isNotEmpty() }?.let { sm ->
             para("Heading1", run(d.summaryHeading))
+            d.summaryNotice?.let { para("Notice", run(it)) }
             ExportNotes.paragraphs(sm).flatMap { it.split('\n') }.map { it.trim() }.filter { it.isNotEmpty() }
                 .forEach { para(null, cited(it)) }
         }
         d.actions?.let { sec ->
             para("Heading1", run(sec.heading))
+            d.actionsNotice?.let { para("Notice", run(it)) }
             for (g in sec.groups) {
                 g.label?.let { para("Heading2", run(it)) }
                 for (i in g.items) para("ListBullet", run("•") + "<w:r><w:tab/></w:r>" + cited(ExportNotes.line(i)))
@@ -144,6 +146,7 @@ object DocxExport {
             """<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:rPr><w:color w:val="1F242E"/></w:rPr></w:style>""" +
             pStyle("Title", "Title", "<w:spacing w:after=\"80\"/>", "<w:b/><w:sz w:val=\"40\"/><w:szCs w:val=\"40\"/>") +
             pStyle("Meta", "Meta", "<w:spacing w:after=\"20\"/>", "<w:color w:val=\"5A6982\"/><w:sz w:val=\"19\"/>") +
+            pStyle("Notice", "Notice", "<w:keepNext/><w:spacing w:after=\"120\"/>", "<w:color w:val=\"5A6982\"/><w:sz w:val=\"19\"/><w:szCs w:val=\"19\"/>") +
             pStyle("Heading1", "heading 1", "<w:keepNext/><w:spacing w:before=\"360\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/>", "<w:b/><w:color w:val=\"1D4E89\"/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/>") +
             pStyle("Heading2", "heading 2", "<w:keepNext/><w:spacing w:before=\"160\" w:after=\"60\"/><w:outlineLvl w:val=\"1\"/>", "<w:b/><w:sz w:val=\"22\"/>") +
             pStyle("ListBullet", "List Bullet", "<w:tabs><w:tab w:val=\"left\" w:pos=\"360\"/></w:tabs><w:ind w:left=\"360\" w:hanging=\"240\"/><w:spacing w:after=\"60\"/>", "") +

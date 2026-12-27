@@ -38,7 +38,7 @@ class PdfExportTest {
             TranscriptEvent.Utterance(index = i, text = "第 $i 句，這是一段逐字稿內容，用來測試換頁。", startSec = i * 10.0, endSec = i * 10.0 + 9, speaker = i % 2)
         }
         val bos = ByteArrayOutputStream()
-        PdfExport.write(bos, PdfExport.Doc(utts, { "S${it + 1}" }, "會議", emptyList(), "涵蓋多個方面 [0:15]。另見 [5:00, 15:30]。", "摘要", "逐字稿", backLabel = "↑ 摘要"))
+        PdfExport.write(bos, PdfExport.Doc(utts, { "S${it + 1}" }, "會議", emptyList(), "涵蓋多個方面 [0:15]。另見 [5:00, 15:30]。", "摘要", "逐字稿", backLabel = "↑ 摘要", aiNotice = "AI 摘要，可能有誤，請對照逐字稿確認。"))
         val s = String(bos.toByteArray(), Charsets.ISO_8859_1)
         // No AI notes in documents. Summary: 2 cited sentences + 3 times; 3 cited turns → 3 back links.
         val links = Regex("""/Subtype /Link""").findAll(s).count()
