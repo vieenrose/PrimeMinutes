@@ -22,6 +22,10 @@ class ShareKitTest {
         assertFalse(ShareKit.attachAudioByDefault(false, 120_000_000))
     }
 
+    @Test fun copiedSummaryTextCarriesTheAiNotice() {
+        assertEquals("摘要。\n\nAI", ShareKit.withNotice("摘要。\n", "AI"))
+    }
+
     @Test fun itemsAndSizes() {
         assertEquals(listOf("pmin"), ShareKit.items(What.SESSION, true, "m4a").map { it.ext })
         assertEquals(listOf("pdf", "m4a"), ShareKit.items(What.PDF, true, "m4a").map { it.ext })

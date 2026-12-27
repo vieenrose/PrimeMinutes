@@ -17,7 +17,7 @@ import java.util.UUID
 
 /**
  * One summary paragraph as a picture to send (issue #102): the meeting title, the paragraph, its times,
- * the app's name, on a light background whatever the app's theme. Drawn on the phone, nothing else is on it.
+ * the app's name and that AI wrote it, on a light background whatever the app's theme. Drawn on the phone, nothing else is on it.
  *
  * A paragraph too long for one readable picture continues on the next one: messaging apps scale a very
  * tall picture down until its text cannot be read, and text must never be cut without a word.
@@ -33,6 +33,7 @@ object ParagraphCard {
     private const val TITLE_LINES = 3
     private const val MARGIN = 72
     private const val GAP = 36
+    private const val NOTICE_GAP = 6
     private const val PREFIX = "card-"
     /** A time mark, with the space before it and the one it leaves before a punctuation mark. */
     private val ANCHOR = Regex("""[ \u00A0]*\[(\d+:\d{2}(?::\d{2})?)](?: +(?=[.,;:!?。，；：、！？]))?""")
@@ -59,14 +60,15 @@ object ParagraphCard {
      * then its times; nothing of them is dropped and none is taller than [MAX_HEIGHT]. Only a title of more than
      * [TITLE_LINES] lines is shortened.
      */
-    fun draw(card: Content, appName: String, locale: Locale, each: (Bitmap, String) -> Unit) {
+    fun draw(card: Content, appName: String, locale: Locale, notice: String, each: (Bitmap, String) -> Unit) {
         val inner = WIDTH - 2 * MARGIN
         val title = layout(card.title.replace(Regex("\\s+"), " "), paint(46f, 0xFF0F172A.toInt(), locale, bold = true), inner, 1.2f, TITLE_LINES)
         val body = layout(card.text, paint(44f, 0xFF1E293B.toInt(), locale), inner, 1.45f)
         val times = layout(card.times.joinToString("  ·  "), paint(34f, 0xFF0369A1.toInt(), locale), inner, 1.3f)
         val foot = paint(30f, 0xFF64748B.toInt(), locale)
+        val caution = layout(notice, paint(28f, 0xFF64748B.toInt(), locale), inner, 1f)
         val titleH = if (card.title.isEmpty()) 0 else title.height + GAP
-        val footH = GAP + 2 + GAP + layout(appName, foot, inner, 1f).height
+        val footH = GAP + 2 + GAP + layout(appName, foot, inner, 1f).height + NOTICE_GAP + caution.height
         val room = MAX_HEIGHT - 2 * MARGIN - titleH - footH
         val pages = pages(body.lineCount, room) { a, b -> span(body, a..b) }.mapTo(ArrayList()) { Page(it, null) }
         if (card.times.isNotEmpty()) {
@@ -90,8 +92,9 @@ object ParagraphCard {
                 page.times?.let { c.lines(times, it) }
                 c.drawRect(0f, GAP.toFloat(), inner.toFloat(), GAP + 2f, paint(1f, 0xFFE2E8F0.toInt(), locale))
                 c.translate(0f, 2f * GAP + 2)
-                layout(name, foot, inner, 1f).draw(c)
-                each(bmp, listOf(title.shown(), page.body?.let { words(body, it) }, page.times?.let { words(times, it) }, name)
+                layout(name, foot, inner, 1f).let { it.draw(c); c.translate(0f, (it.height + NOTICE_GAP).toFloat()) }
+                caution.draw(c)
+                each(bmp, listOf(title.shown(), page.body?.let { words(body, it) }, page.times?.let { words(times, it) }, name, notice)
                     .filterNot { it.isNullOrBlank() }.joinToString("\n"))
             } finally { bmp.recycle() }
         }
@@ -128,13 +131,13 @@ object ParagraphCard {
      * Writes the card's pictures into [dir], a new directory for this card alone, removed if one fails or
      * [before] a picture throws. The names say nothing of the meeting, nor when it was sent.
      */
-    fun write(dir: File, card: Content, appName: String, locale: Locale, before: () -> Unit = {}): List<Picture> {
+    fun write(dir: File, card: Content, appName: String, locale: Locale, notice: String, before: () -> Unit = {}): List<Picture> {
         val id = UUID.randomUUID().toString().take(8)
         val out = ArrayList<Picture>()
         var done = false
         try {
             check(dir.mkdirs() || dir.isDirectory) { "directory" }
-            draw(card, appName, locale) { b, text ->
+            draw(card, appName, locale, notice) { b, text ->
                 before()
                 val f = File(dir, "$PREFIX$id-${out.size + 1}.png")
                 f.outputStream().use { check(b.compress(Bitmap.CompressFormat.PNG, 100, it)) { "PNG" } }

@@ -957,4 +957,5 @@
     <string name="card_preview_desc">Image card: %1$s</string>
     <string name="card_pages">Long paragraph: shared as %1$d images</string>
     <string name="card_failed">Couldn\'t create the image</string>
+    <string name="card_ai_notice">AI summary — may contain errors</string>
 </resources>

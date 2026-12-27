@@ -418,7 +418,7 @@ internal fun SummaryCard(
         } else {
             CollapsibleMarkdown(studio.primeminutes.ui.LocalSpeakerRefs.current(summary), collapsedMaxLines = 12, onBeginEdit = onBeginEdit, onSeek = onSeek)
         }
-        // Faithfulness caution — UI chrome only, never part of the exported summary text.
+        // Faithfulness caution — the exports (PDF, Word, copied text) say the same; the stored summary does not hold it.
         // The shipped summarizer is a PLACEHOLDER running un-fine-tuned base weights, which can
         // state facts backwards (e.g. "revenue dropped 11%" for "11% above forecast"). Revisit
         // (soften or remove) once the fine-tuned model ships and its faithfulness is measured.

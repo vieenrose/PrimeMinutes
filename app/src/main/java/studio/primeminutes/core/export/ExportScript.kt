@@ -21,6 +21,7 @@ object ExportScript {
             title = d.title?.let(generated),
             meta = d.meta.map(generated),
             summary = d.summary?.let(generated),
+            aiNotice = d.aiNotice?.let(generated),
             actions = d.actions?.let { s ->
                 s.copy(heading = generated(s.heading), groups = s.groups.map { g ->
                     g.copy(label = g.label?.let(generated), items = g.items.map { it.copy(text = generated(it.text)) })

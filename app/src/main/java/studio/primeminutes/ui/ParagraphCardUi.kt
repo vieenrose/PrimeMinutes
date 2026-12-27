@@ -111,6 +111,7 @@ internal class StagedCard(private val card: ParagraphCard.Content, private val l
 @Composable
 internal fun ParagraphCardPreview(card: ParagraphCard.Content, locale: Locale, root: File, onShare: (List<ParagraphCard.Picture>) -> Unit, onDismiss: () -> Unit) {
     val appName = stringResource(R.string.app_name)
+    val notice = stringResource(R.string.card_ai_notice)
     val pal = LocalPrimeMinutesPalette.current
     val staged by produceState<StagedCard?>(null, card, locale) {
         value = null
@@ -118,7 +119,7 @@ internal fun ParagraphCardPreview(card: ParagraphCard.Content, locale: Locale, r
         val dir = ParagraphCard.stage(root)
         try {
             val result = try {
-                Result.success(withContext(Dispatchers.IO) { ParagraphCard.write(dir, card, appName, locale) { ensureActive() } })
+                Result.success(withContext(Dispatchers.IO) { ParagraphCard.write(dir, card, appName, locale, notice) { ensureActive() } })
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { Log.w("ParagraphCard", "no picture", e); Result.failure(e) }   // an Error is not one of ours to hide
             value = StagedCard(card, locale, result, handedOver)

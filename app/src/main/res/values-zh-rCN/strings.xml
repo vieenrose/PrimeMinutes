@@ -940,4 +940,5 @@
     <string name="card_preview_desc">图片卡：%1$s</string>
     <string name="card_pages">段落较长，将分成 %1$d 张图片分享</string>
     <string name="card_failed">无法制作图片</string>
+    <string name="card_ai_notice">AI 摘要，可能有误</string>
 </resources>

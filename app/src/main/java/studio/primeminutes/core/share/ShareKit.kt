@@ -6,6 +6,9 @@ package studio.primeminutes.core.share
  */
 object ShareKit {
 
+    /** Summary text that leaves as text (copied): it says itself that AI wrote it. */
+    fun withNotice(text: String, notice: String): String = text.trimEnd() + "\n\n" + notice
+
     /** The three data modalities. */
     enum class What { SESSION, PDF, AUDIO }
 
