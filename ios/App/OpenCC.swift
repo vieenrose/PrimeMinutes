@@ -52,6 +52,8 @@ final class OpenCC: @unchecked Sendable {
 
     /// Span boundaries (whitespace is tested separately); same set as Android.
     private static let delims = Set("，。！？、；：,.!?;:「」『』（）()《》〈〉“”‘’\"'…—·[]【】\u{3000}".unicodeScalars.map(\.value))
+    /// A UTF-16 unit that ends a span: no conversion crosses it (FindReplace maps shown to stored text with it).
+    static func isBoundary(_ c: UInt16) -> Bool { c == 0x20 || (Unicode.Scalar(c).map { $0.properties.isWhitespace || delims.contains($0.value) } ?? false) }
 
     private static func apply(_ t: [Unicode.Scalar], _ d: [String: String], _ maxKey: Int) -> [Unicode.Scalar] {
         var out: [Unicode.Scalar] = []; out.reserveCapacity(t.count)

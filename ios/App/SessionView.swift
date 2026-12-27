@@ -78,7 +78,15 @@ import AVFoundation
 
 /// One finished meeting: player, summary (timestamps seek), notes, searchable transcript, rename, share.
 struct SessionView: View {
-    @State var s: Session
+    // The meeting on screen. `Session ==` compares ids only (the navigation path relies on that), and iOS 18 skips a
+    // @State write whose new value equals the old one: held directly, every edit after the first would be lost.
+    // The counter makes each write a new value.
+    private struct Held { var session: Session; var writes = 0 }
+    @State private var held: Held
+    var s: Session {
+        get { held.session }
+        nonmutating set { held = Held(session: newValue, writes: held.writes &+ 1) }
+    }
     let save: (Session) -> Void
     let rerun: (Session, Bool) -> Void
     /// Like Android: a run (re-summarize, re-transcribe) works on this meeting: no transcript edits, undo or "re-summarize?" until it ends.
@@ -109,22 +117,30 @@ struct SessionView: View {
     struct SpeakerUndo: Equatable { let id = UUID(); let message: String; let lines: [Utterance]; let names: [String: String]?; var people: [String: String]? = nil; let after: [Int]; let earlierEdit: Bool
         /// A name only (the people picker): the transcript is unchanged, no "re-summarize?" afterwards.
         var nameOnly = false
+        /// A "find and replace": the step its Undo takes back.
+        var step: UUID? = nil
         static func == (a: Self, b: Self) -> Bool { a.id == b.id } }
     /// Speaker-boundary editor: the seam (index of the line that starts the new speaker) or the line to split.
     @State private var seamAt: Int?
     @State private var splitAt: Int?
     /// Transcript hand-edits (speaker moves and merges, boundary moves, splits, text, names), newest last:
     /// Undo / Redo in the toolbar while the meeting is open (Android SessionState.editUndo / editRedo).
-    struct Step { let before: [Utterance]; let beforeNames: [String: String]?; let beforePeople: [String: String]?; let after: [Utterance]; let afterNames: [String: String]?; let afterPeople: [String: String]? }
+    struct Step { let before: [Utterance]; let beforeNames: [String: String]?; let beforePeople: [String: String]?; let after: [Utterance]; let afterNames: [String: String]?; let afterPeople: [String: String]?
+        let id = UUID()
+        /// "Find and replace" also changes the title, summary and action items: the same step restores them.
+        var texts: (before: SessionTexts, after: SessionTexts)? = nil }
     @State private var undoSteps: [Step] = []
     @State private var redoSteps: [Step] = []
     /// Share v2: the one Share sheet (what, then where). DEV: VOX_SHARE=1 opens it.
     @State private var sharing: ShareTarget?
     @ObservedObject private var peopleStore = PeopleStore.shared
 
+    /// "Find and replace": the text it opens on ("" = empty); nil = closed. DEV: VOX_REPLACE="佩" opens it, VOX_REPLACE_WITH fills it.
+    @State private var replaceFrom: String? = Dev.env["VOX_REPLACE"]
+
     let openAt: Double?
     init(session: Session, save: @escaping (Session) -> Void, rerun: @escaping (Session, Bool) -> Void = { _, _ in }, openAt: Double? = nil, busy: Bool = false) {
-        _s = State(initialValue: session); self.save = save; self.rerun = rerun; self.openAt = openAt; self.busy = busy
+        _held = State(initialValue: Held(session: session)); self.save = save; self.rerun = rerun; self.openAt = openAt; self.busy = busy
         // A run saved while watched (LiveJobView): the meeting opens on the tab the user was on, once.
         if let h = Self.handoffTab, h.id == session.id { _tab = State(initialValue: h.tab); Self.handoffTab = nil }
         if let t = Dev.env["VOX_TAB"].flatMap(Int.init) { _tab = State(initialValue: t) }
@@ -360,7 +376,8 @@ struct SessionView: View {
                     onAskMeeting: { askMeeting = query.trimmingCharacters(in: .whitespaces) },
                     onClose: { searching = false; query = "" },
                     matchText: hits.isEmpty ? L(semantic && semIndexing ? "studio_indexing" : "search_no_matches") : L("search_match_count", match + 1, hits.count),
-                    resultsView: AnyView(resultsList)
+                    resultsView: AnyView(resultsList),
+                    onReplace: busy || s.lines.isEmpty ? nil : { searchFocus = false; replaceFrom = query.trimmingCharacters(in: .whitespaces) }
                 )
             }
             if !(s.bookmarks ?? []).isEmpty && !searching {
@@ -551,7 +568,7 @@ struct SessionView: View {
             onCopySummary: { UIPasteboard.general.string = ShareCore.withNotice(refs(v.summary, screen: false), L("export_ai_notice")); Haptics.success(); announce(L("summary_copied")) },
             onEditSummary: { draft = v.summary; editingSummary = true },
             onDelete: { deletingMeeting = true },
-            adjustingSeams: adjustingSeams, onAdjustSeams: { toggleSeams() }, showTitle: !titleVisible)
+            adjustingSeams: adjustingSeams, onAdjustSeams: { toggleSeams() }, onReplace: { replaceFrom = searching ? query.trimmingCharacters(in: .whitespaces) : "" }, showTitle: !titleVisible)
     }
     private func toggleSeams() { withAnimation { adjustingSeams.toggle(); if adjustingSeams { tab = 1 } } }
     /// The scroll page, out of the body chain so the solver sees one call.
@@ -579,6 +596,22 @@ struct SessionView: View {
            let i = s.lines.firstIndex(where: { $0.id == id }), s.lines[i].text != t {
             let before = (s.lines, s.speakerNames, s.speakerPeople); s.lines[i].text = t; s.linesUserEdited = true; record(before); edited() }
         editingLine = nil
+    }
+    private var replaceSheet: some View {
+        FindReplaceSheet(shown: v, find: replaceFrom ?? "", replacement: Dev.env["VOX_REPLACE_WITH"] ?? "", refs: { refs($0) }, tint: { tint($0) },
+            onApply: { replaceFrom = nil; replaceAll($0, $1) }, onCancel: { replaceFrom = nil })
+    }
+    /// The ticked matches replaced in one step, saved at once like a boundary edit, with an Undo banner; once it is gone
+    /// and the transcript changed, the usual "re-summarize?" question.
+    private func replaceAll(_ ms: [FindReplace.Match], _ replacement: String) {
+        guard !busy, let r = FindReplace.apply(s, shown: v, ms, replacement, script: AppLanguage.current.script) else { return }
+        let before = (s.lines, s.speakerNames, s.speakerPeople), texts = SessionTexts(s)
+        s = r.session
+        record(before, texts: (texts, SessionTexts(s))); save(s)
+        let message = L("replace_done", r.count), earlier = speakerUndo != nil && !(speakerUndo?.nameOnly ?? false)
+        withAnimation { speakerUndo = SpeakerUndo(message: message, lines: before.0, names: before.1, people: before.2, after: s.lines.map(\.speaker), earlierEdit: earlier, nameOnly: !(r.lines || earlier), step: undoSteps.last?.id) }
+        announce(message)
+        if searching { semSearch() }
     }
     /// A run saved this meeting (JobRunner posts voxSessionSaved): re-read it, drop a
     /// mid-run rename sheet, surface the resummary undo, DEV-dump the resum trace.
@@ -727,6 +760,7 @@ struct SessionView: View {
         .task { if Dev.env["VOX_SHARE"] != nil { try? await Task.sleep(nanoseconds: 1_500_000_000); sharing = .of(s) } }
         .onReceive(NotificationCenter.default.publisher(for: .voxSessionSaved)) { sessionSaved($0) }
         .modifier(undoToasts)
+        .sheet(isPresented: Binding(get: { replaceFrom != nil && !busy }, set: { if !$0 { replaceFrom = nil } })) { replaceSheet }
         .onChange(of: busy) { _, b in busyChanged(b) }
         .onReceive(LibraryIndexer.shared.$indexing) { indexingLanded($0) }
         .onDisappear { player.stop() }
@@ -799,6 +833,11 @@ struct SessionView: View {
     }
     private func undoSpeakerEdit(_ u: SpeakerUndo) {
         withAnimation { speakerUndo = nil }
+        if let id = u.step {   // find and replace: only while it is still the newest step
+            if undoSteps.last?.id == id { undoEdit() }
+            if u.earlierEdit && (!s.summary.isEmpty || s.actionItems != nil) { transcriptDirty = true }
+            return
+        }
         guard s.lines.map(\.speaker) == u.after else { return }   // the transcript changed since: nothing safe to restore
         if canUndo, undoSteps.last?.before == u.lines { undoEdit() } else { s.lines = u.lines; s.speakerNames = u.names; s.speakerPeople = u.people; save(s) }
         if u.earlierEdit && (!s.summary.isEmpty || s.actionItems != nil) { transcriptDirty = true }
@@ -807,22 +846,26 @@ struct SessionView: View {
         s.speakerNames?[String(k)] = nil; if s.speakerNames?.isEmpty == true { s.speakerNames = nil }
         s.speakerPeople?[String(k)] = nil; if s.speakerPeople?.isEmpty == true { s.speakerPeople = nil }
     }    /// Push the edit that just turned `before` into the current transcript; a new edit drops the redo branch.
-    private func record(_ before: ([Utterance], [String: String]?, [String: String]?)) {
+    private func record(_ before: ([Utterance], [String: String]?, [String: String]?), texts: (before: SessionTexts, after: SessionTexts)? = nil) {
         // An older step that no longer matches (a re-summarize replaced the session) is dropped.
         if let last = undoSteps.last, last.after != before.0 || last.afterNames != before.1 || last.afterPeople != before.2 { undoSteps = [] }
-        undoSteps = Array((undoSteps + [Step(before: before.0, beforeNames: before.1, beforePeople: before.2, after: s.lines, afterNames: s.speakerNames, afterPeople: s.speakerPeople)]).suffix(50))
+        undoSteps = Array((undoSteps + [Step(before: before.0, beforeNames: before.1, beforePeople: before.2, after: s.lines, afterNames: s.speakerNames, afterPeople: s.speakerPeople, texts: texts)]).suffix(50))
         redoSteps = []
     }
     private var canUndo: Bool { undoSteps.last.map { $0.after == s.lines && $0.afterNames == s.speakerNames && $0.afterPeople == s.speakerPeople } ?? false }
     private var canRedo: Bool { redoSteps.last.map { $0.before == s.lines && $0.beforeNames == s.speakerNames && $0.beforePeople == s.speakerPeople } ?? false }
     private func undoEdit() {
         guard canUndo, !busy, let st = undoSteps.popLast() else { return }
-        s.lines = st.before; s.speakerNames = st.beforeNames; s.speakerPeople = st.beforePeople; redoSteps.append(st); save(s)
+        s.lines = st.before; s.speakerNames = st.beforeNames; s.speakerPeople = st.beforePeople
+        if let t = st.texts { t.before.restore(&s, from: t.after) }
+        redoSteps.append(st); save(s)
         withAnimation { speakerUndo = nil }
     }
     private func redoEdit() {
         guard canRedo, !busy, let st = redoSteps.popLast() else { return }
-        s.lines = st.after; s.speakerNames = st.afterNames; s.speakerPeople = st.afterPeople; undoSteps.append(st); save(s)
+        s.lines = st.after; s.speakerNames = st.afterNames; s.speakerPeople = st.afterPeople
+        if let t = st.texts { t.after.restore(&s, from: t.before) }
+        undoSteps.append(st); save(s)
         withAnimation { speakerUndo = nil }
     }
     /// Boundary moves and splits: saved at once, undoable from the toolbar; no "re-summarize?" question (like a relabel,

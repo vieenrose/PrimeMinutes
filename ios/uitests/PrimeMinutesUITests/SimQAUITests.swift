@@ -219,6 +219,57 @@ final class SimQAUITests: XCTestCase {
         assertNoAlerts("while sharing")
     }
 
+    /// Find and replace: a meeting stored in Simplified, read in Traditional. One wrong tick taken off, one step to apply, one to undo.
+    func testFindAndReplace() {
+        let open = ["VOX_OPEN": "id:D0AB1E0F", "VOX_ONLY": "D0AB1E0F", "VOX_UILANG": "zh-Hant", "VOX_TAB": "1"]
+        launch(open)
+        func text(_ t: String) -> XCUIElement { app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", t)).firstMatch }
+        func count(_ t: String) { XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier == 'replace-count' AND label == %@", t)).firstMatch.waitForExistence(timeout: 5), "count: \(t)") }
+        XCTAssertTrue(text("我很佩服工程團隊").waitForExistence(timeout: 20), "read in Traditional")
+        app.buttons["更多選項"].firstMatch.tap()
+        let menu = app.buttons["menu-find-replace"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "in the meeting's menu"); shot("replace-menu"); menu.tap()
+        let find = app.textFields["replace-find"], with = app.textFields["replace-with"], apply = app.buttons["replace-apply"]
+        XCTAssertTrue(find.waitForExistence(timeout: 5)); XCTAssertFalse(apply.isEnabled, "nothing to replace yet")
+        find.tap(); find.typeText("佩"); count("符合 10 處 · 已選 10 處")
+        with.tap(); with.typeText("Alipay"); shot("replace-preview-keyboard")
+        with.typeText("\n")   // the keyboard off the list
+        let list = app.descendants(matching: .any)["replace-list"].firstMatch
+        let admire = list.buttons.containing(NSPredicate(format: "label CONTAINS '佩服'")).firstMatch
+        XCTAssertTrue(admire.waitForExistence(timeout: 5)); scrollTo(admire, max: 3)
+        XCTAssertTrue(admire.isSelected, "ticked at first"); admire.tap(); XCTAssertFalse(admire.isSelected, "unticked"); shot("replace-unticked")
+        XCTAssertTrue(apply.label.contains("9"), apply.label)
+        for _ in 0..<3 { list.swipeUp() }; shot("replace-groups"); apply.tap()
+        // The message's Undo is the lowest of the two on screen (the other is the toolbar's).
+        XCTAssertTrue(text("已取代 9 處").waitForExistence(timeout: 5), "the message"); shot("replace-done")
+        XCTAssertTrue(text("先用Alipay付款測試").exists, "transcript"); XCTAssertTrue(text("我很佩服工程團隊").exists, "the unticked line")
+        app.buttons.matching(NSPredicate(format: "label == '復原'")).allElementsBoundByIndex.max { $0.frame.midY < $1.frame.midY }?.tap()
+        XCTAssertTrue(text("我們先用佩付款測試").waitForExistence(timeout: 5), "one undo restores it"); shot("replace-undone")
+        // From the search bar: what was searched for is already in the field.
+        app.buttons["搜尋逐字稿"].firstMatch.tap()
+        let q = app.textFields.firstMatch; XCTAssertTrue(q.waitForExistence(timeout: 5)); q.tap(); q.typeText("佩")
+        let from = app.buttons["search-replace"]; XCTAssertTrue(from.waitForExistence(timeout: 5)); shot("replace-search"); from.tap()
+        XCTAssertTrue(find.waitForExistence(timeout: 5)); XCTAssertEqual(find.value as? String, "佩"); count("符合 10 處 · 已選 10 處")
+        with.tap(); with.typeText("Alipay"); apply.tap()
+        XCTAssertTrue(text("已取代 10 處").waitForExistence(timeout: 5))
+        XCTAssertTrue(text("逐字稿已編輯").waitForExistence(timeout: 15), "then the usual offer to summarize again"); shot("replace-resummarize")
+        launch(open.merging(["VOX_TAB": "0"]) { $1 })
+        XCTAssertTrue(text("Alipay的介面").waitForExistence(timeout: 20) || text("Alipay的接口").exists, "saved, and in the summary"); shot("replace-summary")
+        launch(open)
+        XCTAssertTrue(text("先用Alipay付款測試").waitForExistence(timeout: 20), "saved"); shot("replace-saved")
+    }
+
+    /// The same sheet at the largest accessibility text size: the button stays on screen and every row can be reached.
+    func testFindAndReplaceLargeText() {
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        launch(["VOX_OPEN": "id:D0AB1E0F", "VOX_ONLY": "D0AB1E0F", "VOX_UILANG": "zh-Hant", "VOX_TAB": "1", "VOX_REPLACE": "pay"])
+        let inside = app.buttons["replace-inside"]
+        XCTAssertTrue(app.buttons["replace-apply"].waitForExistence(timeout: 20)); XCTAssertFalse(app.buttons["replace-apply"].isEnabled, "not inside a longer word"); shot("replace-large")
+        scrollTo(inside); inside.tap(); XCTAssertTrue(app.buttons["replace-apply"].isEnabled); shot("replace-large-inside")
+        app.swipeUp(); shot("replace-large-rows")
+        XCTAssertTrue(app.buttons["replace-apply"].isHittable)
+    }
+
     /// A very long paragraph: numbered pictures, drawn as they are scrolled to, and all of them handed to the share sheet.
     func testLongSummaryCard() {
         launch(["VOX_OPEN": "id:D0AB1E01", "VOX_ONLY": "D0AB1E01"])

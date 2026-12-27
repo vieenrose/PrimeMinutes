@@ -920,3 +920,19 @@
 "bookmarks_only" = "只看重点";
 "player_skip_silence" = "跳过静音";
 "queue_paused_battery" = "电量在 5% 以下，处理已暂停；充电后自动继续。";
+/* Find and replace in one meeting */
+"replace_title" = "查找并替换";
+"replace_find" = "查找";
+"replace_with" = "替换为";
+"replace_intro" = "更改之前，会先在这里列出所有匹配的地方。";
+"replace_select_none" = "全部取消";
+"replace_inside_words" = "也包含较长单词中的部分（%d）";
+"replace_empty_note" = "未输入替换文字：选中的文字会被删除。";
+"replace_kept_blank" = "替换后会变成空白，因此保留原文。";
+"replace_group_title" = "标题";
+"replace_apply_none" = "替换";
+"replace_matches_one" = "匹配 %1$d 处 · 已选 %2$d 处";
+"replace_matches" = "匹配 %1$d 处 · 已选 %2$d 处";
+"replace_apply_one" = "替换 %d 处";
+"replace_apply_n" = "替换 %d 处";
+"replace_done" = "已替换 %d 处";

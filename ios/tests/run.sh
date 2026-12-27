@@ -92,6 +92,8 @@ swiftc -parse-as-library -O $R/SummaryStreamSanitizer.swift $D/SummaryStreamSani
 $O/stream-sanitizer-tests
 swiftc -parse-as-library -O $R/SummaryProgress.swift $D/RealtimeSummaryStateTests.swift -o $O/realtime-summary-state-tests
 $O/realtime-summary-state-tests
+swiftc -parse-as-library -O $D/../App/FindReplace.swift $D/../App/FindReplaceSession.swift $D/../App/ScreenScript.swift $D/../App/OpenCC.swift $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $D/FindReplaceTests.swift -o $O/find-replace-tests
+VOX_OPENCC_DIR=$D/../App/Resources/opencc $O/find-replace-tests
 swiftc -parse-as-library -O $D/../App/LiveTranscriptSearch.swift $D/../App/OpenCC.swift $D/../App/Transcript.swift $D/../App/BoundaryEdits.swift $D/../App/LongUtteranceSplitter.swift $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $D/LiveTranscriptSearchTests.swift -o $O/live-search-tests
 VOX_OPENCC_DIR=$D/../App/Resources/opencc $O/live-search-tests
 swiftc -parse-as-library -O $D/../App/KeywordAlertMatcher.swift $D/KeywordAlertMatcherTests.swift -o $O/keyword-alert-tests
