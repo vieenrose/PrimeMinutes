@@ -383,6 +383,7 @@
     <string name="ask_followup_hint">繼續提問…</string>
     <string name="ask_sources">出處</string>
     <string name="ask_disclaimer">回答由本機模型離線產生，請點按出處核對逐字稿原話。</string>
+    <string name="ask_ai_notice">AI 回答，可能有誤，請對照逐字稿確認。</string>
     <string name="agent_simple_listening">邊錄音邊閱讀逐字稿</string>
     <string name="settings_reader_model">摘要模型</string>
     <string name="reader_model_prime6">Prime6（v6）</string>

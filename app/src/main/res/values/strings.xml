@@ -391,6 +391,7 @@
     <string name="ask_followup_hint">Follow-up question…</string>
     <string name="ask_sources">Sources</string>
     <string name="ask_disclaimer">Generated offline on your device — tap any citation to verify in the transcript.</string>
+    <string name="ask_ai_notice">AI answer — may contain errors; check against the transcript.</string>
     <string name="agent_simple_listening">Reading the transcript as it is recorded</string>
     <string name="settings_reader_model">Summary model</string>
     <string name="reader_model_prime6">Prime6 (v6)</string>
