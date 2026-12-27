@@ -94,7 +94,9 @@
 "show_process" = "Show process";
 "hide_process" = "Hide process";
 "copy" = "Copy";
-"ai_disclaimer" = "On-device AI — tap citations to verify.";
+"ai_disclaimer" = "On-device AI summary — may contain errors; tap citations to verify.";
+"export_ai_notice" = "AI summary — may contain errors; check against the transcript.";
+"card_ai_notice" = "AI summary — may contain errors";
 "search_transcript_hint" = "Search transcript…";
 "search_no_matches" = "No matches";
 "search_prev" = "Previous";

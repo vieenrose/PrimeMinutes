@@ -85,7 +85,7 @@ import Foundation
               && NoteCites.itemCite("Alice sends the deck", "0:05") == "\u{00A0}[0:05]" && NoteCites.itemCite("x", nil) == "", "item cites")
         // Word (.docx): every link anchor has its bookmark, cited turns link back to their first cite, no AI notes.
         let doc = ShareDocx.Doc(title: "搬遷 <會議> & 預算", meta: ["2026年10月29日 · 7 分鐘", "說話者：甲、乙"], summaryHeading: "摘要",
-            summary: ["開始搬遷。\u{2060}[0:01] 決定報價，前提是自行打包。\u{2060}[1:05, 1:21]"],
+            summary: ["開始搬遷。\u{2060}[0:01] 決定報價，前提是自行打包。\u{2060}[1:05, 1:21]"], aiNotice: "AI 摘要，可能有誤，請對照逐字稿確認。",
             sections: [ShareDocx.Section(heading: "待辦事項", groups: [ShareDocx.Group(label: nil, items: ["乙寄出通知。\u{2060}[1:21]"])])],
             transcriptHeading: "逐字稿",
             turns: [ShareDocx.Turn(clock: "00:01", speaker: "甲", text: "大家好", sec: 1, cont: false),
@@ -106,6 +106,15 @@ import Foundation
         check(x.contains("搬遷 &lt;會議&gt; &amp; 預算"), "escaped title")
         check(x.contains("<w:pStyle w:val=\"Title\"/>") && x.contains("<w:rStyle w:val=\"Speaker\"/>") && x.contains("<w:rStyle w:val=\"Clock\"/>"), "styles used")
         check(!x.contains("AI 筆記"), "no AI notes")
+        // The AI notice: once, right under the first heading of what AI wrote; none on a transcript alone.
+        func after(_ heading: String, _ d: ShareDocx.Doc) -> Bool { ShareDocx.documentXML(d).range(of: heading + "</w:t></w:r>(<w:bookmarkEnd[^>]*>)?</w:p><w:p><w:pPr><w:pStyle w:val=\"Notice\"/></w:pPr><w:r><w:t xml:space=\"preserve\">" + d.aiNotice, options: .regularExpression) != nil }
+        func notices(_ d: ShareDocx.Doc) -> Int { ShareDocx.documentXML(d).components(separatedBy: d.aiNotice).count - 1 }
+        check(notices(doc) == 1 && after("摘要", doc), "notice under the summary heading, once")
+        var only = doc; only.summary = []
+        check(notices(only) == 1 && after("待辦事項", only), "action items alone carry it")
+        only.sections = []
+        check(notices(only) == 0, "a transcript alone has none")
+        check(ShareCore.withNotice("摘要。\n", "AI") == "摘要。\n\nAI", "copied summary ends with the notice")
         let st = ShareDocx.stylesXML(zh: true, simplified: false)
         check(st.contains("w:eastAsia=\"Microsoft JhengHei\"") && st.contains("w:eastAsia=\"zh-TW\"") && ShareDocx.stylesXML(zh: true, simplified: true).contains("w:eastAsia=\"zh-CN\""), "east Asian font + lang")
         for xml in [x, st, ShareDocx.contentTypes, ShareDocx.rels, ShareDocx.docRels] {

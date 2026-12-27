@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 struct SummaryCardPages: @unchecked Sendable {   // CTLine and CGColor are immutable
     /// In points. A picture is 1080 px wide and at most 2400 px high, as on Android.
     static let width = 360.0, maxHeight = 800.0, scale = 3.0
-    static let margin = 24.0, gap = 14.0, spacing = 6.0, titleLines = 3
+    static let margin = 24.0, gap = 14.0, spacing = 6.0, noticeGap = 2.0, titleLines = 3
     static var inner: Double { width - 2 * margin }
 
     struct Line { let ct: CTLine, ascent, height: Double, range: NSRange }
@@ -21,16 +21,18 @@ struct SummaryCardPages: @unchecked Sendable {   // CTLine and CGColor are immut
     let id = UUID()
     let title, body, times: [Line]
     let pages: [Page]
-    private let feet: [Line], text: NSAttributedString, marks: NSAttributedString, name: NSAttributedString
+    private let feet: [Line], caution: [Line], notice: String, text: NSAttributedString, marks: NSAttributedString, name: NSAttributedString
     private let paper, rule: CGColor
 
-    init(title: NSAttributedString, text: NSAttributedString, times marks: NSAttributedString, name: NSAttributedString, paper: CGColor, rule: CGColor) {
+    init(title: NSAttributedString, text: NSAttributedString, times marks: NSAttributedString, name: NSAttributedString, notice: NSAttributedString, paper: CGColor, rule: CGColor) {
         self.text = text; self.marks = marks; self.name = name; self.paper = paper; self.rule = rule
+        let caution = Self.lines(notice)   // on every picture: each can be sent on alone
+        self.caution = caution; self.notice = notice.string
         let head = Self.lines(title, atMost: Self.titleLines), body = Self.lines(text), times = Self.lines(marks)
         self.title = head; self.body = body; self.times = times
         // The numbers in the footer never make it taller.
         let foot = Self.lines(name, atMost: 1).first?.height ?? 0
-        let fixed = 2 * Self.margin + Self.tall(head) + (head.isEmpty ? 0 : Self.gap) + 2 * Self.gap + 1 + foot
+        let fixed = 2 * Self.margin + Self.tall(head) + (head.isEmpty ? 0 : Self.gap) + 2 * Self.gap + 1 + foot + (caution.isEmpty ? 0 : Self.noticeGap + Self.tall(caution))
         let room = Self.maxHeight - fixed
         var out: [Page] = [], b0 = 0, t0 = 0, used = 0.0
         func close(_ b: Int, _ t: Int) { out.append(Page(body: b0..<b, times: t0..<t, height: fixed + used)); b0 = b; t0 = t; used = 0 }
@@ -82,7 +84,7 @@ struct SummaryCardPages: @unchecked Sendable {   // CTLine and CGColor are immut
             return (s.string as NSString).substring(with: NSRange(location: a.location, length: b.upperBound - a.location)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let p = pages[i]
-        return [i == 0 ? title : "", part(text, body[p.body]), part(marks, times[p.times]), Self.foot(name, i, of: pages.count).string]
+        return [i == 0 ? title : "", part(text, body[p.body]), part(marks, times[p.times]), Self.foot(name, i, of: pages.count).string, notice]
             .filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
@@ -110,6 +112,8 @@ struct SummaryCardPages: @unchecked Sendable {   // CTLine and CGColor are immut
         ctx.setFillColor(rule); ctx.fill(CGRect(x: Self.margin, y: y, width: Self.inner, height: 1))
         y -= Self.gap
         draw(feet[i...i])
+        y -= Self.noticeGap
+        draw(caution[...])
         return ctx.makeImage()
     }
 

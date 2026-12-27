@@ -172,7 +172,7 @@ enum Export {
     /// The summary + transcript PDF: a title block (title, date, duration, speakers), the summary, the action items,
     /// then the transcript (the AI notes stay in the .pmin) as speaker turns (grey clock gutter, hanging indent). Every cite is a link to
     /// the turn it cites; every turn is a destination with a "↑" back to the first cite of it (else to the summary).
-    /// A4, CJK in PingFang (embedded subsets), a running title and page numbers.
+    /// A4, CJK in PingFang (embedded subsets), a running title and page numbers. What AI wrote says so once, under its first heading.
     static func pdf(_ s1: Session) -> Data {
         let s0 = inScript(s1)
         var s = s0
@@ -199,11 +199,13 @@ enum Export {
         if !order.isEmpty { add(L("share_pdf_speakers", order.map { s.name($0) }.joined(separator: zh ? "、" : ", ")) + "\n", metaAttrs) }
         out.addAttribute(kRule, value: true, range: NSRange(location: out.length - 1, length: 1))
 
-        func heading(_ h: String, dest: String) {
+        func heading(_ h: String, dest: String, notice: Bool = false) {
             let at = out.length
             add(h + "\n", [.font: font(13.5, .semibold), .foregroundColor: accent, .paragraphStyle: ps(before: 18, after: 8), kHead: true])
             out.addAttribute(kDest, value: dest, range: NSRange(location: at, length: 1))
             out.addAttribute(kRule, value: true, range: NSRange(location: out.length - 1, length: 1))
+            // kHead: never the last line of a page, like the heading.
+            if notice { add(L("export_ai_notice") + "\n", [.font: font(9.5), .foregroundColor: grey, .paragraphStyle: ps(before: 2, after: 7), kHead: true]) }
         }
         /// Text with its cites in the accent colour, each time a link to its turn and each cite a back-link target.
         func cited(_ t: String, _ a: [NSAttributedString.Key: Any]) {
@@ -224,12 +226,12 @@ enum Export {
         }
 
         if !s.summary.isEmpty {
-            heading(L("export_heading_summary"), dest: ShareCore.summaryDest)
+            heading(L("export_heading_summary"), dest: ShareCore.summaryDest, notice: true)
             for p in paragraphs(s.summary) { cited(p + "\n", bodyAttrs.merging([.paragraphStyle: ps(after: 7, line: 4)]) { $1 }) }
         } else { out.addAttribute(kDest, value: ShareCore.summaryDest, range: NSRange(location: 0, length: 1)) }
         let bullet = ps(after: 4, head: 14, tab: 14, line: 3)
         func section(_ sec: NoteSection, dest: String) {
-            heading(sec.heading, dest: dest)
+            heading(sec.heading, dest: dest, notice: s.summary.isEmpty)
             for g in sec.groups {
                 if let l = g.label { add(l + "\n", [.font: font(11, .semibold), .foregroundColor: ink, .paragraphStyle: ps(before: 6, after: 3), kHead: true]) }
                 for i in g.items { add("•\t", bodyAttrs.merging([.paragraphStyle: bullet, .foregroundColor: grey]) { $1 }); cited(line(i) + "\n", bodyAttrs.merging([.paragraphStyle: bullet]) { $1 }) }
@@ -362,7 +364,7 @@ enum Export {
         let pad = gutterWidth(s.lines)
         return ShareDocx.Doc(
             title: s.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? L("export_heading_transcript") : s.title, meta: meta,
-            summaryHeading: L("export_heading_summary"), summary: s.summary.isEmpty ? [] : paragraphs(s.summary),
+            summaryHeading: L("export_heading_summary"), summary: s.summary.isEmpty ? [] : paragraphs(s.summary), aiNotice: L("export_ai_notice"),
             sections: acts.map { a in [ShareDocx.Section(heading: a.heading, groups: a.groups.map { ShareDocx.Group(label: $0.label, items: $0.items.map(line)) })] } ?? [],
             transcriptHeading: L("export_heading_transcript"),
             turns: turns(s.lines).map { ShareDocx.Turn(clock: gutterClock($0.u.start, pad), speaker: s.name($0.u.speaker), text: $0.text, sec: Int(max(0, $0.u.start)), cont: $0.cont) },
