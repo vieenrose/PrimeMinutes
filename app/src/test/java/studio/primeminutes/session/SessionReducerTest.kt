@@ -643,4 +643,84 @@ class SessionReducerTest {
         val plain = SessionReducer.sessionOpened(n, env, o.copy(edits = studio.primeminutes.core.library.UserEdits())).state
         assertFalse(plain.summaryEdited); assertFalse(plain.linesEdited)
     }
+
+    // --- Find and replace ---
+
+    private fun meeting() = s0.copy(
+        libraryDir = File(root, "20261227-100000"), audioUri = entryUri("20261227-100000"), sessionGen = 3,
+        utterances = listOf(
+            TranscriptEvent.Utterance(0, "佩付款", 0.0, 1.5, 0, tokenTimes = listOf(0.1, 0.5, 0.9)), utt(1, "佩服他用佩", 1), utt(2, "佩", 0)),
+        speakerNames = mapOf(0 to SpeakerName("佩佩", confidence = "user")),
+        title = "佩專案", summary = "S1 介紹佩 [0:01]", actionItems = "- 測試佩 [0:02]",
+    )
+    private fun replace(s: SessionState, to: String, keep: (studio.primeminutes.core.text.FindReplace.Match) -> Boolean = { true }): Next {
+        val src = SessionReducer.replaceSources(s)
+        return SessionReducer.replaceAll(s, env, src, studio.primeminutes.core.text.FindReplace.find(src, "佩").matches.filter(keep), to)
+    }
+
+    @Test fun replaceAllCorrectsEveryTextAndNothingElseAndIsSavedAtOnce() {
+        val m = meeting()
+        val n = replace(m, "Alipay")
+        with(n.state) {
+            assertEquals(listOf("Alipay付款", "Alipay服他用Alipay", "Alipay"), utterances.map { it.text })
+            assertEquals("Alipay專案", title); assertEquals("S1 介紹Alipay [0:01]", summary); assertEquals("- 測試Alipay [0:02]", actionItems)
+            assertEquals(m.speakerNames, speakerNames)
+            assertEquals("only the text of a line changes", m.utterances, utterances.mapIndexed { i, u -> u.copy(text = m.utterances[i].text) })
+            assertTrue(titleEdited); assertTrue(summaryEdited); assertTrue(linesEdited); assertFalse(transcriptDirty)
+        }
+        val saved = n.effects.one<SessionEffect.Persist>()
+        assertEquals("Alipay專案", saved.title); assertEquals("Alipay", saved.utterances[2].text)
+        // Kept: the same offer to rebuild the summary as after a line edit.
+        val u = n.effects.one<SessionEffect.OfferReplaceUndo>()
+        assertTrue(u.lines); assertTrue(SessionReducer.speakerEditKept(n.state, u.gen, u.step.after.utterances).transcriptDirty)
+    }
+
+    @Test fun oneUndoRestoresEverythingAndRedoBringsItBack() {
+        val m = meeting()
+        val n = replace(m, "Alipay"); val u = n.effects.one<SessionEffect.OfferReplaceUndo>()
+        val back = SessionReducer.undoReplace(n.state, u.gen, u.step)
+        assertEquals(m.utterances, back.utterances); assertEquals(m.title, back.title); assertEquals(m.summary, back.summary); assertEquals(m.actionItems, back.actionItems)
+        assertFalse(back.titleEdited); assertFalse(back.summaryEdited); assertFalse(back.linesEdited)
+        assertTrue("saved again", back.sessionDirty); assertFalse(SessionReducer.canUndoEdit(back))
+        assertEquals("the snackbar acts once", back, SessionReducer.undoReplace(back, u.gen, u.step))
+        val redone = SessionReducer.redoEdit(back)
+        assertEquals(n.state.utterances, redone.utterances); assertEquals(n.state.summary, redone.summary); assertTrue(redone.summaryEdited)
+    }
+
+    @Test fun undoLeavesATextThatWasRewrittenSince() {
+        val n = replace(meeting(), "Alipay").state
+        val resummarized = SessionReducer.saveSummary(n, "new summary")
+        val back = SessionReducer.undoEdit(resummarized)
+        assertEquals("new summary", back.summary); assertEquals("佩專案", back.title); assertEquals("佩付款", back.utterances[0].text)
+    }
+
+    @Test fun uncheckedMatchesAndTextsLeftBlankStay() {
+        val m = meeting()
+        // Only the second match of line 1 is ticked, and the title.
+        val n = replace(m, "Alipay") { (it.line == 1 && it.start > 0) || it.field == studio.primeminutes.core.text.FindReplace.Field.TITLE }.state
+        assertEquals(listOf("佩付款", "佩服他用Alipay", "佩"), n.utterances.map { it.text })
+        assertEquals("Alipay專案", n.title); assertEquals(m.summary, n.summary); assertFalse(n.summaryEdited)
+        val del = replace(m, "").state
+        assertEquals("a line never becomes empty", listOf("付款", "服他用", "佩"), del.utterances.map { it.text })
+        assertEquals("專案", del.title)
+    }
+
+    @Test fun replaceOnlyInTheTitleUndoesAndDoesNotOfferToRebuildTheSummary() {
+        val m = meeting()
+        val n = replace(m, "Alipay") { it.field == studio.primeminutes.core.text.FindReplace.Field.TITLE }
+        val u = n.effects.one<SessionEffect.OfferReplaceUndo>()
+        assertFalse(u.lines); assertFalse(n.state.linesEdited)
+        assertEquals("佩專案", SessionReducer.undoReplace(n.state, u.gen, u.step).title)
+    }
+
+    @Test fun replaceDoesNothingDuringARunOrOnTextsThatMoved() {
+        val m = meeting()
+        assertTrue(replace(m.copy(running = true), "x").effects.isEmpty())
+        val src = SessionReducer.replaceSources(m)
+        val ms = studio.primeminutes.core.text.FindReplace.find(src, "佩").matches
+        val moved = m.copy(utterances = m.utterances.map { it.copy(text = "其他內容很長很長") }, title = null, summary = null, actionItems = null)
+        assertEquals(moved, SessionReducer.replaceAll(moved, env, src, ms, "x").state)
+        val same = replace(m, "佩")
+        assertEquals("nothing to change", m, same.state); assertTrue(same.effects.isEmpty())
+    }
 }

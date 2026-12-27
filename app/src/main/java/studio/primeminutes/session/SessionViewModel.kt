@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import studio.primeminutes.core.text.FindReplace
 import studio.primeminutes.R
 import studio.primeminutes.core.config.AppLanguage
 import studio.primeminutes.core.config.ConfigStore
@@ -382,6 +383,8 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
     fun reassignLine(index: Int, target: Int) = apply(SessionReducer.reassignLine(now, env, index, target))
     fun mergeSpeaker(from: Int, into: Int) = apply(SessionReducer.mergeSpeaker(now, env, from, into))
     fun moveBoundary(seam: Int, split: Int) = apply(SessionReducer.moveBoundary(now, env, seam, split))
+    fun replaceAll(sources: List<FindReplace.Source>, matches: List<FindReplace.Match>, replacement: String) =
+        apply(SessionReducer.replaceAll(now, env, sources, matches, replacement))
     fun undoEdit() { update { SessionReducer.undoEdit(it) }; persistEdits() }
     fun redoEdit() { update { SessionReducer.redoEdit(it) }; persistEdits() }
     fun splitLine(index: Int, at: Int, speaker: Int) = apply(SessionReducer.splitLine(now, env, index, at, speaker))
@@ -742,6 +745,11 @@ class SessionViewModel internal constructor(app: Application, testStrings: Sessi
                 )
                 if (res == SnackbarResult.ActionPerformed) update { SessionReducer.undoSpeakerEdit(it, e.gen, e.before, e.after) }
                 else if (!e.nameOnly) update { SessionReducer.speakerEditKept(it, e.gen, e.after) }
+            }
+            is SessionEffect.OfferReplaceUndo -> viewModelScope.launch {
+                val res = snackbar.showSnackbar(message = e.message, actionLabel = strings.str(R.string.undo), duration = SnackbarDuration.Long)
+                if (res == SnackbarResult.ActionPerformed) { update { SessionReducer.undoReplace(it, e.gen, e.step) }; persistEdits() }
+                else if (e.lines) update { SessionReducer.speakerEditKept(it, e.gen, e.step.after.utterances) }
             }
             is SessionEffect.OfferRetry -> viewModelScope.launch {
                 // A file that cannot be decoded gets no retry: it would only fail again.

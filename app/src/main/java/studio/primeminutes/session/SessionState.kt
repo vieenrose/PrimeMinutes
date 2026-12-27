@@ -27,6 +27,14 @@ data class ResummaryUndo(
 data class TranscriptSnapshot(
     val utterances: List<TranscriptEvent.Utterance>,
     val speakerNames: Map<Int, SpeakerName>,
+    /** The title, summary and action items, when the step changed them too (find and replace); else null. */
+    val texts: SessionTexts? = null,
+)
+
+/** What a "find and replace" step may change beside the transcript, with the marks of a hand edit. */
+data class SessionTexts(
+    val title: String?, val summary: String?, val actionItems: String?,
+    val titleEdited: Boolean, val summaryEdited: Boolean, val linesEdited: Boolean,
 )
 
 /**

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.getValue
@@ -95,6 +96,8 @@ fun TranscriptSearchBar(
     onToggleResults: () -> Unit = {},
     /** "Ask this meeting" (the query as the question); null when Ask is not available. */
     onAsk: (() -> Unit)? = null,
+    /** "Find and replace" with the query as the text to correct; null while a run writes the transcript. */
+    onReplace: (() -> Unit)? = null,
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val semanticCd = stringResource(R.string.search_semantic_cd)
@@ -103,7 +106,7 @@ fun TranscriptSearchBar(
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val showResults = resultsOpen != null && query.isNotEmpty()
-    val extras = (if (showResults) 1 else 0) + (if (onAsk != null) 1 else 0)
+    val extras = (if (showResults) 1 else 0) + (if (onAsk != null) 1 else 0) + (if (onReplace != null && query.isNotEmpty()) 1 else 0)
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier.fillMaxWidth()) {
     // Keep the query field at least 120 dp at every font scale. The counter ("1 / 2") grows with the
@@ -209,6 +212,14 @@ fun TranscriptSearchBar(
                             onClick = { menuOpen = false; onToggleResults() },
                         )
                     }
+                    if (onReplace != null && hasQuery && inlineExtras == 0) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.replace_title)) },
+                            leadingIcon = { Icon(Icons.Filled.FindReplace, null) },
+                            onClick = { menuOpen = false; onReplace() },
+                            modifier = Modifier.testTag("search-replace"),
+                        )
+                    }
                     if (onAsk != null && inlineExtras == 0) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.ask_meeting_title)) },
@@ -228,6 +239,11 @@ fun TranscriptSearchBar(
                         stringResource(if (resultsOpen == true) R.string.search_results_hide else R.string.search_results_show),
                         tint = if (resultsOpen == true) pal.Sky else pal.Slate400, modifier = Modifier.size(20.dp),
                     )
+                }
+            }
+            if (onReplace != null && hasQuery) {
+                IconButton(onClick = onReplace, modifier = Modifier.size(48.dp).testTag("search-replace")) {
+                    Icon(Icons.Filled.FindReplace, stringResource(R.string.replace_title), tint = pal.Slate400, modifier = Modifier.size(20.dp))
                 }
             }
             if (onAsk != null) {

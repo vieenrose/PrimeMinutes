@@ -942,4 +942,24 @@
     <string name="card_pages">段落較長，將分成 %1$d 張圖片分享</string>
     <string name="card_failed">無法製作圖片</string>
     <string name="card_ai_notice">AI 摘要，可能有誤</string>
+    <!-- Find and replace in one meeting -->
+    <string name="replace_title">尋找並取代</string>
+    <string name="replace_find">尋找</string>
+    <string name="replace_with">取代為</string>
+    <string name="replace_intro">變更之前，會先在這裡列出所有符合的地方。</string>
+    <string name="replace_select_none">全部取消</string>
+    <string name="replace_inside_words">也包含較長單字中的部分（%1$d）</string>
+    <string name="replace_empty_note">未輸入取代文字：選取的文字會被刪除。</string>
+    <string name="replace_kept_blank">取代後會變成空白，因此保留原文。</string>
+    <string name="replace_group_title">標題</string>
+    <string name="replace_apply_none">取代</string>
+    <plurals name="replace_matches">
+        <item quantity="other">符合 %1$d 處 · 已選 %2$d 處</item>
+    </plurals>
+    <plurals name="replace_apply">
+        <item quantity="other">取代 %1$d 處</item>
+    </plurals>
+    <plurals name="replace_done">
+        <item quantity="other">已取代 %1$d 處</item>
+    </plurals>
 </resources>

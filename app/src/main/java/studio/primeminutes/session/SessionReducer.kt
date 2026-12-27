@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import java.io.File
+import studio.primeminutes.core.text.FindReplace
+import studio.primeminutes.core.text.FindReplace.Field
 import studio.primeminutes.R
 import studio.primeminutes.core.config.TranscriptionConfig
 import studio.primeminutes.core.events.SummaryPhase
@@ -545,8 +547,11 @@ object SessionReducer {
     private const val UNDO_DEPTH = 50
 
     /** Push the edit that turns the current transcript into ([utts], [names]); a new edit drops the redo branch. */
-    private fun recordEdit(s: SessionState, utts: List<TranscriptEvent.Utterance>, names: Map<Int, SpeakerName>): SessionState {
-        val e = TranscriptEdit(TranscriptSnapshot(s.utterances, s.speakerNames), TranscriptSnapshot(utts, names))
+    private fun recordEdit(
+        s: SessionState, utts: List<TranscriptEvent.Utterance>, names: Map<Int, SpeakerName>,
+        texts: Pair<SessionTexts, SessionTexts>? = null,
+    ): SessionState {
+        val e = TranscriptEdit(TranscriptSnapshot(s.utterances, s.speakerNames, texts?.first), TranscriptSnapshot(utts, names, texts?.second))
         // An older step that no longer matches (a run or a script conversion rewrote the transcript) is dropped.
         val keep = if (s.editUndo.lastOrNull()?.isCurrent(s) == true) s.editUndo else emptyList()
         return s.copy(utterances = utts, speakerNames = names, editUndo = (keep + e).takeLast(UNDO_DEPTH), editRedo = emptyList())
@@ -565,7 +570,7 @@ object SessionReducer {
             utterances = e.before.utterances, speakerNames = e.before.speakerNames,
             editUndo = s.editUndo.dropLast(1), editRedo = s.editRedo + e,
             editingIndex = -1, editingSpeakerId = null, editSeq = s.editSeq + 1, sessionDirty = true,
-        )
+        ).withTexts(from = e.after.texts, to = e.before.texts)
     }
 
     fun redoEdit(s: SessionState): SessionState {
@@ -575,8 +580,76 @@ object SessionReducer {
             utterances = e.after.utterances, speakerNames = e.after.speakerNames,
             editUndo = s.editUndo + e, editRedo = s.editRedo.dropLast(1),
             editingIndex = -1, editingSpeakerId = null, editSeq = s.editSeq + 1, sessionDirty = true,
-        )
+        ).withTexts(from = e.before.texts, to = e.after.texts)
     }
+
+    /** Undo / Redo of a "find and replace": each text goes back unless something else rewrote it since. */
+    private fun SessionState.withTexts(from: SessionTexts?, to: SessionTexts?): SessionState {
+        if (from == null || to == null) return this
+        var r = copy(linesEdited = to.linesEdited)
+        if (title == from.title && from.title != to.title) r = r.copy(title = to.title, titleEdited = to.titleEdited, editingTitle = false)
+        if (summary == from.summary && from.summary != to.summary)
+            r = r.copy(summary = to.summary, summaryEdited = to.summaryEdited, editingSummary = false)
+        if (actionItems == from.actionItems && from.actionItems != to.actionItems) r = r.copy(actionItems = to.actionItems, editingActions = false)
+        return r
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Find and replace
+    // ---------------------------------------------------------------------------------------------
+
+    /** The texts "find and replace" searches: the lines, then the title, the summary and the action items. */
+    fun replaceSources(s: SessionState): List<FindReplace.Source> = buildList {
+        s.utterances.forEachIndexed { i, u -> add(FindReplace.Source(Field.TRANSCRIPT, i, u.text)) }
+        s.title?.let { add(FindReplace.Source(Field.TITLE, 0, it)) }
+        s.summary?.let { add(FindReplace.Source(Field.SUMMARY, 0, it)) }
+        s.actionItems?.let { add(FindReplace.Source(Field.ACTIONS, 0, it)) }
+    }
+
+    /**
+     * Replace [matches] (from [FindReplace.find] on [sources]) with [replacement]: one Undo step for the
+     * transcript, title, summary and action items together, saved at once like a boundary edit. Only
+     * texts change: times, token times, speakers and speaker names stay. A text the replacement would
+     * leave blank is kept as it is (the line editor refuses that too), and so is one that is no longer
+     * what was searched.
+     */
+    fun replaceAll(
+        state: SessionState, env: SessionEnv, sources: List<FindReplace.Source>, matches: List<FindReplace.Match>, replacement: String,
+    ): Next = tx(state, env) {
+        if (s.running || s.isRecording) return@tx
+        val now = replaceSources(s).associateBy { it.field to it.line }
+        val searched = sources.associateBy { it.field to it.line }
+        var n = 0
+        val done = HashMap<Pair<Field, Int>, String>()
+        for ((key, ms) in matches.groupBy { it.field to it.line }) {
+            val text = now[key]?.text ?: continue
+            if (text != searched[key]?.text) continue
+            val next = FindReplace.replace(text, ms.sortedBy { it.start }, replacement)
+            if (next.isBlank()) continue
+            n += ms.size
+            if (next != text) done[key] = next
+        }
+        if (done.isEmpty()) return@tx
+        val lines = done.keys.any { it.first == Field.TRANSCRIPT }
+        val utts = if (!lines) s.utterances else s.utterances.mapIndexed { i, u -> done[Field.TRANSCRIPT to i]?.let { u.copy(text = it) } ?: u }
+        val title = done[Field.TITLE to 0]; val summary = done[Field.SUMMARY to 0]; val actions = done[Field.ACTIONS to 0]
+        val before = SessionTexts(s.title, s.summary, s.actionItems, s.titleEdited, s.summaryEdited, s.linesEdited)
+        val after = SessionTexts(
+            title ?: s.title, summary ?: s.summary, actions ?: s.actionItems,
+            s.titleEdited || title != null, s.summaryEdited || summary != null, s.linesEdited || lines,
+        )
+        s = recordEdit(s, utts, s.speakerNames, before to after).copy(
+            title = after.title, summary = after.summary, actionItems = after.actionItems,
+            titleEdited = after.titleEdited, summaryEdited = after.summaryEdited, linesEdited = after.linesEdited,
+            editingIndex = -1, editingSpeakerId = null, editSeq = s.editSeq + 1, sessionDirty = true,
+        )
+        persist()
+        emit(SessionEffect.OfferReplaceUndo(env.strings.plural(R.plurals.replace_done, n, n), s.sessionGen, s.editUndo.last(), lines))
+    }
+
+    /** The snackbar's Undo of a "find and replace", only if it is still the newest step. */
+    fun undoReplace(s: SessionState, gen: Int, step: TranscriptEdit): SessionState =
+        if (s.sessionGen == gen && s.editUndo.lastOrNull() === step) undoEdit(s) else s
 
     /** Link [speaker] to a person of the directory, named [name] (null [person]: a plain name; blank name: cleared).
      *  An Undo step like any other hand-edit (the snackbar's Undo and the top bar's). */
