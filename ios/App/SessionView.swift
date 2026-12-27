@@ -306,9 +306,9 @@ struct SessionView: View {
             refs: { refs($0) },
             playerAvailable: citable,
             onSeekPlay: { openCite($0) },
-            onCopySummary: { UIPasteboard.general.string = refs(v.summary, screen: false); Haptics.success(); announce(L("summary_copied")) },
+            onCopySummary: { UIPasteboard.general.string = ShareCore.withNotice(refs(v.summary, screen: false), L("export_ai_notice")); Haptics.success(); announce(L("summary_copied")) },
             onEditSummary: { draft = v.summary; editingSummary = true },
-            onCopyActions: { if let a = v.actionItems { UIPasteboard.general.string = refs(a, screen: false); Haptics.success(); announce(L("action_items_copied")) } },
+            onCopyActions: { if let a = v.actionItems { UIPasteboard.general.string = ShareCore.withNotice(refs(a, screen: false), L("export_ai_notice")); Haptics.success(); announce(L("action_items_copied")) } },
             onEditActions: { if let a = v.actionItems { draft = a; editingActions = true } },
             onToggleProcess: { agentOpen = true },   // redesign: 看過程 opens the Agent panel
             notesSection: { AnyView(notesSection($0, $1)) },
@@ -548,7 +548,7 @@ struct SessionView: View {
             onAsk: { askMeeting = "" }, onShare: { sharing = .of(s) },
             onRetranscribe: { askRerun(true) }, onResummarize: { askRerun(false) },
             hasSummary: !v.summary.isEmpty,
-            onCopySummary: { UIPasteboard.general.string = refs(v.summary, screen: false); Haptics.success(); announce(L("summary_copied")) },
+            onCopySummary: { UIPasteboard.general.string = ShareCore.withNotice(refs(v.summary, screen: false), L("export_ai_notice")); Haptics.success(); announce(L("summary_copied")) },
             onEditSummary: { draft = v.summary; editingSummary = true },
             onDelete: { deletingMeeting = true },
             adjustingSeams: adjustingSeams, onAdjustSeams: { toggleSeams() }, showTitle: !titleVisible)

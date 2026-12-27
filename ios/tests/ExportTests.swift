@@ -1,4 +1,5 @@
 import Foundation
+import PDFKit
 
 // The export helpers the share-v2 PDF uses (notes / actions sections, clause-end cites, turns, LRC) and the PDF's
 // internal links. Built with the app sources (needs UIKit); the Foundation-only parts run in ShareCoreTests.
@@ -55,8 +56,14 @@ import Foundation
         let pdf = String(decoding: pdfData, as: UTF8.self)
         // One link per cite time (0:01, 1:05, 1:21) plus one "↑" back link per turn (3 turns).
         check(pdf.components(separatedBy: "/Subtype /Link").count - 1 == 6, "pdf: 6 links")
-        let ys = Set(try! NSRegularExpression(pattern: #"/XYZ 0 ([\d.]+) 0"#).matches(in: pdf, range: NSRange(location: 0, length: (pdf as NSString).length)).map { (pdf as NSString).substring(with: $0.range(at: 1)) })
+        let ys = Set(try! NSRegularExpression(pattern: #"/XYZ [\d.]+ ([\d.]+) 0"#).matches(in: pdf, range: NSRange(location: 0, length: (pdf as NSString).length)).map { (pdf as NSString).substring(with: $0.range(at: 1)) })
         check(ys.count >= 3, "pdf: distinct destinations \(ys)")
+        // The AI notice: once, between the summary heading and its text; none in a transcript alone.
+        func text(_ s: Session) -> String { (PDFDocument(data: Export.pdf(s))?.string ?? "").filter { !$0.isWhitespace } }
+        let notice = L("export_ai_notice").filter { !$0.isWhitespace }, read = text(linked)
+        check(read.components(separatedBy: notice).count == 2, "pdf: one AI notice")
+        check(read.contains(L("export_heading_summary").filter { !$0.isWhitespace } + notice), "pdf: notice under the summary heading \(read.prefix(120))")
+        check(!text(turns).contains(notice), "pdf: no notice on a transcript alone")
         print("export tests: OK")
     }
 }

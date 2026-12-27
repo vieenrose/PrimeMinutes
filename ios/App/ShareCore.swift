@@ -16,6 +16,9 @@ enum ShareCore {
     /// Mail servers commonly refuse messages over ~20–25 MB: above this the mail row warns.
     static let mailLimit: Int64 = 20_000_000
 
+    /// Summary text that leaves as text (copied): it says itself that AI wrote it.
+    static func withNotice(_ text: String, _ notice: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n" + notice }
+
     /// What the meeting can give: the session needs audio and a transcript, the PDF a transcript, the audio a file.
     static func available(hasLines: Bool, hasAudio: Bool) -> [ShareWhat] {
         ShareWhat.allCases.filter { w in

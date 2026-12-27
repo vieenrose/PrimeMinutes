@@ -13,7 +13,7 @@ enum AppLanguage { case test; static let current = AppLanguage.test; var script:
         let wj = "\u{2060}"
         let doc = ShareDocx.Doc(
             title: "週會紀錄", meta: ["說話者：陳經理、劉專員"], summaryHeading: "摘要",
-            summary: ["會議討論了資料傳送 [0:10]。後續見 [1:30]。"],
+            summary: ["會議討論了資料傳送 [0:10]。後續見 [1:30]。"], aiNotice: "AI 摘要，可能有誤，請對照逐字稿確認。",
             sections: [ShareDocx.Section(heading: "待辦事項", groups: [ShareDocx.Group(label: nil, items: ["劉專員寄出報告\(wj)[0:10]"])])],
             transcriptHeading: "逐字稿",
             turns: [ShareDocx.Turn(clock: "00:00", speaker: "陳經理", text: "我們開會討論這個問題。", sec: 0, cont: false),

@@ -50,6 +50,7 @@ extension SummaryCardPages {
         }
         self.init(title: part(AttributedString(c.title), .title3, VoxPalette.ink, bold: true), text: part(Markdown.render(c.text), .body, VoxPalette.ink),
                   times: part(AttributedString(c.timesLine), .footnote, VoxPalette.ink2, digits: true), name: part(AttributedString(L("app_name")), .caption1, VoxPalette.ink3, bold: true),
+                  notice: part(AttributedString(L("card_ai_notice")), .caption1, VoxPalette.ink3),
                   paper: UIColor(rgb: VoxPalette.bg.light).cgColor, rule: UIColor(rgb: VoxPalette.hairline.light).cgColor)
     }
     /// Off the main thread: a very long paragraph takes a moment to set.

@@ -2,7 +2,7 @@ import Foundation
 
 /// One summary paragraph shared as an image card (#102): how the summary is cut into paragraphs, and what the card says.
 /// Foundation only, for the host tests; the drawing is in SummaryCardPages.swift. Same layout as Android: title,
-/// paragraph, time references, app name.
+/// paragraph, time references, app name, and that AI wrote it.
 struct SummaryCard: Equatable, Identifiable {
     /// Speaker names resolved, as the screen shows them.
     let title: String

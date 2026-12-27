@@ -94,7 +94,9 @@
 "show_process" = "Show process";
 "hide_process" = "Hide process";
 "copy" = "Copy";
-"ai_disclaimer" = "On-device AI — tap citations to verify.";
+"ai_disclaimer" = "On-device AI summary — may contain errors; tap citations to verify.";
+"export_ai_notice" = "AI summary — may contain errors; check against the transcript.";
+"card_ai_notice" = "AI summary — may contain errors";
 "search_transcript_hint" = "Search transcript…";
 "search_no_matches" = "No matches";
 "search_prev" = "Previous";
@@ -340,6 +342,7 @@
 "ask_followup_hint" = "Follow-up question…";
 "ask_sources" = "Sources";
 "ask_disclaimer" = "Answers come from the on-device model and may be wrong — tap a citation to check.";
+"ask_ai_notice" = "AI answer — may contain errors; check against the transcript.";
 "select" = "Select";
 "dl_consent_title" = "Download the AI models?";
 "dl_consent_total" = "%1$@ to download";

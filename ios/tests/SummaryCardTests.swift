@@ -35,12 +35,13 @@ import ImageIO
         print("SummaryCardTests OK")
     }
 
+    static let notice = "AI 摘要，可能有誤"
     static func set(_ s: String, _ size: Double) -> NSAttributedString {
         NSAttributedString(string: s, attributes: [.init(kCTFontAttributeName as String): CTFontCreateUIFontForLanguage(.system, size, nil)!])
     }
     /// At the largest text the card takes, unless said.
     static func pages(_ title: String, _ text: String, _ times: [String] = [], big: Double = 2) -> SummaryCardPages {
-        SummaryCardPages(title: set(title, 20 * big), text: set(text, 17 * big), times: set(times.joined(separator: " · "), 13 * big), name: set("Prime Minutes", 12 * big),
+        SummaryCardPages(title: set(title, 20 * big), text: set(text, 17 * big), times: set(times.joined(separator: " · "), 13 * big), name: set("Prime Minutes", 12 * big), notice: set(notice, 12 * big),
                          paper: CGColor(gray: 1, alpha: 1), rule: CGColor(gray: 0.8, alpha: 1))
     }
     /// No picture too tall; every character and every line on exactly one picture, in order.
@@ -58,16 +59,16 @@ import ImageIO
     static func pictures() async throws {
         let one = pages("Weekly", "We agreed the budget.", ["0:06"], big: 1)
         whole(one, "We agreed the budget.", ["0:06"], "short")
-        check(one.pages.count == 1 && one.spoken(0, title: "Weekly") == "Weekly\nWe agreed the budget.\n0:06\nPrime Minutes", "one picture, no number: \(one.spoken(0, title: "Weekly"))")
+        check(one.pages.count == 1 && one.spoken(0, title: "Weekly") == "Weekly\nWe agreed the budget.\n0:06\nPrime Minutes\n\(notice)", "one picture, no number: \(one.spoken(0, title: "Weekly"))")
 
         // A very long paragraph: Han, Latin, list lines, one endless word.
         let long = String(repeating: "很長的一段，預算照案通過。", count: 900) + "\n\n" + String(repeating: "The launch moves to March. ", count: 200) + "\n•  a\n•  b\n" + String(repeating: "x", count: 1_500)
         let p = pages("週會", long, ["0:06", "0:12"]), n = p.pages.count
         whole(p, long, ["0:06", "0:12"], "long paragraph")
-        check(n > 10 && (0..<n).allSatisfy { p.spoken($0, title: "").hasSuffix("Prime Minutes  ·  \($0 + 1)/\(n)") }, "numbered: \(n)")
+        check(n > 10 && (0..<n).allSatisfy { p.spoken($0, title: "").hasSuffix("Prime Minutes  ·  \($0 + 1)/\(n)\n\(notice)") }, "numbered: \(n)")
         check(p.pages.dropLast().allSatisfy { $0.height > 700 }, "pictures are filled")
         let kept = { (s: String) in s.filter { !$0.isWhitespace } }
-        let read = (0..<n).map { kept(p.spoken($0, title: "").components(separatedBy: "\n").dropLast().joined()) }.joined()
+        let read = (0..<n).map { kept(p.spoken($0, title: "").components(separatedBy: "\n").dropLast(2).joined()) }.joined()
         check(read == kept(long + "0:06 · 0:12"), "read in full, once")
 
         // A very long title: three lines, the rest told by "…".

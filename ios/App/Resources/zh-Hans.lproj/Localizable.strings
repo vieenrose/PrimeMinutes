@@ -94,7 +94,9 @@
 "show_process" = "显示过程";
 "hide_process" = "隐藏过程";
 "copy" = "复制";
-"ai_disclaimer" = "由本机模型离线生成，点按出处核对转写原文。";
+"ai_disclaimer" = "由本机 AI 离线生成，可能有误，请点按出处核对转写原文。";
+"export_ai_notice" = "AI 摘要，可能有误，请对照转写文本确认。";
+"card_ai_notice" = "AI 摘要，可能有误";
 "search_transcript_hint" = "搜索转写文本…";
 "search_no_matches" = "没有匹配项";
 "search_prev" = "上一个";
@@ -340,6 +342,7 @@
 "ask_followup_hint" = "继续提问…";
 "ask_sources" = "出处";
 "ask_disclaimer" = "回答由本机模型生成，可能有误——点出处即可核对。";
+"ask_ai_notice" = "AI 回答，可能有误，请对照转写文本确认。";
 "select" = "选择";
 "dl_consent_title" = "下载 AI 模型？";
 "dl_consent_total" = "需下载 %1$@";

@@ -435,7 +435,14 @@ struct AskSheet: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 if t.answer.isEmpty && !t.done { phaseRow } else {
                                     if !t.done { phaseRow }
-                                    CiteText(Self.linked(t.answer, t.pool)).font(.body).textSelection(.enabled)
+                                    CiteText(Self.linked(t.answer, t.pool)).font(.body).contentShape(Rectangle())
+                                        // Not `.textSelection`: the system's Copy and Share would send the answer without its AI notice.
+                                        .contextMenu {
+                                            if t.done && !t.answer.isEmpty {
+                                                Button { UIPasteboard.general.string = Self.copyText(t); Haptics.success() } label: { Label(L("copy"), systemImage: "doc.on.doc") }
+                                                ShareLink(item: Self.copyText(t)) { Label(L("share_go"), systemImage: "square.and.arrow.up") }
+                                            }
+                                        }
                                         .environment(\.openURL, OpenURLAction { u in
                                             if u.scheme == "voxask", let s = t.pool.first(where: { $0.session.id.uuidString == u.host?.uppercased() }), let sec = Int(u.path.dropFirst()) { open(s.session, t.pool.first(where: { $0.session.id == s.session.id && $0.sec == sec })?.at ?? Double(sec)); return .handled }
                                             return .systemAction })
@@ -613,6 +620,8 @@ struct AskSheet: View {
         if UiText.hasHan(text) { out.languageIdentifier = AppLanguage.current.cjkLanguage }
         return out
     }
+    /// An answer that leaves as text (copied, shared): as shown on screen, and it says itself that AI wrote it.
+    static func copyText(_ t: AskEngine.Turn) -> String { ShareCore.withNotice(String(linked(t.answer, t.pool).characters), L("ask_ai_notice")) }
 }
 
 /// Under an answer: the excerpts it cites, by meeting, numbered as its chips are; the ones it was given and did

@@ -13,6 +13,7 @@ enum ShareDocx {
         var meta: [String]
         var summaryHeading: String
         var summary: [String]
+        var aiNotice: String          // once, under the first heading of what AI wrote (the summary, else the action items)
         var sections: [Section]       // the action items (the AI notes stay in the .pmin)
         var transcriptHeading: String
         var turns: [Turn]
@@ -74,11 +75,12 @@ enum ShareDocx {
         var b = para("Title", d.summary.isEmpty ? mark(ShareCore.summaryDest, run(d.title)) : run(d.title))
         for m in d.meta { b += para("Meta", run(m)) }
         if !d.summary.isEmpty {
-            b += para("Heading1", mark(ShareCore.summaryDest, run(d.summaryHeading)))
+            b += para("Heading1", mark(ShareCore.summaryDest, run(d.summaryHeading))) + para("Notice", run(d.aiNotice))
             for p in d.summary { b += para(nil, cited(p)) }
         }
-        for s in d.sections {
+        for (i, s) in d.sections.enumerated() {
             b += para("Heading1", run(s.heading))
+            if i == 0, d.summary.isEmpty { b += para("Notice", run(d.aiNotice)) }
             for g in s.groups {
                 if let l = g.label { b += para("Heading2", run(l)) }
                 for i in g.items { b += para("ListBullet", run("•\t") + cited(i)) }
@@ -114,6 +116,7 @@ enum ShareDocx {
             + "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/><w:rPr><w:color w:val=\"1C2430\"/></w:rPr></w:style>"
             + style("Title", "Title", based: "Normal", ppr: "<w:spacing w:after=\"120\"/>", rpr: "<w:b/><w:sz w:val=\"40\"/>")
             + style("Meta", "Meta", based: "Normal", ppr: "<w:spacing w:after=\"40\"/>", rpr: "<w:color w:val=\"5A6982\"/><w:sz w:val=\"20\"/>")
+            + style("Notice", "Notice", based: "Normal", ppr: "<w:keepNext/>", rpr: "<w:color w:val=\"5A6982\"/><w:sz w:val=\"19\"/>")
             + style("Heading1", "heading 1", based: "Normal", ppr: "<w:keepNext/><w:spacing w:before=\"360\" w:after=\"120\"/><w:pBdr><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"4\" w:color=\"D1D1D1\"/></w:pBdr><w:outlineLvl w:val=\"0\"/>", rpr: "<w:b/><w:color w:val=\"1F5FAE\"/><w:sz w:val=\"28\"/>")
             + style("Heading2", "heading 2", based: "Normal", ppr: "<w:keepNext/><w:spacing w:before=\"160\" w:after=\"60\"/><w:outlineLvl w:val=\"1\"/>", rpr: "<w:b/><w:sz w:val=\"22\"/>")
             + style("ListBullet", "List Bullet", based: "Normal", ppr: "<w:tabs><w:tab w:val=\"left\" w:pos=\"360\"/></w:tabs><w:ind w:left=\"360\" w:hanging=\"360\"/><w:spacing w:after=\"60\"/>")
