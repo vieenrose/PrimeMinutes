@@ -39,6 +39,8 @@ struct SessionSearchBar: View {
     let onClose: () -> Void
     let matchText: String
     let resultsView: AnyView
+    /// "Find and replace" on the query (nil while a run works on the meeting).
+    var onReplace: (() -> Void)? = nil
     var body: some View {
         HStack {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -56,6 +58,10 @@ struct SessionSearchBar: View {
             if !query.isEmpty && hasResults {
                 Button { onToggleResults() } label: { Image(systemName: resultsOpen ? "chevron.up.square" : "list.bullet").tapHeight() }
                     .accessibilityLabel(L(resultsOpen ? "search_results_hide" : "search_results_show"))
+            }
+            if let onReplace, !query.isEmpty {
+                Button { onReplace() } label: { Image(systemName: "arrow.left.arrow.right").tapHeight() }
+                    .accessibilityLabel(L("replace_title")).accessibilityIdentifier("search-replace")
             }
             if askMeetingReady {
                 Button { onAskMeeting() } label: { Image(systemName: "sparkles").tapHeight() }
@@ -342,12 +348,16 @@ struct SessionMoreMenu: View {
     var onDelete: (() -> Void)? = nil
     var adjustingSeams = false
     var onAdjustSeams: (() -> Void)? = nil
+    var onReplace: (() -> Void)? = nil
     var body: some View {
         Menu {
             // Redesign: the summary's Copy / Edit moved here from its card.
             if hasSummary {
                 Button(L("cd_copy_summary"), systemImage: "doc.on.doc") { onCopySummary() }
                 Button(L("summary_edit"), systemImage: "square.and.pencil") { onEditSummary() }.disabled(busy)
+            }
+            if let onReplace, hasLines {
+                Button(L("replace_title"), systemImage: "arrow.left.arrow.right") { onReplace() }.disabled(busy).accessibilityIdentifier("menu-find-replace")
             }
             Button(L("rename"), systemImage: "pencil") { onRename() }.disabled(busy).accessibilityIdentifier("renameTitle")
             if askMeetingReady { Button { onAsk() } label: { Label(L("ask_meeting_title"), systemImage: "sparkles") } }
@@ -421,6 +431,7 @@ struct SessionToolbar: ToolbarContent {
     var onDelete: (() -> Void)? = nil
     var adjustingSeams = false
     var onAdjustSeams: (() -> Void)? = nil
+    var onReplace: (() -> Void)? = nil
     /// The header title has scrolled away: only then does the bar repeat it.
     var showTitle = true
     var body: some ToolbarContent {
@@ -465,7 +476,7 @@ struct SessionToolbar: ToolbarContent {
                 onRename: onRename, onAsk: onAsk, onShare: onShare,
                 onRetranscribe: onRetranscribe, onResummarize: onResummarize,
                 hasSummary: hasSummary, onCopySummary: onCopySummary, onEditSummary: onEditSummary, onDelete: onDelete,
-                adjustingSeams: adjustingSeams, onAdjustSeams: onAdjustSeams)
+                adjustingSeams: adjustingSeams, onAdjustSeams: onAdjustSeams, onReplace: onReplace)
         }
     }
 }
