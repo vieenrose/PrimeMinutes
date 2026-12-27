@@ -342,6 +342,7 @@
 "ask_followup_hint" = "Follow-up question…";
 "ask_sources" = "Sources";
 "ask_disclaimer" = "Answers come from the on-device model and may be wrong — tap a citation to check.";
+"ask_ai_notice" = "AI answer — may contain errors; check against the transcript.";
 "select" = "Select";
 "dl_consent_title" = "Download the AI models?";
 "dl_consent_total" = "%1$@ to download";

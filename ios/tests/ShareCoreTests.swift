@@ -115,6 +115,14 @@ import Foundation
         only.sections = []
         check(notices(only) == 0, "a transcript alone has none")
         check(ShareCore.withNotice("摘要。\n", "AI") == "摘要。\n\nAI", "copied summary ends with the notice")
+        // Everything the app copies is AI-written (summary, action items, Ask answers): no copy may skip the notice.
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App")
+        let copies = (FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? [])
+            .filter { $0.pathExtension == "swift" }
+            .flatMap { ((try? String(contentsOf: $0, encoding: .utf8)) ?? "").components(separatedBy: "\n") }
+            .filter { $0.contains("UIPasteboard.general.string =") }
+        check(copies.count >= 4, "the app's copy actions are found")
+        for c in copies { check(c.contains("ShareCore.withNotice(") || c.contains("Self.copyText("), "a copy without the AI notice: " + c.trimmingCharacters(in: .whitespaces)) }
         let st = ShareDocx.stylesXML(zh: true, simplified: false)
         check(st.contains("w:eastAsia=\"Microsoft JhengHei\"") && st.contains("w:eastAsia=\"zh-TW\"") && ShareDocx.stylesXML(zh: true, simplified: true).contains("w:eastAsia=\"zh-CN\""), "east Asian font + lang")
         for xml in [x, st, ShareDocx.contentTypes, ShareDocx.rels, ShareDocx.docRels] {
