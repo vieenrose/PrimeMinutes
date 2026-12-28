@@ -2992,7 +2992,7 @@ private fun TranscribeScreen(
     }?.takeIf { it > 0f }
     val askJobKey: Any? = s.queueItemId ?: s.libraryDir
     askQuestion?.let { q ->
-        // Ask waits for the summarizer's download, except on a phone that has none (below RC2's RAM gate).
+        // Ask waits for the summarizer's download, except on a phone that has none (below Prime6 v2's RAM gate).
         if (studio.primeminutes.core.models.LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) &&
             !ModelManager(context).let { it.llmReady(it.readerSpec(s.config.llmModelId)) }) {
             LaunchedEffect(q) {

@@ -432,7 +432,7 @@ private fun ReaderModelSelector(selected: String, enabled: Boolean, onSelect: (S
         }
     }
     Text(
-        // RC2 is the only summarizer, from its registry gate (RC2_MIN_RAM, an "8 GB" phone); below it, no summary at all.
+        // Prime6 v2 is the only summarizer, from its registry gate (RC2_MIN_RAM, an "8 GB" phone); below it, no summary at all.
         if (LlmRegistry.summarizerSupported(totalMem)) stringResource(R.string.reader_model_rc2_hint, LlmRegistry.RC2_MIN_RAM_GB)
         else stringResource(R.string.reader_model_unsupported, LlmRegistry.RC2_MIN_RAM_GB),
         style = MaterialTheme.typography.bodySmall,

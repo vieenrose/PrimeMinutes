@@ -13,7 +13,7 @@ import studio.primeminutes.core.llm.NativeSampler
 import studio.primeminutes.core.reader.OptionC
 import studio.primeminutes.core.reader.RestartGuard
 
-/** SamplerProfile v2.1 (Prime6 v2 Option C RC2) read from the published `sampler_profile.json` as a card's sampler section. */
+/** SamplerProfile v2.1 (Prime6 v2, Option C) read from the published `sampler_profile.json` as a card's sampler section. */
 class OptionCCardTest {
     private fun resource(path: String) = checkNotNull(javaClass.getResourceAsStream(path)).use { it.readBytes().toString(Charsets.UTF_8) }
 
@@ -51,7 +51,7 @@ class OptionCCardTest {
         }
     }
 
-    /** The RC2 card's one-pass prompt is Prime6's; its title prompt asks for a 12-22 char noun phrase (item 245). */
+    /** The Prime6 v2 card's one-pass prompt is Prime6's; its title prompt asks for a 12-22 char noun phrase (item 245). */
     @Test fun promptIsPrime6s() {
         assertEquals(LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID).card.onePass!!.prompt, card.onePass!!.prompt)
         assertTrue(card.title.prompt.contains("12 至 22 字"))

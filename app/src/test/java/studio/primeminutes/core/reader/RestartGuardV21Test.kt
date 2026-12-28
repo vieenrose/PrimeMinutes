@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * restart_guard v2.1 (SamplerProfile v2.1, Prime6 v2 Option C RC2): the Kotlin port against the reference
+ * restart_guard v2.1 (SamplerProfile v2.1, Prime6 v2, Option C): the Kotlin port against the reference
  * `restart_guard_v2_1.py` (vectors written by tools/restart-guard/gen_vectors_v21.py through `_cut2`, as
  * onepass_v2_1.py wires it), `state()`, and the streaming guard's equivalence with the post-hoc cut.
  */

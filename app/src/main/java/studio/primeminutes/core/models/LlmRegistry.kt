@@ -165,7 +165,7 @@ data class SamplerProfile(
 }
 
 /**
- * The on-device summarizer registry: Prime6 v2 RC2 ([RC2_ID]) is the current summarizer and also
+ * The on-device summarizer registry: Prime6 v2 ([RC2_ID]) is the current summarizer and also
  * serves Ask directly at its 4k [LlmSpec.auxCtx]. Earlier v6 models stay in [ALL] as replaced
  * entries so upgrades can lend shared embedders and reclaim old folders; retired v4 Gemma ids stay
  * only in [RETIRED_NAMES] for provenance of old meetings and notes.
@@ -183,7 +183,7 @@ object LlmRegistry {
         E4B_MOBILE_ID to "Gemma-4-E4B meeting agent (zh)",
         E4B_MOBILE_V2_ID to "Prime4",
     )
-    /** Prime6 v2 RC2 (owner GO 2026-12-20, item 164): the ONLY current summarizer, on phones from [RC2_MIN_RAM];
+    /** Prime6 v2 (published as RC2 on 2026-12-20, same files; owner GO item 164): the ONLY current summarizer, on phones from [RC2_MIN_RAM];
      *  smaller phones get no summarizer (no Prime6-2GB fallback): their meetings are transcribed only. */
     const val RC2_ID = "prime6-v2-rc2"
     const val DEFAULT_ID = RC2_ID
@@ -195,28 +195,28 @@ object LlmRegistry {
     const val PRIME6_2GB_ID = "prime6-2gb"
     /** The current summarizers (one). */
     val V6_IDS = listOf(RC2_ID)
-    /** The earlier v6 summarizers, replaced by RC2 (never offered nor run; their files go once RC2 is installed). */
+    /** The earlier v6 summarizers, replaced by Prime6 v2 (never offered nor run; their files go once Prime6 v2 is installed). */
     val LEGACY_V6_IDS = listOf(PRIME6_ID, PRIME6_2GB_ID)
     /** Prime8 day4e (brief mode, SUMMARY_BRIEF_500): a SCAFFOLD entry, never offered nor downloaded
      *  ([LlmSpec.pendingArtifacts]) until its weights are on HF (docs/design/prime8-scaffold.md). */
     const val PRIME8_ID = "prime8-d4e"
 
-    /** Whether a phone with [totalMem] bytes runs a summarizer at all: RC2 from [RC2_MIN_RAM] (owner decision
+    /** Whether a phone with [totalMem] bytes runs a summarizer at all: Prime6 v2 from [RC2_MIN_RAM] (owner decision
      *  2026-12-20: no fallback below it). Unknown RAM ([totalMem] <= 0, JVM tests) counts as supported. */
     fun summarizerSupported(totalMem: Long): Boolean = totalMem <= 0L || totalMem >= RC2_MIN_RAM
 
-    /** The v6 model a phone runs: RC2 (the only one; [summarizerSupported] says whether it runs at all). */
+    /** The v6 model a phone runs: Prime6 v2 (the only one; [summarizerSupported] says whether it runs at all). */
     @Suppress("UNUSED_PARAMETER")
     fun v6For(totalMem: Long): String = RC2_ID
 
     /**
-     * The summarizer a saved choice [id] stands for (§13 and the RC2 release: one current model): always RC2, whatever
+     * The summarizer a saved choice [id] stands for (§13 and the RC2 release: one current model): always Prime6 v2, whatever
      * was saved (Prime6-3.5GB / Prime6-2GB / Prime8 / a Gemma reader). Whether it runs is [summarizerSupported].
      */
     @Suppress("UNUSED_PARAMETER")
     fun readerChoice(id: String?, totalMem: Long): String = RC2_ID
 
-    /** The summarizers Settings lists on a phone with [totalMem] bytes: RC2, or none below [RC2_MIN_RAM]. */
+    /** The summarizers Settings lists on a phone with [totalMem] bytes: Prime6 v2, or none below [RC2_MIN_RAM]. */
     fun pickable(totalMem: Long): List<LlmSpec> = if (summarizerSupported(totalMem)) listOf(byId(RC2_ID)) else emptyList()
 
     val ALL: List<LlmSpec> = listOf(
@@ -251,7 +251,7 @@ object LlmRegistry {
         // A model whose artifacts are still placeholders is never run: the default stands in.
         val want = current(id).takeUnless { it.pendingArtifacts } ?: byId(DEFAULT_ID)
         if (ready(want)) return want
-        // RC2 is the only summarizer (owner decision 2026-12-20): a replaced Prime6 never stands in while it downloads.
+        // Prime6 v2 is the only summarizer (owner decision 2026-12-20): a replaced Prime6 never stands in while it downloads.
         if (want.id == RC2_ID) return want
         return ALL.firstOrNull { it.replacedBy != null && it.id != want.id && current(it.id).id == want.id && ready(it) } ?: want
     }
@@ -286,7 +286,7 @@ object LlmRegistry {
     const val PRIME6_2GB_MIN_RAM_GB = 6
 
     /**
-     * RC2 (Prime6 v2, ~3 bpw): 2.11 GiB VmHWM at 32k on the Note10+ (main graph 1.90 GB + the shared embedders), plus
+     * Prime6 v2 (~3 bpw): 2.11 GiB VmHWM at 32k on the Note10+ (main graph 1.90 GB + the shared embedders), plus
      * the live speech engine. Owner decision 2026-12-20: offered from 7 GiB of totalMem (8 GB phones) only, with no
      * smaller model below it. Same value gates live (concurrent) reading.
      */
@@ -300,18 +300,18 @@ object LlmRegistry {
     /** A placeholder for an artifact field the maintainer's export will fill (never a real hash). */
     const val TODO_SHA = "TODO-sha256-from-maintainer-export"
 
-    /** The HF repo folder RC2 is published in (Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT @ 69436ad5, `v2-rc2/`). */
+    /** The HF repo folder Prime6 v2 is published in (Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT @ 69436ad5, `v2-rc2/`). */
     private const val RC2_DIR = "v2-rc2"
 
     /**
-     * Prime6 v2 RC2 (Option C, `optC_phaseB_opd80`; package `optC_phaseB_opd80.litertlm`, sha256 34f4607e…c2c10, not
+     * Prime6 v2 (Option C, `optC_phaseB_opd80`; package `optC_phaseB_opd80.litertlm`, sha256 34f4607e…c2c10, not
      * downloaded: the app runs the split files), as published in the `v2-rc2/` folder of the Prime6-2GB repo (owner GO
      * 2026-12-20, item 164; `v2-rc2/manifest.json`). Same split layout, engine, embedders, RoPE/mask model and tokenizer
      * as Prime6 (byte-identical, copied into the folder so the engine finds them next to the graph); its own main graph
      * and `.ids` (= Prime6-2GB's). Decoding: SamplerProfile v2.1 (the card's `sampler`, [OptionCDecoder]).
      */
     private fun rc2(): LlmSpec = LlmSpec(
-        id = RC2_ID, displayName = "Prime6 v2 one-pass summarizer (RC2)", shortName = "Prime6 v2",
+        id = RC2_ID, displayName = "Prime6 v2 one-pass summarizer", shortName = "Prime6 v2",
         dirName = "prime6-v2-rc2-litert",
         revision = "https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/resolve/69436ad573f2ac386afe648ab8ee1032c179c588",
         files = mapOf(
