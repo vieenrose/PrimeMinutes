@@ -15,7 +15,7 @@ import org.json.JSONObject
  * Line-for-line port of the Python: the same regexes with Python's `\s` (str.isspace) and `\d` (Unicode Nd),
  * `str.strip()`, 8-grams over code points; [apply] is `_rg_apply` (plan line kept in front).
  *
- * [Mode.V2_1] is `restart_guard_v2_1.py` (SamplerProfile v2.1, Prime6 v2 Option C RC2, item 164), the guard of the
+ * [Mode.V2_1] is `restart_guard_v2_1.py` (SamplerProfile v2.1, Prime6 v2, Option C, item 164), the guard of the
  * published `sampler_profile.json` (`restart_guard.mode: "v2.1"`): [guardV21]. It never cuts on a divider before the
  * conclusion (a stray divider line is dropped from the kept text; the dividers are banned at decode time), and cuts at
  * the first of: `post_conclusion` (a divider or a bold timestamped title after `## 待辦` / `## 決定`), `replan`,

@@ -5,7 +5,7 @@ import studio.primeminutes.core.llm.DecodeControls
 import studio.primeminutes.core.models.ModelCard
 
 /**
- * One part's reply under SamplerProfile v2.1 (Prime6 v2 Option C RC2, item 164): a port of the generation block of
+ * One part's reply under SamplerProfile v2.1 (Prime6 v2, Option C, item 164): a port of the generation block of
  * `onepass_v2_1.py` (`RD_V2=1`, `RD_RESTART_GUARD=v2`) on the lane's session, with the sampler of the published
  * `sampler_profile.json` (T 0; the engine applies the repeat-penalty exemption, script / divider bans and the dynamic
  * `<eos>` mask: cpp/mfa/decode_ctl.h).

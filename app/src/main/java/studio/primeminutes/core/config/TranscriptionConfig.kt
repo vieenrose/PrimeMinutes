@@ -26,7 +26,7 @@ data class TranscriptionConfig(
      *  Affects the saved transcript too (a recording or an import is transcribed with the variant installed then). */
     val asrLatencyMs: Int = studio.primeminutes.core.models.AsrRegistry.DEFAULT_MS,
     /** Ask — a question over the library or a meeting, answered directly by the installed
-     *  summarizer (Prime6 v2 RC2, at its 4k aux context) from passages the semantic search finds.
+     *  summarizer (Prime6 v2, at its 4k aux context) from passages the semantic search finds.
      *  On by default: Ask becomes available once the summary model and the search model are ready. */
     val askEnabled: Boolean = true,
 

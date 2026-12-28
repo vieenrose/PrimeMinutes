@@ -29,7 +29,7 @@ class OnePassCardTest {
         assertTrue(op.maxTokens < prime6.maxCtx)
     }
 
-    /** RC2 is published (HF Prime6-2GB repo @ 69436ad5, folder v2-rc2/): offered, runnable, real sizes and hashes; the
+    /** Prime6 v2 is published (HF Prime6-2GB repo @ 69436ad5, folder v2-rc2/): offered, runnable, real sizes and hashes; the
      *  two Prime6 models stay pinned as they were but are replaced by it (never offered, never run). */
     @Test fun publishedArtifacts() {
         val small = LlmRegistry.byId(LlmRegistry.PRIME6_2GB_ID)
@@ -45,7 +45,7 @@ class OnePassCardTest {
         for (m in listOf(prime6, small)) {
             assertEquals(LlmRegistry.RC2_ID, m.replacedBy)
             assertEquals(LlmRegistry.RC2_ID, LlmRegistry.runnable(m.id) { true }.id)
-            // No fallback: while RC2 downloads, an installed Prime6 does not stand in.
+            // No fallback: while Prime6 v2 downloads, an installed Prime6 does not stand in.
             assertEquals(LlmRegistry.RC2_ID, LlmRegistry.runnable(m.id) { it.id != LlmRegistry.RC2_ID }.id)
         }
         assertTrue(rc2.revision.endsWith("/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/resolve/69436ad573f2ac386afe648ab8ee1032c179c588"))
@@ -58,14 +58,14 @@ class OnePassCardTest {
         assertEquals(2_661_100_416L to "8f3576ea4683a767769feb666bef322e1754b13b2a2ac2dec2f2b07e4f186b51", prime6.files.getValue("prime6_3p5gb_main.tflite"))
         assertTrue(small.revision.endsWith("/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/resolve/c740721fddc6dfc27e44af031b9f7e4c3ab9f11e"))
         assertEquals(1_649_148_428L to "11fe237a62835233398ae481b8d57a34e1268bb92548e76099a0b7bdbd182072", small.files.getValue("prime6_2gb_main.tflite"))
-        // §13: same embedders, aux and tokenizer in all three (RC2 keeps them in its folder, next to its graph).
+        // §13: same embedders, aux and tokenizer in all three (Prime6 v2 keeps them in its folder, next to its graph).
         listOf("auxiliary.tflite", "embedder_quantized.tflite", "per_layer_embedder_quantized.tflite", "tokenizer.spiece").forEach {
             assertEquals(prime6.files.getValue(it), small.files.getValue(it))
             assertEquals(prime6.files.getValue(it), rc2.files.getValue("v2-rc2/$it"))
         }
     }
 
-    /** An installed Prime6 lends RC2 its embedders, aux model and tokenizer (same size and sha256, other path). */
+    /** An installed Prime6 lends Prime6 v2 its embedders, aux model and tokenizer (same size and sha256, other path). */
     @Test fun rc2ReusesPrime6SharedFiles() {
         val rc2 = LlmRegistry.byId(LlmRegistry.RC2_ID)
         val root = kotlin.io.path.createTempDirectory("rc2reuse").toFile()
@@ -91,8 +91,8 @@ class OnePassCardTest {
         assertTrue(small.dirName != prime6.dirName)
     }
 
-    /** RC2 release (owner decision 2026-12-20): one summarizer, RC2, from 7 GiB; below it none (no Prime6-2GB
-     *  fallback). Every saved choice (Prime6, Prime8, a retired Gemma reader) resolves to RC2. */
+    /** RC2 release (owner decision 2026-12-20): one summarizer, Prime6 v2, from 7 GiB; below it none (no Prime6-2GB
+     *  fallback). Every saved choice (Prime6, Prime8, a retired Gemma reader) resolves to Prime6 v2. */
     @Test fun pickerAndMigration() {
         val gib = 1024L * 1024 * 1024
         val n8 = 7 * gib + gib / 3; val n6 = 5 * gib + gib / 2; val n4 = 3 * gib + gib / 2

@@ -25,12 +25,12 @@ import java.io.File
 import java.io.RandomAccessFile
 
 /**
- * Ask runs directly on Prime6 v2 RC2 at `auxCtx = 4096` (no E2B / Prime4 models):
+ * Ask runs directly on Prime6 v2 at `auxCtx = 4096` (no E2B / Prime4 models):
  * - Ask resolves directly to `prime6-v2-rc2` at `auxCtx = 4096`, with no summary-only min-length
  *   `<eos>` ban and with `[` preserved as a DRY breaker for `[[k]]` citations.
  * - Retired Gemma directories (`e2b-mobile-v1`, `e4b-mobile-v2`, `e4b-mobile-v1`, `e4b-mobile`)
- *   and their `.wcache` files are reclaimed unconditionally (even without RC2 or on `< 7 GiB`
- *   phones), while legacy v6 dirs wait for RC2 + weight cache and `RETIRED_NAMES` preserves
+ *   and their `.wcache` files are reclaimed unconditionally (even without Prime6 v2 or on `< 7 GiB`
+ *   phones), while legacy v6 dirs wait for Prime6 v2 + weight cache and `RETIRED_NAMES` preserves
  *   provenance display for old meetings.
  * - Optional Search & Ask pack size counts ONLY `EmbedHost` (0 extra LLM bytes).
  * - `zh-Hans` Ask answers pass through OpenCC Traditional-to-Simplified conversion while preserving
@@ -139,7 +139,7 @@ class AskSpecTest {
             File(this, "prime6_3p5gb_main.tflite").writeText("weights")
         }
 
-        // On < 7 GiB phones (or before RC2 is downloaded), constructing ModelManager unconditionally
+        // On < 7 GiB phones (or before Prime6 v2 is downloaded), constructing ModelManager unconditionally
         // reclaims retired v4 Gemma directories and .wcache files while keeping legacy v6 intact.
         setRam(6 * gb)
         val (initDirs, initCaches) = seedRetired()
@@ -148,7 +148,7 @@ class AskSpecTest {
         initCaches.forEach { assertFalse("${it.name} must be reclaimed on init without RC2", it.exists()) }
         assertTrue("legacy v6 must remain before RC2 is installed so it can lend shared embedders", legacyV6Dir.exists())
 
-        // Both reclaimRetiredLlm() and reclaimReplacedLlm() also reclaim retired Gemma dirs without RC2.
+        // Both reclaimRetiredLlm() and reclaimReplacedLlm() also reclaim retired Gemma dirs without Prime6 v2.
         val (retDirs, retCaches) = seedRetired()
         mm.reclaimRetiredLlm()
         retDirs.forEach { assertFalse("${it.name} must be reclaimed by reclaimRetiredLlm without RC2", it.exists()) }
@@ -160,7 +160,7 @@ class AskSpecTest {
         repCaches.forEach { assertFalse("${it.name} must be reclaimed by reclaimReplacedLlm without RC2", it.exists()) }
         assertTrue("legacy v6 still waits for RC2 + weight cache", legacyV6Dir.exists())
 
-        // Once RC2 is installed AND has built its weight cache, legacy v6 is reclaimed while RC2 stays.
+        // Once Prime6 v2 is installed AND has built its weight cache, legacy v6 is reclaimed while Prime6 v2 stays.
         seedRc2(mm)
         File(mm.llmDir(LlmRegistry.byId(LlmRegistry.RC2_ID)), ModelManager.WEIGHT_CACHE).writeText("rc2cache")
         mm.reclaimReplacedLlm()
