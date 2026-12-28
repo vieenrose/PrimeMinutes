@@ -86,8 +86,9 @@ import AVFoundation
                 let t0 = Date()
                 // One transcription at a time in the background: the job that was just stopped still finishes its last step.
                 while !audioOnly, await MainActor.run(body: { self.recording && self.runner.recordingAway && self.runner.activeJob != nil }) { try? await Task.sleep(nanoseconds: 200_000_000) }
-                let eng = audioOnly ? nil : ModelDownloads.nemoEngine()
-                if !audioOnly && eng == nil { await MainActor.run { self.screen.status = L("models_missing") } }   // the audio is still kept
+                let stillOn = await MainActor.run(body: { self.recording })
+                let eng = (audioOnly || !stillOn) ? nil : ModelDownloads.nemoEngine()
+                if !audioOnly && stillOn && eng == nil { await MainActor.run { self.screen.status = L("models_missing") } }   // the audio is still kept
                 var frozen: [Utterance] = []; let conv = TextConv()
                 let watch = KeywordAlerts.watch(run: runId)   // name and keyword alerts (#53) on this record-only path too
                 while await MainActor.run(body: { self.recording }) {

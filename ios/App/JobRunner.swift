@@ -339,7 +339,7 @@ import os
             }, postProcessPart: isSimplified ? { conv.text($0) } : { $0 })
             onePass.bookmarks = { marks.times }
             onePass.hold = { aside.wait() }
-            let llm = r.llm; await MainActor.run { self.readerCancel = { llm.cancel() } }
+            let llm = r.llm; await MainActor.run { self.readerCancel = { llm.cancel(); aside.end() } }   // aside.end() wakes a worker blocked in aside.wait()
             do { try onePass.start() } catch {
                 if !StopFlag.on { Prefs.reportReadFailure() }
                 await MainActor.run {
@@ -446,7 +446,8 @@ import os
                 if SpeechCheck.hasSpeech(final.map(\.text)) { for u in final where u.start >= fedUntil - 0.01 { if let l = readerLine(u) { worker.offer(l); tail += 1 } } }
                 StatusLog.add("trace finish: \(tail) closing lines to the reader")
                 if let job { Checkpoint.save(final, job.id) }
-                if transcriptOnly { StatusLog.add("trace models ready attempt: transcript saved, the summary is left for later"); await MainActor.run { if live { self.livePaused = true } else { self.yieldToSystem() } }; return }
+                if transcriptOnly { StatusLog.add("trace models ready attempt: transcript saved, the summary is left for later"); await MainActor.run { if live { if !StopFlag.on { self.livePaused = true } } else { self.yieldToSystem() } }; return }
+                if live, await MainActor.run(body: { self.recordingAway }) { StatusLog.add("trace app away at finish: the summary is left for the queue"); await MainActor.run { if !StopFlag.on { self.livePaused = true } }; return }
                 if lowRam { eng?.close(); StatusLog.add("trace models freed, reader starts (\(os_proc_available_memory() / 1_048_576) MB free)"); worker.resume() }
             }
             // The notes phase shows the whole transcript: a file run paints no live lines (diarization settles at

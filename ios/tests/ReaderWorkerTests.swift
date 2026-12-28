@@ -86,7 +86,7 @@ final class WritingReader: LineReader {
         }
         // A recording in the background: its reader waits between lines and in the middle of a reply, loses nothing, and goes
         // on in front (`set(false)`), once the recording is over (`drain`), or ends with its run (`stop`).
-        for end in ["front", "drain", "stop"] {
+        for end in ["front", "drain", "end", "stop"] {
             let a = ReaderAside(), r = WritingReader(a); made += 1
             let w = ReaderWorker(r, aside: a); feed(w, 2)
             check(until(5) { r.written >= 5 }, "the reply started")
@@ -96,6 +96,7 @@ final class WritingReader: LineReader {
             switch end {
             case "front": a.set(false); check(until(30) { w.progress.done == 2 } && r.written == 100, "in front: everything is read (\(r.written))")
             case "drain": w.drain { _, _ in }; check(w.progress.done == 2 && r.written == 100, "the recording is over: everything is read (\(r.written))")
+            case "end": a.end(); check(until(30) { w.progress.done == 2 } && r.written == 100, "aside.end(): releases a worker held mid-reply (\(r.written))")
             default: break   // the thread's end is checked below
             }
             w.stop()
