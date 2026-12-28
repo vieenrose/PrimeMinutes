@@ -201,7 +201,7 @@ import os
                 }
             }
             let rm = Prefs.readerForLoad()
-            // RC2 is the only summarizer, from the 6 GB class (owner decision 2026-12-20, no smaller fallback): below it the
+            // Prime6 v2 is the only summarizer, from the 6 GB class (owner decision 2026-12-20, no smaller fallback): below it the
             // meeting is transcribed only — nothing is downloaded nor loaded, a no-op session stands in for the lane.
             let summarize = Prefs.summarizerSupported
             // Like Android: the notes model downloads on first use. The prefetch's transfer is joined, not waited for: this run
@@ -620,7 +620,7 @@ extension JobRunner: QueueSteps, WindowedQueue {
     }
 }
 
-/// The lane's session on a phone with no summarizer (below RC2's RAM class): nothing is loaded; the lines the transcript
+/// The lane's session on a phone with no summarizer (below Prime6 v2's RAM class): nothing is loaded; the lines the transcript
 /// hands over are dropped and `OnePassLane.finish` is never called (JobRunner.process).
 final class NoSummaryLlm: OnePassLlm {
     func tokenize(_ text: String, special: Bool) -> [Int] { [] }

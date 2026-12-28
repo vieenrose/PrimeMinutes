@@ -572,7 +572,7 @@ struct ModelCard {
 /// reads `.none`: nothing runs and the part is unchanged.
 enum RestartGuard: Equatable {
     case none, v1
-    /// `restart_guard_v2_1.py` (SamplerProfile v2.1, Prime6 v2 Option C RC2): `RestartGuardV21.swift`.
+    /// `restart_guard_v2_1.py` (SamplerProfile v2.1, Prime6 v2, Option C): `RestartGuardV21.swift`.
     case v21
 
     /// The card's value: absent / "" / "none" = off, "v1" = the guard (Android `RestartGuard.parseMode`, same spellings). Anything

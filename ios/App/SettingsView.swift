@@ -100,7 +100,7 @@ private struct SettingsModelsPage: View {
                     .disabled(locked(m))
                     .id("readerModel")
                 } header: { Text(L("settings_reader_model")) } footer: {
-                    // RC2 only, from the 6 GB class; below it no summarizer at all (no fallback).
+                    // Prime6 v2 only, from the 6 GB class; below it no summarizer at all (no fallback).
                     Text(L(Prefs.summarizerSupported ? "reader_model_rc2_hint" : "reader_model_unsupported"))
                 }
                 Section {

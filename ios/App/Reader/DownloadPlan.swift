@@ -139,8 +139,8 @@ enum ReaderChoice {
     }
     /// Retired Gemma-4 model folder ids (`models/E2B`, `models/E4B`, `models/E4B-v2`): no longer downloadable or
     /// runnable, and nothing borrows files from them. Deleted unconditionally at startup (including nested
-    /// `weights.xnnpack_cache` and any stray top-level `<id>*.xnnpack_cache` files) so 4 GB phones (where RC2 is
-    /// never offered) and tight-storage 6 GB phones free 2.2–5.5 GB immediately before downloading RC2.
+    /// `weights.xnnpack_cache` and any stray top-level `<id>*.xnnpack_cache` files) so 4 GB phones (where Prime6 v2 is
+    /// never offered) and tight-storage 6 GB phones free 2.2–5.5 GB immediately before downloading Prime6 v2.
     static let retiredGemmaIds = ["E2B", "E4B", "E4B-v2"]
     /// Deletes retired Gemma folders (`models/E2B`, `models/E4B`, `models/E4B-v2`, including their nested
     /// `weights.xnnpack_cache` and any stray top-level `<id>*.xnnpack_cache` files) unconditionally.
