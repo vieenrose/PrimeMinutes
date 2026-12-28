@@ -308,12 +308,12 @@ object AskEngine {
     @Volatile private var convLang: String? = null
 
     /** Ask is ready once the phone supports the summarizer (RAM >= 7 GiB) and both the search
-     *  embedding model and the installed summarizer (Prime6 v2 RC2) are present. */
+     *  embedding model and the installed summarizer (Prime6 v2) are present. */
     fun available(context: Context): Boolean =
         LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) &&
             EmbedHost.ready(context) && ModelManager(context).llmReady(askSpec(context))
 
-    /** The model Ask runs on: directly the installed summarizer (Prime6 v2 RC2, loaded at its 4k auxCtx). */
+    /** The model Ask runs on: directly the installed summarizer (Prime6 v2, loaded at its 4k auxCtx). */
     fun askSpec(context: Context): studio.primeminutes.core.models.LlmSpec =
         ModelManager(context).readerSpec(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)
 
@@ -696,7 +696,7 @@ object AskEngine {
         // The engine wants the directory of the main graph (e.g. v2-rc2/), while the weight cache sits at the spec root.
         val e = MfaEngine.load(
             File(dir, spec.mainFile).parentFile!!.path, ctx = spec.auxCtx, threads = HwInfo.threads(app),
-            weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, main = File(dir, spec.mainFile).path, stopIds = spec.template.stopIds,
+            weightCache = mm.weightCache(spec).path, main = File(dir, spec.mainFile).path, stopIds = spec.template.stopIds,
         )
         Log.i(TAG, "reader loaded for Ask in ${(System.nanoTime() - t0) / 1_000_000} ms")
         val t = tokenizer(app)

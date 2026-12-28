@@ -140,7 +140,7 @@ internal class ReaderWorker(
             val main = File(dir, spec.mainFile)
             val engine = studio.primeminutes.core.llm.MfaEngine.load(
                 main.parentFile!!.path, ctx = spec.maxCtx, threads = threads,
-                weightCache = File(dir, ModelManager.WEIGHT_CACHE).path, main = main.path, stopIds = spec.template.stopIds,
+                weightCache = models.weightCache(spec).path, main = main.path, stopIds = spec.template.stopIds,
             )
             // One pass (v6, 32k, sliding-window graph): the lane only appends; the guard turns any backward edit into a
             // full re-prefill instead of a corrupt SWA ring (512 = the Prime6 SWA ring, as iOS ReaderFactory).
@@ -333,7 +333,7 @@ internal class ReaderWorker(
     internal suspend fun readOnce(task: ReadTask): SummaryResult {
         val gen = task.gen
         if (!summarizerSupported()) {
-            // RC2 is the only summarizer, from 7 GiB (owner decision 2026-12-20, no smaller fallback): nothing is
+            // Prime6 v2 is the only summarizer, from 7 GiB (owner decision 2026-12-20, no smaller fallback): nothing is
             // downloaded nor loaded, the meeting is saved with its transcript only.
             task.final.await()
             if (!task.stopped) TranscriptionService.events.tryEmit(gen to TranscriptEvent.Status(ctx.getString(R.string.svc_summary_unsupported, LlmRegistry.RC2_MIN_RAM_GB)))
@@ -670,7 +670,7 @@ internal class ReaderWorker(
             }
         }
         val dir = models.llmDir(spec)
-        prepareWeights(task, spec, File(dir, ModelManager.WEIGHT_CACHE)) { cache -> loads.buildWeights(spec, dir, cache, llmThreads()) }
+        prepareWeights(task, spec, models.weightCache(spec)) { cache -> loads.buildWeights(spec, dir, cache, llmThreads()) }
     }
 
     /** Run [fetch] and say how it advances, until [task] is stopped: the screen then keeps the word of its Stop. */

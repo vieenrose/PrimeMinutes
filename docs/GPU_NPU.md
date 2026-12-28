@@ -25,7 +25,7 @@
 
 ## What LiteRT offers (2.2.0)
 
-> **Version note:** the runtime AAR has since moved to `com.google.ai.edge.litert:litert:2.4.2`
+> **Version note:** the runtime AAR has since moved to `com.google.ai.edge.litert:litert:2.5.0`
 > (`app/build.gradle.kts`); the offers and measurements in this dated 2026-10 section remain the
 > 2.2.0 record. The vendored C headers under `app/src/main/cpp/mfa/third_party/litert/` are still
 > the v2.2.0 headers (see `app/src/main/cpp/mfa/PROVENANCE.md`).
