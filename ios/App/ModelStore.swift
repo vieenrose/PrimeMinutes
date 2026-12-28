@@ -8,6 +8,8 @@ import UIKit
 struct ModelFile { let name: String, remote: String, size: Int64, sha256: String? }
 
 struct ReaderModel {
+    /// `rev` is also the identity of the files on the phone (`ModelStore.revisionMarker`): changing it deletes and
+    /// re-downloads an installed model.
     let id: String, repo: String, rev: String
     let files: [ModelFile]
     /// How to drive these weights (model_cards/<name>.json): chat template, sampler, budgets, the
@@ -36,9 +38,12 @@ struct ReaderModel {
     var liveMinPhysicalBytes: UInt64 = 0
     var template: ChatTemplate { card.template }
     var maxCtx: Int { card.onePass?.context ?? (card.mode == .brief ? 32768 : 4096) }
+    /// The commit of `repo` the files are downloaded from when the same bytes moved to another repo, else `rev`. Never
+    /// written to the phone, so a move keeps installed models, partial files and weight caches (Android `LlmSpec.source`).
+    var sourceRev: String? = nil
     /// Bytes to download for the whole model (the registry's sizes).
     var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
-    func url(_ f: ModelFile) -> URL { URL(string: f.remote.hasPrefix("https://") ? f.remote : "https://huggingface.co/\(repo)/resolve/\(rev)/\(f.remote)")! }
+    func url(_ f: ModelFile) -> URL { URL(string: f.remote.hasPrefix("https://") ? f.remote : "https://huggingface.co/\(repo)/resolve/\(sourceRev ?? rev)/\(f.remote)")! }
 
     /// Speech engine, diarizer part (Android `ModelManager.DIAR_HOST` + `DIAR_GRAPH`), in models/nemo; CPU only. The
     /// recognizer is one of the `asr(_:)` variants (the Settings latency). Installs from before the variants also hold the
@@ -162,16 +167,19 @@ struct ReaderModel {
     }()
     /// Prime6 v2 (published as RC2 on 2026-12-20, same files; Option C, `optC_phaseB_opd80`, SamplerProfile v2.1; package `optC_phaseB_opd80.litertlm` sha256
     /// 34f4607e…c2c10, not downloaded: the app runs the split files): the ONLY current summarizer (owner GO 2026-12-20,
-    /// item 164), published in the `v2-rc2/` folder of the Prime6-2GB repo @ 69436ad5. Same layout, engine, embedders,
+    /// item 164), first published in the `v2-rc2/` folder of the Prime6-2GB repo @ 69436ad5, now downloaded from its own repo
+    /// (same files, at the root). `rev` stays the first one: phones that have the model are stamped with it. Same layout, engine, embedders,
     /// RoPE/mask model and tokenizer as Prime6 (byte-identical); its own main graph, `.ids` = Prime6-2GB's.
     /// Offered on the 6 GB class of iPhone and up (a 6 GB 14 Pro Max reports 5637 MB: 5 GiB keeps the margin); the 4 GB
     /// iPhones (iPhone 13 measured 0.29-0.38 tok/s, weights paged out) get NO summarizer: no Prime6-2GB fallback.
     static let rc2Id = "prime6-v2-rc2"
     static let rc2MinPhysical: UInt64 = 5 << 30
+    /// The commit of `rc2Artifacts.repo` to download from (tag `v2.0`). Not written on the phone: changing it downloads nothing again.
+    static let rc2SourceCommit = "a158a6e6741c61e4e27d46e47c3695b335d25a62"
     static let rc2Artifacts = Prime6Artifacts(
-        repo: "Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT",
+        repo: "Luigi/Prime6-v2-meeting-summarizer-zh-LiteRT",
         rev: "69436ad573f2ac386afe648ab8ee1032c179c588",
-        dir: "v2-rc2",
+        dir: "",
         files: [
             ("tokenizer.spiece", 4_689_013, "e594c8a90eb08d8bda498ff4747977dc827ae0c3c56b5c0d41a605a22d02ef03"),
             ("embedder_quantized.tflite", 348_137_600, "ea2311b93a48e405e1fc1f130bfb48f86cc86af11816339da7e7d0271dc33f64"),
@@ -184,6 +192,7 @@ struct ReaderModel {
     static let rc2: ReaderModel = {
         let a = rc2Artifacts
         var m = ReaderModel(id: rc2Id, repo: a.repo, rev: a.rev, files: a.modelFiles)
+        m.sourceRev = rc2SourceCommit
         m.card = .load("prime6-v2-rc2")
         m.mainFile = a.main; m.tokenizerFile = a.tokenizer
         m.generation = "v6"; m.pinned = a.complete
@@ -229,9 +238,13 @@ enum ModelStoreError: Error, CustomStringConvertible {
 }
 
 actor ModelStore {
+    /// Brings the `.part` (2nd), holding that many bytes (3rd), to the end of the request's file. Replaced only by host tests.
+    typealias Transfer = @Sendable (URLRequest, URL, Int64, @escaping @Sendable (Int64) -> Void) async throws -> Void
     let root: URL
-    init(root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("models")) {
-        self.root = root
+    private let transfer: Transfer
+    init(root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("models"),
+         transfer: @escaping Transfer = { try await BackgroundDownloader.shared.fetch($0, to: $1, resumeFrom: $2, onProgress: $3) }) {
+        self.root = root; self.transfer = transfer
     }
     func dir(_ m: ReaderModel) -> URL { root.appendingPathComponent(m.id) }
     /// Written next to a model's files: the pinned revision they came from (as Android's `.revision`).
@@ -315,16 +328,16 @@ actor ModelStore {
             progress(f.size)
             if let want = f.sha256, (try? Self.sha256(part)) != want {
                 try? FileManager.default.removeItem(at: part)
-                try await BackgroundDownloader.shared.fetch(URLRequest(url: m.url(f)), to: part, resumeFrom: 0, onProgress: progress)
+                try await transfer(URLRequest(url: m.url(f)), part, 0, progress)
             }
         case .discard, .fresh:
             try? FileManager.default.removeItem(at: part)
-            try await BackgroundDownloader.shared.fetch(URLRequest(url: m.url(f)), to: part, resumeFrom: 0, onProgress: progress)
+            try await transfer(URLRequest(url: m.url(f)), part, 0, progress)
         case .range(let from):
-            do { try await BackgroundDownloader.shared.fetch(URLRequest(url: m.url(f)), to: part, resumeFrom: from, onProgress: progress) }
+            do { try await transfer(URLRequest(url: m.url(f)), part, from, progress) }
             catch ModelStoreError.badStatus(416) {
                 try? FileManager.default.removeItem(at: part)
-                try await BackgroundDownloader.shared.fetch(URLRequest(url: m.url(f)), to: part, resumeFrom: 0, onProgress: progress)
+                try await transfer(URLRequest(url: m.url(f)), part, 0, progress)
             }
         }
         guard (try FileManager.default.attributesOfItem(atPath: part.path)[.size] as? Int64) == f.size else {
