@@ -258,7 +258,10 @@ import os
                         case .generatingTitle, .finalizing: self.advance(4)
                         default: break
                         }
-                        guard live || !self.recording else { return }
+                        // Counted before the guard: a recording on the screen hides the text, not the work done.
+                        if p == .generatingTitle { self.jobProgress = allocator.updateTitle(fraction: 0.2) }
+                        if p == .finalizing { self.jobProgress = allocator.markFinalizing() }
+                        guard JobReport.paints(live: live, recording: self.recording) else { return }
                         let pct = Int((self.jobProgress * 100).rounded())
                         switch p {
                         case .structuring:
@@ -268,10 +271,8 @@ import os
                             else if total > 1 { self.screen.progress(L("top_status_writing_part", part, total, pct)) }
                             else { self.screen.progress(L("top_status_writing_single", pct)) }
                         case .generatingTitle:
-                            self.jobProgress = allocator.updateTitle(fraction: 0.2)
-                            self.screen.progress(L("top_status_generating_title", Int((self.jobProgress * 100).rounded())))
+                            self.screen.progress(L("top_status_generating_title", pct))
                         case .finalizing:
-                            self.jobProgress = allocator.markFinalizing()
                             self.screen.progress(L("top_status_finalizing"))
                         default: break
                         }
@@ -359,14 +360,17 @@ import os
                         Checkpoint.savePartial(.init(lines: snapshot, seam: last.end), job.id); savedAt = fed
                     }
                     Task { @MainActor in
+                        let done = max(0, fed - en.length) + offset
                         // A recording started while this queued job runs owns the screen (it streams its own lines):
-                        // the job keeps going and archives, it just stops painting over it.
-                        guard live || !self.recording else { return }
-                        self.screen.lines = conv.utterances(all)
-                        if live { if self.recording { self.screen.progress(L("recording_s", Int(fed))) }; return }
-                        let asrFrac = min(1, (max(0, fed - en.length) + offset) / max(seconds, 1))
-                        self.jobProgress = allocator.updateAsr(fraction: asrFrac)
-                        self.screen.progress(L("transcribing_s", Int(max(0, fed - en.length) + offset), Int(seconds)))
+                        // the job keeps going and archives, it just stops painting over it. Its progress is still
+                        // counted: iOS ends a continued task that shows none.
+                        JobReport.transcribed(live: live, recording: self.recording, count: {
+                            self.jobProgress = allocator.updateAsr(fraction: min(1, done / max(seconds, 1)))
+                        }, paint: {
+                            self.screen.lines = conv.utterances(all)
+                            if !live { self.screen.progress(L("transcribing_s", Int(done), Int(seconds))) }
+                            else if self.recording { self.screen.progress(L("recording_s", Int(fed))) }
+                        })
                     }
                     Stage.set("idle")
                     return true

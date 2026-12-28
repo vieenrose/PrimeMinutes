@@ -621,6 +621,35 @@ import Foundation
         // A stop left from a live recording is not for the next job.
         await run("a live recording's stop", .afterLast, .active, "1", open: { $0.reasons.userStop(); $0.drain() }) { _ in }
     }
+    /// A recording started over a queued job: the job's progress still moves, and only the text is left to the recording.
+    @MainActor static func progressUnderRecording() {
+        for (live, recording, want) in [(false, false, "count paint"), (false, true, "count"), (true, true, "paint"), (true, false, "paint")] {
+            var got: [String] = []
+            JobReport.transcribed(live: live, recording: recording, count: { got.append("count") }, paint: { got.append("paint") })
+            check(got.joined(separator: " ") == want, "live \(live), recording \(recording): \(got), expected \(want)")
+        }
+    }
+    static func continuedText() {
+        check(ContinuedText.running(step: 1, progress: 0) == .starting && ContinuedText.running(step: 1, progress: 0).percent == nil, "models loading: no percent")
+        let t = ContinuedText.running(step: 1, progress: 0.499)
+        check(t.key == "queue_stage_1" && t.percent == 49, "transcribing: \(t)")
+        check(ContinuedText.running(step: 9, progress: 7) == .step(4, percent: 100), "out of range")
+        check(ContinuedText.ended(expired: true, waiting: true)?.key == "bg_task_paused", "ended by iOS or its Stop button: paused, kept")
+        check(ContinuedText.ended(expired: true, waiting: false) == nil && ContinuedText.ended(expired: false, waiting: true) == nil, "nothing waits, or not expired")
+    }
+    /// iOS ends the continued task with the app in the background: opening the app is enough, the job goes on by itself.
+    @MainActor static func resumesAfterExpiry() async {
+        for pace in paces {
+            let b = Bench(.running, .background, pace: pace) { await $0.expire("c") }
+            b.drain(); b.follow("c"); b.hold.wentAway()
+            var got = await b.result()
+            check(got == "1 cut | waits 1 2", "stopped, still queued, not failed: \(got)")
+            b.start(byItself: true); got = await b.result()
+            check(got == "1 cut | waits 1 2 3 4", "not in the background: \(got)")
+            b.appState = .active; b.hold.cameToFront(); b.start(byItself: true); got = await b.result()
+            check(got == "1 cut 1 2 3 4", "opened: goes on by itself: \(got)")
+        }
+    }
     static func main() async {
         let a = UUID(), b = UUID(), c = UUID(), d = UUID()
         let w = [(id: a, downloading: false), (id: b, downloading: false), (id: c, downloading: true), (id: d, downloading: false)]
@@ -640,6 +669,9 @@ import Foundation
         await joinedLate()
         await lateProgress()
         queueHold()
+        progressUnderRecording()
+        continuedText()
+        await resumesAfterExpiry()
         waitingFor()
         await windowExpiry()
         continuedAsk()

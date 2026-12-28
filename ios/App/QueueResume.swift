@@ -239,6 +239,35 @@ enum RunProgress {
     static func tell(_ text: String, stopping: Bool, show: (String) -> Void) { if !stopping { show(text) } }
 }
 
+/// Who hears of a run's progress. A queued job shares the screen with a recording started over it: the recording owns the
+/// text, but the job's progress is counted all the same (the queue strip, and iOS, which ends a continued task without any).
+@MainActor enum JobReport {
+    static func paints(live: Bool, recording: Bool) -> Bool { live || !recording }
+    /// `count`: the job's progress; a live run has none. `paint`: the shared screen.
+    static func transcribed(live: Bool, recording: Bool, count: () -> Void, paint: () -> Void) {
+        if !live { count() }
+        if paints(live: live, recording: recording) { paint() }
+    }
+}
+
+/// The subtitle of the iOS 26 progress display: the queued job's own, never the screen's status line, which may be about a
+/// recording. A key, and the percent it takes.
+enum ContinuedText: Equatable {
+    case starting, step(Int, percent: Int), paused
+    /// No percent before there is progress (the models load first).
+    static func running(step: Int, progress: Double) -> Self {
+        let p = Int((min(max(progress, 0), 1) * 100).rounded(.down))
+        return p == 0 ? .starting : .step(min(max(step, 1), 4), percent: p)
+    }
+    /// After an expiry, once the job is at its checkpoint. iOS uses the same handler for its Stop button and for its own
+    /// decision, so the text is true of both. nil: nothing waits, nothing to say.
+    static func ended(expired: Bool, waiting: Bool) -> Self? { expired && waiting ? .paused : nil }
+    var key: String {
+        switch self { case .starting: "status_starting"; case .step(let n, _): "queue_stage_\(n)"; case .paused: "bg_task_paused" }
+    }
+    var percent: Int? { if case .step(_, let p) = self { p } else { nil } }
+}
+
 /// One transfer per model, whoever asks for it: a second caller joins the one under way, since two would write the same
 /// partial file. Each caller waits for itself: cancelled, it returns at once and hears no more of the transfer.
 @MainActor final class SharedDownloads {

@@ -301,6 +301,7 @@
 "svc_queue_item_failed" = "无法处理 %@——已保留在列表中";
 "svc_queue_item_failed_hint" = "点击打开 Prime Minutes 再试一次。";
 "bg_task_title" = "正在处理会议";
+"bg_task_paused" = "已暂停，进度已保留。打开 App 即可继续。";
 "summary_failed" = "无法生成摘要——转写文本已保存";
 "summary_no_notes" = "这段录音没有需要记下的决议、待办或数字。";
 "status_starting" = "启动中…";
