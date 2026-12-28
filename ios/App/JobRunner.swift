@@ -169,8 +169,19 @@ import os
         else if await queue.contains(id) { parked.insert(id); failed[id] = screen.status }
     }
     func endLive() async {
-        liveJob = nil; activeJob = nil; await syncQueue()
-        drain()   // whatever was queued meanwhile
+        liveJob = nil; activeJob = nil
+        await recordingEnded()   // whatever was queued meanwhile
+    }
+    /// Listed even when nothing starts; a Cancel does not hold it.
+    func recordingSaved(_ job: UUID) async { hold.recordingEnded(job); await syncQueue() }
+    /// A recording is over, `job` when it waits in the queue. Not a start of the whole queue: a Cancel still holds the other
+    /// meetings, and in the background nothing starts outside a window (the disk was full, or the Stop link was used).
+    /// `next`: another recording follows at once and keeps the app running.
+    func recordingEnded(_ job: UUID? = nil, next: Bool = false) async {
+        if let job { await recordingSaved(job) } else { await syncQueue() }
+        if next || ModelsReadyRun.shared.mayDrain { startByItself(); return }
+        if screen.status == L("stopping") { screen.status = L(hold.keptStatus) }
+        BackgroundWork.schedule()
     }
 
     /// Transcribe + read a source of 16 kHz mono chunks (a file, the bundled sample). `feed` pushes chunks until done or false.
@@ -178,7 +189,7 @@ import os
         screen.status = L("loading_models"); screen.clear(); StopFlag.on = false; jobStage = 1
         // A job starting mid-answer cancels Ask: the pipeline wins (Android AskEngine). Its engine stays loaded but idle.
         if AskEngine.shared.phase.working { AskEngine.shared.cancel() }
-        let marks = marks ?? BookmarkSet(job?.bookmarks ?? [])
+        let marks = marks ?? BookmarkSet(job?.bookmarks ?? []), runGuard = RunReports()
         await Task.detached {
             let cached = resume != nil ? nil : job.flatMap { Checkpoint.load($0.id) }   // transcript done by an earlier attempt: only the reader is left
             let eng: NemoEngine?
@@ -190,7 +201,7 @@ import os
                 }
             }
             let rm = Prefs.readerForLoad()
-            // RC2 is the only summarizer, from the 6 GB class (owner decision 2026-12-20, no smaller fallback): below it the
+            // Prime6 v2 is the only summarizer, from the 6 GB class (owner decision 2026-12-20, no smaller fallback): below it the
             // meeting is transcribed only — nothing is downloaded nor loaded, a no-op session stands in for the lane.
             let summarize = Prefs.summarizerSupported
             // Like Android: the notes model downloads on first use. The prefetch's transfer is joined, not waited for: this run
@@ -224,8 +235,6 @@ import os
             let isPrime8 = rm.card.mode == .brief
             let runStartedAt = Date()
             let allocator = await MainActor.run { JobProgressAllocator(entryPath: entryPath, isPrime8: isPrime8) }
-            @MainActor final class RunGuard { var finished = false }
-            let runGuard = await MainActor.run { RunGuard() }
             let isResummarize = cached != nil
             var existingSession: Session? = nil
             if isResummarize, let jobId = job?.id {
@@ -258,7 +267,10 @@ import os
                         case .generatingTitle, .finalizing: self.advance(4)
                         default: break
                         }
-                        guard live || !self.recording else { return }
+                        // Counted before the guard: a recording on the screen hides the text, not the work done.
+                        if p == .generatingTitle { self.jobProgress = allocator.updateTitle(fraction: 0.2) }
+                        if p == .finalizing { self.jobProgress = allocator.markFinalizing() }
+                        guard JobReport.paints(live: live, recording: self.recording) else { return }
                         let pct = Int((self.jobProgress * 100).rounded())
                         switch p {
                         case .structuring:
@@ -268,10 +280,8 @@ import os
                             else if total > 1 { self.screen.progress(L("top_status_writing_part", part, total, pct)) }
                             else { self.screen.progress(L("top_status_writing_single", pct)) }
                         case .generatingTitle:
-                            self.jobProgress = allocator.updateTitle(fraction: 0.2)
-                            self.screen.progress(L("top_status_generating_title", Int((self.jobProgress * 100).rounded())))
+                            self.screen.progress(L("top_status_generating_title", pct))
                         case .finalizing:
-                            self.jobProgress = allocator.markFinalizing()
                             self.screen.progress(L("top_status_finalizing"))
                         default: break
                         }
@@ -359,14 +369,17 @@ import os
                         Checkpoint.savePartial(.init(lines: snapshot, seam: last.end), job.id); savedAt = fed
                     }
                     Task { @MainActor in
+                        let done = max(0, fed - en.length) + offset
                         // A recording started while this queued job runs owns the screen (it streams its own lines):
-                        // the job keeps going and archives, it just stops painting over it.
-                        guard live || !self.recording else { return }
-                        self.screen.lines = conv.utterances(all)
-                        if live { if self.recording { self.screen.progress(L("recording_s", Int(fed))) }; return }
-                        let asrFrac = min(1, (max(0, fed - en.length) + offset) / max(seconds, 1))
-                        self.jobProgress = allocator.updateAsr(fraction: asrFrac)
-                        self.screen.progress(L("transcribing_s", Int(max(0, fed - en.length) + offset), Int(seconds)))
+                        // the job keeps going and archives, it just stops painting over it. Its progress is still
+                        // counted: iOS ends a continued task that shows none.
+                        runGuard.tell { JobReport.transcribed(live: live, recording: self.recording, count: {
+                            self.jobProgress = allocator.updateAsr(fraction: min(1, done / max(seconds, 1)))
+                        }, paint: {
+                            self.screen.lines = conv.utterances(all)
+                            if !live { self.screen.progress(L("transcribing_s", Int(done), Int(seconds))) }
+                            else if self.recording { self.screen.progress(L("recording_s", Int(fed))) }
+                        }) }
                     }
                     Stage.set("idle")
                     return true
@@ -480,6 +493,7 @@ import os
             if let job { Checkpoint.remove(job.id); await self.queue.remove(job.id) }
             Stage.set("idle")
         }.value
+        runGuard.finished = true   // whichever way it ended
         readerCancel = nil
     }
 
@@ -520,14 +534,17 @@ import os
         }
     }
     /// A start nobody asked for (the app in front, a download that ended, the charger): not after a Cancel (`QueueHold`).
-    func startByItself() { if !hold.cancelled { drain() } }
+    func startByItself() { if !hold.holdsAll { begin() } }
     func wentAway() { hold.wentAway() }
     /// Jobs the system stopped in the background go on.
     func cameToFront() { hold.cameToFront(); startByItself() }
     /// Processes every queued job in order (also at launch: recordings cut short by a kill are picked up here).
     func drain() {
         guard liveJob == nil else { return }
-        hold.started()
+        hold.started(); begin()
+    }
+    private func begin() {
+        guard liveJob == nil else { return }
         gate.start(pass: { [weak self] in await self?.drainPass() ?? false }, finished: { [weak self] in
             self?.stops.reset()
             UIApplication.shared.isIdleTimerDisabled = self?.capture?.recording == true
@@ -551,7 +568,10 @@ extension JobRunner: QueueSteps, WindowedQueue {
     /// PM-25: stays queued, charging drains again. Suspended by then, the app needs a window to be woken.
     func batteryPause() { hold.batteryLow(); screen.status = L(hold.keptStatus); if !appState.front { BackgroundWork.schedule() } }
     func letWindowsGo() { gate.releaseWaiters() }
-    func nextJob() async -> Job? { await queue.first(excluding: parked.union(recordingJob.map { [$0] } ?? [])) }
+    func nextJob() async -> Job? {
+        let held = await queue.all.map(\.id).filter { !hold.lets($0) }
+        return await queue.first(excluding: parked.union(held).union(recordingJob.map { [$0] } ?? []))
+    }
     /// Its file can be read (`Opened`: how long it is), and it is shown as the active one.
     func openJob(_ job: Job) async -> QueueOpening<Double> {
         if downloads.blocksProcessing && job.download == nil { screen.status = L("waiting_models"); return .wait }   // stays queued (onReady drains again)
@@ -600,7 +620,7 @@ extension JobRunner: QueueSteps, WindowedQueue {
     }
 }
 
-/// The lane's session on a phone with no summarizer (below RC2's RAM class): nothing is loaded; the lines the transcript
+/// The lane's session on a phone with no summarizer (below Prime6 v2's RAM class): nothing is loaded; the lines the transcript
 /// hands over are dropped and `OnePassLane.finish` is never called (JobRunner.process).
 final class NoSummaryLlm: OnePassLlm {
     func tokenize(_ text: String, special: Bool) -> [Int] { [] }

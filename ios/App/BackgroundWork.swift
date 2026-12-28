@@ -99,25 +99,28 @@ enum BackgroundWork {
                 let m = Model.shared
                 return await windows.follow(id, m.runner) {
                     task.progress.completedUnitCount = Int64(min(max(m.runner.jobProgress, 0), 1) * 1000)
-                    task.updateTitle(L("bg_task_title"), subtitle: m.screen.status)
+                    task.updateTitle(L("bg_task_title"), subtitle: subtitle(.running(step: m.runner.jobStage, progress: m.runner.jobProgress)))
                     try? await Task.sleep(nanoseconds: 1_000_000_000)   // cut short by the expiration
                 }
             }
             expiry.onExpiry { follow.cancel() }
             Task { @MainActor in
                 let expired = await follow.value
-                if Model.shared.runner.hold.showsDone(expired: expired) { task.progress.completedUnitCount = 1000 }
+                let runner = Model.shared.runner
+                if runner.hold.showsDone(expired: expired) { task.progress.completedUnitCount = 1000 }
+                if let t = ContinuedText.ended(expired: expired, waiting: runner.pending > 0) { task.updateTitle(L("bg_task_title"), subtitle: subtitle(t)) }
                 StatusLog.add("trace continued task done")
                 await finish(task, expired: expired)
             }
         }
     }
+    private static func subtitle(_ t: ContinuedText) -> String { t.percent.map { "\(L(t.key)) · \($0)%" } ?? L(t.key) }
     @MainActor static func continueInBackground() {
         guard #available(iOS 26, *), Dev.env["VOX_NOCONTINUED"] == nil else { return }
         guard UIApplication.shared.applicationState != .background else { StatusLog.add("trace continued task: app in background, not submitted"); return }
         let id = "\(continuedPrefix).\(UUID().uuidString)"
         guard registerContinued(id) else { StatusLog.add("trace continued task: handler not registered"); return }
-        let r = BGContinuedProcessingTaskRequest(identifier: id, title: L("bg_task_title"), subtitle: L("status_starting"))
+        let r = BGContinuedProcessingTaskRequest(identifier: id, title: L("bg_task_title"), subtitle: subtitle(.starting))
         r.strategy = .fail   // now or not at all: a queued request could start after the run is over
         do { try BGTaskScheduler.shared.submit(r) } catch { StatusLog.add("trace continued task not submitted: \(error)") }
     }

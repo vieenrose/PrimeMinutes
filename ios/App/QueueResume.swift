@@ -150,8 +150,8 @@ enum ModelsReadyPlan {
     static func mustYield(secondsLeft: Double, cpuSeconds: Double) -> Bool { secondsLeft < 10 || cpuSeconds > 35 }
     /// Whether an attempt may begin at all: the checks before it, and the file's own SHA-256, use up the same time.
     static func mayAttempt(expired: Bool, secondsLeft: Double) -> Bool { !expired && !mustYield(secondsLeft: secondsLeft, cpuSeconds: 0) }
-    /// The queue may start because a download ended or the network changed. In the background it waits for the attempt, a
-    /// processing window or the app itself: a full run would load the summary model with no time left.
+    /// The queue may start because a download or a recording ended, or the network changed. In the background it waits for
+    /// the attempt, a processing window or the app itself: a full run would load the summary model with no time left.
     static func mayDrain(inBackground: Bool, windowOpen: Bool, recording: Bool) -> Bool { !inBackground || windowOpen || recording }
     /// The step, asked once no pass is stopping for a window that has expired (a start would be lost). In that order: the
     /// wait lasts, and a recording may begin or the last meeting be saved during it. An expiry while `step` asks is waited for too.
@@ -176,8 +176,13 @@ enum ModelsReadyPlan {
 /// - A low battery, until the charger is back.
 /// - A Cancel (the end of a continued task): until the user starts the queue or a processing window opens, or until the
 ///   app comes back from the background. Closing Notification Center (inactive, then active) is not coming back.
+///   iOS does not say whether its Stop button was tapped or it ended the task by itself: both hold.
+/// - A recording that ends after a Cancel is processed all the same (it was not on the activity that was stopped), and it
+///   alone: the meetings the Cancel was about still wait.
 struct QueueHold {
     private(set) var battery = false, cancelled = false
+    /// The recordings that ended since the Cancel.
+    private var recorded: Set<AnyHashable> = []
     private var away = false
     mutating func batteryLow() { battery = true }
     /// True when the low battery had paused the queue.
@@ -187,7 +192,12 @@ struct QueueHold {
     static func charged(status: String, battery: String) -> String { status == battery ? "" : status }
     /// A job opens: whatever the battery had paused is over, even if no charger was reported.
     mutating func opened() { battery = false }
-    mutating func cancel() { cancelled = true }
+    mutating func cancel() { cancelled = true; recorded = [] }
+    mutating func recordingEnded(_ job: AnyHashable) { if cancelled { recorded.insert(job) } }
+    /// Whether this queued job may run now.
+    func lets(_ job: AnyHashable) -> Bool { !cancelled || recorded.contains(job) }
+    /// Nothing may start by itself.
+    var holdsAll: Bool { cancelled && recorded.isEmpty }
     /// The queue is started, whoever asked: nothing holds it any more.
     mutating func started() { cancelled = false }
     mutating func wentAway() { away = true }
@@ -237,6 +247,42 @@ enum StopWait {
 /// a reading takes a moment to hear of it, and its reports used to put the progress back.
 enum RunProgress {
     static func tell(_ text: String, stopping: Bool, show: (String) -> Void) { if !stopping { show(text) } }
+}
+
+/// Who hears of a run's progress. A queued job shares the screen with a recording started over it: the recording owns the
+/// text, but the job's progress is counted all the same (the queue strip, and iOS, which ends a continued task without any).
+@MainActor enum JobReport {
+    static func paints(live: Bool, recording: Bool) -> Bool { live || !recording }
+    /// `count`: the job's progress; a live run has none. `paint`: the shared screen.
+    static func transcribed(live: Bool, recording: Bool, count: () -> Void, paint: () -> Void) {
+        if !live { count() }
+        if paints(live: live, recording: recording) { paint() }
+    }
+}
+
+/// The reports of one run. Each is a task of its own: one that comes after the run has ended says nothing, or it would put
+/// the progress of a finished meeting back, or give the next one a progress it has not made.
+@MainActor final class RunReports {
+    var finished = false
+    func tell(_ report: () -> Void) { if !finished { report() } }
+}
+
+/// The subtitle of the iOS 26 progress display: the queued job's own, never the screen's status line, which may be about a
+/// recording. A key, and the percent it takes.
+enum ContinuedText: Equatable {
+    case starting, step(Int, percent: Int), paused
+    /// No percent before there is progress (the models load first).
+    static func running(step: Int, progress: Double) -> Self {
+        let p = Int((min(max(progress, 0), 1) * 100).rounded(.down))
+        return p == 0 ? .starting : .step(min(max(step, 1), 4), percent: p)
+    }
+    /// After an expiry, once the job is at its checkpoint. iOS uses the same handler for its Stop button and for its own
+    /// decision, so the text is true of both. nil: nothing waits, nothing to say.
+    static func ended(expired: Bool, waiting: Bool) -> Self? { expired && waiting ? .paused : nil }
+    var key: String {
+        switch self { case .starting: "status_starting"; case .step(let n, _): "queue_stage_\(n)"; case .paused: "bg_task_paused" }
+    }
+    var percent: Int? { if case .step(_, let p) = self { p } else { nil } }
 }
 
 /// One transfer per model, whoever asks for it: a second caller joins the one under way, since two would write the same
@@ -364,6 +410,8 @@ final class ExpirySignal: @unchecked Sendable {
     var yielding: Bool { get }
     var cancelled: Bool { get }
     func drain()
+    /// A start nobody asked for: a Cancel still holds (`QueueHold`).
+    func startByItself()
     func passEnd() async
     func letWindowsGo()
     func yieldToSystem()
@@ -402,7 +450,7 @@ final class ExpirySignal: @unchecked Sendable {
     func follow<Q: WindowedQueue>(_ id: String, _ q: Q, tick: () async -> Void) async -> Bool {
         continued.append(id)
         // It opened while the queue was stopping for a window before it: the queue goes on in this one. Not after a Cancel.
-        if q.yielding, !q.cancelled { await q.passEnd(); if !Task.isCancelled { q.drain() } }
+        if q.yielding, !q.cancelled { await q.passEnd(); if !Task.isCancelled { q.startByItself() } }
         while !Task.isCancelled, q.isDraining, continued.last == id { await tick() }
         // Closed in the same step as the check above: a run cannot start in between and count on this window.
         let expired = Task.isCancelled

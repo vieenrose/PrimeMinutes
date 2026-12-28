@@ -301,6 +301,7 @@
 "svc_queue_item_failed" = "Could not process %@ — kept in the library";
 "svc_queue_item_failed_hint" = "Tap to open Prime Minutes and try again.";
 "bg_task_title" = "Processing meeting";
+"bg_task_paused" = "Paused. Your progress is kept. Open the app to continue.";
 "summary_failed" = "Summary unavailable — the transcript is saved";
 "summary_no_notes" = "Nothing to note in this recording: no decisions, actions or figures.";
 "status_starting" = "Starting…";
