@@ -98,7 +98,7 @@ import AVFoundation
                 }
                 watch.close()
                 wav.finish()
-                await MainActor.run { self.recordingJob = nil; self.processQueued() }   // full pipeline (diarization settled + notes) from the saved audio
+                await MainActor.run { self.recordingJob = nil; self.processQueued(job.id) }   // full pipeline (diarization settled + notes) from the saved audio
             }
         }
     }
@@ -152,13 +152,13 @@ import AVFoundation
         }
     }
     /// After a Stop: the queue runs at once when its models are in (or agreed to), else the size prompt asks.
-    private func processQueued() {
-        if chaining || !downloads.blocksProcessing { runner.drain(); return }
+    private func processQueued(_ id: UUID) {
+        if chaining || !downloads.blocksProcessing { let next = chaining; Task { await runner.recordingEnded(id, next: next) }; return }
         screen.status = L("waiting_models")
         Task {
-            await runner.syncQueue()   // no drain on this path: without this the saved recording is not listed
+            await runner.recordingSaved(id)   // no drain on this path: without this the saved recording is not listed
             try? await Task.sleep(nanoseconds: 700_000_000)   // after the recording screen closed
-            downloads.withModels { self.runner.drain() }
+            downloads.withModels { Task { await self.runner.recordingEnded(id) } }
         }
     }
     /// The recording fed straight into `process` (ASR + diarization + reader live), archived at the end like a queued job.

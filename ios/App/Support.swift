@@ -159,7 +159,11 @@ enum Dev {
     }
 }
 
-enum StopFlag { nonisolated(unsafe) static var on = false }
+/// Set on the main actor, polled by the run's thread.
+enum StopFlag {
+    private static let flag = OSAllocatedUnfairLock(initialState: false)
+    static var on: Bool { get { flag.withLock { $0 } } set { flag.withLock { $0 = newValue } } }
+}
 
 /// Touch confirmation at the moments the app answers the user: on the result of a long task, not on the tap.
 /// Callable from any thread (queue callbacks, DispatchQueue closures): each call bumps a main-actor bus that the
