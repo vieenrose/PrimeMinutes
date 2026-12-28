@@ -6,5 +6,5 @@ New since 0.61.0 (54):
 - Shared summaries say that AI wrote them and that they may contain errors: in PDF and Word files, in copied text and on paragraph images. Ask answers have their own Copy and Share, with the same notice.
 - Ask uses the same model as the summaries, so there is no second large model to download. Models that are no longer used are removed once the current one is installed, which frees storage.
 - On iPhones that cannot run summaries, the download message for search only mentions search.
-- iOS 26: when you record while another meeting is being processed, the system's progress display now shows the real progress of that meeting. If iOS pauses the work, the display says that your progress is kept, and the meeting continues where it stopped.
+- iOS 26: when you record while another meeting is being processed, the system's progress display now shows the real progress of that meeting. If the work is stopped, the display says that your progress is kept, and the meeting continues where it stopped when you come back to the app or start it again. A recording you end in the meantime is processed right away.
 - iOS 18: an edit in a meeting could be announced but neither shown nor saved. Fixed.
