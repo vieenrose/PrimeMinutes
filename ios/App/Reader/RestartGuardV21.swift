@@ -1,6 +1,6 @@
 import Foundation
 
-/// `restart_guard_v2_1.py` (SamplerProfile v2.1, Prime6 v2 Option C RC2, item 164): the guard of the published
+/// `restart_guard_v2_1.py` (SamplerProfile v2.1, Prime6 v2, Option C, item 164): the guard of the published
 /// `sampler_profile.json` (`restart_guard.mode: "v2.1"`). Twin of Android `RestartGuard.guardV21` / `cutV21` / `state`
 /// (checked on the same 624 reference vectors). It never cuts on a divider before the conclusion (a stray divider line is
 /// dropped from the kept text; the dividers are banned at decode time), and cuts at the first of: `post_conclusion` (a divider

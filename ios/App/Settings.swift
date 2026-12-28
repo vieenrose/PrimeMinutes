@@ -106,19 +106,19 @@ enum Prefs {
         }
         set { UserDefaults.standard.set(newValue, forKey: "reader") }
     }
-    /// Ask runs directly on Prime6 v2 RC2 (4096 context, reusing its XNNPACK weight cache) on supported iPhones.
+    /// Ask runs directly on Prime6 v2 (4096 context, reusing its XNNPACK weight cache) on supported iPhones.
     static var askModel: ReaderModel { .rc2 }
     /// The model the choice stands for today (Android `LlmRegistry.current`): what is downloaded.
     static var readerTarget: ReaderModel { .byId(ReaderChoice.current(readerId, replacedBy: ReaderModel.replacements)) }
     /// The model that reads (Android `LlmRegistry.runnable`): the target when installed, else an installed model it
     /// replaced (a phone being migrated from E4B mobile-v1 keeps reading), else the target.
     static var reader: ReaderModel {
-        // RC2 is the only summarizer (owner decision 2026-12-20): a replaced Prime6 never stands in while it downloads.
+        // Prime6 v2 is the only summarizer (owner decision 2026-12-20): a replaced Prime6 never stands in while it downloads.
         if readerTarget.id == ReaderModel.rc2Id { return .rc2 }
         return .byId(ReaderChoice.runnable(readerId, replacedBy: ReaderModel.replacements, ready: { Storage.ready(.byId($0)) }))
     }
-    /// Whether this phone runs a summarizer at all: RC2 from the 6 GB class (no fallback below it). DEV builds:
-    /// VOX_NO_SUMMARIZER=1 simulates a smaller phone, =0 forces RC2 on a 4 GB test phone.
+    /// Whether this phone runs a summarizer at all: Prime6 v2 from the 6 GB class (no fallback below it). DEV builds:
+    /// VOX_NO_SUMMARIZER=1 simulates a smaller phone, =0 forces Prime6 v2 on a 4 GB test phone.
     static var summarizerSupported: Bool {
         if let f = Dev.env["VOX_NO_SUMMARIZER"] { return f != "1" }
         return ReaderModel.summarizerSupported(physical: ProcessInfo.processInfo.physicalMemory)
@@ -170,10 +170,10 @@ enum Storage {
         return d.map { Item(url: $0, bytes: size($0)) }.sorted { $0.name < $1.name }
     }
     static func delete(_ i: Item) { try? FileManager.default.removeItem(at: i.url) }
-    /// Replaced legacy v6 notes models (Prime6-3.5GB / Prime6-2GB), deleted once RC2 is installed AND has loaded once
+    /// Replaced legacy v6 notes models (Prime6-3.5GB / Prime6-2GB), deleted once Prime6 v2 is installed AND has loaded once
     /// (its weight cache exists); retired Gemma folders (`models/E2B`, `models/E4B`, `models/E4B-v2`, with their
     /// XNNPACK weight caches) are deleted unconditionally since nothing loads or borrows files from them (freeing
-    /// 2.2–5.5 GB on upgrade, including 4 GB phones and tight-storage 6 GB phones before downloading RC2).
+    /// 2.2–5.5 GB on upgrade, including 4 GB phones and tight-storage 6 GB phones before downloading Prime6 v2).
     static func reclaimReplaced() {
         let gone = ReaderChoice.reclaimable(replacedBy: ReaderModel.replacements) { id in
             ready(.byId(id)) && FileManager.default.fileExists(atPath: modelsRoot.appendingPathComponent(id).appendingPathComponent(ModelStore.weightCache).path)

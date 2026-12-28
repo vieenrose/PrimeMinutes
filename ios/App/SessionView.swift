@@ -214,7 +214,7 @@ struct SessionView: View {
     @State private var jumpTo: UUID?
     /// In-meeting Ask: the question ("" = open on the field); nil = closed. DEV: VOX_ASK_MEETING="…" opens it.
     @State private var askMeeting: String? = Dev.env["VOX_ASK_MEETING"]
-    /// Needs RC2 on supported iPhones (without the search model it uses keywords); unsupported phones open the RAM notice.
+    /// Needs Prime6 v2 on supported iPhones (without the search model it uses keywords); unsupported phones open the RAM notice.
     private var askMeetingReady: Bool { AskEngine.enabled && (!Prefs.summarizerSupported || Storage.ready(.rc2)) && !s.lines.isEmpty }
     /// The search model's cold load was most of an in-meeting Ask's retrieval (Note10+: ~4–6 s of it, the passes
     /// 40 ms): load it while the user types.
