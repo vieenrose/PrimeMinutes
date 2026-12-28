@@ -211,7 +211,7 @@ final class SimQAUITests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 5), "in the paragraph's menu"); shot("card-menu"); item.tap()
         let card = app.images["summary-card-1"]
         XCTAssertTrue(card.waitForExistence(timeout: 10), "the card is shown first"); shot("card-preview")
-        XCTAssertEqual(card.label, "Image preview. Sim QA meeting\nWe agreed the budget. The launch moves to March.\n0:06 · 0:12 · 0:18\nPrime Minutes")
+        XCTAssertEqual(card.label, "Image preview. Sim QA meeting\nWe agreed the budget. The launch moves to March.\n0:06 · 0:12 · 0:18\nPrime Minutes\nAI summary — may contain errors")
         app.buttons["summary-card-share"].tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 15), "the system share sheet"); shot("card-share")
         // The sheet speaks the simulator's language, not the app's.
@@ -279,11 +279,14 @@ final class SimQAUITests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 10), "in the paragraph's menu"); item.tap()
         let first = app.images["summary-card-1"], second = app.images["summary-card-2"]
         XCTAssertTrue(first.waitForExistence(timeout: 15), "the first picture"); shot("long-card-1")
-        let n = Int(first.label.components(separatedBy: "/").last ?? "") ?? 0
+        // The label ends with the picture's number, then the AI notice on its own line.
+        let notice = "\nAI summary — may contain errors"
+        XCTAssertTrue(first.label.hasSuffix(notice), "the AI notice is on every picture")
+        let n = Int(first.label.replacingOccurrences(of: notice, with: "").components(separatedBy: "/").last ?? "") ?? 0
         XCTAssertGreaterThan(n, 3, "numbered: \(first.label.suffix(40))")
         XCTAssertFalse(app.images["summary-card-\(n)"].exists, "the last picture is not drawn yet")
         for _ in 0..<4 where !second.exists || !second.isHittable { app.swipeUp() }
-        XCTAssertTrue(second.exists && second.label.hasSuffix("2/\(n)"), "the second picture"); shot("long-card-2")
+        XCTAssertTrue(second.exists && second.label.hasSuffix("2/\(n)\(notice)"), "the second picture"); shot("long-card-2")
         app.buttons["summary-card-share"].tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 30), "the system share sheet"); shot("long-card-share")
         assertNoAlerts("while sharing")
