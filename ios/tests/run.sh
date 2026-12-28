@@ -100,6 +100,12 @@ swiftc -parse-as-library -O $D/../App/KeywordAlertMatcher.swift $D/KeywordAlertM
 $O/keyword-alert-tests
 swiftc -parse-as-library -O $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $R/RestartGuard.swift $R/RestartGuardV21.swift $R/PostProcV2.swift $D/RC2V21Tests.swift -o $O/rc2-v21-tests
 VOX_RG_VECTORS=$D/golden/restart_guard VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/rc2-v21-tests
+# ModelStore uses UIKit: built for Mac Catalyst, run as a plain command.
+SDK=$(xcrun --sdk macosx --show-sdk-path); CAT=$SDK/System/iOSSupport
+swiftc -parse-as-library -O -sdk $SDK -target $(uname -m)-apple-ios17.0-macabi -Fsystem $CAT/System/Library/Frameworks -I $CAT/usr/lib/swift -L $CAT/usr/lib/swift \
+  $D/../App/ModelStore.swift $D/../App/BackgroundDownload.swift $D/../App/AsrRegistry.swift $R/DownloadPlan.swift $R/ReaderGate.swift \
+  $R/ModelCard.swift $R/SummaryProgress.swift $R/SummaryStreamSanitizer.swift $R/ReaderLlm.swift $R/ReaderProtocol.swift $D/PrimeSourceMoveTests.swift -o $O/prime-source-move-tests
+VOX_MODEL_CARDS=$D/../App/Resources/model_cards $O/prime-source-move-tests
 # Localizations: each Localizable.strings parses, and all three have the same keys.
 L10N=$D/../App/Resources; plutil -lint -s $L10N/*.lproj/Localizable.strings
 for l in zh-Hant zh-Hans; do diff <(plutil -convert xml1 -o - $L10N/en.lproj/Localizable.strings | grep -o '<key>[^<]*</key>' | sort) \
