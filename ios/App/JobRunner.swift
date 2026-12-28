@@ -241,7 +241,7 @@ import os
             // On the few seconds after a background download, the transcript only (ModelsReadyRun): the job yields once it is saved.
             // So does a recording whose app left before the summary model was loaded: loading it takes several cores, and the
             // transcription cannot wait for the app to come back. The queue writes the summary afterwards.
-            let away: @Sendable () async -> Bool = { await MainActor.run { live && summarize && self.recordingAway } }
+            let away: @Sendable () async -> Bool = { await MainActor.run { live && summarize && (self.hold.away || self.appState == .background) } }
             var transcriptOnly = await MainActor.run { summarize && job != nil && !live && ModelsReadyRun.shared.transcribesOnly }
             if transcriptOnly && cached != nil { await MainActor.run { self.yieldToSystem() }; return }
             let complete = summarize ? await self.downloads.store.isComplete(rm) : false
@@ -447,7 +447,11 @@ import os
                 StatusLog.add("trace finish: \(tail) closing lines to the reader")
                 if let job { Checkpoint.save(final, job.id) }
                 if transcriptOnly { StatusLog.add("trace models ready attempt: transcript saved, the summary is left for later"); await MainActor.run { if live { if !StopFlag.on { self.livePaused = true } } else { self.yieldToSystem() } }; return }
-                if live, await MainActor.run(body: { self.recordingAway }) { StatusLog.add("trace app away at finish: the summary is left for the queue"); await MainActor.run { if !StopFlag.on { self.livePaused = true } }; return }
+                if live, summarize, await MainActor.run(body: {
+                    guard self.hold.away || self.appState == .background else { return false }
+                    if !StopFlag.on { self.livePaused = true }
+                    return true
+                }) { StatusLog.add("trace app away at finish: the summary is left for the queue"); return }
                 if lowRam { eng?.close(); StatusLog.add("trace models freed, reader starts (\(os_proc_available_memory() / 1_048_576) MB free)"); worker.resume() }
             }
             // The notes phase shows the whole transcript: a file run paints no live lines (diarization settles at
