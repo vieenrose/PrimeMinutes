@@ -311,11 +311,8 @@ object LlmRegistry {
     /** Prime6 v2's folder on the phone, and in the repo it was first published in. */
     private const val RC2_DIR = "v2-rc2"
 
-    /**
-     * FILL IN BEFORE MERGING: the commit of [RC2_REPO] to download from (40 hex characters), known once that repo is
-     * published. `PrimeSourceMoveTest.theNewRevisionIsFilledIn` fails until then.
-     */
-    internal const val RC2_SOURCE_COMMIT = "TODO-new-repo-commit"
+    /** The commit of [RC2_REPO] to download from (tag `v2.0`). Not written on the phone: changing it downloads nothing again. */
+    internal const val RC2_SOURCE_COMMIT = "a158a6e6741c61e4e27d46e47c3695b335d25a62"
     /** Prime6 v2's own repo: the same files as the `v2-rc2/` folder of the Prime6-2GB repo @ 69436ad5, at its root. */
     internal const val RC2_REPO = "Luigi/Prime6-v2-meeting-summarizer-zh-LiteRT"
 

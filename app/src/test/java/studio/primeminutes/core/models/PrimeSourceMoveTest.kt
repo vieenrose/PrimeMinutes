@@ -52,9 +52,9 @@ class PrimeSourceMoveTest {
     private fun put(rel: String, bytes: ByteArray) = File(dir, rel).apply { parentFile!!.mkdirs(); writeBytes(bytes) }
     private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
-    /** Red until the new repo is published and its commit is in the registry: this must not be merged before. */
-    @Test fun theNewRevisionIsFilledIn() =
-        assertTrue("fill in LlmRegistry.RC2_SOURCE_COMMIT", Regex("[0-9a-f]{40}").matches(LlmRegistry.RC2_SOURCE_COMMIT))
+    /** A commit, never a branch or a tag: those can move. */
+    @Test fun theAddressIsPinnedToACommit() =
+        assertTrue(Regex("[0-9a-f]{40}").matches(LlmRegistry.RC2_SOURCE_COMMIT))
 
     @Test fun onlyTheAddressMoved() {
         assertEquals("prime6-v2-rc2-litert", rc2.dirName)
