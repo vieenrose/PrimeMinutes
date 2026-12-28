@@ -54,6 +54,8 @@ enum JobEnd { case stopped, kept, ended }
     associatedtype Opened
     var appState: AppState { get }
     var batteryLow: Bool { get }
+    /// A recording is running and the app is in the background (`RecordingFirst`).
+    var recordingAway: Bool { get }
     func nextJob() async -> QueuedJob?
     /// Calls `QueueStops.jobOpened` in the same step as it shows the job as the active one.
     func openJob(_ job: QueuedJob) async -> QueueOpening<Opened>
@@ -62,6 +64,7 @@ enum JobEnd { case stopped, kept, ended }
     /// The job is no longer the active one before the first suspension.
     func endJob(_ job: QueuedJob, _ end: JobEnd, queued: Bool) async
     func batteryPause()
+    func recordingPause()
     /// The queue goes on in front: the windows that expired are not to wait for it.
     func letWindowsGo()
 }
@@ -72,14 +75,15 @@ enum QueueOpening<Opened> { case opened(Opened), skip, wait }
 /// - The user's Stop is about the active job: it is parked, and the queue goes on.
 /// - The end of the window is about the pass: no job starts after it, unless the app is in front.
 /// - The end of a continued task may be the user's Cancel: the same, in front too.
-/// - The battery is read before each job; here only that it stopped the active one, which must not count as failed.
+/// - The battery, and a recording in the background, are read before each job; here only that one of them stopped the
+///   active one, which must not count as failed.
 @MainActor final class QueueStops {
-    private var user = false, battery = false
+    private var user = false, paused = false
     /// Lasts until the queue goes on in front, or the pass ends.
     private(set) var windowOver = false
     private(set) var cancelled = false
     func userStop() { user = true }
-    func batteryStop() { battery = true }
+    func pauseStop() { paused = true }
     /// True when a pass (`draining`) has to stop for it. A Cancel holds the queue in any case: it may come just after the pass
     /// has ended with meetings still waiting (a low battery), and the charger must not start them again.
     func windowEnded(cancel: Bool, draining: Bool, hold: inout QueueHold) -> Bool {
@@ -89,8 +93,8 @@ enum QueueOpening<Opened> { case opened(Opened), skip, wait }
         return true
     }
     /// A stop left over from another job (a live recording) is not for this one.
-    func jobOpened() { user = false; battery = false }
-    func reset() { user = false; battery = false; windowOver = false; cancelled = false }
+    func jobOpened() { user = false; paused = false }
+    func reset() { user = false; paused = false; windowOver = false; cancelled = false }
 
     /// One run through the queue; true when the window ended (`DrainGate`: it then restarts in front only).
     func pass<S: QueueSteps>(_ s: S) async -> Bool {
@@ -108,7 +112,7 @@ enum QueueOpening<Opened> { case opened(Opened), skip, wait }
             guard goesOn(s) else { await s.endJob(job, .kept, queued: true); break }
             await s.runJob(job, opened)
             let queued = await s.isQueued(job)   // before the reasons are read: one may come in meanwhile
-            await s.endJob(job, user ? .stopped : windowOver || battery ? .kept : .ended, queued: queued)
+            await s.endJob(job, user ? .stopped : windowOver || paused ? .kept : .ended, queued: queued)
         }
         return windowOver
     }
@@ -116,7 +120,8 @@ enum QueueOpening<Opened> { case opened(Opened), skip, wait }
     private func goesOn<S: QueueSteps>(_ s: S) -> Bool {
         if windowOver, cancelled || !s.appState.front { return false }
         if s.batteryLow { s.batteryPause(); return false }
-        battery = false   // charging again
+        if s.recordingAway { s.recordingPause(); return false }
+        paused = false   // charging again, or the recording is over or in front
         if windowOver { windowOver = false; s.letWindowsGo() }
         return true
     }
@@ -151,8 +156,9 @@ enum ModelsReadyPlan {
     /// Whether an attempt may begin at all: the checks before it, and the file's own SHA-256, use up the same time.
     static func mayAttempt(expired: Bool, secondsLeft: Double) -> Bool { !expired && !mustYield(secondsLeft: secondsLeft, cpuSeconds: 0) }
     /// The queue may start because a download or a recording ended, or the network changed. In the background it waits for
-    /// the attempt, a processing window or the app itself: a full run would load the summary model with no time left.
-    static func mayDrain(inBackground: Bool, windowOpen: Bool, recording: Bool) -> Bool { !inBackground || windowOpen || recording }
+    /// the attempt, a processing window or the app itself: a full run would load the summary model with no time left. A
+    /// recording keeps the app running there, but must run alone (`RecordingFirst`).
+    static func mayDrain(inBackground: Bool, windowOpen: Bool, recording: Bool) -> Bool { !inBackground || (windowOpen && !recording) }
     /// The step, asked once no pass is stopping for a window that has expired (a start would be lost). In that order: the
     /// wait lasts, and a recording may begin or the last meeting be saved during it. An expiry while `step` asks is waited for too.
     @MainActor static func settled<Q: WindowedQueue>(_ q: Q, _ step: () async -> Step) async -> Step {
@@ -172,6 +178,32 @@ enum ModelsReadyPlan {
     }
 }
 
+/// A recording in the background runs alone. iOS kills an app that uses more than 80 % of one core over a minute there
+/// (48 s; seen twice on an iPhone 17e, 49 and 51 s after leaving the app), and the recording ends with it: the transcription
+/// of a queued meeting next to the recording's own is enough. The other work stops at its checkpoint, stays queued, and
+/// goes on in front, or once the recording is over if a window is open.
+enum RecordingFirst {
+    /// `queued`: the queue's job stops. `live`: the talk recorded before this one, still being finished (Next talk), does.
+    enum Stop { case none, queued, live }
+    /// `active`: a job is being processed. `live`: it is a recording's own run; `own`: of the recording under way.
+    static func stop(recordingAway: Bool, active: Bool, live: Bool, own: Bool) -> Stop {
+        guard recordingAway, active, !own else { return .none }
+        return live ? .live : .queued
+    }
+}
+
+/// What starts the queue. `begin` does nothing during a recording's own run, which starts the queue when it ends.
+@MainActor protocol QueueStarts: AnyObject {
+    var hold: QueueHold { get set }
+    func begin()
+}
+extension QueueStarts {
+    /// Asked for by the user, or a processing window: nothing holds the queue any more, even if it can only start later.
+    func drain() { hold.started(); begin() }
+    /// A start nobody asked for (the app in front, a download that ended, the charger): not after a Cancel (`QueueHold`).
+    func startByItself() { if !hold.holdsAll { begin() } }
+}
+
 /// What keeps the queue from starting by itself between two passes, and what is said meanwhile.
 /// - A low battery, until the charger is back.
 /// - A Cancel (the end of a continued task): until the user starts the queue or a processing window opens, or until the
@@ -181,17 +213,21 @@ enum ModelsReadyPlan {
 ///   alone: the meetings the Cancel was about still wait.
 struct QueueHold {
     private(set) var battery = false, cancelled = false
+    /// The queue stopped for a recording in the background; until a job opens.
+    private(set) var recording = false
     /// The recordings that ended since the Cancel.
     private var recorded: Set<AnyHashable> = []
-    private var away = false
+    /// The app has been in the background and is not in front again.
+    private(set) var away = false
     mutating func batteryLow() { battery = true }
+    mutating func recordingPause() { recording = true }
     /// True when the low battery had paused the queue.
     mutating func charged() -> Bool { defer { battery = false }; return battery }
     /// The status line once charged: the battery's text goes, even when nothing starts to write another (a Cancel holds the
     /// queue, or its last meeting was removed).
     static func charged(status: String, battery: String) -> String { status == battery ? "" : status }
-    /// A job opens: whatever the battery had paused is over, even if no charger was reported.
-    mutating func opened() { battery = false }
+    /// A job opens: whatever the battery or a recording had paused is over, even if no charger was reported.
+    mutating func opened() { battery = false; recording = false }
     mutating func cancel() { cancelled = true; recorded = [] }
     mutating func recordingEnded(_ job: AnyHashable) { if cancelled { recorded.insert(job) } }
     /// Whether this queued job may run now.
@@ -205,7 +241,7 @@ struct QueueHold {
     /// The status of a job that was stopped and stays queued.
     var keptStatus: String { battery ? "queue_paused_battery" : "status_stopped" }
     /// Whether a continued task that ends shows its bar full: not when the queue is only paused.
-    func showsDone(expired: Bool) -> Bool { !expired && !battery }
+    func showsDone(expired: Bool) -> Bool { !expired && !battery && !recording }
 }
 
 /// What a queued meeting waits for, as its row says it. Its models first: charging would not start it.
@@ -276,9 +312,9 @@ enum ContinuedText: Equatable {
         let p = Int((min(max(progress, 0), 1) * 100).rounded(.down))
         return p == 0 ? .starting : .step(min(max(step, 1), 4), percent: p)
     }
-    /// After an expiry, once the job is at its checkpoint. iOS uses the same handler for its Stop button and for its own
-    /// decision, so the text is true of both. nil: nothing waits, nothing to say.
-    static func ended(expired: Bool, waiting: Bool) -> Self? { expired && waiting ? .paused : nil }
+    /// After an expiry or a pause for a recording, once the job is at its checkpoint. iOS uses the same handler for its
+    /// Stop button and for its own decision, so the text is true of all three. nil: nothing waits, nothing to say.
+    static func ended(stopped: Bool, waiting: Bool) -> Self? { stopped && waiting ? .paused : nil }
     var key: String {
         switch self { case .starting: "status_starting"; case .step(let n, _): "queue_stage_\(n)"; case .paused: "bg_task_paused" }
     }

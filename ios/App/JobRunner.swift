@@ -35,12 +35,12 @@ import os
     }
     /// Android "stop (resumable)": the running job stops at the next chunk and stays queued, parked until resumed.
     @Published var parked: Set<UUID> = []
-    func stopProcessing() { guard activeJob != nil else { return }; stops.userStop(); gate.forgetRequest(); StopFlag.on = true; readerCancel?(); screen.status = L("stopping") }
+    func stopProcessing() { guard activeJob != nil else { return }; livePaused = false; stops.userStop(); gate.forgetRequest(); StopFlag.on = true; readerCancel?(); screen.status = L("stopping") }
     /// Cancels the running job's reader generation (Android ReaderLane.cancel): a Stop while the notes are written
     /// returns at once instead of letting the job finish and save.
     private var readerCancel: (() -> Void)?
     private let stops = QueueStops()
-    @Published private(set) var hold = QueueHold()
+    @Published var hold = QueueHold()
     /// The queue is stopping because its window ended.
     var yielding: Bool { stops.windowOver }
     var cancelled: Bool { stops.cancelled }
@@ -53,12 +53,26 @@ import os
         guard stops.windowEnded(cancel: cancel, draining: isDraining && liveJob == nil, hold: &hold) else { return }
         if activeJob != nil { StopFlag.on = true; readerCancel?() }
     }
+    /// Asked when the app goes to the background and when a recording starts: the work that is not the recording's own stops
+    /// at its checkpoint (`RecordingFirst`). Between two jobs the pass sees it before the next one.
+    func protectRecording() {
+        let stop = RecordingFirst.stop(recordingAway: recordingAway, active: activeJob != nil, live: liveJob != nil, own: liveJob != nil && liveJob == recordingJob)
+        switch stop {
+        case .none: return
+        case .queued: stops.pauseStop()
+        case .live: livePaused = true
+        }
+        StatusLog.add("trace queue: \(stop) work pauses, a recording runs in the background")
+        StopFlag.on = true; readerCancel?()
+    }
+    /// The recording's own run was stopped for the next recording: it goes back to the queue, not parked.
+    private var livePaused = false
     /// A queued job that a drain would process.
     func hasWork() async -> Bool { await queue.first(excluding: parked.union(recordingJob.map { [$0] } ?? [])) != nil }
     /// PM-25: the battery or charger changed. Under 5 % unplugged the queued job stops at its checkpoint.
     /// Back on power, it starts again only where the app keeps running: in the background, in the window it asked for.
     func powerChanged() {
-        if Power.mustPause { if activeJob != nil && liveJob == nil { batteryPause(); stops.batteryStop(); StopFlag.on = true; readerCancel?() } }
+        if Power.mustPause { if activeJob != nil && liveJob == nil { batteryPause(); stops.pauseStop(); StopFlag.on = true; readerCancel?() } }
         else if hold.charged() {
             screen.status = QueueHold.charged(status: screen.status, battery: L("queue_paused_battery"))
             if ModelsReadyRun.shared.mayDrain { startByItself() }
@@ -165,6 +179,8 @@ import os
     func beginLive(_ id: UUID) { liveJob = id; activeJob = id }
     /// The live run is over: a stopped one is parked for Resume, a failed one (still queued) parked with its error.
     func settleLive(_ id: UUID) async {
+        defer { livePaused = false }
+        if livePaused, await queue.contains(id) { StopFlag.on = false; hold.recordingEnded(id); return }
         if StopFlag.on { StopFlag.on = false; parked.insert(id); screen.status = L("status_stopped") }
         else if await queue.contains(id) { parked.insert(id); failed[id] = screen.status }
     }
@@ -176,10 +192,9 @@ import os
     func recordingSaved(_ job: UUID) async { hold.recordingEnded(job); await syncQueue() }
     /// A recording is over, `job` when it waits in the queue. Not a start of the whole queue: a Cancel still holds the other
     /// meetings, and in the background nothing starts outside a window (the disk was full, or the Stop link was used).
-    /// `next`: another recording follows at once and keeps the app running.
-    func recordingEnded(_ job: UUID? = nil, next: Bool = false) async {
+    func recordingEnded(_ job: UUID? = nil) async {
         if let job { await recordingSaved(job) } else { await syncQueue() }
-        if next || ModelsReadyRun.shared.mayDrain { startByItself(); return }
+        if ModelsReadyRun.shared.mayDrain { startByItself(); return }
         if screen.status == L("stopping") { screen.status = L(hold.keptStatus) }
         BackgroundWork.schedule()
     }
@@ -533,17 +548,12 @@ import os
             var d = reached; d[id] = p; keepReached(d)
         }
     }
-    /// A start nobody asked for (the app in front, a download that ended, the charger): not after a Cancel (`QueueHold`).
-    func startByItself() { if !hold.holdsAll { begin() } }
-    func wentAway() { hold.wentAway() }
+    func wentAway() { hold.wentAway(); protectRecording() }
     /// Jobs the system stopped in the background go on.
     func cameToFront() { hold.cameToFront(); startByItself() }
-    /// Processes every queued job in order (also at launch: recordings cut short by a kill are picked up here).
-    func drain() {
-        guard liveJob == nil else { return }
-        hold.started(); begin()
-    }
-    private func begin() {
+    /// Processes every queued job in order (also at launch: recordings cut short by a kill are picked up here). The recording's
+    /// own run comes first; `endLive` starts the queue after it.
+    func begin() {
         guard liveJob == nil else { return }
         gate.start(pass: { [weak self] in await self?.drainPass() ?? false }, finished: { [weak self] in
             self?.stops.reset()
@@ -561,10 +571,13 @@ import os
 }
 
 /// The queue's steps; `QueueStops.pass` decides what runs, stops and stays queued.
-extension JobRunner: QueueSteps, WindowedQueue {
+extension JobRunner: QueueSteps, WindowedQueue, QueueStarts {
     static var appState: AppState { AppState(rawValue: UIApplication.shared.applicationState.rawValue) ?? .background }
     var appState: AppState { Self.appState }
     var batteryLow: Bool { Power.mustPause }
+    var recordingAway: Bool { recording && (hold.away || appState == .background) }
+    /// The end of the recording, or the app in front, starts the queue again.
+    func recordingPause() { hold.recordingPause() }
     /// PM-25: stays queued, charging drains again. Suspended by then, the app needs a window to be woken.
     func batteryPause() { hold.batteryLow(); screen.status = L(hold.keptStatus); if !appState.front { BackgroundWork.schedule() } }
     func letWindowsGo() { gate.releaseWaiters() }

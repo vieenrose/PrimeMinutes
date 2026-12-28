@@ -68,6 +68,7 @@ import AVFoundation
             guard let wav = try? WavWriter(JobQueue.url(job)) else { recording = false; return }
             marks = BookmarkSet(); bookmarkCount = 0; writer = wav
             recordingJob = job.id
+            runner.protectRecording()   // started from the background
             watchDisk()
             await runner.queue.add(job)       // on the list before the first sample: a kill mid-recording keeps the audio
             // Android: the reader takes notes while the meeting is recorded, so the summary is ready moments after Stop. One
@@ -153,7 +154,7 @@ import AVFoundation
     }
     /// After a Stop: the queue runs at once when its models are in (or agreed to), else the size prompt asks.
     private func processQueued(_ id: UUID) {
-        if chaining || !downloads.blocksProcessing { let next = chaining; Task { await runner.recordingEnded(id, next: next) }; return }
+        if chaining || !downloads.blocksProcessing { Task { await runner.recordingEnded(id) }; return }
         screen.status = L("waiting_models")
         Task {
             await runner.recordingSaved(id)   // no drain on this path: without this the saved recording is not listed
