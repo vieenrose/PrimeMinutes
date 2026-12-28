@@ -15,7 +15,8 @@ data class LlmSpec(
     val displayName: String,
     /** ModelManager subdirectory holding this model's files. */
     val dirName: String,
-    /** HF `resolve/<commit>` base URL — commit-pinned, never `main`. */
+    /** HF `resolve/<commit>` base URL — commit-pinned, never `main`. Also the identity of the files on the phone
+     *  (ModelManager's `.revision` / `.fetching` stamps): changing it deletes and re-downloads an installed model. */
     val revision: String,
     /** relative path -> (sizeBytes, sha256). Downloaded and verified file by file. */
     val files: Map<String, Pair<Long, String>>,
@@ -48,7 +49,14 @@ data class LlmSpec(
     /** True while [files] / [revision] are placeholders waiting for the maintainer's export: such a
      *  model is listed but never offered nor downloaded. */
     val pendingArtifacts: Boolean = false,
+    /** Where [files] are downloaded from when the same bytes moved to another repo (HF `resolve/<commit>` base URL),
+     *  else [revision]. Never written to the phone, so a move keeps installed models, partial files and weight caches. */
+    val source: String = revision,
+    /** The folder [files] keep on the phone but do not have in [source] ("" = same paths). */
+    val sourceStrip: String = "",
 ) {
+    /** The address of [rel], one of [files]. */
+    fun url(rel: String): String = "$source/${rel.removePrefix(sourceStrip)}"
     val totalBytes: Long get() = files.values.sumOf { it.first }
     /** The context for everything but the reading itself — Ask, the benchmark, backend probes: at most
      *  4k, so a 32k summarizer never makes them allocate a 32k cache, mask and attention scratch. */
@@ -300,20 +308,28 @@ object LlmRegistry {
     /** A placeholder for an artifact field the maintainer's export will fill (never a real hash). */
     const val TODO_SHA = "TODO-sha256-from-maintainer-export"
 
-    /** The HF repo folder Prime6 v2 is published in (Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT @ 69436ad5, `v2-rc2/`). */
+    /** Prime6 v2's folder on the phone, and in the repo it was first published in. */
     private const val RC2_DIR = "v2-rc2"
+
+    /** The commit of [RC2_REPO] to download from (tag `v2.0`). Not written on the phone: changing it downloads nothing again. */
+    internal const val RC2_SOURCE_COMMIT = "a158a6e6741c61e4e27d46e47c3695b335d25a62"
+    /** Prime6 v2's own repo: the same files as the `v2-rc2/` folder of the Prime6-2GB repo @ 69436ad5, at its root. */
+    internal const val RC2_REPO = "Luigi/Prime6-v2-meeting-summarizer-zh-LiteRT"
 
     /**
      * Prime6 v2 (Option C, `optC_phaseB_opd80`; package `optC_phaseB_opd80.litertlm`, sha256 34f4607e…c2c10, not
-     * downloaded: the app runs the split files), as published in the `v2-rc2/` folder of the Prime6-2GB repo (owner GO
-     * 2026-12-20, item 164; `v2-rc2/manifest.json`). Same split layout, engine, embedders, RoPE/mask model and tokenizer
-     * as Prime6 (byte-identical, copied into the folder so the engine finds them next to the graph); its own main graph
+     * downloaded: the app runs the split files), first published in the `v2-rc2/` folder of the Prime6-2GB repo (owner GO
+     * 2026-12-20, item 164), now downloaded from [RC2_REPO]. `revision` and the `v2-rc2/` paths stay the first ones:
+     * they are what phones that already have the model, or part of it, were stamped with. Same split layout, engine,
+     * embedders, RoPE/mask model and tokenizer as Prime6 (byte-identical, copied into the folder so the engine finds them next to the graph); its own main graph
      * and `.ids` (= Prime6-2GB's). Decoding: SamplerProfile v2.1 (the card's `sampler`, [OptionCDecoder]).
      */
     private fun rc2(): LlmSpec = LlmSpec(
         id = RC2_ID, displayName = "Prime6 v2 one-pass summarizer", shortName = "Prime6 v2",
         dirName = "prime6-v2-rc2-litert",
         revision = "https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/resolve/69436ad573f2ac386afe648ab8ee1032c179c588",
+        source = "https://huggingface.co/$RC2_REPO/resolve/$RC2_SOURCE_COMMIT",
+        sourceStrip = "$RC2_DIR/",
         files = mapOf(
             "$RC2_DIR/auxiliary.tflite" to (2_792_660L to "a38e79f2ccf8ce4bea6488192e83ac51ef03f3b30c7d7d8b3ad1346bb26f20c2"),
             "$RC2_DIR/embedder_quantized.tflite" to (348_137_600L to "ea2311b93a48e405e1fc1f130bfb48f86cc86af11816339da7e7d0271dc33f64"),

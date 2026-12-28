@@ -444,7 +444,7 @@ class ModelManager(context: Context) {
                 val local = reuseSource(spec, rel, LlmRegistry.ALL, ::llmDir) { llmReady(it) }
                 local != null && copyVerified(local, File(dir, rel), spec.files.getValue(rel).second)
             },
-            fetch = { rel, report -> download("${spec.revision}/$rel", File(dir, rel), spec.files.getValue(rel).second, report) },
+            fetch = { rel, report -> download(spec.url(rel), File(dir, rel), spec.files.getValue(rel).second, report) },
             onProgress = onProgress,
             partial = { rel -> File(dir, rel + PART_SUFFIX).length() },
         )
