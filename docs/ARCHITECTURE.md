@@ -98,8 +98,9 @@ are refused at launch, `core/power/CpuSupport.kt`). No i8mm: the reference phone
 ## One-pass summarizer (`core/reader/`, `service/ReaderWorker.kt`)
 
 The summarizer is a v6 one-pass model in Google's mobile graph format, and since 0.59.0 there is
-only one: **Prime6 v2** (published as RC2 on 20 December 2026, same files; id `prime6-v2-rc2`, `optC_phaseB_opd80`, sampler profile v2.1, HF
-revision `69436ad5` + SHA-256 pinned in `LlmRegistry.rc2()`), on `RC2_MIN_RAM` = 7 GiB and up, with
+only one: **Prime6 v2** (published as RC2 on 20 December 2026, same files; id `prime6-v2-rc2`, `optC_phaseB_opd80`, sampler profile v2.1,
+downloaded from `Luigi/Prime6-v2-meeting-summarizer-zh-LiteRT`, commit + SHA-256 pinned in `LlmRegistry.rc2()`; the phone
+keeps the stamp and paths of the first release, `69436ad5` and `v2-rc2/`, so nothing is downloaded again), on `RC2_MIN_RAM` = 7 GiB and up, with
 no fallback model below. Prime6-3.5GB / Prime6-2GB remain as legacy ids (`replacedBy` Prime6 v2, their
 files reclaimable; Prime6 v2 reuses their shared embedders by size + SHA). Prime6 v2 runs at 32k context
 (`maxCtx` 32768) with its model card (`model_cards/prime6-v2-rc2.json`: template, sampler,
