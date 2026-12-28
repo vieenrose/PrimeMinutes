@@ -181,14 +181,16 @@ enum ModelsReadyPlan {
 /// A recording in the background runs alone. iOS kills an app that uses more than 80 % of one core over a minute there
 /// (48 s; seen twice on an iPhone 17e, 49 and 51 s after leaving the app), and the recording ends with it: the transcription
 /// of a queued meeting next to the recording's own is enough. The other work stops at its checkpoint, stays queued, and
-/// goes on in front, or once the recording is over if a window is open.
+/// goes on in front, or once the recording is over if a window is open. The recording's own transcription goes on; the
+/// reader of its notes, which loads several cores at a time, waits for the same.
 enum RecordingFirst {
     /// `queued`: the queue's job stops. `live`: the talk recorded before this one, still being finished (Next talk), does.
-    enum Stop { case none, queued, live }
+    /// `notes`: the recording's own run goes on, only its reader waits (`ReaderAside`).
+    enum Stop { case none, queued, live, notes }
     /// `active`: a job is being processed. `live`: it is a recording's own run; `own`: of the recording under way.
     static func stop(recordingAway: Bool, active: Bool, live: Bool, own: Bool) -> Stop {
-        guard recordingAway, active, !own else { return .none }
-        return live ? .live : .queued
+        guard recordingAway, active else { return .none }
+        return own ? .notes : live ? .live : .queued
     }
 }
 

@@ -701,7 +701,7 @@ import Foundation
         typealias R = RecordingFirst
         check(R.stop(recordingAway: true, active: true, live: false, own: false) == .queued, "a queued meeting stops")
         check(R.stop(recordingAway: true, active: true, live: true, own: false) == .live, "the talk before this one stops")
-        check(R.stop(recordingAway: true, active: true, live: true, own: true) == .none, "the recording's own run goes on")
+        check(R.stop(recordingAway: true, active: true, live: true, own: true) == .notes, "the recording's own run goes on, its reader waits")
         check(R.stop(recordingAway: false, active: true, live: false, own: false) == .none && R.stop(recordingAway: true, active: false, live: false, own: false) == .none, "in front, or nothing runs")
         for pace in paces {
             for (m, want) in [(Bench.Moment.opening, "aside | waits 1 2"), (.running, "1 cut aside | waits 1 2"), (.ending, "1 aside | waits 2")] {

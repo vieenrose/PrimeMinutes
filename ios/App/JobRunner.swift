@@ -61,10 +61,13 @@ import os
         case .none: return
         case .queued: stops.pauseStop()
         case .live: livePaused = true
+        case .notes: readerAside?.set(true); StatusLog.add("trace reader waits, the recording runs in the background"); return
         }
         StatusLog.add("trace queue: \(stop) work pauses, a recording runs in the background")
         StopFlag.on = true; readerCancel?()
     }
+    /// Holds the reader of the active run (`RecordingFirst.Stop.notes`).
+    private var readerAside: ReaderAside?
     /// The recording's own run was stopped for the next recording: it goes back to the queue, not parked.
     private var livePaused = false
     /// A queued job that a drain would process.
@@ -270,7 +273,9 @@ import os
             }
             let conv = TextConv(), s2t = TextConv(.traditional)
             let isSimplified = AppLanguage.current.script == .simplified
+            let aside = ReaderAside()
             let onePass = OnePassLane(llm: onePassLlm, card: rm.card, expectedSeconds: live ? nil : Int(seconds), events: { e in
+                if case .turnToken = e { aside.wait() }
                 Task { @MainActor in
                     guard !runGuard.finished else { return }
                     agentUi.apply(e)
@@ -348,8 +353,9 @@ import os
             if lowRam && cached == nil {
                 await MainActor.run { agentUi.apply(.phase(.deferredLowRam, readerDeferred: true)) }
             }
-            let worker = ReaderWorker(onePass, paused: lowRam && cached == nil)
+            let worker = ReaderWorker(onePass, paused: lowRam && cached == nil, aside: aside)
             defer { worker.stop() }
+            if live { await MainActor.run { self.readerAside = aside; self.protectRecording() } }   // the app may have left while the models loaded
             let sk = skipper ?? SilenceSkipper()   // nothing skipped → identity
             // Resume: the saved prefix goes to the reader first; fresh lines are mapped to original-audio time (offset + skipped
             // silence) and stitched onto it, so the reader sees original times and nothing is restored twice.
@@ -509,7 +515,7 @@ import os
             Stage.set("idle")
         }.value
         runGuard.finished = true   // whichever way it ended
-        readerCancel = nil
+        readerCancel = nil; readerAside = nil
     }
 
     /// DEV (VOX_AUTORUN): the bundled sample through the whole pipeline, not queued.
@@ -550,7 +556,7 @@ import os
     }
     func wentAway() { hold.wentAway(); protectRecording() }
     /// Jobs the system stopped in the background go on.
-    func cameToFront() { hold.cameToFront(); startByItself() }
+    func cameToFront() { hold.cameToFront(); readerAside?.set(false); startByItself() }
     /// Processes every queued job in order (also at launch: recordings cut short by a kill are picked up here). The recording's
     /// own run comes first; `endLive` starts the queue after it.
     func begin() {
