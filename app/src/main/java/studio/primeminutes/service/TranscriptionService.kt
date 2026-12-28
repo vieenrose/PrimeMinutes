@@ -1246,9 +1246,11 @@ class TranscriptionService : LifecycleService(), ReaderWorker.Host {
         runCatching { android.system.Os.setenv("TMPDIR", cacheDir.absolutePath, true) }
         val target = TranscriptionConfig.Holder.config.asrLatencyMs
         val f = models.asrEngineFiles(target) ?: error("LiteRT ASR graphs missing")
-        return NemoStreamEngine(f.host, asrThreads(), TranscriptionConfig.Holder.config.speakerDelaySec,
+        val threads = asrThreads()
+        return NemoStreamEngine(f.host, threads, TranscriptionConfig.Holder.config.speakerDelaySec,
             backend = "litert_host", xasrTflite = f.litert.xasr, diarTflite = f.litert.diar, diarPreF32 = f.litert.preEncode,
-            tokenOffsetMs = f.tokenOffsetMs).also {
+            tokenOffsetMs = f.tokenOffsetMs,
+            xasrThreads = studio.primeminutes.core.hw.HwInfo.xasrThreads(this, threads)).also {
             // The chosen recognizer loaded: the others (other latencies, the pre-variant model, the f190 diarizer) can go.
             models.reclaimLoaded(f, target)
         }

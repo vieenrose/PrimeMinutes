@@ -67,7 +67,8 @@ extern "C" {
 JNIEXPORT jlong JNICALL
 Java_studio_primeminutes_core_asr_NemoNative_nativeCreate(JNIEnv* env, jclass, jstring xasr, jstring diar, jint threads,
                                                       jdouble settle_s, jstring backend, jstring xasr_tflite,
-                                                      jstring diar_tflite, jstring diar_pre_f32, jdouble token_offset_ms) {
+                                                      jstring diar_tflite, jstring diar_pre_f32, jdouble token_offset_ms,
+                                                      jint xasr_threads) {
     nemo::Config cfg;
     cfg.xasr_model = from_jstring(env, xasr);
     cfg.diar_model = from_jstring(env, diar);
@@ -76,6 +77,7 @@ Java_studio_primeminutes_core_asr_NemoNative_nativeCreate(JNIEnv* env, jclass, j
     cfg.diar_tflite = from_jstring(env, diar_tflite);
     cfg.diar_pre_f32 = from_jstring(env, diar_pre_f32);
     cfg.threads = threads;
+    cfg.xasr_threads = xasr_threads;
     cfg.max_segment_s = 10.0;   // one transcript line per ~10 s sentence group
     cfg.live_settle_s = settle_s;
     cfg.token_offset_ms = token_offset_ms;   // model-specific, from the app's ASR registry
@@ -86,6 +88,9 @@ Java_studio_primeminutes_core_asr_NemoNative_nativeCreate(JNIEnv* env, jclass, j
         __android_log_print(ANDROID_LOG_ERROR, "primeminutes-nemo", "init failed: %s", err.c_str());
         return 0;
     }
+    const int resolved_xasr = cfg.xasr_threads > 0 ? cfg.xasr_threads : cfg.threads;
+    __android_log_print(ANDROID_LOG_INFO, "primeminutes-nemo", "init ok diar_threads=%d xasr_threads=%d",
+                        cfg.threads, resolved_xasr);
     h->engine->begin();
     return reinterpret_cast<jlong>(h.release());
 }
