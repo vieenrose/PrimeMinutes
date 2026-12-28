@@ -5,7 +5,7 @@ can drop those pages, instead of in private memory. The phone builds it at the f
 
 | Graph | Cache | Size |
 |---|---|---|
-| Summarizer (RC2) | `models/<dir>/weights.litert-<version>.xnnpack_cache` | 1.63 GB |
+| Summarizer (Prime6 v2) | `models/<dir>/weights.litert-<version>.xnnpack_cache` | 1.63 GB |
 | X-ASR | `<graph>.tflite.litert-<version>.wcache` | 149 MB |
 | Sortformer | `<graph>.tflite.litert-<version>.wcache` | 100 MB |
 
@@ -15,7 +15,7 @@ can drop those pages, instead of in private memory. The phone builds it at the f
 
 Measured on a Note10+, a cache opened by a LiteRT version that did not write it (2.4.2 and 2.5.0, both directions) is
 accepted without an error. LiteRT then logs "Cache file is stale", packs every weight again in private memory and never
-replaces the file. With RC2 this happened at **every** launch: 4,850 MB peak instead of 2,800 MB, 16 s to load instead of 0.9 s.
+replaces the file. With Prime6 v2 this happened at **every** launch: 4,850 MB peak instead of 2,800 MB, 16 s to load instead of 0.9 s.
 
 ## Rules
 

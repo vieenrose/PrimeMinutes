@@ -2,7 +2,7 @@
 //
 // What LiteRT 2.4.2 / 2.5.0 do with a cache file, measured on a Note10+ (docs/design/litert-weight-cache.md):
 //   - written by another LiteRT version: opened without an error, then every weight is packed again in private memory
-//     at each load (RC2: +1.8 GB, 16 s) and the file is never replaced -> the version is in the file name;
+//     at each load (Prime6 v2: +1.8 GB, 16 s) and the file is never replaced -> the version is in the file name;
 //   - its writer was killed: the part that is there may be adopted the same way -> built under a temporary name;
 //   - the disk fills up while it is written: abort() -> room is checked before, never attempted without.
 #pragma once

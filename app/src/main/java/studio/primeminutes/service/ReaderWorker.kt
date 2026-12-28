@@ -333,7 +333,7 @@ internal class ReaderWorker(
     internal suspend fun readOnce(task: ReadTask): SummaryResult {
         val gen = task.gen
         if (!summarizerSupported()) {
-            // RC2 is the only summarizer, from 7 GiB (owner decision 2026-12-20, no smaller fallback): nothing is
+            // Prime6 v2 is the only summarizer, from 7 GiB (owner decision 2026-12-20, no smaller fallback): nothing is
             // downloaded nor loaded, the meeting is saved with its transcript only.
             task.final.await()
             if (!task.stopped) TranscriptionService.events.tryEmit(gen to TranscriptEvent.Status(ctx.getString(R.string.svc_summary_unsupported, LlmRegistry.RC2_MIN_RAM_GB)))

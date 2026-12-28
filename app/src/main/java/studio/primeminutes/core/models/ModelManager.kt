@@ -56,7 +56,7 @@ class ModelManager(context: Context) {
             .forEach { File(modelsDir, it).takeIf(File::exists)?.delete() }
         // Retired v4 Gemma directories cannot be loaded or reused by anything in the app anymore:
         // reclaim them unconditionally on startup (also freeing 2.2-5.5 GB on < 7 GiB phones and
-        // before downloading RC2 on tight-storage phones).
+        // before downloading Prime6 v2 on tight-storage phones).
         deleteRetiredLlmDirs()
         // Before any engine can load: an app update brings another LiteRT at most once per process, and the old
         // summarizer cache (1.6 GB) must be gone when the new one is built.
@@ -221,14 +221,14 @@ class ModelManager(context: Context) {
 
     /** Superseded Gemma / legacy reader models: deleted unconditionally (nothing in the app can load
      *  or borrow files from them anymore). Legacy v6 models stay gated in [reclaimReplacedLlmOnly]
-     *  so they can lend shared embedders to RC2 until RC2 is installed and has loaded once. */
+     *  so they can lend shared embedders to Prime6 v2 until it is installed and has loaded once. */
     fun reclaimRetiredLlm() {
         deleteRetiredLlmDirs()
         reclaimReplacedLlmOnly()
     }
 
     /** Reclaims retired v4 Gemma folders unconditionally, and replaced legacy v6 models once their
-     *  successor (RC2) is installed and has loaded once (its weight cache exists). */
+     *  successor (Prime6 v2) is installed and has loaded once (its weight cache exists). */
     fun reclaimReplacedLlm() {
         deleteRetiredLlmDirs()
         reclaimReplacedLlmOnly()
@@ -263,7 +263,7 @@ class ModelManager(context: Context) {
 
     // --- LLM: a revision-pinned, multi-file artifact set under its own directory. --------------
     // The summarizer is LiteRT graphs + a tokenizer blob, plus the XNNPACK weight cache the phone builds at the first
-    // load. Without a valid one XNNPACK holds the packed weights in UNRECLAIMABLE anonymous memory (RC2: +1.8 GB); with
+    // load. Without a valid one XNNPACK holds the packed weights in UNRECLAIMABLE anonymous memory (Prime6 v2: +1.8 GB); with
     // it those pages are file-backed and evictable. It is bound to the LiteRT version that wrote it: see WeightCaches.
     fun llmDir(spec: LlmSpec): File = File(modelsDir, spec.dirName)
     fun llmFile(spec: LlmSpec): File = File(llmDir(spec), spec.mainFile)
@@ -438,7 +438,7 @@ class ModelManager(context: Context) {
         if (wanted.isNotEmpty()) File(dir, WEIGHT_CACHE).delete()
         provisionFiles(
             wanted.mapValues { it.value.first }, planned,
-            // The same file in another installed model (e.g. legacy Prime6 shares RC2's embedders and
+            // The same file in another installed model (e.g. legacy Prime6 shares Prime6 v2's embedders and
             // tokenizer, byte for byte): copied, checked, and not downloaded again.
             reuse = { rel ->
                 val local = reuseSource(spec, rel, LlmRegistry.ALL, ::llmDir) { llmReady(it) }
@@ -747,7 +747,7 @@ class ModelManager(context: Context) {
         )
 
         /** Retired Gemma meeting-agent directories (including E2B mobile-v1, E4B mobile-v1 and E4B mobile-v2 / Prime4):
-         *  reclaimed unconditionally on startup/upgrade (Ask now runs directly on Prime6 v2 RC2, freeing 2.2–5.5 GB). */
+         *  reclaimed unconditionally on startup/upgrade (Ask now runs directly on Prime6 v2, freeing 2.2–5.5 GB). */
         internal val RETIRED_LLM_DIRS = listOf(
             "gemma4-meeting-agent-gguf",
             "gemma4-meeting-agent",

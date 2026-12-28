@@ -308,12 +308,12 @@ object AskEngine {
     @Volatile private var convLang: String? = null
 
     /** Ask is ready once the phone supports the summarizer (RAM >= 7 GiB) and both the search
-     *  embedding model and the installed summarizer (Prime6 v2 RC2) are present. */
+     *  embedding model and the installed summarizer (Prime6 v2) are present. */
     fun available(context: Context): Boolean =
         LlmRegistry.summarizerSupported(studio.primeminutes.core.config.ConfigStore.totalMem(context)) &&
             EmbedHost.ready(context) && ModelManager(context).llmReady(askSpec(context))
 
-    /** The model Ask runs on: directly the installed summarizer (Prime6 v2 RC2, loaded at its 4k auxCtx). */
+    /** The model Ask runs on: directly the installed summarizer (Prime6 v2, loaded at its 4k auxCtx). */
     fun askSpec(context: Context): studio.primeminutes.core.models.LlmSpec =
         ModelManager(context).readerSpec(studio.primeminutes.core.config.TranscriptionConfig.Holder.config.llmModelId)
 
