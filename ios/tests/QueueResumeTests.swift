@@ -412,7 +412,8 @@ import Foundation
         var isDraining: Bool { gate.running }
         var yielding: Bool { reasons.windowOver }
         var cancelled: Bool { reasons.cancelled }
-        func drain() { hold.started(); gate.start(pass: { self.passes += 1; self.onPass(self); return await self.reasons.pass(self) }, finished: { self.reasons.reset() }) }
+        func drain() { hold.started(); begin() }
+        func begin() { gate.start(pass: { self.passes += 1; self.onPass(self); return await self.reasons.pass(self) }, finished: { self.reasons.reset() }) }
         func passEnd() async { await gate.passEnd() }
         func letWindowsGo() { gate.releaseWaiters() }
         func yieldToSystem() { end(cancel: false) }
@@ -444,12 +445,18 @@ import Foundation
             }
         }
         /// The user's, or by itself: a download that lands, Notification Center closed.
-        func start(byItself: Bool = false) { queue += [3, 4]; if !byItself || !hold.cancelled { drain() } }
+        func start(byItself: Bool = false) { queue += [3, 4]; if byItself { startByItself() } else { drain() } }
+        func startByItself() { if !hold.holdsAll { begin() } }
+        /// A recording is over and saved as job `j`.
+        func recordingEnded(_ j: Int) {
+            queue.append(j); hold.recordingEnded(j)
+            if ModelsReadyPlan.mayDrain(inBackground: appState == .background, windowOpen: !windows.isEmpty, recording: false) { startByItself() }
+        }
 
         func moment(_ m: Moment) async { if m == at, !fired { fired = true; await act(self) } }
         func nextJob() async -> Int? {
             await turns()
-            let next = queue.first { !parked.contains($0) }
+            let next = queue.first { !parked.contains($0) && hold.lets($0) }
             if next == nil { await moment(.leaving) }   // the queue was found empty
             return next
         }
@@ -650,6 +657,49 @@ import Foundation
             check(got == "1 cut 1 2 3 4", "opened: goes on by itself: \(got)")
         }
     }
+    /// A Cancel, then a recording that ends: the recording is processed, the meetings that were cancelled wait for the user.
+    @MainActor static func recordingAfterCancel() async {
+        for app in [AppState.active, .inactive, .background] { for pace in paces {
+            let b = Bench(.running, app, pace: pace) { await $0.expire("c") }
+            b.drain(); b.follow("c")
+            var got = await b.result()
+            check(got == "1 cut | waits 1 2", "cancelled during the recording: \(got)")
+            b.recordingEnded(5); got = await b.result()
+            let before = app == .background ? "1 cut" : "1 cut 5", rest = app == .background ? "1 2 5" : "1 2"
+            check(got == "\(before) | waits \(rest)", "recording ended, \(app), pace \(pace): \(got), expected \(before) | waits \(rest)")
+            b.startByItself(); got = await b.result()   // the charger, a download
+            check(got == "1 cut 5 | waits 1 2", "nobody asked for the others, \(app): \(got)")
+            b.drain(); got = await b.result()
+            check(got == "1 cut 5 1 2", "started by the user: the others go on: \(got)")
+        } }
+        // The recording ends while the cancelled job is still on its way to its checkpoint.
+        for pace in paces {
+            let b = Bench(.running, .active, pace: pace) { await $0.expire("c"); $0.recordingEnded(5) }
+            b.drain(); b.follow("c")
+            let got = await b.result(); check(got == "1 cut 5 | waits 1 2", "ended during the stop, pace \(pace): \(got)")
+        }
+        // Cancelled while the recording itself is processed: it is held as well.
+        let b = Bench(.afterLast, .active, pace: 1) { _ in }
+        b.hold.cancel(); b.at = .running; b.fired = false; b.recordingEnded(5); b.follow("c")
+        let hit = Bench(.running, .active, pace: 1) { await $0.expire("c") }
+        hit.hold.cancel(); hit.recordingEnded(5); hit.follow("c")
+        var got = await hit.result(); check(got == "5 cut | waits 1 2 5", "the recording's own processing cancelled: \(got)")
+        got = await b.result(); check(got == "5 | waits 1", "only the recording: \(got)")
+        // No Cancel: in front everything goes on, as before; in the background nothing starts without a window.
+        for app in [AppState.active, .background] {
+            let b = Bench(.leaving, app, pace: 1) { _ in }; b.recordingEnded(5)
+            let got = await b.result(); check(got == (app == .active ? "1 5" : "| waits 1 5"), "no Cancel, \(app): \(got)")
+        }
+    }
+    /// A report still on its way when the run is over must not move the progress, of this meeting or of the next one.
+    @MainActor static func lateJobProgress() {
+        let first = RunReports(), second = RunReports(); var progress = 0.0
+        first.tell { progress = 0.4 }; check(progress == 0.4, "counted while it runs")
+        first.finished = true; progress = 1; first.tell { progress = 0.65 }
+        check(progress == 1, "the finished run is not put back: \(progress)")
+        progress = 0; first.tell { progress = 0.65 }; check(progress == 0, "nor the next one put forward: \(progress)")
+        second.tell { progress = 0.1 }; check(progress == 0.1, "the next one counts its own")
+    }
     static func main() async {
         let a = UUID(), b = UUID(), c = UUID(), d = UUID()
         let w = [(id: a, downloading: false), (id: b, downloading: false), (id: c, downloading: true), (id: d, downloading: false)]
@@ -672,6 +722,8 @@ import Foundation
         progressUnderRecording()
         continuedText()
         await resumesAfterExpiry()
+        await recordingAfterCancel()
+        lateJobProgress()
         waitingFor()
         await windowExpiry()
         continuedAsk()
