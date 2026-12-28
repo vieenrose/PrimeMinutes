@@ -1,6 +1,9 @@
-# Prime6 v2 (Option C, RC2) — SamplerProfile v2.1 on the app engine
+# Prime6 v2 (Option C) — SamplerProfile v2.1 on the app engine
 
-Card: `app/src/main/resources/model_cards/prime6-v2-rc2.json` (not registered in `LlmRegistry` yet: no pinned HF revision).
+Prime6 v2 (published as RC2 on 20 December 2026, same files). This note was written before the release: the model is now registered in
+`LlmRegistry.rc2()` and is the app's only summarizer, so the last section below is kept as the plan of that time.
+
+Card: `app/src/main/resources/model_cards/prime6-v2-rc2.json` (when this was written, not yet registered in `LlmRegistry`: no pinned HF revision).
 Candidate: `optC_phaseB_opd80.litertlm`, sha256 `34f4607e85c5c5efbe3758ce9ab0c666bbb50857fc21559a57eba205c6ca2c10`.
 
 Everything is card-driven: `sampler.sampler_profile_version == "v2.1"` + `one_pass.restart_guard == "v2.1"` + `postproc == "v2nocap"`.

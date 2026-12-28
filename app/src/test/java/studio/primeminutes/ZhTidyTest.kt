@@ -11,7 +11,7 @@ import studio.primeminutes.core.text.ZhTidy
 import java.io.File
 
 /**
- * Item 243: decoding slips in RC2 titles / minutes on the x86_64 emulator (Hangul 화 in a zh title, which also made
+ * Item 243: decoding slips in Prime6 v2 titles / minutes on the x86_64 emulator (Hangul 화 in a zh title, which also made
  * OpenCC skip the title and leave 奖; 優優; `移 置`). Vectors shared with iOS (`ios/tests/golden/zh_tidy_vectors.json`).
  */
 @RunWith(RobolectricTestRunner::class) // org.json, android.util.Log

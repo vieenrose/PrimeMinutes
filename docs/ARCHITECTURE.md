@@ -44,7 +44,7 @@ as a `Flow` from a **foreground service** and collected by Compose. Incremental 
   removed for legal reasons; a link of theirs shared to the app gets an explanation only; the only other network traffic is the model download and a daily
   update check. Releases are GitHub APKs only (`.github/workflows/release.yml`).
 - **Models are openly licensed.** ASR: X-ASR zh-en (Apache-2.0); diarization: Nemotron-3
-  Diarization (OpenMDW-1.1); summarizer: Prime6 v2 RC2, the v6 one-pass model of the
+  Diarization (OpenMDW-1.1); summarizer: Prime6 v2, the v6 one-pass model of the
   Prime6-2GB family (Prime6-3.5GB / Prime6-2GB are legacy ids, no longer offered); Ask: Prime4 (the fine-tuned Gemma 4 E4B
   mobile-v2; the display name is **Prime4**, the internal id and Hugging Face slug are unchanged)
   or the E2B mobile-v1 agent. Prime8 is a scaffold entry only (`pendingArtifacts = true` in
@@ -54,7 +54,7 @@ as a `Flow` from a **foreground service** and collected by Compose. Incremental 
 
 The live gate is the maximum of the generic `LIVE_READER_MIN_RAM` (4 GiB of `totalMem`, in
 `service/ReaderWorker.kt`) and the selected model's own `liveMinRam`, and the phone also needs
-`HwInfo.liveCapable()` (at least 6 cores): RC2 is offered and reads live from `RC2_MIN_RAM` = 7 GiB
+`HwInfo.liveCapable()` (at least 6 cores): Prime6 v2 is offered and reads live from `RC2_MIN_RAM` = 7 GiB
 (an "8 GB" phone; `RC2_MIN_RAM_GB` = 8). Below 7 GiB there is no summarizer at all
 (`LlmRegistry.summarizerSupported`): the meeting is transcribed and `ReaderWorker` reports
 `svc_summary_unsupported`. Where a model's live gate is not met it still summarizes — after transcription, post-hoc (same protocol):
@@ -98,10 +98,10 @@ are refused at launch, `core/power/CpuSupport.kt`). No i8mm: the reference phone
 ## One-pass summarizer (`core/reader/`, `service/ReaderWorker.kt`)
 
 The summarizer is a v6 one-pass model in Google's mobile graph format, and since 0.59.0 there is
-only one: **Prime6 v2 RC2** (`prime6-v2-rc2`, `optC_phaseB_opd80`, sampler profile v2.1, HF
+only one: **Prime6 v2** (published as RC2 on 20 December 2026, same files; id `prime6-v2-rc2`, `optC_phaseB_opd80`, sampler profile v2.1, HF
 revision `69436ad5` + SHA-256 pinned in `LlmRegistry.rc2()`), on `RC2_MIN_RAM` = 7 GiB and up, with
-no fallback model below. Prime6-3.5GB / Prime6-2GB remain as legacy ids (`replacedBy` RC2, their
-files reclaimable; RC2 reuses their shared embedders by size + SHA). RC2 runs at 32k context
+no fallback model below. Prime6-3.5GB / Prime6-2GB remain as legacy ids (`replacedBy` Prime6 v2, their
+files reclaimable; Prime6 v2 reuses their shared embedders by size + SHA). Prime6 v2 runs at 32k context
 (`maxCtx` 32768) with its model card (`model_cards/prime6-v2-rc2.json`: template, sampler,
 one-pass prompt, title grammar, Ask section). **Prime8** (`prime8-d4e`, brief mode) is a
 scaffold: `pendingArtifacts` keeps it out of Settings, downloads and the pipeline until its

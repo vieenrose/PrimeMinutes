@@ -33,7 +33,7 @@ object ConfigStore {
             asrLatencyMs = studio.primeminutes.core.models.AsrRegistry.byLatency(p.getInt("asrLatencyMs", d.asrLatencyMs)).latencyMs,
             // Provenance of new sessions: the chosen recognizer (a stand-in may run until it is installed).
             asrModelId = studio.primeminutes.core.models.AsrRegistry.byLatency(p.getInt("asrLatencyMs", d.asrLatencyMs)).modelId,
-            // Every earlier summarizer choice resolves to the active one (Prime6 v2 RC2).
+            // Every earlier summarizer choice resolves to the active one (Prime6 v2).
             llmModelId = studio.primeminutes.core.models.LlmRegistry.readerChoice(
                 p.getString("llmModelId", null), totalMem(context)),
             summaryScript = summaryScript,
