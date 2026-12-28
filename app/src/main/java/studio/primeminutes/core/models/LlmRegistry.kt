@@ -311,7 +311,7 @@ object LlmRegistry {
      * and `.ids` (= Prime6-2GB's). Decoding: SamplerProfile v2.1 (the card's `sampler`, [OptionCDecoder]).
      */
     private fun rc2(): LlmSpec = LlmSpec(
-        id = RC2_ID, displayName = "Prime6 v2 one-pass summarizer (RC2)", shortName = "Prime6 v2",
+        id = RC2_ID, displayName = "Prime6 v2 one-pass summarizer", shortName = "Prime6 v2",
         dirName = "prime6-v2-rc2-litert",
         revision = "https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/resolve/69436ad573f2ac386afe648ab8ee1032c179c588",
         files = mapOf(

@@ -25,7 +25,9 @@ object OpenSourceLicenses {
         Group("Models and data (downloaded or bundled)", listOf(
             Component("X-ASR zh-en speech model", "Apache-2.0", "https://huggingface.co/Luigi/primeminutes-nemo-litert"),
             Component("Nemotron-3 Diarization model", "OpenMDW-1.1", "https://huggingface.co/Luigi/primeminutes-nemo-litert"),
-            Component("Gemma-4 E2B / E4B meeting models", "Apache-2.0", "https://huggingface.co/Luigi/gemma-4-E4B-meeting-agent-zh-LiteRT"),
+            Component("Prime6 v2 meeting summary model", "OpenMDW-1.1", "https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT"),
+            Component("Nemotron 3.5 Bolt E4B (base of Prime6 v2)", "OpenMDW-1.1", "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16"),
+            Component("Gemma 4 E4B (upstream of Prime6 v2)", "Apache-2.0", "https://ai.google.dev/gemma/docs/gemma_4_license"),
             Component("EmbeddingGemma 2 270M", "Gemma Terms of Use", "https://huggingface.co/Luigi/primeminutes-embed-litert"),
             Component("CAM++ zh-en (3D-Speaker)", "Apache-2.0", "https://huggingface.co/Luigi/primeminutes-speaker-litert"),
             Component("OpenCC dictionaries", "Apache-2.0", "https://github.com/BYVoid/OpenCC"),
