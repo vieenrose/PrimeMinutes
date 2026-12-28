@@ -50,6 +50,39 @@ class ThreadPolicyTest {
         assertEquals(false, ThreadPolicy.twoPlusSix(List(4) { 1_800_000L } + List(3) { 2_400_000L } + 2_800_000L, 8))
         assertEquals(false, ThreadPolicy.twoPlusSix(emptyList(), 8))
     }
+
+    @Test fun xasrThreadsCapsToUpperCoresAcrossTopologies() {
+        val exynos1280 = List(6) { 2_002_000L } + List(2) { 2_400_000L }                // 2+6 (Galaxy A53)
+        val fourPlusFour = List(4) { 1_800_000L } + List(4) { 2_400_000L }              // 4+4
+        val homogeneous = List(8) { 2_000_000L }                                        // flat 8-core
+        val partialSysfs = listOf(1_800_000L, 2_400_000L)                               // only 2 of 8 readable
+
+        // 2+6: capped to 2 big cores when diarizer runs at 4; stays at 2 or 1 when threads <= 2
+        assertEquals(2, ThreadPolicy.xasrThreads(4, exynos1280, 8))
+        assertEquals(2, ThreadPolicy.xasrThreads(2, exynos1280, 8))
+        assertEquals(1, ThreadPolicy.xasrThreads(1, exynos1280, 8))
+
+        // 1+3+4 (Snapdragon 855 / Note 10+): 4 non-little cores (1 Prime + 3 A76), never 1
+        assertEquals(4, ThreadPolicy.xasrThreads(4, sd855, 8))
+        assertEquals(4, ThreadPolicy.xasrThreads(6, sd855, 8))
+        assertEquals(2, ThreadPolicy.xasrThreads(2, sd855, 8))
+
+        // 4+4: 4 upper cores
+        assertEquals(4, ThreadPolicy.xasrThreads(4, fourPlusFour, 8))
+        assertEquals(4, ThreadPolicy.xasrThreads(6, fourPlusFour, 8))
+
+        // Homogeneous: all 8 cores are upper, so threads is unchanged
+        assertEquals(4, ThreadPolicy.xasrThreads(4, homogeneous, 8))
+        assertEquals(6, ThreadPolicy.xasrThreads(6, homogeneous, 8))
+
+        // Unknown / unreadable or partially unreadable sysfs: safe fallback to threads
+        assertEquals(4, ThreadPolicy.xasrThreads(4, emptyList(), 8))
+        assertEquals(4, ThreadPolicy.xasrThreads(4, partialSysfs, 8))
+
+        // Floor of 1 for degenerate inputs
+        assertEquals(1, ThreadPolicy.xasrThreads(0, exynos1280, 8))
+        assertEquals(1, ThreadPolicy.xasrThreads(-2, emptyList(), 0))
+    }
 }
 
 class ThreadBenchTest {

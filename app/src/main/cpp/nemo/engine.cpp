@@ -200,8 +200,9 @@ bool Engine::init(std::string& err) {
     const double t0 = now_s();
     if (!cfg_.skip_asr) {
         if (cfg_.xasr_model.empty()) { err = "--xasr-model required (or --no-asr)"; return false; }
+        const int xasr_th = cfg_.xasr_threads > 0 ? cfg_.xasr_threads : cfg_.threads;
         xasr_context_params p = xasr_context_default_params();
-        p.n_threads = cfg_.threads;
+        p.n_threads = xasr_th;
         p.verbosity = 0;
         // xasr_context_default_params() sets use_gpu = TRUE, and xasr_init then calls
         // crispasr_init_gpu_backend() unconditionally when it is set. On a GPU-less phone that is not a
@@ -214,7 +215,7 @@ bool Engine::init(std::string& err) {
         if (cfg_.backend != "ggml" && cfg_.backend != "litert_gpu" && cfg_.backend != "litert_mixed") {
             if (cfg_.xasr_tflite.empty()) { err = "xasr_tflite required for backend " + cfg_.backend; return false; }
             try {
-                xasr_litert_ = std::make_unique<XasrLiteRT>(cfg_.xasr_tflite, cfg_.threads);
+                xasr_litert_ = std::make_unique<XasrLiteRT>(cfg_.xasr_tflite, xasr_th);
             } catch (const std::exception & e) { err = std::string("xasr litert: ") + e.what(); return false; }
             cfg_.chunk_ms = xasr_litert_->chunk_ms();
         }

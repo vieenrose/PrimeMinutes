@@ -55,6 +55,12 @@ struct Config {
     std::string diar_pre_f32;       // pre-encode [512,1024] fp32 (litert_* only; empty = audio.cpp ggml linear)
     std::string audio;              // 16 kHz mono PCM16 wav
     int  threads      = 2;
+    // Separate thread count for the X-ASR LiteRT graph (0 = use `threads`). Since LiteRT 2.4.0
+    // (commit 724a247c), CompiledModel propagates num_threads to Interpreter::SetNumThreads,
+    // spawning a competing ruy::ThreadPool alongside XNNPACK's pthreadpool for X-ASR's 78
+    // undelegated DEPTHWISE_CONV_2D ops. Capping X-ASR to the non-little cores avoids severe
+    // contention on 2+6 SoCs while Sortformer keeps `threads` (issue #133).
+    int  xasr_threads = 0;
     int  piece_ms     = 100;
     int  chunk_ms     = 480;        // x-asr chunk; also the default ASR latency estimate
     double asr_latency_ms = -1;     // <0 = chunk_ms (the encoder's own window)

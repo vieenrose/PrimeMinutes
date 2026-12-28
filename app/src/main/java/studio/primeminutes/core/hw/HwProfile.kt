@@ -45,6 +45,19 @@ object ThreadPolicy {
         return clamp(if (capped) minOf(base, 2) else base, cores)
     }
 
+    /**
+     * Thread cap for the X-ASR LiteRT graph (issue #133). Since LiteRT 2.4.0 (commit 724a247c),
+     * CompiledModel propagates `num_threads` to `Interpreter::SetNumThreads`, spawning a competing
+     * `ruy::ThreadPool` alongside XNNPACK's `pthreadpool` for X-ASR's 78 undelegated
+     * `DEPTHWISE_CONV_2D` ops. Capping X-ASR to the non-little cores (`upperCores`) avoids severe
+     * contention on 2+6 SoCs (e.g. Exynos 1280) while Sortformer keeps the full [threads] budget.
+     */
+    fun xasrThreads(threads: Int, freqs: List<Long>, cores: Int): Int {
+        val safeThreads = threads.coerceAtLeast(1)
+        val upper = if (freqs.size == cores && cores > 0) upperCores(freqs, cores) else safeThreads
+        return minOf(safeThreads, upper).coerceAtLeast(1)
+    }
+
     /** The floor of 2 stops a misread topology from handing XNNPACK one thread (roughly half the throughput). */
     private fun clamp(n: Int, cores: Int): Int = n.coerceAtLeast(2).coerceAtMost(cores.coerceAtLeast(1))
 }
@@ -116,6 +129,10 @@ object HwInfo {
 
     /** The thread count for the native engines. */
     fun threads(context: Context): Int = profile(context).threads
+
+    /** Thread count for X-ASR: capped to non-little cores while Sortformer keeps [threads]. */
+    fun xasrThreads(context: Context, threads: Int = threads(context)): Int =
+        ThreadPolicy.xasrThreads(threads, freqs, cores)
 
     /** Key of the stored benchmark results: SoC, cores and app version. */
     fun benchKey(context: Context): String = key(context)

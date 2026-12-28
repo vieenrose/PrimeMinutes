@@ -32,11 +32,14 @@ class NemoStreamEngine(
     diarPreF32: File? = null,
     /** How far a token's emission frame runs behind its audio (model-specific: AsrVariant.tokenOffsetMs). */
     tokenOffsetMs: Double = 300.0,
+    /** Separate thread count for X-ASR (0 = same as [threads]; see [studio.primeminutes.core.hw.ThreadPolicy.xasrThreads]). */
+    xasrThreads: Int = 0,
 ) : LiveAsrEngine {
 
     private var handle: Long = NemoNative.nativeCreate(
         files.xasr.path, files.diar.path, threads, speakerDelaySec.toDouble(),
         backend, xasrTflite?.path.orEmpty(), diarTflite?.path.orEmpty(), diarPreF32?.path.orEmpty(), tokenOffsetMs,
+        xasrThreads,
     )
         .also { check(it != 0L) { "nemo engine failed to load ${files.xasr.name} / ${files.diar.name}" } }
 
@@ -148,6 +151,7 @@ internal object NemoNative {
     @JvmStatic external fun nativeCreate(
         xasr: String, diar: String, threads: Int, settleSec: Double,
         backend: String, xasrTflite: String, diarTflite: String, diarPreF32: String, tokenOffsetMs: Double,
+        xasrThreads: Int,
     ): Long
     @JvmStatic external fun nativePush(handle: Long, pcm: FloatArray, n: Int): Boolean
     @JvmStatic external fun nativeLive(handle: Long): String

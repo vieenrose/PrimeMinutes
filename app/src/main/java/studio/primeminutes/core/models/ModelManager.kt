@@ -121,7 +121,8 @@ class ModelManager(context: Context) {
     fun warmLitertCache(targetMs: Int, threads: Int) {
         val f = asrEngineFiles(targetMs) ?: return
         runCatching { NemoStreamEngine(f.host, threads, backend = "litert_host", xasrTflite = f.litert.xasr, diarTflite = f.litert.diar,
-            diarPreF32 = f.litert.preEncode, tokenOffsetMs = f.tokenOffsetMs).close() }
+            diarPreF32 = f.litert.preEncode, tokenOffsetMs = f.tokenOffsetMs,
+            xasrThreads = studio.primeminutes.core.hw.HwInfo.xasrThreads(appContext, threads)).close() }
             // The chosen variant just loaded (a latency switch's download ends here): the others go now, not at the
             // next recording or import (they stayed on disk until then, ~155 MB each). A stand-in still running has
             // its files open: unlinking them does not disturb it.
