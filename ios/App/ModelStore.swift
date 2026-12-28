@@ -174,9 +174,8 @@ struct ReaderModel {
     /// iPhones (iPhone 13 measured 0.29-0.38 tok/s, weights paged out) get NO summarizer: no Prime6-2GB fallback.
     static let rc2Id = "prime6-v2-rc2"
     static let rc2MinPhysical: UInt64 = 5 << 30
-    /// FILL IN BEFORE MERGING: the commit of `rc2Artifacts.repo` to download from (40 hex characters), known once that repo
-    /// is published. `PrimeSourceMoveTests` fails until then.
-    static let rc2SourceCommit = "TODO-new-repo-commit"
+    /// The commit of `rc2Artifacts.repo` to download from (tag `v2.0`). Not written on the phone: changing it downloads nothing again.
+    static let rc2SourceCommit = "a158a6e6741c61e4e27d46e47c3695b335d25a62"
     static let rc2Artifacts = Prime6Artifacts(
         repo: "Luigi/Prime6-v2-meeting-summarizer-zh-LiteRT",
         rev: "69436ad573f2ac386afe648ab8ee1032c179c588",

@@ -34,8 +34,8 @@ final class Requests: @unchecked Sendable {
         ]
         let fm = FileManager.default, rc2 = ReaderModel.rc2, commit = ReaderModel.rc2SourceCommit
 
-        // Red until the new repo is published and its commit is in the registry: this must not be merged before.
-        check(commit.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil, true, "fill in ReaderModel.rc2SourceCommit")
+        // A commit, never a branch or a tag: those can move.
+        check(commit.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil, true, "the address is pinned to a commit")
 
         // Only the address moved.
         check(rc2.id, "prime6-v2-rc2", "folder"); check(rc2.rev, oldRev, "stamp")
