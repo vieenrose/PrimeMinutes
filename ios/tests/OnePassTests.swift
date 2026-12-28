@@ -98,7 +98,7 @@ final class FakeOnePass: OnePassLlm {
     static func check(_ c: Bool, _ what: String) { if !c { fails += 1; print("FAIL \(what)") } }
     static func main() {
         let prime = ModelCard.load("prime6-3.5gb-v6"), rc2 = ModelCard.load("prime6-v2-rc2")
-        // Card parsing: Prime6 & RC2 one_pass cards (retired Gemma-4 cards removed)
+        // Card parsing: Prime6-3.5GB / 2GB & Prime6 v2 one_pass cards (retired Gemma-4 cards removed)
         check(prime.mode == .onePass && prime.onePass != nil, "prime6 is one_pass")
         check(rc2.mode == .onePass && rc2.onePass != nil, "rc2 is one_pass")
         let cardsDir = ProcessInfo.processInfo.environment["VOX_MODEL_CARDS"] ?? ""

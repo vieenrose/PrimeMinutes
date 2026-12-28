@@ -21,7 +21,7 @@ import Foundation
         check(DownloadPlan.pending(speechReady: true, speechBytes: 500, readerReady: false, readerBytes: 2000).total, 2000, "reader only")
         check(DownloadPlan.decide(.unset, unmetered: true, none), .proceed, "nothing to fetch proceeds")
         // PromptGate: "Later" holds every automatic prompt for the run; a user action still asks.
-        // RC2 over Prime6-3.5GB: embedders are linked, not downloaded; the bar counts only what is fetched.
+        // Prime6 v2 over Prime6-3.5GB: embedders are linked, not downloaded; the bar counts only what is fetched.
         // rc2Artifacts order: the last two files are small; here the trailing one is already there.
         let rc2: [Int64] = [4_689_013, 348_137_600, 1_421_880_640, 1_896_874_508, 126_944, 2_792_660]
         let lent = [true, true, true, false, false, true]
@@ -102,7 +102,7 @@ import Foundation
         check(ReaderChoice.reclaimable(replacedBy: rep, installed: { $0 == "E4B" }), [], "v1 kept while v2 missing")
         check(ReaderChoice.reclaimable(replacedBy: rep, installed: { $0 == "E4B-v2" }), ["E4B"], "v1 goes once v2 is installed")
 
-        // (a) Ask runs directly on Prime6 v2 RC2 at 4k context (no min-length <eos> ban, no # 計畫： continuation, keeps [ DRY breaker)
+        // (a) Ask runs directly on Prime6 v2 at 4k context (no min-length <eos> ban, no # 計畫： continuation, keeps [ DRY breaker)
         let rc2Card = ModelCard.load("prime6-v2-rc2")
         check(rc2Card.name, "prime6-v2-rc2", "RC2 card name")
         check(rc2Card.onePass?.context, 32768, "RC2 summary context is 32k")
@@ -134,7 +134,7 @@ import Foundation
         check(askLlm.capturedSampler?.dryBreakers.contains("["), true, "Ask passes [ DRY breaker to sampler")
 
         // (b) Retired E2B / E4B / E4B-v2 folders (and their XNNPACK weight caches) are cleaned up unconditionally
-        //     (even without RC2 installed, freeing 2.2-5.5 GB on 4 GB phones and before RC2 downloads on tight-storage 6 GB phones)
+        //     (even without Prime6 v2 installed, freeing 2.2-5.5 GB on 4 GB phones and before Prime6 v2 downloads on tight-storage 6 GB phones)
         let fm = FileManager.default
         let tmpRoot = fm.temporaryDirectory.appendingPathComponent("vox-retire-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: tmpRoot) }

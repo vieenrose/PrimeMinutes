@@ -95,7 +95,7 @@ import Combine
     var busy: () -> Bool = { false }
     var recording: () -> Bool = { false }
     static var enabled: Bool { Prefs.askEnabled }
-    /// Both models are on disk on a supported iPhone: RC2 (`ReaderModel.rc2`) and the search model (`EmbedHost`)
+    /// Both models are on disk on a supported iPhone: Prime6 v2 (`ReaderModel.rc2`) and the search model (`EmbedHost`)
     /// whose index the excerpts come from (its keyword pass too).
     static var available: Bool { Prefs.summarizerSupported && EmbedHost.ready && Storage.ready(.rc2) }
 
