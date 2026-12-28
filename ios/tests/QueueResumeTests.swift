@@ -703,6 +703,12 @@ import Foundation
         check(R.stop(recordingAway: true, active: true, live: true, own: false) == .live, "the talk before this one stops")
         check(R.stop(recordingAway: true, active: true, live: true, own: true) == .notes, "the recording's own run goes on, its reader waits")
         check(R.stop(recordingAway: false, active: true, live: false, own: false) == .none && R.stop(recordingAway: true, active: false, live: false, own: false) == .none, "in front, or nothing runs")
+        // The run of a recording ends: how, whatever was asked while its meeting was being saved.
+        for paused in [false, true] { for stopped in [false, true] {
+            check(R.ended(queued: false, paused: paused, stopped: stopped) == .saved, "a saved meeting is never parked (\(paused), \(stopped))")
+        } }
+        check(R.ended(queued: true, paused: true, stopped: true) == .kept && R.ended(queued: true, paused: true, stopped: false) == .kept, "stopped for the next recording: goes on by itself")
+        check(R.ended(queued: true, paused: false, stopped: true) == .parked && R.ended(queued: true, paused: false, stopped: false) == .failed, "the user's Stop, a failure")
         for pace in paces {
             for (m, want) in [(Bench.Moment.opening, "aside | waits 1 2"), (.running, "1 cut aside | waits 1 2"), (.ending, "1 aside | waits 2")] {
                 let b = Bench(m, .active, pace: pace) { $0.leave() }; b.recording = true

@@ -12,8 +12,9 @@ enum StopFlag { nonisolated(unsafe) static var on = false }
 final class SlowLineReader: LineReader {
     let delay: TimeInterval
     var journal: [Note] = []
+    private(set) var offered = 0
     init(delay: TimeInterval) { self.delay = delay }
-    func offer(_ line: Line) throws { if delay > 0 { Thread.sleep(forTimeInterval: delay) } }
+    func offer(_ line: Line) throws { offered += 1; if delay > 0 { Thread.sleep(forTimeInterval: delay) } }
 }
 
 /// Writes a reply of `tokens` tokens on each line, as a part that closes during a long recording does.
@@ -101,8 +102,20 @@ final class WritingReader: LineReader {
         }
         do {
             let a = ReaderAside(); a.set(true); made += 1
-            let w = ReaderWorker(SlowLineReader(delay: 0), aside: a); feed(w, 3); Thread.sleep(forTimeInterval: 0.3)
-            check(w.progress.done == 0, "held before the first line (done=\(w.progress.done))"); w.stop()
+            let r = SlowLineReader(delay: 0), w = ReaderWorker(r, aside: a); feed(w, 3); Thread.sleep(forTimeInterval: 0.3)
+            check(w.progress.done == 0, "held before the first line (done=\(w.progress.done))")
+            w.stop(); let ended = until(5) { StatusLog.all.filter { $0.contains("reader worker ended") }.count >= made - 1 }
+            Thread.sleep(forTimeInterval: 0.2)
+            check(ended && r.offered == 0 && w.progress.done == 0, "stopped while held: the line it was about to read is not read (\(r.offered))")
+        }
+        // A stop cuts the line in progress short: that is not a reading error of the meeting.
+        do {
+            final class Cut: LineReader { var journal: [Note] = []; func offer(_ l: Line) throws { Thread.sleep(forTimeInterval: 0.3); throw ReaderError(description: "cancelled") } }
+            made += 2
+            let w = ReaderWorker(Cut()); feed(w, 1); Thread.sleep(forTimeInterval: 0.1); w.stop(); Thread.sleep(forTimeInterval: 0.5)
+            check(w.failure == nil, "a stop is not a failure")
+            let e = ReaderWorker(Cut()); feed(e, 1)
+            check(until(5) { e.failure != nil }, "an error without a stop is one"); e.stop()
         }
         // 6. stop() ends the thread, also of a paused worker
         do {

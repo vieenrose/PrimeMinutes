@@ -84,6 +84,8 @@ import AVFoundation
                 do { try r.start { [buffer = self.buffer, meter = self.meter] c in var c = c; agc.process(&c); wav.append(c); buffer.add(c); meter.add(c) } }
                 catch { await MainActor.run { self.screen.status = L("mic_error", "\(error)"); self.recording = false; self.recordingJob = nil; UIApplication.shared.isIdleTimerDisabled = false }; return }
                 let t0 = Date()
+                // One transcription at a time in the background: the job that was just stopped still finishes its last step.
+                while !audioOnly, await MainActor.run(body: { self.recording && self.runner.recordingAway && self.runner.activeJob != nil }) { try? await Task.sleep(nanoseconds: 200_000_000) }
                 let eng = audioOnly ? nil : ModelDownloads.nemoEngine()
                 if !audioOnly && eng == nil { await MainActor.run { self.screen.status = L("models_missing") } }   // the audio is still kept
                 var frozen: [Utterance] = []; let conv = TextConv()

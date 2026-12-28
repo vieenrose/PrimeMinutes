@@ -124,6 +124,10 @@ final class OnePassLane: LineReader {
     }
     private var headLen = 0
 
+    /// Called before each piece of work of a line: a prefill slice, a token of a reply, a round that extends it. It may block
+    /// (`ReaderAside`), so that a long turn or the end of a part stops within one slice.
+    var hold: () -> Void = {}
+
     /// Prefill the first part's prompt head.
     func start() throws {
         tailToks = llm.tokenize(op.tail.replacingOccurrences(of: "{len}", with: lengthRange(from: 0)), special: false) + llm.tokenize(card.template.p2, special: true)
@@ -221,6 +225,7 @@ final class OnePassLane: LineReader {
 
     private func feed(_ toks: [Int], _ what: String) throws {
         if toks.isEmpty { return }
+        hold()
         let t0 = clock()
         guard llm.append(toks) >= 0 else { throw ReaderError(description: "one-pass prefill failed (\(what), \(llm.seqLength) + \(toks.count) tokens)") }
         events(.fed(window: replies.count + 1, what: what, tokens: toks.count, ms: Int((clock() - t0) / 1_000_000), ctxTokens: llm.seqLength))
@@ -244,7 +249,8 @@ final class OnePassLane: LineReader {
         var lastEmitNs: UInt64 = 0
         var emittedPhase: SummaryPhase? = nil
         let prefillToks = llm.seqLength
-        let raw = generatePart(minChars: minChars, onContinuation: { sanitizer.resumeContinuation() }) { piece in
+        let raw = generatePart(minChars: minChars, onContinuation: { self.hold(); sanitizer.resumeContinuation() }) { piece in
+            self.hold()
             events(.turnToken(window: k, piece: piece))
             let prevState = sanitizer.state
             let nextState = sanitizer.push(piece)

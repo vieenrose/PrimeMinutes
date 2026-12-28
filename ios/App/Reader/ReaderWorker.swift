@@ -7,8 +7,8 @@ protocol LineReader: AnyObject {
     var journal: [Note] { get }
 }
 
-/// Holds the reader's thread while the recording it reads runs in the background (`RecordingFirst`): before each line, and
-/// at each token of a reply, which a long meeting starts while it is still being recorded. Nothing is lost, the lines wait.
+/// Holds the reader's thread while the recording it reads runs in the background (`RecordingFirst`): before each line, and in
+/// `OnePassLane.hold`. Nothing is lost, the lines wait.
 final class ReaderAside: @unchecked Sendable {
     private let lock = NSCondition()
     private var held = false, over = false
@@ -38,9 +38,11 @@ final class ReaderWorker: @unchecked Sendable {
                 if stopped { busy = false; lock.broadcast(); lock.unlock(); StatusLog.add("trace reader worker ended"); return }
                 let l = queue.removeFirst(); busy = true; lock.unlock()
                 aside.wait()
+                lock.lock(); let over = stopped; lock.unlock()
+                if over { continue }   // stopped while it was held: the line is not read, the thread ends above
                 Stage.set("offer")
                 // After a failure the reader's context is unknown: it reads no further (Android ReaderLane keeps its first failure).
-                if failure == nil { do { try reader.offer(l) } catch { StatusLog.add("trace reader.offer error: \(error)"); lock.lock(); self.error = error; lock.unlock() } }
+                if failure == nil { do { try reader.offer(l) } catch { StatusLog.add("trace reader.offer error: \(error)"); lock.lock(); if !stopped { self.error = error }; lock.unlock() } }   // a stop cuts it short
                 lock.lock(); snapshot = reader.journal; done += 1; lock.unlock()
             }
         }

@@ -192,6 +192,12 @@ enum RecordingFirst {
         guard recordingAway, active else { return .none }
         return own ? .notes : live ? .live : .queued
     }
+    /// How a recording's own run ended. `saved`: its meeting has left the queue; a stop that came while it was being saved
+    /// changes nothing. `kept`: stopped for the next recording, it goes on by itself. `parked`: the user's Stop.
+    enum LiveEnd { case saved, kept, parked, failed }
+    static func ended(queued: Bool, paused: Bool, stopped: Bool) -> LiveEnd {
+        !queued ? .saved : paused ? .kept : stopped ? .parked : .failed
+    }
 }
 
 /// What starts the queue. `begin` does nothing during a recording's own run, which starts the queue when it ends.

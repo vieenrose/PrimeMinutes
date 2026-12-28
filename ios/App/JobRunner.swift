@@ -182,10 +182,14 @@ import os
     func beginLive(_ id: UUID) { liveJob = id; activeJob = id }
     /// The live run is over: a stopped one is parked for Resume, a failed one (still queued) parked with its error.
     func settleLive(_ id: UUID) async {
-        defer { livePaused = false }
-        if livePaused, await queue.contains(id) { StopFlag.on = false; hold.recordingEnded(id); return }
-        if StopFlag.on { StopFlag.on = false; parked.insert(id); screen.status = L("status_stopped") }
-        else if await queue.contains(id) { parked.insert(id); failed[id] = screen.status }
+        let queued = await queue.contains(id)   // before the reasons are read: one may come in meanwhile
+        defer { livePaused = false; StopFlag.on = false }
+        switch RecordingFirst.ended(queued: queued, paused: livePaused, stopped: StopFlag.on) {
+        case .saved: if StopFlag.on, !livePaused, !recording, screen.status == L("stopping") { screen.status = "" }
+        case .kept: hold.recordingEnded(id)
+        case .parked: parked.insert(id); screen.status = L("status_stopped")
+        case .failed: parked.insert(id); failed[id] = screen.status
+        }
     }
     func endLive() async {
         liveJob = nil; activeJob = nil
@@ -235,7 +239,10 @@ import os
             case .stopped: StatusLog.add("trace stop: before the notes model was loaded"); return
             }
             // On the few seconds after a background download, the transcript only (ModelsReadyRun): the job yields once it is saved.
-            let transcriptOnly = await MainActor.run { summarize && job != nil && !live && ModelsReadyRun.shared.transcribesOnly }
+            // So does a recording whose app left before the summary model was loaded: loading it takes several cores, and the
+            // transcription cannot wait for the app to come back. The queue writes the summary afterwards.
+            let away: @Sendable () async -> Bool = { await MainActor.run { live && summarize && self.recordingAway } }
+            var transcriptOnly = await MainActor.run { summarize && job != nil && !live && ModelsReadyRun.shared.transcribesOnly }
             if transcriptOnly && cached != nil { await MainActor.run { self.yieldToSystem() }; return }
             let complete = summarize ? await self.downloads.store.isComplete(rm) : false
             let stored = complete ? await self.downloads.store.dir(rm).path : nil
@@ -243,7 +250,12 @@ import os
             guard readerDir != nil || !summarize else { await MainActor.run { self.screen.status = L("load_failed") }; return }
             // A hot or nearly empty phone reads on two threads (fixed at load: the engine has no way to change them later).
             let threads = await MainActor.run { () -> Int in if case .run(let n) = Power.action(threads: Prefs.effectiveThreads) { return n }; return 2 }
-            let r: (llm: ReaderLlm, systemPrompt: String, real: Bool) = summarize && !transcriptOnly ? ReaderFactory.make(dir: readerDir, model: rm, threads: threads) : (NoSummaryLlm(), "", false)
+            if StopFlag.on { StatusLog.add("trace stop: before the notes model was loaded"); return }
+            if await away() { transcriptOnly = true }
+            var r: (llm: ReaderLlm, systemPrompt: String, real: Bool) = summarize && !transcriptOnly ? ReaderFactory.make(dir: readerDir, model: rm, threads: threads) : (NoSummaryLlm(), "", false)
+            if StopFlag.on { StatusLog.add("trace stop: the notes model was just loaded"); return }
+            if !transcriptOnly, await away() { transcriptOnly = true; r = (NoSummaryLlm(), "", false) }
+            if live && transcriptOnly { StatusLog.add("trace recording in the background: transcript only, the summary is left for the queue") }
             let agentUi = self.screen.agent
             guard let onePassLlm = r.llm as? OnePassLlm else {
                 await MainActor.run { self.screen.status = L("reader_error", "one-pass session required") }; return
@@ -275,7 +287,6 @@ import os
             let isSimplified = AppLanguage.current.script == .simplified
             let aside = ReaderAside()
             let onePass = OnePassLane(llm: onePassLlm, card: rm.card, expectedSeconds: live ? nil : Int(seconds), events: { e in
-                if case .turnToken = e { aside.wait() }
                 Task { @MainActor in
                     guard !runGuard.finished else { return }
                     agentUi.apply(e)
@@ -327,15 +338,17 @@ import os
                 )
             }, postProcessPart: isSimplified ? { conv.text($0) } : { $0 })
             onePass.bookmarks = { marks.times }
+            onePass.hold = { aside.wait() }
             let llm = r.llm; await MainActor.run { self.readerCancel = { llm.cancel() } }
             do { try onePass.start() } catch {
-                Prefs.reportReadFailure()
+                if !StopFlag.on { Prefs.reportReadFailure() }
                 await MainActor.run {
                     runGuard.finished = true
                     if let backup = agentUi.rollbackResummarize() {
                         self.screen.summary = backup.summary
                         self.screen.title = backup.title
                     }
+                    if StopFlag.on { agentUi.apply(.phase(.cancelled)); return }   // cancelled, not broken
                     agentUi.failureReason = "\(error)"
                     agentUi.apply(.phase(.failed))
                     if live || !self.recording { self.screen.status = L("reader_error", "\(error)") }
@@ -354,7 +367,7 @@ import os
                 await MainActor.run { agentUi.apply(.phase(.deferredLowRam, readerDeferred: true)) }
             }
             let worker = ReaderWorker(onePass, paused: lowRam && cached == nil, aside: aside)
-            defer { worker.stop() }
+            defer { llm.cancel(); worker.stop() }   // in that order: a line in progress ends at once
             if live { await MainActor.run { self.readerAside = aside; self.protectRecording() } }   // the app may have left while the models loaded
             let sk = skipper ?? SilenceSkipper()   // nothing skipped → identity
             // Resume: the saved prefix goes to the reader first; fresh lines are mapped to original-audio time (offset + skipped
@@ -433,7 +446,7 @@ import os
                 if SpeechCheck.hasSpeech(final.map(\.text)) { for u in final where u.start >= fedUntil - 0.01 { if let l = readerLine(u) { worker.offer(l); tail += 1 } } }
                 StatusLog.add("trace finish: \(tail) closing lines to the reader")
                 if let job { Checkpoint.save(final, job.id) }
-                if transcriptOnly { StatusLog.add("trace models ready attempt: transcript saved, the summary is left for later"); await MainActor.run { self.yieldToSystem() }; return }
+                if transcriptOnly { StatusLog.add("trace models ready attempt: transcript saved, the summary is left for later"); await MainActor.run { if live { self.livePaused = true } else { self.yieldToSystem() } }; return }
                 if lowRam { eng?.close(); StatusLog.add("trace models freed, reader starts (\(os_proc_available_memory() / 1_048_576) MB free)"); worker.resume() }
             }
             // The notes phase shows the whole transcript: a file run paints no live lines (diarization settles at
@@ -444,7 +457,7 @@ import os
             await MainActor.run { guard live || !self.recording else { return }; self.screen.lines = shown }
             // No speech (silence, fillers, noise tags): the AI notes model is not run on it (Android SpeechCheck).
             let silent = !SpeechCheck.hasSpeech(final.map(\.text))
-            if silent { worker.stop(); StatusLog.add("trace no speech: AI notes model not run") }
+            if silent { llm.cancel(); worker.stop(); StatusLog.add("trace no speech: AI notes model not run") }
             else { worker.drain { d, t in Task { @MainActor in guard !runGuard.finished else { return }; self.jobProgress = allocator.updatePrefill(fraction: Double(d) / Double(max(t, 1))); agentUi.apply(.phase(.prefilling, part: 1, totalPartsEst: max(1, onePass.estimatedParts))); guard live || !self.recording else { return }; let pct = Int((self.jobProgress * 100).rounded()); self.screen.progress(L("top_status_prefilling", pct)) } } }
             // Stopped while reading: no title, prose or archive; the complete transcript checkpoint stays, so Resume
             // runs the reader alone (ResumePlan.readerOnly). Its session is cancelled and dropped with this run.
