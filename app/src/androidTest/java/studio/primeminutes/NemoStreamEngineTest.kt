@@ -178,7 +178,7 @@ class NemoStreamEngineTest {
         val pcm = readWav16kMono(clip.readBytes())
         val chunks = flow { var i = 0; while (i < pcm.size) { val e = minOf(i + 2048, pcm.size); emit(pcm.copyOfRange(i, e)); i = e } }
         try { File("/proc/self/clear_refs").writeText("5") } catch (_: Exception) {}
-        studio.primeminutes.core.llm.MfaEngine.load(e2b.path, ctx = 4096, threads = 4, weightCache = File(ctx.cacheDir, "mfa-e2b.wcache").path).use { reader ->
+        studio.primeminutes.core.llm.MfaEngine.load(e2b.path, ctx = 4096, threads = 4, weightCache = File(ctx.cacheDir, "mfa-e2b.${BuildConfig.LITERT_VERSION}.wcache").path).use { reader ->
             Log.i("NemoStreamEngineTest", "RSS reader loaded: ${mem()}")
             val engine = NemoStreamEngine(hostFiles, threads = 4, backend = "litert_host", xasrTflite = xt, diarTflite = dt, diarPreF32 = pre)
             var turns = 0

@@ -1,6 +1,8 @@
 // litert_graph.cc - see litert_graph.h.
 #include "litert_graph.h"
 
+#include "../weight_cache.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -52,6 +54,24 @@ struct LiteRtGraph::Impl {
     std::vector<size_t> pool_bytes;
 
     Impl(const std::string & path, int threads) {
+        if (getenv("NEMO_LITERT_NO_WCACHE")) { load(path, threads, ""); return; }
+        const std::string cache = weight_cache::beside(path);
+        if (!weight_cache::ready(cache)) {
+            std::lock_guard<std::mutex> one(weight_cache::build_lock());
+            if (!weight_cache::ready(cache)) {
+                weight_cache::Build b(cache);
+                // No room: the weights stay in memory (X-ASR + diarizer: ~250 MB), a transcription is not refused.
+                const bool room = b.has_room(path);
+                load(path, threads, room ? b.tmp() : "");
+                // The mapping follows the file to its new name; a failed rename only costs the next load a build.
+                if (room) b.commit();
+                return;
+            }
+        }
+        load(path, threads, cache);
+    }
+
+    void load(const std::string & path, int threads, const std::string & cache) {
         // (test) file-based load
         LRT_CHECK(LiteRtCreateEnvironment(0, nullptr, &env));
 #ifdef NEMO_LITERT_ENV_API
@@ -65,7 +85,7 @@ struct LiteRtGraph::Impl {
 #endif
         LRT_CHECK(LiteRtCreateOptions(&opts));
         LRT_CHECK(LiteRtSetOptionsHardwareAccelerators(opts, kLiteRtHwAcceleratorCpu));
-        if (LiteRtOpaqueOptions oo = cpu_options(threads, getenv("NEMO_LITERT_NO_WCACHE") ? std::string() : path + ".wcache")) {
+        if (LiteRtOpaqueOptions oo = cpu_options(threads, cache)) {
             LRT_CHECK(LiteRtAddOpaqueOptions(opts, oo));
         }
         LRT_CHECK(LiteRtCreateCompiledModel(env, model, opts, &cm));

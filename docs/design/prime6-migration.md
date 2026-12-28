@@ -125,7 +125,7 @@ maintainer's 3.12 GB (VmHWM, 3,600-token prompt) to confirm the 7 GiB gate.
   `RETIRED_LLM_DIRS`. Prime6-2GB @c740721f: aux, both embedders and the tokenizer are byte-identical to 3.5GB
   (~1.77 GB): `ModelManager.reuseSource` copies them from an installed 3.5GB instead of downloading (one model is
   installed per phone in practice: 2GB download ~3.4 GB, 3.5GB ~4.4 GB). Each model has its own folder, hence its
-  own XNNPACK weight cache (`<dirName>/weights.xnnpack_cache`): never shared.
+  own XNNPACK weight cache (`<dirName>/weights.litert-<version>.xnnpack_cache`): never shared.
 - Engine: HF Prime6-mfa-engine `0218b137` src/ is byte-identical to the in-tree base `280605e5`; nothing to port.
 - Live prefill in `feed_slice_tokens` (512) slices; the tail + turn suffix only at Stop.
 - zh-CN: OpenCC s2t on the transcript before the model; the minutes go back to the user's script after merge6.

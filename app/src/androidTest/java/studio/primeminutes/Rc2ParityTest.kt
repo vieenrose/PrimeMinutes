@@ -45,7 +45,7 @@ class Rc2ParityTest {
         val card = ModelCard.load("prime6-v2-rc2")
         val threads = args.getString("threads")?.toIntOrNull() ?: 4
         val tok = SpTokenizer.load(File(dir, "tokenizer.spiece").path)
-        val cache = File(ctx.cacheDir, "rc2_wcache.bin").path
+        val cache = File(ctx.cacheDir, "rc2_wcache.${BuildConfig.LITERT_VERSION}.bin").path
         val t0 = System.nanoTime()
         val e = MfaEngine.load(dir.path, ctx = args.getString("ctx")?.toIntOrNull() ?: 32768, threads = threads, weightCache = cache,
             main = main.path, stopIds = card.template.stopIds)

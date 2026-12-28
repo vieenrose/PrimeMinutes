@@ -31,6 +31,7 @@
 #include <stdexcept>
 #include <thread>
 
+#include "../weight_cache.h"
 #include "i8_attn.h"
 #include "logit_rec.h"
 #include "replay.h"
@@ -309,21 +310,26 @@ std::vector<Range> clean_ranges(const std::string& path) {
 
 void build_weight_cache(LiteRtEnvironment env, const std::string& path, int threads, const std::string& cache,
                         int fused = 1) {
+    std::lock_guard<std::mutex> one(weight_cache::build_lock());
+    if (weight_cache::ready(cache)) return;   // built meanwhile by another load (Ask, the benchmark)
+    weight_cache::Build b(cache);
+    if (!b.has_room(path)) fail("no room for the weight cache " + cache);
     std::atomic<bool> done{false};
-    std::thread reclaim([&] { while (!done) { drop_mapped_pages(cache); usleep(200 * 1000); } });
+    std::thread reclaim([&] { while (!done) { drop_mapped_pages(b.tmp()); usleep(200 * 1000); } });
     try {
         Mapping map(path);
         LiteRtModel model; ENSURE(LiteRtCreateModelFromBuffer(env, map.p, map.n, &model));
-        LiteRtOptions opts = make_options(threads, cache, fused, 0);
+        LiteRtOptions opts = make_options(threads, b.tmp(), fused, 0);
         LiteRtCompiledModel cm; ENSURE(LiteRtCreateCompiledModel(env, model, opts, &cm));
         LiteRtDestroyCompiledModel(cm);
         LiteRtDestroyOptions(opts);
         LiteRtDestroyModel(model);
     } catch (...) {
-        done = true; reclaim.join(); unlink(cache.c_str());
+        done = true; reclaim.join();
         throw;
     }
     done = true; reclaim.join();
+    if (!b.commit()) fail("cannot store the weight cache " + cache);
 }
 
 void* lockw(LiteRtTensorBuffer b) { void* p; ENSURE(LiteRtLockTensorBuffer(b, &p, kLiteRtTensorBufferLockModeWrite)); return p; }

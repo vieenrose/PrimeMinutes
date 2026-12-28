@@ -108,6 +108,11 @@ if(NOT DEFINED LITERT_SO_DIR OR NOT EXISTS "${LITERT_SO_DIR}/${ANDROID_ABI}/libL
 endif()
 add_library(litert SHARED IMPORTED)
 set_target_properties(litert PROPERTIES IMPORTED_LOCATION "${LITERT_SO_DIR}/${ANDROID_ABI}/libLiteRt.so")
+# Part of the weight cache file names (weight_cache.h): a cache only serves the version that wrote it.
+if(NOT LITERT_VERSION)
+    message(FATAL_ERROR "LITERT_VERSION not set (app/build.gradle.kts passes it)")
+endif()
+target_compile_definitions(litert INTERFACE LITERT_VERSION="${LITERT_VERSION}")
 
 add_library(primeminutes-nemo SHARED
     nemo/nemo_jni.cpp

@@ -34,7 +34,7 @@ class MfaEngineDeviceTest {
         assertTrue("special tokens parsed", 105 in ids && 106 in ids)
         val t0 = System.nanoTime()
         MfaEngine.load(dir.path, ctx = 4096, threads = Runtime.getRuntime().availableProcessors().coerceAtMost(8),
-            weightCache = if (b == Backend.CPU) File(ctx.cacheDir, "mfa-e2b.wcache").path else "", backend = b.id, main = main.path).use { e ->
+            weightCache = if (b == Backend.CPU) File(ctx.cacheDir, "mfa-e2b.${BuildConfig.LITERT_VERSION}.wcache").path else "", backend = b.id, main = main.path).use { e ->
             val loadS = (System.nanoTime() - t0) / 1e9
             val out = e.generate(ids, maxNew = 200, temp = 0.2f, topK = 40, topP = 0.95f, seed = 0)
             val text = tok.decode(out)
@@ -66,7 +66,7 @@ class MfaEngineDeviceTest {
             ids = intArrayOf(MfaEngine.BOS) + tok.encode("<|turn>system\n$system<turn|>\n<|turn>user\n## 逐字稿片段 1\n$sb<turn|>\n<|turn>model\n")
         } while (ids.size < 2900)
         fun hwm() = File("/proc/self/status").readLines().first { it.startsWith("VmHWM") }
-        MfaEngine.load(dir.path, ctx = 4096, threads = 4, weightCache = File(ctx.cacheDir, "mfa-e2b.wcache").path).use { e ->
+        MfaEngine.load(dir.path, ctx = 4096, threads = 4, weightCache = File(ctx.cacheDir, "mfa-e2b.${BuildConfig.LITERT_VERSION}.wcache").path).use { e ->
             val out = e.generate(ids, maxNew = 120, temp = 0.2f, topK = 40, topP = 0.95f, seed = 0)
             val st = e.lastStats!!
             android.util.Log.i("MfaEngineDeviceTest", "LONG prompt %d prefill %.1fs = %.1f tok/s, decode %d in %.1fs = %.1f tok/s, %s"

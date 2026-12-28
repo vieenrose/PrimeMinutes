@@ -3,6 +3,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// The LiteRT runtime of every graph (speech, speakers, summarizer). Its version is part of the names of the weight caches
+// it writes on the phone (BuildConfig + CMake), so changing this line alone retires the old ones, forward or back.
+val litertVersion = "2.5.0"
+
 android {
     namespace = "studio.primeminutes"
     // Compose 1.13.1 (BOM 2026.12.00) AARs require compileSdk 37.1 (minCompileMinorSdk=1);
@@ -29,6 +33,8 @@ android {
         versionName = "0.61.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        buildConfigField("String", "LITERT_VERSION", "\"$litertVersion\"")
+
         ndk {
             // arm64 is the only ABI worth shipping for on-device LLM perf. Override with
             // -PprimeminutesAbi=x86_64 to build for an emulator (provide a matching ORT via
@@ -42,6 +48,7 @@ android {
                     "-DCMAKE_BUILD_TYPE=Release",
                     // libLiteRt.so for the mobile reader (mfa/), extracted from the LiteRT AAR.
                     "-DLITERT_SO_DIR=${layout.buildDirectory.dir("litert/jni").get().asFile.absolutePath}",
+                    "-DLITERT_VERSION=$litertVersion",
                 )
             }
         }
@@ -187,7 +194,7 @@ dependencies {
 // The LiteRT runtime linked by the mobile reader engine (C CompiledModel API only;
 // voxsumdroid-integration.md §13.1). Resolved as an artifact, never put on the classpath.
 val litertAar = configurations.create("litertAar") { isTransitive = false }
-dependencies { litertAar("com.google.ai.edge.litert:litert:2.5.0@aar") }
+dependencies { litertAar("com.google.ai.edge.litert:litert:$litertVersion@aar") }
 
 // CPU only (2026-10-13): the GPU accelerator (libLiteRtClGlAccelerator.so, 3 MB) is not packaged.
 // Sync, not Copy, so a build dir from before drops it too.

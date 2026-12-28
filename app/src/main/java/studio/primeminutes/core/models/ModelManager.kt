@@ -58,6 +58,11 @@ class ModelManager(context: Context) {
         // reclaim them unconditionally on startup (also freeing 2.2-5.5 GB on < 7 GiB phones and
         // before downloading RC2 on tight-storage phones).
         deleteRetiredLlmDirs()
+        // Before any engine can load: an app update brings another LiteRT at most once per process, and the old
+        // summarizer cache (1.6 GB) must be gone when the new one is built.
+        if (sweptDirs.add(modelsDir.path)) runCatching { WeightCaches.sweepStale(modelsDir) }.onSuccess {
+            if (it > 0) android.util.Log.i("primeminutes-models", "weight caches of another LiteRT version deleted: $it bytes")
+        }
     }
 
     // --- ASR + diarization: nemo-x-asr-diarizer on LiteRT. ---------------------------------------
@@ -183,14 +188,19 @@ class ModelManager(context: Context) {
         if (f.variant?.latencyMs == targetMs) runCatching { reclaimOtherAsr(f.variant) }
         // The f380 diarizer loaded: the f190 stand-in and its XNNPACK cache (~100 MB each) go.
         if (f.litert.diar.parentFile == diarGraphDir)
-            listOf(STANDIN_DIAR_FILE, "$STANDIN_DIAR_FILE.wcache").forEach { File(nemoDir, it).takeIf(File::exists)?.delete() }
+            deleteGraph(STANDIN_DIAR_FILE)
     }
 
     /** Once [running] (the chosen variant) has loaded: every other recognizer is deleted — the other variants and the
      *  pre-variant 480 ms pair with their XNNPACK caches. Never called with a stand-in, so a working one always remains. */
     fun reclaimOtherAsr(running: AsrVariant) {
         AsrRegistry.ALL.filter { it != running }.forEach { variantDir(it).takeIf(File::exists)?.deleteRecursively() }
-        (LEGACY_FILES.keys + LEGACY_FILES.keys.map { "$it.wcache" }).forEach { File(nemoDir, it).takeIf(File::exists)?.delete() }
+        LEGACY_FILES.keys.forEach(::deleteGraph)
+    }
+
+    private fun deleteGraph(name: String) {
+        File(nemoDir, name).takeIf(File::exists)?.delete()
+        WeightCaches.deleteBeside(nemoDir, name)
     }
 
     /** Only once the new models verify (also when they were already present — seeded or from an
@@ -252,17 +262,29 @@ class ModelManager(context: Context) {
     }
 
     // --- LLM: a revision-pinned, multi-file artifact set under its own directory. --------------
-    // The summarizer is no longer a single `.litertlm` bundle: it is a LiteRT graph + a PRE-PACKED
-    // XNNPACK weight cache + a tokenizer blob. The weight cache is the load-bearing part — without
-    // it XNNPACK materialises ~800 MiB of UNRECLAIMABLE anonymous memory at load and the
-    // lowmemorykiller takes the app; with it those pages are file-backed and evictable. It is bound
-    // to the exact app-shipped libLiteRt.so build (app/src/main/jniLibs/arm64-v8a), so repack and
-    // re-pin it whenever that library is upgraded — a stale cache is rejected loudly (the header
-    // carries a version) and the engine then falls back to a multi-minute on-device pack.
+    // The summarizer is LiteRT graphs + a tokenizer blob, plus the XNNPACK weight cache the phone builds at the first
+    // load. Without a valid one XNNPACK holds the packed weights in UNRECLAIMABLE anonymous memory (RC2: +1.8 GB); with
+    // it those pages are file-backed and evictable. It is bound to the LiteRT version that wrote it: see WeightCaches.
     fun llmDir(spec: LlmSpec): File = File(modelsDir, spec.dirName)
     fun llmFile(spec: LlmSpec): File = File(llmDir(spec), spec.mainFile)
     fun llmWeightCache(spec: LlmSpec): File? =
         spec.weightCacheFile.takeIf { it.isNotBlank() }?.let { File(llmDir(spec), it) }
+
+    /**
+     * Where [spec]'s engine keeps its packed weights. When they still have to be built (first load, or first load after a
+     * LiteRT change) the room is checked first: LiteRT aborts the process if the disk fills up meanwhile. Throws
+     * [InsufficientStorage]; the transcript and the model stay, and the reading can be asked for again.
+     */
+    fun weightCache(spec: LlmSpec): File {
+        val cache = File(llmDir(spec), WEIGHT_CACHE)
+        if (cache.length() == 0L) {
+            // Never larger than the graph it packs. An unfinished one is deleted when the build starts.
+            val leftover = File(cache.path + WeightCaches.TMP_SUFFIX).length()
+            requireSpace(llmDir(spec), llmFile(spec).length() - leftover, spec.displayName)
+        }
+        return cache
+    }
+
     fun llmTokenizer(spec: LlmSpec): File = File(llmDir(spec), spec.tokenizerFile)
 
     fun llmReady(spec: LlmSpec): Boolean = !spec.pendingArtifacts &&
@@ -642,7 +664,10 @@ class ModelManager(context: Context) {
             File(dir, FETCHING_MARKER).delete()
         }
         /** XNNPACK packed-weight cache next to a reader model's files (built on first load). */
-        const val WEIGHT_CACHE = "weights.xnnpack_cache"
+        const val WEIGHT_CACHE = WeightCaches.LLM
+
+        /** Models folders already rid of the caches of other LiteRT versions by this process. */
+        private val sweptDirs: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         // Per-destination download locks, shared across ALL ModelManager instances (the UI's
         // detect-names path constructs its own ModelManager), so concurrent first-run downloads of the
