@@ -187,7 +187,7 @@ dependencies {
 // The LiteRT runtime linked by the mobile reader engine (C CompiledModel API only;
 // voxsumdroid-integration.md §13.1). Resolved as an artifact, never put on the classpath.
 val litertAar = configurations.create("litertAar") { isTransitive = false }
-dependencies { litertAar("com.google.ai.edge.litert:litert:2.4.2@aar") }
+dependencies { litertAar("com.google.ai.edge.litert:litert:2.5.0@aar") }
 
 // CPU only (2026-10-13): the GPU accelerator (libLiteRtClGlAccelerator.so, 3 MB) is not packaged.
 // Sync, not Copy, so a build dir from before drops it too.
