@@ -26,7 +26,7 @@
 | **Android** | 到 [Releases](https://github.com/vieenrose/PrimeMinutes/releases/latest) 下載 APK，App 每天會自動檢查新版 | Android 8.0 以上、約 2019 年後的處理器（ARMv8.2）；摘要與提問需 RAM 8 GB 以上 | <img src="docs/screenshots/qr-android.png" width="100" alt="Android 下載 QR code"> |
 | **iPhone** | 先裝 TestFlight，再開啟[公開測試連結](https://testflight.apple.com/join/saH9YxEA)，後續由 TestFlight 更新 | iOS 17.0 以上；RAM 4 GB 以上（摘要與提問需 6 GB 以上） | <img src="docs/screenshots/qr-ios.png" width="100" alt="iOS TestFlight QR code"> |
 
-第一次使用需下載語音模型和摘要模型（下載前也能先錄音）；可設定只用 Wi‑Fi。摘要模型是 [Prime6 v2 RC2](https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/tree/main/v2-rc2)（約 3.7 GB），也是目前唯一的摘要與提問模型，只在 Android RAM 8 GB 以上、iPhone RAM 6 GB 以上的機型提供；記憶體未達門檻的機型照樣轉錄，只是沒有摘要和提問。「向會議提問」直接使用 Prime6 v2 RC2，不再另外下載第二個語言模型（全庫提問另需約 164 MB 的語意搜尋模型）。
+第一次使用需下載語音模型和摘要模型（下載前也能先錄音）；可設定只用 Wi‑Fi。摘要模型是 [Prime6 v2](https://huggingface.co/Luigi/Prime6-2GB-meeting-summarizer-zh-LiteRT/tree/main/v2-rc2)（約 3.7 GB），也是目前唯一的摘要與提問模型，只在 Android RAM 8 GB 以上、iPhone RAM 6 GB 以上的機型提供；記憶體未達門檻的機型照樣轉錄，只是沒有摘要和提問。「向會議提問」直接使用 Prime6 v2，不再另外下載第二個語言模型（全庫提問另需約 164 MB 的語意搜尋模型）。
 
 RAM 4 GB 以上的機型（iOS 17 以上）：
 
@@ -50,7 +50,7 @@ RAM 4 GB 以上的機型（iOS 17 以上）：
 - **一鍵開始錄音**：對 Siri 說「用 Prime Minutes 錄音」，或用控制中心、鎖定畫面、動作按鈕、主畫面小工具，直接打開錄音室開錄。
 - **沒下載模型也能錄**：先錄下來，模型下載好再轉錄。
 - **錄音中找字和提醒**：即時逐字稿可以搜尋；設定名字或關鍵字，有人提到就提醒（在手機上比對）。
-- **主題摘要與精簡標題**：錄音時就在背景開始閱讀逐字稿，停下後由 Prime6 v2 RC2 讀完剩餘內容（過長時分段整理），寫出附 `[m:ss]` 出處的主題摘要與 26 字以內的標題。
+- **主題摘要與精簡標題**：錄音時就在背景開始閱讀逐字稿，停下後由 Prime6 v2 讀完剩餘內容（過長時分段整理），寫出附 `[m:ss]` 出處的主題摘要與 26 字以內的標題。
 - **摘要點了就聽原話**：每個時間點都能直接播放，播放器上方同時跳出那幾句原話，對照原本怎麼說；文字、說話者、換人位置都能修正，也能復原。
 - **標記重點和聽重點**：錄音中按「標記重點」；播放時可以跳過靜音、點一位說話者讓其他人變淡。
 - **搜尋和提問**：用意思找遍所有會議，直接問問題，回答會附上出處（提問的記憶體需求同摘要）。

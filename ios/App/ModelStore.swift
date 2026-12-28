@@ -160,7 +160,7 @@ struct ReaderModel {
         m.minAvailableBytes = prime6SmallMinAvailable; m.liveMinPhysicalBytes = prime6SmallLiveMinPhysical
         return m
     }()
-    /// Prime6 v2 RC2 (Option C, `optC_phaseB_opd80`, SamplerProfile v2.1; package `optC_phaseB_opd80.litertlm` sha256
+    /// Prime6 v2 (published as RC2 on 2026-12-20, same files; Option C, `optC_phaseB_opd80`, SamplerProfile v2.1; package `optC_phaseB_opd80.litertlm` sha256
     /// 34f4607e…c2c10, not downloaded: the app runs the split files): the ONLY current summarizer (owner GO 2026-12-20,
     /// item 164), published in the `v2-rc2/` folder of the Prime6-2GB repo @ 69436ad5. Same layout, engine, embedders,
     /// RoPE/mask model and tokenizer as Prime6 (byte-identical); its own main graph, `.ids` = Prime6-2GB's.
@@ -190,7 +190,7 @@ struct ReaderModel {
         m.minPhysicalBytes = rc2MinPhysical; m.liveMinPhysicalBytes = rc2MinPhysical
         return m
     }()
-    /// Whether this phone runs a summarizer at all (RC2's RAM class).
+    /// Whether this phone runs a summarizer at all (Prime6 v2's RAM class).
     static func summarizerSupported(physical: UInt64) -> Bool { ReaderGate.offered(physical: physical, minPhysical: rc2MinPhysical) }
     /// Prime8 d4e placeholder (card `prime8-d4e`, `mode: brief`): unpinned until artifacts are published; never offered nor run.
     static let prime8Id = "prime8-d4e"
@@ -203,8 +203,8 @@ struct ReaderModel {
     /// Every notes model the app knows (offered or being migrated away from).
     static let readers: [ReaderModel] = [.rc2, .prime6, .prime6Small]
     /// The Settings choices, in order (a replaced model is not one): (choice id, model it stands for).
-    /// RC2 only (owner GO 2026-12-20): Prime6-3.5GB and Prime6-2GB are replaced by it; Gemma readers (E2B / E4B / E4B-v2)
-    /// are retired and Ask runs directly on RC2.
+    /// Prime6 v2 only (owner GO 2026-12-20): Prime6-3.5GB and Prime6-2GB are replaced by it; Gemma readers (E2B / E4B / E4B-v2)
+    /// are retired and Ask runs directly on Prime6 v2.
     static let choices: [(id: String, model: ReaderModel)] = [(rc2Id, .rc2)]
     /// The choices this phone may pick: pinned, and its RAM class allows them (ReaderGate.offered, under any upper bound).
     static func offered(physical: UInt64) -> [(id: String, model: ReaderModel)] {

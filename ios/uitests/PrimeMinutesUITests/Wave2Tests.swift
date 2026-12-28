@@ -124,7 +124,7 @@ final class Wave2Tests: XCTestCase {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent("pm-retire-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: tmp) }
-        // No prime6-v2-rc2 folder present (e.g. 4 GB iPhone or tight-storage 6 GB iPhone before downloading RC2)
+        // No prime6-v2-rc2 folder present (e.g. 4 GB iPhone or tight-storage 6 GB iPhone before downloading Prime6 v2)
         for d in ["E2B", "E4B", "E4B-v2", "prime6-2gb", "nemo", "embed-gemma2-270m"] {
             let dir = tmp.appendingPathComponent(d)
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)

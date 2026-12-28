@@ -71,7 +71,7 @@ answer-language words all come from the model card as for the global Ask
 4. **Not indexed yet** (no search model, or the index is still being built): Ask still works with the
    keyword half only, on chunks cut on the fly with the index's own chunker (`SessionIndex.units`,
    token count estimated); the index is requested in the background. Search by meaning is hidden.
-   In-meeting Ask therefore needs only the summary model (`Prime6 v2 RC2`, loaded at 4096 context on
+   In-meeting Ask therefore needs only the summary model (`Prime6 v2`, loaded at 4096 context on
    supported phones); the search model makes it better.
 5. **Still processing** (queued, transcribing, reading): search works on the lines and notes shown so
    far (keyword only — the index is built after the reading). Ask follows the global rule: it waits

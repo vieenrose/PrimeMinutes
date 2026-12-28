@@ -17,7 +17,7 @@ protocol OnePassLlm: ReaderLlm {
     /// rewrites positions it already fed (sliding-window graphs, `mfa_set_append_only`), so a new part starts here.
     func hardReset()
 
-    // SamplerProfile v2.1 (Prime6 v2 Option C RC2, `OptionCDecoder`): the call with the per-call controls (the `<eos>` mask for a
+    // SamplerProfile v2.1 (Prime6 v2, Option C, `OptionCDecoder`): the call with the per-call controls (the `<eos>` mask for a
     // minimum of body characters, the Kana ban), the ids it generated, what the engine's controller did, and the edit of the
     // session's reply (the cache is truncated back to `keep` tokens and the new text appended).
     func generateControlled(maxTokens: Int, sampler: ModelCard.Sampler, controls: DecodeControls, ban: Set<Int>, seed: Int,

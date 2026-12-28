@@ -1,6 +1,6 @@
 import Foundation
 
-/// The post-processing of SamplerProfile v2.1 (`postproc: "v2nocap"`, Prime6 v2 Option C RC2): `merge6.py` per part, then
+/// The post-processing of SamplerProfile v2.1 (`postproc: "v2nocap"`, Prime6 v2, Option C): `merge6.py` per part, then
 /// `postproc_v2.py` `merge_meeting` without its character ceiling: a single part of up to 2400 body characters is kept verbatim
 /// with its lists flattened into prose, several parts are joined with their 決定 / 待辦 lists merged. Line for line twin of
 /// Android `PostProcV2.kt` (Python's `\s` / `\d`, `str.strip`, `re.M` with `\n` as the only line end); nothing else touches the

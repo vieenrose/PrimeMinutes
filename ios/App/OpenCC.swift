@@ -178,7 +178,7 @@ final class OpenCC: @unchecked Sendable {
     }
 
     /// Polishes an Ask answer to Simplified Chinese (`t2s`) when the target answer language is `"zh-Hans"`
-    /// (eliminating cross-script Traditional bleed from Prime6 v2 RC2), preserving `[[...]]` citation tags untouched.
+    /// (eliminating cross-script Traditional bleed from Prime6 v2), preserving `[[...]]` citation tags untouched.
     static func polishAskAnswer(_ answer: String, answerKey: String) -> String {
         guard answerKey == "zh-Hans", !answer.isEmpty else { return answer }
         let cc = generated(.simplified)

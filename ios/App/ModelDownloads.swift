@@ -89,7 +89,7 @@ import Network
     /// What the speech engine and the chosen AI notes model still need (sizes from the registry).
     var pending: DownloadPlan.Pending {
         if Dev.env["VOX_BASE"] != nil { return DownloadPlan.Pending(speechBytes: 0, readerBytes: 0) }
-        // Below RC2's RAM class there is no summarizer to fetch (owner decision 2026-12-20): only the speech engine.
+        // Below Prime6 v2's RAM class there is no summarizer to fetch (owner decision 2026-12-20): only the speech engine.
         let target = Prefs.readerTarget, ready = !Prefs.summarizerSupported || Storage.ready(target)
         // A replaced model still installed (E4B mobile-v1 while mobile-v2 is fetched) keeps the reader working.
         return DownloadPlan.pending(speechReady: Self.speechTargetReady, speechBytes: Self.speechBytes,
