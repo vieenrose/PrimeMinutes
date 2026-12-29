@@ -479,7 +479,10 @@ fun StudioScreen(
             podcastsOnly = sourceFilter == SourceFilter.PODCASTS,
             keep = ::wanted,
             subscriptions = subscriptions,
-            includeEmptySubscribed = statusFilter == StatusFilter.ALL && personFilter == null,
+            includeEmptySubscribed = LibraryCollections.includeEmptySubscribed(
+                sourceFilter.category(),
+                statusFilter == StatusFilter.ALL && personFilter == null,
+            ),
         )
     }
     // Collections sit in their own strip above the day groups, which hold meetings only.
@@ -767,7 +770,7 @@ fun StudioScreen(
 
         }
 
-        if (shown.isEmpty() && collRows.isEmpty() && !isRecording) {
+        if (LibraryCollections.showEmptyState(shown.isEmpty(), searching, collRows.isEmpty(), isRecording)) {
             Column(
                 Modifier.weight(1f).fillMaxWidth().padding(32.dp),
                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
@@ -906,7 +909,7 @@ fun StudioScreen(
                                 onSkip = { onEditCollections { LibraryCollections.dismiss(it, sg.key) } })
                         }
                     }
-                    if (subscriptions.isNotEmpty() && !searching) item(key = "shows-link", contentType = "shows-link") {
+                    if (subscriptions.isNotEmpty() && (sourceFilter == SourceFilter.ALL || sourceFilter == SourceFilter.PODCASTS)) item(key = "shows-link", contentType = "shows-link") {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = Spacing.sm),

@@ -182,4 +182,48 @@ class LibraryCollectionsTest {
         // 0 entries + 0 subs -> first-run empty.
         assertTrue(LC.isFirstRunEmpty(emptyList(), emptyList(), query = "", scoped = false))
     }
+
+    @Test fun sourceFilterMeetingsAndReceivedNeverLeakSubscribedChannels() {
+        val subWithEp = LC.SubscribedChannel(id = "A", title = "Show A", feedUrl = "https://example.com/a.xml", addedAtMs = 900L)
+        val subEmpty = LC.SubscribedChannel(id = "B", title = "Show B", feedUrl = "https://example.com/b.xml", addedAtMs = 800L)
+        val received = SessionLibrary.Entry("r1", File("/x/r1"), "shared", 600, 60, SessionLibrary.Status.DONE, source = Provenance(Provenance.RECEIVED))
+        val allEntries = listOf(meeting("m1", 500), episode("e1", 400, "A"), received)
+        val subs = listOf(subWithEp, subEmpty)
+
+        // ALL and PODCASTS include empty subscribed channels; MEETINGS and RECEIVED must NOT.
+        assertTrue(LC.includeEmptySubscribed(null, unfilteredByStatusOrPerson = true))
+        assertTrue(LC.includeEmptySubscribed(Provenance.Category.PODCAST, unfilteredByStatusOrPerson = true))
+        assertFalse(LC.includeEmptySubscribed(Provenance.Category.MEETING, unfilteredByStatusOrPerson = true))
+        assertFalse(LC.includeEmptySubscribed(Provenance.Category.RECEIVED, unfilteredByStatusOrPerson = true))
+        assertFalse(LC.includeEmptySubscribed(null, unfilteredByStatusOrPerson = false))
+
+        // Filtering to MEETINGS keeps only meetings, never leaking Show A or Show B as 0-episode channel cards.
+        val meetingRows = LC.rows(
+            allEntries, LC.Doc(), podcastsOnly = false,
+            keep = { it.category == Provenance.Category.MEETING },
+            subscriptions = subs,
+            includeEmptySubscribed = LC.includeEmptySubscribed(Provenance.Category.MEETING, unfilteredByStatusOrPerson = true),
+        )
+        assertEquals(listOf("m1"), meetingRows.map { (it as LC.Row.Item).entry.id })
+
+        // Filtering to RECEIVED keeps only received meetings, never leaking subscribed channels.
+        val receivedRows = LC.rows(
+            allEntries, LC.Doc(), podcastsOnly = false,
+            keep = { it.category == Provenance.Category.RECEIVED },
+            subscriptions = subs,
+            includeEmptySubscribed = LC.includeEmptySubscribed(Provenance.Category.RECEIVED, unfilteredByStatusOrPerson = true),
+        )
+        assertEquals(listOf("r1"), receivedRows.map { (it as LC.Row.Item).entry.id })
+    }
+
+    @Test fun zeroHitSearchShowsEmptyStateEvenWhenCollectionsExist() {
+        // 0-hit search with existing collections/subscriptions -> must show empty/no-match state (not blank list).
+        assertTrue(LC.showEmptyState(shownEmpty = true, searching = true, collRowsEmpty = false, isRecording = false))
+        // Non-search with 0 entries but existing subscribed channels -> must NOT hide collections behind empty state.
+        assertFalse(LC.showEmptyState(shownEmpty = true, searching = false, collRowsEmpty = false, isRecording = false))
+        // Non-search with 0 entries and 0 collections -> show empty state.
+        assertTrue(LC.showEmptyState(shownEmpty = true, searching = false, collRowsEmpty = true, isRecording = false))
+        // While recording -> never show empty state.
+        assertFalse(LC.showEmptyState(shownEmpty = true, searching = true, collRowsEmpty = true, isRecording = true))
+    }
 }

@@ -77,6 +77,7 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
     var series by remember { mutableStateOf<List<PodcastSeries>>(emptyList()) }
     var episodes by remember { mutableStateOf<List<Episode>>(emptyList()) }
     var selected by remember { mutableStateOf<PodcastSeries?>(null) }
+    var subscribedId by remember { mutableStateOf<String?>(null) }
     var justSubscribedTitle by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var statusRes by remember { mutableIntStateOf(R.string.dl_searching) }
@@ -94,7 +95,7 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
     ) {
         val search: () -> Unit = {
             if (query.isNotBlank() && !busy) scope.launch {
-                busy = true; error = null; selected = null; justSubscribedTitle = null; episodes = emptyList()
+                busy = true; error = null; selected = null; subscribedId = null; justSubscribedTitle = null; episodes = emptyList()
                 statusRes = R.string.dl_searching
                 val q = query.trim()
                 val res = runCatching { Podcast.searchSeries(q) }
@@ -142,7 +143,7 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
             series.forEach { s ->
                 RowCard(onClick = {
                     scope.launch {
-                        busy = true; error = null; selected = s; justSubscribedTitle = null
+                        busy = true; error = null; selected = s; subscribedId = null; justSubscribedTitle = null
                         statusRes = R.string.dl_loading_episodes
                         episodes = runCatching { Podcast.fetchEpisodes(s.feedUrl) }
                             .getOrElse { error = it.userMessage(context) ?: resources.getString(R.string.podcast_failed); emptyList() }
@@ -157,15 +158,15 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
                 }
             }
         } else {
-            TextButton(onClick = { selected = null; justSubscribedTitle = null; episodes = emptyList() }) {
+            TextButton(onClick = { selected = null; subscribedId = null; justSubscribedTitle = null; episodes = emptyList() }) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp)); Text(shownGen(sel.title))
             }
             // Subscribe (offline write once the feed is read; stays on the sheet with clear confirmation and a direct link to the channel).
-            val subId = studio.primeminutes.online.SubscriptionLogic.idOf(sel.feedUrl)
-            if (subs.any { it.id == subId }) {
+            val sid = subscribedId ?: studio.primeminutes.online.SubscriptionLogic.idOf(sel.feedUrl)
+            if (subs.any { it.id == sid }) {
                 androidx.compose.material3.OutlinedButton(
-                    onClick = { onOpenShow(subId) },
+                    onClick = { onOpenShow(sid) },
                     border = BorderStroke(1.dp, pal.Sky),
                     modifier = Modifier.testTag("sub-subscribed"),
                 ) {
@@ -199,12 +200,16 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     androidx.compose.material3.OutlinedButton(enabled = !busy, modifier = Modifier.testTag("sub-subscribe"), onClick = {
+                        val targetFeed = sel.feedUrl
                         scope.launch {
                             busy = true; error = null; statusRes = R.string.sub_checking
                             studio.primeminutes.online.SubscriptionActions.subscribe(context, sel)
                                 .onSuccess { sub ->
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    justSubscribedTitle = sub.title.ifBlank { sel.title }
+                                    if (selected?.feedUrl == targetFeed) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        subscribedId = sub.id
+                                        justSubscribedTitle = sub.title.ifBlank { sel.title }
+                                    }
                                 }
                                 .onFailure { e -> error = (e as? studio.primeminutes.online.SubscriptionActions.CheckFailed)?.error?.let { resources.getString(it.label()) } ?: resources.getString(R.string.podcast_failed) }
                             busy = false
@@ -242,7 +247,7 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
                             error = null
                             // The item appears in the library at once and shows its own download.
                             ImportDownloads.submit(context, e.title, studio.primeminutes.core.library.SessionLibrary.PendingDownload.PODCAST, e.audioUrl,
-                                channel = studio.primeminutes.online.Podcast.channelOf(sel, e, subs.firstOrNull { it.id == subId }))
+                                channel = studio.primeminutes.online.Podcast.channelOf(sel, e, subs.firstOrNull { it.id == sid }))
                             onStarted()
                         })
                     }

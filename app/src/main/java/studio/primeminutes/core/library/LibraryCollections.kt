@@ -163,6 +163,14 @@ object LibraryCollections {
         return present.size >= 2
     }
 
+    /** Whether 0-episode subscribed channels should be included for the active source/status/person filter. */
+    fun includeEmptySubscribed(category: Provenance.Category?, unfilteredByStatusOrPerson: Boolean): Boolean =
+        (category == null || category == Provenance.Category.PODCAST) && unfilteredByStatusOrPerson
+
+    /** Whether Studio should render its empty/no-match state instead of the list (0-hit search always shows no-match). */
+    fun showEmptyState(shownEmpty: Boolean, searching: Boolean, collRowsEmpty: Boolean, isRecording: Boolean): Boolean =
+        shownEmpty && (searching || collRowsEmpty) && !isRecording
+
     /** True only when Studio has neither library entries nor subscribed channels to display (and is unfiltered). */
     fun isFirstRunEmpty(
         entries: List<SessionLibrary.Entry>,

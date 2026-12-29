@@ -718,6 +718,12 @@ private fun TranscribeScreen(
     var peopleFromSettings by remember { mutableStateOf(false) }
     var subsOpen by remember { mutableStateOf(false) }
     var subsOpenId by remember { mutableStateOf<String?>(null) }
+    // Podcast search / Shows: a one-time notice first (personal use; the right to download is the user's to have).
+    var onlineAsk by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun gateOnline(go: () -> Unit) {
+        if (context.getSharedPreferences("primeminutes", android.content.Context.MODE_PRIVATE).getBoolean(MainActivity.ONLINE_NOTICE_KEY, false)) go()
+        else onlineAsk = go
+    }
     var peopleOpenId by remember { mutableStateOf<String?>(null) }
     // Names given before the directory existed become its people (once, in the background).
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { studio.primeminutes.core.people.PeopleStore.migrateIfNeeded(context) } } }
@@ -2396,7 +2402,7 @@ private fun TranscribeScreen(
                         )
                     }
                 },
-                onOpenShows = { subsOpenId = null; subsOpen = true },
+                onOpenShows = { gateOnline { subsOpenId = null; subsOpen = true } },
             )
         }
         Screen.Capture -> {
@@ -3059,12 +3065,6 @@ private fun TranscribeScreen(
         if (s.utterances.isEmpty() || askScope == null) return@LaunchedEffect
         studio.primeminutes.core.ask.AskEngine.devRepeat = devExtras.getInt("vox_ask_repeat")
         delay(3_000); devAskMeetingAsked = true; askMeeting = devExtras.getString("vox_ask_meeting")!!.trim()
-    }
-    // Podcast search / Shows: a one-time notice first (personal use; the right to download is the user's to have).
-    var onlineAsk by remember { mutableStateOf<(() -> Unit)?>(null) }
-    fun gateOnline(go: () -> Unit) {
-        if (context.getSharedPreferences("primeminutes", android.content.Context.MODE_PRIVATE).getBoolean(MainActivity.ONLINE_NOTICE_KEY, false)) go()
-        else onlineAsk = go
     }
     if (s.showAddSourceSheet) {
         AddSourceSheet(
