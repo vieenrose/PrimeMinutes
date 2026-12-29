@@ -84,9 +84,11 @@ struct CollectionRowView: View {
     let processing: (count: Int, progress: Double?)
     let open: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    private var isZeroEpisodeChannel: Bool { row.kind == .channel && row.sessionIds.isEmpty }
     private var status: String {
         if let p = processing.progress { return L(row.kind == .channel ? "coll_processing_ep" : "coll_processing_mt", processing.count, Int(p * 100)) }
         if processing.count > 0 { return L("coll_queued", processing.count) }
+        if isZeroEpisodeChannel { return L("coll_channel_browse") }
         if row.latestTitle.isEmpty { return L("coll_empty") }
         return L("coll_latest", ScreenScript.title(row.latestTitle)) + " · " + row.latest.formatted(.dateTime.month(.defaultDigits).day().locale(AppLanguage.current.locale))
     }
@@ -97,14 +99,16 @@ struct CollectionRowView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(ScreenScript.gen(row.name)).font(Vox.fontRowTitle).foregroundStyle(Vox.ink).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                        Text(collectionCount(row)).font(Vox.fontMeta).foregroundStyle(Vox.ink2).fixedSize()
+                        if !isZeroEpisodeChannel {
+                            Text(collectionCount(row)).font(Vox.fontMeta).foregroundStyle(Vox.ink2).fixedSize()
+                        }
                         if row.newCount > 0 {
                             Text(L("coll_new_n", row.newCount)).font(.caption2.weight(.bold)).foregroundStyle(Vox.onAccent)
                                 .padding(.horizontal, 6).padding(.vertical, 2).background(Vox.accent, in: Capsule()).fixedSize()
                                 .accessibilityIdentifier("collection-new")
                         }
                     }
-                    Text(status).font(Vox.fontMeta).foregroundStyle(Vox.ink2).lineLimit(2)
+                    Text(status).font(Vox.fontMeta).foregroundStyle(isZeroEpisodeChannel ? Vox.accent : Vox.ink2).lineLimit(2)
                     if let p = processing.progress { ProgressView(value: p).tint(Vox.accent).scaleEffect(x: 1, y: 0.6) }
                 }
                 Spacer(minLength: 0)
@@ -113,7 +117,7 @@ struct CollectionRowView: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel([L(row.kind == .channel ? "coll_channel" : "coll_collection"), row.name, collectionCount(row), row.newCount > 0 ? L("coll_new_n", row.newCount) : "", status].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityLabel([L(row.kind == .channel ? "coll_channel" : "coll_collection"), row.name, isZeroEpisodeChannel ? "" : collectionCount(row), row.newCount > 0 ? L("coll_new_n", row.newCount) : "", status].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("collection-row")
     }

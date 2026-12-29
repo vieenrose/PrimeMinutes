@@ -126,6 +126,7 @@ func receivedText(_ meta: String) -> Text {
 struct SourceChips: View {
     let options: [(SourceFilter, Int)]
     @Binding var selection: SourceFilter
+    var trailing: AnyView? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -146,6 +147,7 @@ struct SourceChips: View {
                     .accessibilityAddTraits(on ? .isSelected : [])
                     .accessibilityIdentifier("source-" + o.0.rawValue)
                 }
+                if let trailing { trailing }
             }.padding(.horizontal, Vox.gutter)
         }
         .accessibilityElement(children: .contain).accessibilityLabel(L("cd_source_filter"))
@@ -342,7 +344,10 @@ struct ChannelPage: View {
             }
         }
         .alert(L("sub_delete"), isPresented: $deleting) {
-            Button(L("sub_delete"), role: .destructive) { store.remove(key) }
+            Button(L("sub_delete"), role: .destructive) {
+                store.remove(key)
+                if inLibrary.isEmpty { dismiss() }
+            }
             Button(L("cancel"), role: .cancel) {}
         } message: { Text(L("sub_delete_note")) }
         .task { sources = EpisodeSources.all(); markSeen(); if let a = Dev.env["VOX_COLL_ASK"] { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { asking = a } }; if sub != nil { await store.checkIfStale(key) }; await refresh() }

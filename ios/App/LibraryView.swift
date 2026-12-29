@@ -7,6 +7,7 @@ struct LibraryView: View {
     @Binding var path: [Route]
     let onAdd: () -> Void
     let onSettings: () -> Void
+    var onShows: () -> Void = {}
     @State private var query = ""
     @State private var filter = Filter.all
     /// The source filter (library by source): All / Meetings / Podcasts / Received.
@@ -21,6 +22,7 @@ struct LibraryView: View {
     /// The meetings the Add to collection sheet files (multi-select, or one row's Move to collection).
     @State private var filing: [UUID]?
     @ObservedObject private var colls = CollectionStore.shared
+    @ObservedObject private var subs = SubscriptionStore.shared
     @State private var renaming: Session?
     @State private var renameTarget: UUID?
     @State private var deleting: Session?
@@ -106,11 +108,18 @@ struct LibraryView: View {
     private func isDone(_ s: Session) -> Bool { !s.noSpeech }
     private func kind(_ s: Session) -> SourceKind { LibrarySources.kind(received: s.isReceived, source: sources[s.id.uuidString]) }
     private func kind(_ j: Job) -> SourceKind { LibrarySources.kind(received: false, source: sources[j.id.uuidString]) }
+    private var subscribedChannels: [SubscribedChannel] {
+        subs.subs.map { s in
+            let ts = s.addedAt > 0 ? s.addedAt : s.lastChecked
+            return SubscribedChannel(id: s.id, title: s.title, artworkUrl: s.artworkUrl.isEmpty ? nil : s.artworkUrl,
+                                     addedAt: Date(timeIntervalSince1970: TimeInterval(ts)), feedUrl: s.feedUrl)
+        }
+    }
     /// The source chips on offer with their counts: All, then each source the library holds (none when only one does).
     private var sourceOptions: [(SourceFilter, Int)] {
-        let ks = m.library.sessions.map(kind) + m.runner.waiting.map(kind)
-        let present = SourceFilter.allCases.dropFirst().map { f in (f, ks.filter { f.matches($0) }.count) }.filter { $0.1 > 0 }
-        return present.count < 2 && source == .all ? [] : [(.all, ks.count)] + present
+        Collections.sourceOptions(items: items, waitingKinds: m.runner.waiting.map(kind),
+                                  waitingSources: m.runner.waiting.compactMap { sources[$0.id.uuidString] },
+                                  subscriptions: subscribedChannels, current: source)
     }
     /// Queued items under the source filter (a podcast item is a Podcast; recordings and imports are Meetings).
     private var shownJobs: [Job] {
@@ -179,7 +188,7 @@ struct LibraryView: View {
         if searching { return shown.isEmpty ? [] : [LibrarySection(id: "search", title: nil, items: shown.map { .session($0) })] }
         if collectionMode {
             let by = Dictionary(m.library.sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            let es: [(date: Date, row: LibRow)] = Collections.entries(items, doc: colls.doc, source: source, otherTitle: L("source_other_podcasts")).compactMap { e in
+            let es: [(date: Date, row: LibRow)] = Collections.entries(items, doc: colls.doc, source: source, otherTitle: L("source_other_podcasts"), subscriptions: subscribedChannels).compactMap { e in
                 switch e.entry {
                 case .session(let id): return by[id].map { (date: e.date, row: LibRow.session($0)) }
                 case .collection(let r): return (date: e.date, row: LibRow.collection(r))
@@ -322,14 +331,22 @@ struct LibraryView: View {
         s.rename(draft); m.library.update(s)
     }
     private func devOnAppear() { if Dev.env["VOX_OPEN_CHANNEL"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if let r = sections.flatMap(\.items).compactMap({ if case .collection(let r) = $0, r.kind == .channel, r.key != LibrarySources.otherKey { return r } else { return nil } }).first { openCollection(r) } } }; if let w = Dev.env["VOX_WATCH"] { DispatchQueue.main.asyncAfter(deadline: .now() + (Double(w) ?? 3)) { if let j = Dev.env["VOX_WATCH_LAST"] != nil ? m.runner.waiting.last : m.runner.waiting.first { path.append(.job(j.id)) } } }; if let q = Dev.env["VOX_LIBQUERY"] { DispatchQueue.main.asyncAfter(deadline: .now() + (Double(Dev.env["VOX_LIBQUERY_AT"] ?? "") ?? 1)) { query = q } }; if let q = Dev.env["VOX_ASK"] { UserDefaults.standard.set(true, forKey: "askOn"); DispatchQueue.main.asyncAfter(deadline: .now() + (Double(Dev.env["VOX_ASK_AT"] ?? "") ?? 2)) { asking = q } }; if let d = Dev.env["VOX_DIALOG"], let s = m.library.sessions.first { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if d == "rename" { draft = s.title; renaming = s } else if d == "delete" { deleting = s } } }; if let c = Dev.env["VOX_OPEN_COLLECTION"] { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if let k = colls.doc.collections.first(where: { $0.name == c || c == "1" })?.id { path.append(.collection(k)) } } }; if let d = Dev.env["VOX_DATE"].flatMap(DateScope.init(rawValue:)) { dateFilter = d }; if Dev.env["VOX_SELECT"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { setEditing(true); selected = Set(m.library.sessions.prefix(2).map(\.id)) } }; if let q = Dev.env["VOX_TYPE"] { devType(q) }; if let ids = Dev.env["VOX_DELETE"] { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { let want = Set(ids.split(separator: ",").map(String.init)); for s in m.library.sessions where want.contains(s.id.uuidString) { m.library.remove(s); StatusLog.add("DEV deleted \(s.id.uuidString)") } } }; if let fs = Dev.env["VOX_RMDOC"] { for f in fs.split(separator: ",") where !f.contains("/") { try? FileManager.default.removeItem(atPath: NSHomeDirectory() + "/Documents/" + f) } } }
+    private var scopeItemCount: Int {
+        let base = m.library.sessions.filter(inScope).count
+        if source == .podcasts && personFilter == nil && dateFilter == .any {
+            return base + Collections.unbackedSubscriptionCount(items: items, subscriptions: subscribedChannels)
+        }
+        return base
+    }
     /// The list with the source bookkeeping (split from `body`: one chain was too long to type-check).
     private var list: some View {
         LibraryList(m: m, header: LibraryHeader(m: m, downloads: m.downloads, sourceOptions: sourceOptions, source: $source, filterOptions: filterOptions, filter: $filter, personFilter: $personFilter,
-                                                pill: scope.isAll ? nil : ScopePill(text: scopeText(source: source, collection: nil, person: personFilter, date: dateFilter, count: m.library.sessions.filter(inScope).count),
+                                                showsCount: subs.subs.count, onShows: onShows,
+                                                pill: scope.isAll ? nil : ScopePill(text: scopeText(source: source, collection: nil, person: personFilter, date: dateFilter, count: scopeItemCount),
                                                                                     onTap: { scopeSheet = true }, onClear: { clearScope() }),
                                                 openFilters: { scopeSheet = true }),
                     sections: sections, jobs: shownJobs, searching: searching, densePending: densePending != nil,
-                    filtered: filter != .all || !scope.isAll, elsewhere: elsewhere, selection: $selected, row: row, rowKey: rowKey, job: { jobCard($0) },
+                    filtered: filter != .all || !scope.isAll, hasSubscriptions: !subs.subs.isEmpty, elsewhere: elsewhere, selection: $selected, row: row, rowKey: rowKey, job: { jobCard($0) },
                     collection: { r in AnyView(CollectionRowView(row: r, processing: processing(r)) { openCollection(r) }) },
                     suggestion: suggestion.map { sg in AnyView(CollectionSuggestionCard(s: sg, create: { colls.create(sg.name, ids: sg.ids); Haptics.success() }, skip: { colls.skip(sg.key) })) },
                     searchAll: { clearScope() },
@@ -1008,6 +1025,8 @@ struct LibraryHeader: View {
     let filterOptions: [(LibraryView.Filter, String)]
     @Binding var filter: LibraryView.Filter
     @Binding var personFilter: String?
+    var showsCount: Int = 0
+    var onShows: () -> Void = {}
     /// The scope pill (hidden at All) and the filter panel's button.
     var pill: ScopePill? = nil
     var openFilters: () -> Void = {}
@@ -1016,6 +1035,23 @@ struct LibraryHeader: View {
     private var filterButton: some View {
         Button(action: openFilters) { Image(systemName: "line.3.horizontal.decrease.circle").font(.title3).tapTarget() }
             .accessibilityLabel(L("scope_filters")).accessibilityIdentifier("scope-filters").padding(.trailing, Vox.gutter - 8)
+    }
+    private var showsButton: some View {
+        Button(action: onShows) {
+            HStack(spacing: 4) {
+                Image(systemName: "square.stack").font(.caption.weight(.semibold)).accessibilityHidden(true)
+                Text(L("sub_source"))
+                Text("\(showsCount)").foregroundStyle(.secondary)
+            }
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .foregroundStyle(Vox.accent)
+            .background(Vox.accentTint, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(L("sub_source")), \(showsCount)")
+        .accessibilityIdentifier("library-shows")
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1026,15 +1062,23 @@ struct LibraryHeader: View {
             if !indexer.indexing.isEmpty || indexer.pending > 0 {
                 HStack(spacing: 6) { ProgressView().controlSize(.mini); Vox.meta(L("studio_indexing") + (indexer.pending > 0 ? " (\(indexer.pending + indexer.indexing.count))" : "")) }.padding(.horizontal, Vox.gutter).padding(.top, 6)
             }
-            // The filter panel's button ends the first filter row: the source chips, else the status picker.
+            // The filter panel's button ends the first filter row: the source chips, else the shows chip / status picker.
             if !sourceOptions.isEmpty {
-                HStack(spacing: 0) { SourceChips(options: sourceOptions, selection: $source); filterButton }.padding(.top, 10)
+                HStack(spacing: 0) {
+                    SourceChips(options: sourceOptions, selection: $source, trailing: showsCount > 0 ? AnyView(showsButton) : nil)
+                    filterButton
+                }.padding(.top, 10)
+            } else if showsCount > 0 {
+                HStack(spacing: 8) { showsButton; Spacer(); filterButton }.padding(.leading, Vox.gutter).padding(.top, 10)
             }
             if let pill { pill }
-            HStack(spacing: 4) {
-                if filterOptions.count > 1 { LibraryFilterPicker(options: filterOptions, selection: $filter) } else if sourceOptions.isEmpty { Spacer() }
-                if sourceOptions.isEmpty { filterButton }
-            }.padding(.leading, Vox.gutter).padding(.trailing, sourceOptions.isEmpty ? 0 : Vox.gutter).padding(.vertical, filterOptions.count > 1 || sourceOptions.isEmpty ? 8 : 0)
+            let showInlineFilter = sourceOptions.isEmpty && showsCount == 0
+            if filterOptions.count > 1 || showInlineFilter {
+                HStack(spacing: 4) {
+                    if filterOptions.count > 1 { LibraryFilterPicker(options: filterOptions, selection: $filter) } else { Spacer() }
+                    if showInlineFilter { filterButton }
+                }.padding(.leading, Vox.gutter).padding(.trailing, showInlineFilter ? 0 : Vox.gutter).padding(.vertical, 8)
+            }
             PeopleFilterChips(sessions: m.library.sessions, selected: $personFilter)
         }
     }
@@ -1121,6 +1165,7 @@ struct LibraryList: View {
     let searching: Bool
     let densePending: Bool
     let filtered: Bool
+    var hasSubscriptions: Bool = false
     /// Search hits outside the scope.
     let elsewhere: Int
     @Binding var selection: Set<UUID>
@@ -1135,11 +1180,11 @@ struct LibraryList: View {
     var body: some View {
         List(selection: $selection) {
             Section { header.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden) }
-            if m.library.sessions.isEmpty && m.runner.waiting.isEmpty {
+            if m.library.sessions.isEmpty && m.runner.waiting.isEmpty && !hasSubscriptions && sections.isEmpty {
                 Section { LibraryEmpty(downloads: m.downloads).padding(.top, 24).listRowBackground(Color.clear).listRowSeparator(.hidden) }
             }
             if let suggestion { Section { suggestion.listRowInsets(EdgeInsets(top: 6, leading: Vox.gutter, bottom: 6, trailing: Vox.gutter)).listRowBackground(Color.clear).listRowSeparator(.hidden) } }
-            if !m.library.sessions.isEmpty && sections.isEmpty && jobs.isEmpty {
+            if (!m.library.sessions.isEmpty || hasSubscriptions) && sections.isEmpty && jobs.isEmpty {
                 Section { LibraryNoMatch(pending: densePending, filtered: searching || filtered, elsewhere: searching ? elsewhere : 0, searchAll: searchAll, clearFilters: clearFilters).padding(.top, 12).listRowBackground(Color.clear).listRowSeparator(.hidden) }
             }
             if !jobs.isEmpty {
@@ -1162,6 +1207,21 @@ struct LibraryList: View {
                     if sec.id == "search", elsewhere > 0 {
                         Button(L("search_in_all_n", elsewhere), action: searchAll).font(Vox.fontMeta).accessibilityIdentifier("search-in-all")
                     }
+                }
+            }
+            if m.library.sessions.isEmpty && m.runner.waiting.isEmpty && hasSubscriptions && !sections.isEmpty {
+                Section {
+                    VStack(spacing: 8) {
+                        Vox.fine(L("library_empty_with_subs")).multilineTextAlignment(.center)
+                        if m.downloads.pending.any && m.downloads.prefetchProgress == nil {
+                            Vox.fine(L(Prefs.summarizerSupported ? "first_run_download_notice" : "first_run_download_notice_speech", SizeFormat.bytes(m.downloads.pending.total))).multilineTextAlignment(.center)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .accessibilityIdentifier("library-empty-with-subs")
                 }
             }
         }

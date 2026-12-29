@@ -132,7 +132,7 @@ struct ContentView: View {
     }
     var body: some View {
         NavigationStack(path: $path) {
-            LibraryView(m: m, path: $path, onAdd: { showAdd = true }, onSettings: { showSettings = true })
+            LibraryView(m: m, path: $path, onAdd: { showAdd = true }, onSettings: { showSettings = true }, onShows: { gateOnline { subsId = nil; showSubs = true } })
             .navigationTitle(L("meetings_title")).navigationBarTitleDisplayMode(.large)
             .toolbar { LibraryToolbar(onAdd: { showAdd = true }, onSettings: { showSettings = true }) }
             .navigationDestination(for: Route.self) { r in

@@ -77,6 +77,61 @@ import Foundation
         d3 = Collections.markSeen(d3, channel: "s1", ids: [ids[7].uuidString])
         check(Collections.rows(items2, doc: d3, otherTitle: "").first { $0.id == "channel:s1" }!.newCount, 0, "cleared on open")
 
+        // Subscribed 0-episode channels: visible in All and Podcasts, deduplicated against downloaded episodes,
+        // and cleanly removed on unsubscribe.
+        let subZero = SubscribedChannel(id: "podcast-zero", title: "TED Talks Daily", artworkUrl: "https://a/ted", addedAt: day(12), feedUrl: "https://feeds.ted.com/daily")
+        let subBackedById = SubscribedChannel(id: "s1", title: "Show s1", artworkUrl: "https://a/s1-new", addedAt: day(13), feedUrl: "https://feeds.example.com/s1")
+        let srcWithFeed = EpisodeSource(jobId: ids[8].uuidString, sourceUrl: "", seriesId: "s-old", kind: "podcast", channelTitle: "Renamed Show", artworkUrl: nil, feedUrl: "https://Feeds.Example.com/moved ")
+        let itemsWithFeed = items + [.init(id: ids[8], date: day(4), title: "moved ep", kind: .podcast, source: srcWithFeed)]
+        let subBackedByFeed = SubscribedChannel(id: "s-rekeyed", title: "Completely New Name", artworkUrl: "https://a/moved", addedAt: day(14), feedUrl: "https://feeds.example.com/moved")
+        let subBackedByTitle = SubscribedChannel(id: "s-other-id", title: "  show s2 ", artworkUrl: "https://a/s2-dup", addedAt: day(15), feedUrl: "https://feeds.example.com/s2-new")
+
+        let subRows = Collections.rows(itemsWithFeed, doc: d2, otherTitle: "Other", subscriptions: [subZero, subZero, subBackedById, subBackedByFeed, subBackedByTitle])
+        check(subRows.filter { $0.id == "channel:podcast-zero" }.count, 1, "0-episode subscribed channel appears once")
+        let zeroRow = subRows.first { $0.id == "channel:podcast-zero" }!
+        check(zeroRow.kind, .channel, "0-episode row kind")
+        check(zeroRow.name, "TED Talks Daily", "0-episode row title")
+        check(zeroRow.artworkUrl, "https://a/ted", "0-episode row artwork")
+        check(zeroRow.sessionIds, [], "0-episode row has 0 sessions")
+        check(zeroRow.latestTitle, "", "0-episode row latestTitle empty")
+        check(zeroRow.newCount, 0, "0-episode row newCount 0")
+        check(subRows.filter { $0.kind == .channel && $0.key == "s1" }.count, 1, "backed by id: never duplicated")
+        check(subRows.filter { $0.kind == .channel && $0.key == "s-rekeyed" }.count, 0, "backed by feedUrl: never duplicated")
+        check(subRows.filter { $0.kind == .channel && $0.key == "s-other-id" }.count, 0, "backed by title: never duplicated")
+
+        let allWithSubs = Collections.entries(items, doc: d2, source: .all, otherTitle: "Other", subscriptions: [subZero, subBackedById]).map { label($0.entry) }
+        check(allWithSubs.first, "channel:podcast-zero", "newly subscribed 0-episode channel surfaces at top of All")
+        check(allWithSubs.filter { $0 == "channel:s1" }.count, 1, "backed channel appears once in All")
+        let podsWithSubs = Collections.entries(items, doc: d2, source: .podcasts, otherTitle: "Other", subscriptions: [subZero, subBackedById]).map { label($0.entry) }
+        check(podsWithSubs, ["channel:podcast-zero", "channel:s1", "channel:s2"], "Podcasts includes 0-episode subscription without duplicates")
+        let mtgsWithSubs = Collections.entries(items, doc: d2, source: .meetings, otherTitle: "Other", subscriptions: [subZero]).map { label($0.entry) }
+        check(mtgsWithSubs.contains("channel:podcast-zero"), false, "Meetings excludes subscribed podcast channels")
+
+        // Unsubscribing: 0-episode channel disappears cleanly; backed channel stays.
+        let afterUnsubZero = Collections.rows(items, doc: d2, otherTitle: "Other", subscriptions: [subBackedById])
+        check(afterUnsubZero.contains { $0.id == "channel:podcast-zero" }, false, "unsubscribing removes 0-episode channel")
+        let afterUnsubBacked = Collections.rows(items, doc: d2, otherTitle: "Other", subscriptions: [])
+        check(afterUnsubBacked.contains { $0.id == "channel:s1" }, true, "unsubscribing keeps channel with downloaded episodes")
+
+        // Source-filter options: Podcasts enabled when >= 1 active subscription exists (even with 0 downloaded episodes).
+        let meetingsOnly: [Collections.Item] = [
+            .init(id: ids[0], date: day(10), title: "M1", kind: .meeting, source: nil),
+            .init(id: ids[1], date: day(9), title: "M2", kind: .meeting, source: nil),
+        ]
+        let optsNone = Collections.sourceOptions(items: meetingsOnly, subscriptions: [])
+        check(optsNone.isEmpty, true, "meetings only, no subs: no source chips")
+        let optsWithZeroSub = Collections.sourceOptions(items: meetingsOnly, subscriptions: [subZero])
+        check(optsWithZeroSub.map(\.0), [.all, .meetings, .podcasts], "meetings + 0-episode sub enables Podcasts filter")
+        check(optsWithZeroSub.map(\.1), [3, 2, 1], "source counts include 0-episode sub")
+        let optsWithBackedSub = Collections.sourceOptions(items: items, subscriptions: [subBackedById])
+        check(optsWithBackedSub.first { $0.0 == .podcasts }?.1, 3, "backed sub not double-counted in Podcasts chip")
+        let optsWithBothSubs = Collections.sourceOptions(items: items, subscriptions: [subBackedById, subZero])
+        check(optsWithBothSubs.first { $0.0 == .podcasts }?.1, 4, "backed episodes + 0-episode sub counted once each")
+        let optsEmptyLibWithSub = Collections.sourceOptions(items: [], subscriptions: [subZero], current: .all)
+        check(optsEmptyLibWithSub.isEmpty, true, "empty library with only subs: no redundant source chips under All")
+        let optsEmptyLibPodcasts = Collections.sourceOptions(items: [], subscriptions: [subZero], current: .podcasts)
+        check(optsEmptyLibPodcasts.map(\.0), [.all, .podcasts], "empty library with subs under Podcasts filter keeps chip")
+
         // Scope filtering.
         let now = day(30)
         let si = ScopeItem(id: ids[0], date: day(28), kind: .meeting, collection: "user:A", people: ["p1"])

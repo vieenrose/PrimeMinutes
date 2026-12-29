@@ -14,6 +14,7 @@ struct PodcastView: View {
     @State private var busy = false
     @State private var busyLabel = "dl_searching"
     @State private var error: String?
+    @State private var subscribedNotice: String?
     @State private var searched = ""   // the query whose results are shown, for the no-result state
     var body: some View {
         NavigationStack {
@@ -28,10 +29,34 @@ struct PodcastView: View {
                 } else if let cur = current {
                     // Subscribe (the feed is read once, then saved offline; "Transcribe" below is unchanged).
                     let sid = SubscriptionLogic.idOf(cur.feedUrl)
+                    if let subscribedNotice, subs.byId(sid) != nil {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Vox.accent).accessibilityHidden(true)
+                            Text(subscribedNotice).font(.footnote).foregroundStyle(Vox.ink)
+                        }
+                        .padding(.vertical, 4)
+                        .listRowBackground(Vox.accentTint)
+                        .accessibilityIdentifier("sub-subscribed-banner")
+                    }
                     if subs.byId(sid) != nil {
-                        Button { openShow(sid) } label: { Label(L("sub_subscribed"), systemImage: "checkmark.circle.fill") }.accessibilityIdentifier("sub-subscribed")
+                        Button { openShow(sid) } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Vox.accent).accessibilityHidden(true)
+                                Text(L("sub_subscribed_view")).font(.body.weight(.semibold)).foregroundStyle(Vox.accent)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Vox.ink3).accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("sub-subscribed")
                     } else {
-                        Button { subscribe(cur) } label: { Label(L("sub_subscribe"), systemImage: "plus.circle") }.disabled(busy).accessibilityIdentifier("sub-subscribe")
+                        VStack(alignment: .leading, spacing: 4) {
+                            Button { subscribe(cur) } label: { Label(L("sub_subscribe"), systemImage: "plus.circle") }
+                                .disabled(busy)
+                                .accessibilityIdentifier("sub-subscribe")
+                            Text(L("sub_subscribe_note")).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     ForEach(episodes) { e in
                         Button { pick(e, .init(title: cur.title, artist: cur.artist, artworkUrl: cur.artworkUrl, feedUrl: cur.feedUrl), SubscriptionLogic.idOf(cur.feedUrl)); dismiss() } label: {
@@ -60,7 +85,7 @@ struct PodcastView: View {
             .searchable(text: $query, prompt: L("podcast_search"))
             .onSubmit(of: .search) { search() }
             .toolbar {
-                if current != nil { ToolbarItem(placement: .navigation) { Button(L("back")) { current = nil; episodes = [] } } }
+                if current != nil { ToolbarItem(placement: .navigation) { Button(L("back")) { current = nil; episodes = []; subscribedNotice = nil } } }
                 ToolbarItem { Button(L("done")) { dismiss() } }
                 if current == nil { ToolbarItem(placement: .bottomBar) { Button(L("sub_paste"), systemImage: "link") { pasting = true }.labelStyle(.titleAndIcon).accessibilityIdentifier("sub-paste") } }
             }
@@ -68,18 +93,24 @@ struct PodcastView: View {
         }
     }
     private func subscribe(_ s: PodcastSeries) {
-        busy = true; busyLabel = "sub_checking"; error = nil
+        busy = true; busyLabel = "sub_checking"; error = nil; subscribedNotice = nil
         Task {
             defer { busy = false }
-            if case .failure(let f) = await subs.subscribe(feedUrl: s.feedUrl, title: s.title, artist: s.artist) { error = L(f.error.key) }
+            switch await subs.subscribe(feedUrl: s.feedUrl, title: s.title, artist: s.artist) {
+            case .success(let sub):
+                Haptics.success()
+                subscribedNotice = L("sub_subscribed_banner", ScreenScript.gen(sub.title.isEmpty ? s.title : sub.title))
+            case .failure(let f):
+                error = L(f.error.key)
+            }
         }
     }
     private func search() {
-        busy = true; busyLabel = "dl_searching"; error = nil; current = nil
+        busy = true; busyLabel = "dl_searching"; error = nil; subscribedNotice = nil; current = nil
         Task { defer { busy = false }; do { series = try await Podcast.search(query); searched = query } catch { self.error = L("status_error", error.localizedDescription) } }
     }
     private func open(_ s: PodcastSeries) {
-        busy = true; busyLabel = "dl_loading_episodes"; error = nil; current = s
+        busy = true; busyLabel = "dl_loading_episodes"; error = nil; subscribedNotice = nil; current = s
         Task { defer { busy = false }; do { episodes = try await Podcast.episodes(s.feedUrl) } catch { self.error = L("status_error", error.localizedDescription) } }
     }
 }
