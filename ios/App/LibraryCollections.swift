@@ -273,15 +273,15 @@ enum Collections {
                     let k = LibrarySources.groupKey(it.source)
                     let t = k == LibrarySources.otherKey ? otherTitle : (it.source?.channelTitle).flatMap { $0.isEmpty ? nil : $0 } ?? otherTitle
                     rows[rid] = CollectionRow(kind: .channel, key: k, name: t, artworkUrl: k == LibrarySources.otherKey ? nil : it.source?.artworkUrl, sessionIds: [], latest: it.date, latestTitle: it.title)
-                    if k != LibrarySources.otherKey {
-                        channelKeys.insert(k)
-                        if let nt = normKey(it.source?.channelTitle) { channelTitles.insert(nt) }
-                    }
+                    if k != LibrarySources.otherKey { channelKeys.insert(k) }
                 } else if let c = doc.collections.first(where: { "user:" + $0.id == rid }) {
                     rows[rid] = CollectionRow(kind: .user, key: c.id, name: c.name, artworkUrl: nil, sessionIds: [], latest: it.date, latestTitle: it.title)
                 }
             }
-            if it.kind == .podcast, let nf = normKey(it.source?.feedUrl) { channelFeeds.insert(nf) }
+            if it.kind == .podcast {
+                if let nf = normKey(it.source?.feedUrl) { channelFeeds.insert(nf) }
+                if LibrarySources.groupKey(it.source) != LibrarySources.otherKey, let nt = normKey(it.source?.channelTitle) { channelTitles.insert(nt) }
+            }
             rows[rid]?.sessionIds.append(it.id)
             if rows[rid]?.artworkUrl == nil, it.kind == .podcast, LibrarySources.groupKey(it.source) != LibrarySources.otherKey, let a = it.source?.artworkUrl, !a.isEmpty { rows[rid]?.artworkUrl = a }
         }

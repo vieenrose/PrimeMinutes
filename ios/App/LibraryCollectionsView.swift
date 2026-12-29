@@ -85,6 +85,7 @@ struct CollectionRowView: View {
     let open: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     private var isZeroEpisodeChannel: Bool { row.kind == .channel && row.sessionIds.isEmpty }
+    private var showBrowseHint: Bool { isZeroEpisodeChannel && processing.count == 0 && processing.progress == nil }
     private var status: String {
         if let p = processing.progress { return L(row.kind == .channel ? "coll_processing_ep" : "coll_processing_mt", processing.count, Int(p * 100)) }
         if processing.count > 0 { return L("coll_queued", processing.count) }
@@ -108,7 +109,7 @@ struct CollectionRowView: View {
                                 .accessibilityIdentifier("collection-new")
                         }
                     }
-                    Text(status).font(Vox.fontMeta).foregroundStyle(isZeroEpisodeChannel ? Vox.accent : Vox.ink2).lineLimit(2)
+                    Text(status).font(Vox.fontMeta).foregroundStyle(showBrowseHint ? Vox.accent : Vox.ink2).lineLimit(2)
                     if let p = processing.progress { ProgressView(value: p).tint(Vox.accent).scaleEffect(x: 1, y: 0.6) }
                 }
                 Spacer(minLength: 0)

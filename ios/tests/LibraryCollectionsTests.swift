@@ -99,6 +99,18 @@ import Foundation
         check(subRows.filter { $0.kind == .channel && $0.key == "s-rekeyed" }.count, 0, "backed by feedUrl: never duplicated")
         check(subRows.filter { $0.kind == .channel && $0.key == "s-other-id" }.count, 0, "backed by title: never duplicated")
 
+        // Older episode carries channelTitle while newest episode lacks it: rows and unbackedSubscriptionCount must both deduplicate.
+        let srcNewestBlank = EpisodeSource(jobId: ids[8].uuidString, sourceUrl: "", seriesId: "s-partial", kind: "podcast", channelTitle: nil, artworkUrl: nil)
+        let srcOlderTitled = EpisodeSource(jobId: ids[9].uuidString, sourceUrl: "", seriesId: "s-partial", kind: "podcast", channelTitle: "Legacy Show", artworkUrl: nil)
+        let partialItems: [Collections.Item] = [
+            .init(id: ids[8], date: day(20), title: "newest ep", kind: .podcast, source: srcNewestBlank),
+            .init(id: ids[9], date: day(10), title: "older ep", kind: .podcast, source: srcOlderTitled),
+        ]
+        let subPartialTitle = SubscribedChannel(id: "s-partial-rekeyed", title: "legacy show", artworkUrl: nil, addedAt: day(21), feedUrl: "https://feeds.example.com/legacy-new")
+        let partialRows = Collections.rows(partialItems, doc: CollectionsDoc(), otherTitle: "Other", subscriptions: [subPartialTitle])
+        check(partialRows.count, 1, "older episode channelTitle deduplicates subscription in rows")
+        check(Collections.unbackedSubscriptionCount(items: partialItems, subscriptions: [subPartialTitle]), 0, "older episode channelTitle deduplicates subscription in unbackedSubscriptionCount")
+
         let allWithSubs = Collections.entries(items, doc: d2, source: .all, otherTitle: "Other", subscriptions: [subZero, subBackedById]).map { label($0.entry) }
         check(allWithSubs.first, "channel:podcast-zero", "newly subscribed 0-episode channel surfaces at top of All")
         check(allWithSubs.filter { $0 == "channel:s1" }.count, 1, "backed channel appears once in All")
