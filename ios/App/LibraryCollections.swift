@@ -37,6 +37,15 @@ struct CollectionsDoc: Codable, Equatable {
 
 enum CollectionKind: String, Codable { case channel, user }
 
+/// A subscribed podcast channel, reduced to what library grouping needs (keeps this file independent of Subscriptions.swift).
+struct SubscribedChannel: Equatable {
+    var id: String
+    var title: String
+    var artworkUrl: String? = nil
+    var addedAt: Date
+    var feedUrl: String? = nil
+}
+
 /// A collection row of the library: its kind, key (series id / collection id), name, artwork and members newest first.
 struct CollectionRow: Equatable, Identifiable {
     var kind: CollectionKind
@@ -200,12 +209,63 @@ enum Collections {
         return out
     }
 
-    /// Every collection row (channels from the episodes, user collections from the doc, empty ones included),
-    /// newest latest-item first. `items` in any order.
-    static func rows(_ items: [Item], doc: CollectionsDoc, otherTitle: String) -> [CollectionRow] {
+    private static func normKey(_ s: String?) -> String? {
+        guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !t.isEmpty else { return nil }
+        return t
+    }
+
+    /// True when `sub` already corresponds to a channel built from downloaded/queued podcast episodes
+    /// (matched by series id, normalized feed URL, or normalized channel title).
+    private static func isBacked(_ sub: SubscribedChannel, channelKeys: Set<String>, feedUrls: Set<String>, titles: Set<String>) -> Bool {
+        if channelKeys.contains(sub.id) { return true }
+        if let f = normKey(sub.feedUrl), feedUrls.contains(f) { return true }
+        if let t = normKey(sub.title), titles.contains(t) { return true }
+        return false
+    }
+
+    /// Number of subscribed channels that have no downloaded (or waiting) episodes yet.
+    static func unbackedSubscriptionCount(items: [Item], waitingSources: [EpisodeSource] = [], subscriptions: [SubscribedChannel]) -> Int {
+        guard !subscriptions.isEmpty else { return 0 }
+        var keys = Set<String>(), feeds = Set<String>(), titles = Set<String>()
+        for it in items where it.kind == .podcast {
+            let k = LibrarySources.groupKey(it.source)
+            if k != LibrarySources.otherKey { keys.insert(k) }
+            if let f = normKey(it.source?.feedUrl) { feeds.insert(f) }
+            if let t = normKey(it.source?.channelTitle) { titles.insert(t) }
+        }
+        for src in waitingSources {
+            let k = LibrarySources.groupKey(src)
+            if k != LibrarySources.otherKey { keys.insert(k) }
+            if let f = normKey(src.feedUrl) { feeds.insert(f) }
+            if let t = normKey(src.channelTitle) { titles.insert(t) }
+        }
+        var seenSubIds = Set<String>()
+        return subscriptions.filter { sub in
+            guard seenSubIds.insert(sub.id).inserted else { return false }
+            return !isBacked(sub, channelKeys: keys, feedUrls: feeds, titles: titles)
+        }.count
+    }
+
+    /// The source chips on offer with their counts: All, then each source present (none when only one source type
+    /// exists and the filter is All). Active subscriptions enable Podcasts even with 0 downloaded episodes.
+    static func sourceOptions(items: [Item], waitingKinds: [SourceKind] = [], waitingSources: [EpisodeSource] = [], subscriptions: [SubscribedChannel] = [], current: SourceFilter = .all) -> [(SourceFilter, Int)] {
+        let ks = items.map(\.kind) + waitingKinds
+        let unbacked = unbackedSubscriptionCount(items: items, waitingSources: waitingSources, subscriptions: subscriptions)
+        let present: [(SourceFilter, Int)] = SourceFilter.allCases.dropFirst().compactMap { f in
+            let n = ks.filter { f.matches($0) }.count + (f == .podcasts ? unbacked : 0)
+            return n > 0 ? (f, n) : nil
+        }
+        let total = ks.count + unbacked
+        return present.count < 2 && current == .all ? [] : [(.all, total)] + present
+    }
+
+    /// Every collection row (channels from the episodes, subscribed 0-episode channels, and user collections from the doc,
+    /// empty ones included), newest latest-item first. `items` in any order.
+    static func rows(_ items: [Item], doc: CollectionsDoc, otherTitle: String, subscriptions: [SubscribedChannel] = []) -> [CollectionRow] {
         let sorted = items.sorted { $0.date > $1.date }
         let mem = membership(sorted, doc: doc)
         var rows: [String: CollectionRow] = [:]
+        var channelKeys = Set<String>(), channelFeeds = Set<String>(), channelTitles = Set<String>()
         for it in sorted {
             guard let rid = mem[it.id] else { continue }
             if rows[rid] == nil {
@@ -213,12 +273,30 @@ enum Collections {
                     let k = LibrarySources.groupKey(it.source)
                     let t = k == LibrarySources.otherKey ? otherTitle : (it.source?.channelTitle).flatMap { $0.isEmpty ? nil : $0 } ?? otherTitle
                     rows[rid] = CollectionRow(kind: .channel, key: k, name: t, artworkUrl: k == LibrarySources.otherKey ? nil : it.source?.artworkUrl, sessionIds: [], latest: it.date, latestTitle: it.title)
+                    if k != LibrarySources.otherKey { channelKeys.insert(k) }
                 } else if let c = doc.collections.first(where: { "user:" + $0.id == rid }) {
                     rows[rid] = CollectionRow(kind: .user, key: c.id, name: c.name, artworkUrl: nil, sessionIds: [], latest: it.date, latestTitle: it.title)
                 }
             }
+            if it.kind == .podcast {
+                if let nf = normKey(it.source?.feedUrl) { channelFeeds.insert(nf) }
+                if LibrarySources.groupKey(it.source) != LibrarySources.otherKey, let nt = normKey(it.source?.channelTitle) { channelTitles.insert(nt) }
+            }
             rows[rid]?.sessionIds.append(it.id)
             if rows[rid]?.artworkUrl == nil, it.kind == .podcast, LibrarySources.groupKey(it.source) != LibrarySources.otherKey, let a = it.source?.artworkUrl, !a.isEmpty { rows[rid]?.artworkUrl = a }
+        }
+        for sub in subscriptions {
+            let rid = "channel:" + sub.id
+            if isBacked(sub, channelKeys: channelKeys, feedUrls: channelFeeds, titles: channelTitles) {
+                if rows[rid]?.artworkUrl == nil, let a = sub.artworkUrl, !a.isEmpty { rows[rid]?.artworkUrl = a }
+                continue
+            }
+            guard rows[rid] == nil else { continue }
+            let art = sub.artworkUrl.flatMap { $0.isEmpty ? nil : $0 }
+            rows[rid] = CollectionRow(kind: .channel, key: sub.id, name: sub.title, artworkUrl: art, sessionIds: [], latest: sub.addedAt, latestTitle: "", newCount: 0)
+            channelKeys.insert(sub.id)
+            if let nf = normKey(sub.feedUrl) { channelFeeds.insert(nf) }
+            if let nt = normKey(sub.title) { channelTitles.insert(nt) }
         }
         for c in doc.collections where rows["user:" + c.id] == nil {
             rows["user:" + c.id] = CollectionRow(kind: .user, key: c.id, name: c.name, artworkUrl: nil, sessionIds: [], latest: Date(timeIntervalSince1970: c.created), latestTitle: "")
@@ -230,9 +308,9 @@ enum Collections {
     /// The library under a source filter, no query: meetings outside collections and collection rows, mixed and
     /// sorted by latest item date (All); channels only (Podcasts); meetings + user collections (Meetings);
     /// received meetings as rows (Received).
-    static func entries(_ items: [Item], doc: CollectionsDoc, source: SourceFilter, otherTitle: String) -> [(date: Date, entry: LibraryEntry)] {
+    static func entries(_ items: [Item], doc: CollectionsDoc, source: SourceFilter, otherTitle: String, subscriptions: [SubscribedChannel] = []) -> [(date: Date, entry: LibraryEntry)] {
         let mem = membership(items, doc: doc)
-        let all = rows(items, doc: doc, otherTitle: otherTitle)
+        let all = rows(items, doc: doc, otherTitle: otherTitle, subscriptions: subscriptions)
         var out: [(date: Date, entry: LibraryEntry)] = []
         for r in all {
             switch source {

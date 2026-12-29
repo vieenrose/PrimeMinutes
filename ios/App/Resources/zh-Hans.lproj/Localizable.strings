@@ -937,3 +937,8 @@
 "replace_apply_one" = "替换 %d 处";
 "replace_apply_n" = "替换 %d 处";
 "replace_done" = "已替换 %d 处";
+"coll_channel_browse" = "0 集 · 浏览单集";
+"sub_subscribed_view" = "已订阅 · 查看";
+"sub_subscribed_banner" = "已订阅“%@”。不会自动下载单集，可在下方选择单集转写或查看节目。";
+"sub_subscribe_note" = "关注此节目，不会自动下载单集。";
+"library_empty_with_subs" = "尚无录音或已下载的单集——点击上方已订阅节目浏览单集，或按下方开始录音。";
