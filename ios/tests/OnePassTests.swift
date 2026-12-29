@@ -6,7 +6,7 @@ enum Stage { static func set(_ s: String) {} }
 enum StopFlag { nonisolated(unsafe) static var on = false }
 
 /// Tokens = unicode scalars; records every append and reset; replies with a canned part summary.
-final class FakeOnePass: OnePassLlm {
+class FakeOnePass: OnePassLlm {
     var seq: [Int] = [], appends: [[Int]] = [], resets = 0, generated: [(ban: Set<Int>, prompt: String, maxTokens: Int)] = []
     var stops: (Int) -> Bool = { _ in true }
     var lastStop = true
@@ -48,6 +48,32 @@ final class FakeOnePass: OnePassLlm {
 
 @main struct OnePassTests {
     static var fails = 0
+
+    /// `hold` comes before each slice, each token and each round: a reader held in the middle of a line does at most the
+    /// piece of work under way.
+    static func held() {
+        let c = ModelCard.load("prime6-v2-rc2"), llm = FakeOnePass(), step = c.onePass!.feedSliceTokens
+        var tokens = 0
+        let lane = OnePassLane(llm: llm, card: c, events: { if case .turnToken = $0 { tokens += 1 } })
+        try! lane.start()
+        var seen: [Int] = []; lane.hold = { seen.append(llm.appends.count) }
+        let before = llm.appends.count
+        try! lane.offer(Line(startS: 0, speaker: "S1", text: String(repeating: "字", count: step * 3)))
+        try! lane.offer(Line(startS: 9, speaker: "S2", text: "好"))   // the long turn is over: prefilled
+        let slices = llm.appends.count - before
+        check(slices >= 3 && seen == Array(before..<(before + slices)), "asked before each slice: \(seen), \(slices) slices")
+        check(llm.appends.dropFirst(before).allSatisfy { $0.count <= step }, "no slice is longer than \(step)")
+        // The end of a part: its tail, then the reply.
+        seen = []; let fed = llm.appends.count
+        _ = try! lane.finish()
+        check(tokens > 0 && seen.count >= llm.appends.count - fed + tokens, "asked at each token of the reply: \(seen.count), \(tokens) tokens")
+        // A cancelled session, let go: the line ends there.
+        final class Cancelled: FakeOnePass { var off = false; override func append(_ t: [Int]) -> Int { off ? -1 : super.append(t) } }
+        let l2 = Cancelled(), lane2 = OnePassLane(llm: l2, card: c); try! lane2.start()
+        lane2.hold = { l2.off = true }; let n = l2.appends.count
+        try! lane2.offer(Line(startS: 0, speaker: "S1", text: String(repeating: "字", count: step * 3)))
+        check((try? lane2.offer(Line(startS: 9, speaker: "S2", text: "好"))) == nil && l2.appends.count == n, "cancelled while held: nothing more is prefilled")
+    }
 
     /// The model's private notes stay out of the summary (vectors shared with Android).
     static func selfNotes() {
@@ -97,6 +123,7 @@ final class FakeOnePass: OnePassLlm {
     }
     static func check(_ c: Bool, _ what: String) { if !c { fails += 1; print("FAIL \(what)") } }
     static func main() {
+        held()
         let prime = ModelCard.load("prime6-3.5gb-v6"), rc2 = ModelCard.load("prime6-v2-rc2")
         // Card parsing: Prime6-3.5GB / 2GB & Prime6 v2 one_pass cards (retired Gemma-4 cards removed)
         check(prime.mode == .onePass && prime.onePass != nil, "prime6 is one_pass")

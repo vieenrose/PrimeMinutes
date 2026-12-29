@@ -12,8 +12,19 @@ enum StopFlag { nonisolated(unsafe) static var on = false }
 final class SlowLineReader: LineReader {
     let delay: TimeInterval
     var journal: [Note] = []
+    private(set) var offered = 0
     init(delay: TimeInterval) { self.delay = delay }
-    func offer(_ line: Line) throws { if delay > 0 { Thread.sleep(forTimeInterval: delay) } }
+    func offer(_ line: Line) throws { offered += 1; if delay > 0 { Thread.sleep(forTimeInterval: delay) } }
+}
+
+/// Writes a reply of `tokens` tokens on each line, as a part that closes during a long recording does.
+final class WritingReader: LineReader {
+    let aside: ReaderAside, m = NSLock()
+    var journal: [Note] = []
+    private var n = 0
+    var written: Int { m.lock(); defer { m.unlock() }; return n }
+    init(_ a: ReaderAside) { aside = a }
+    func offer(_ line: Line) throws { for _ in 0..<50 { aside.wait(); m.lock(); n += 1; m.unlock(); Thread.sleep(forTimeInterval: 0.004) } }
 }
 
 /// ReaderWorker: a worker that starts paused reads nothing until resume() and then reads everything (the closure
@@ -72,6 +83,40 @@ final class SlowLineReader: LineReader {
             w.drain { _, _ in }
             check(Date().timeIntervalSince(t0) < 0.5, "empty drain returns at once")
             w.stop()
+        }
+        // A recording in the background: its reader waits between lines and in the middle of a reply, loses nothing, and goes
+        // on in front (`set(false)`), once the recording is over (`drain`), or ends with its run (`stop`).
+        for end in ["front", "drain", "end", "stop"] {
+            let a = ReaderAside(), r = WritingReader(a); made += 1
+            let w = ReaderWorker(r, aside: a); feed(w, 2)
+            check(until(5) { r.written >= 5 }, "the reply started")
+            a.set(true); Thread.sleep(forTimeInterval: 0.1)
+            let at = r.written; Thread.sleep(forTimeInterval: 0.4)
+            check(at < 50 && r.written == at, "\(end): held in the middle of a reply (\(at), then \(r.written))")
+            switch end {
+            case "front": a.set(false); check(until(30) { w.progress.done == 2 } && r.written == 100, "in front: everything is read (\(r.written))")
+            case "drain": w.drain { _, _ in }; check(w.progress.done == 2 && r.written == 100, "the recording is over: everything is read (\(r.written))")
+            case "end": a.end(); check(until(30) { w.progress.done == 2 } && r.written == 100, "aside.end(): releases a worker held mid-reply (\(r.written))")
+            default: break   // the thread's end is checked below
+            }
+            w.stop()
+        }
+        do {
+            let a = ReaderAside(); a.set(true); made += 1
+            let r = SlowLineReader(delay: 0), w = ReaderWorker(r, aside: a); feed(w, 3); Thread.sleep(forTimeInterval: 0.3)
+            check(w.progress.done == 0, "held before the first line (done=\(w.progress.done))")
+            w.stop(); let ended = until(5) { StatusLog.all.filter { $0.contains("reader worker ended") }.count >= made - 1 }
+            Thread.sleep(forTimeInterval: 0.2)
+            check(ended && r.offered == 0 && w.progress.done == 0, "stopped while held: the line it was about to read is not read (\(r.offered))")
+        }
+        // A stop cuts the line in progress short: that is not a reading error of the meeting.
+        do {
+            final class Cut: LineReader { var journal: [Note] = []; func offer(_ l: Line) throws { Thread.sleep(forTimeInterval: 0.3); throw ReaderError(description: "cancelled") } }
+            made += 2
+            let w = ReaderWorker(Cut()); feed(w, 1); Thread.sleep(forTimeInterval: 0.1); w.stop(); Thread.sleep(forTimeInterval: 0.5)
+            check(w.failure == nil, "a stop is not a failure")
+            let e = ReaderWorker(Cut()); feed(e, 1)
+            check(until(5) { e.failure != nil }, "an error without a stop is one"); e.stop()
         }
         // 6. stop() ends the thread, also of a paused worker
         do {

@@ -108,7 +108,7 @@ enum BackgroundWork {
                 let expired = await follow.value
                 let runner = Model.shared.runner
                 if runner.hold.showsDone(expired: expired) { task.progress.completedUnitCount = 1000 }
-                if let t = ContinuedText.ended(expired: expired, waiting: runner.pending > 0) { task.updateTitle(L("bg_task_title"), subtitle: subtitle(t)) }
+                if let t = ContinuedText.ended(stopped: expired || runner.hold.recording, waiting: runner.pending > 0) { task.updateTitle(L("bg_task_title"), subtitle: subtitle(t)) }
                 StatusLog.add("trace continued task done")
                 await finish(task, expired: expired)
             }

@@ -68,6 +68,7 @@ import AVFoundation
             guard let wav = try? WavWriter(JobQueue.url(job)) else { recording = false; return }
             marks = BookmarkSet(); bookmarkCount = 0; writer = wav
             recordingJob = job.id
+            runner.protectRecording()   // started from the background
             watchDisk()
             await runner.queue.add(job)       // on the list before the first sample: a kill mid-recording keeps the audio
             // Android: the reader takes notes while the meeting is recorded, so the summary is ready moments after Stop. One
@@ -83,8 +84,11 @@ import AVFoundation
                 do { try r.start { [buffer = self.buffer, meter = self.meter] c in var c = c; agc.process(&c); wav.append(c); buffer.add(c); meter.add(c) } }
                 catch { await MainActor.run { self.screen.status = L("mic_error", "\(error)"); self.recording = false; self.recordingJob = nil; UIApplication.shared.isIdleTimerDisabled = false }; return }
                 let t0 = Date()
-                let eng = audioOnly ? nil : ModelDownloads.nemoEngine()
-                if !audioOnly && eng == nil { await MainActor.run { self.screen.status = L("models_missing") } }   // the audio is still kept
+                // One transcription at a time in the background: the job that was just stopped still finishes its last step.
+                while !audioOnly, await MainActor.run(body: { self.recording && self.runner.recordingAway && self.runner.activeJob != nil }) { try? await Task.sleep(nanoseconds: 200_000_000) }
+                let stillOn = await MainActor.run(body: { self.recording })
+                let eng = (audioOnly || !stillOn) ? nil : ModelDownloads.nemoEngine()
+                if !audioOnly && stillOn && eng == nil { await MainActor.run { self.screen.status = L("models_missing") } }   // the audio is still kept
                 var frozen: [Utterance] = []; let conv = TextConv()
                 let watch = KeywordAlerts.watch(run: runId)   // name and keyword alerts (#53) on this record-only path too
                 while await MainActor.run(body: { self.recording }) {
@@ -153,7 +157,7 @@ import AVFoundation
     }
     /// After a Stop: the queue runs at once when its models are in (or agreed to), else the size prompt asks.
     private func processQueued(_ id: UUID) {
-        if chaining || !downloads.blocksProcessing { let next = chaining; Task { await runner.recordingEnded(id, next: next) }; return }
+        if chaining || !downloads.blocksProcessing { Task { await runner.recordingEnded(id) }; return }
         screen.status = L("waiting_models")
         Task {
             await runner.recordingSaved(id)   // no drain on this path: without this the saved recording is not listed
