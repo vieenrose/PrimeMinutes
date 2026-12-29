@@ -83,6 +83,7 @@
 
     <string name="dl_fetch_failed">無法下載這個項目</string>
     <string name="podcast_failed">Podcast 請求失敗</string>
+    <string name="podcast_empty_hint">用節目名稱搜尋，再挑一集來轉錄。</string>
     <string name="podcast_no_series">找不到 Podcast 節目。換個說法或用更短的詞試試。</string>
     <string name="podcast_no_episodes">此節目沒有可下載的單集。</string>
     <string name="settings_inference_failed">基準測試失敗，保留先前結果</string>
@@ -651,7 +652,10 @@
     <string name="sub_source">節目</string>
     <string name="sub_source_desc">訂閱的節目 · 檢查新集數</string>
     <string name="sub_subscribe">訂閱此節目</string>
+    <string name="sub_subscribe_hint">追蹤此節目，不會自動下載單集。</string>
     <string name="sub_subscribed">已訂閱</string>
+    <string name="sub_subscribed_view">已訂閱 · 查看</string>
+    <string name="sub_subscribed_notice">已訂閱「%1$s」· 不會自動下載單集，可在下方挑選或開啟頻道頁。</string>
     <string name="sub_check">檢查新集數</string>
     <string name="sub_check_all">全部檢查</string>
     <string name="sub_checking">檢查中…</string>
@@ -850,6 +854,8 @@
     <string name="coll_create">建立</string>
     <string name="coll_skip">略過</string>
     <string name="coll_channel_info">頻道資訊</string>
+    <string name="coll_browse_episodes">瀏覽集數 ›</string>
+    <string name="studio_shows_chip">節目（%d）</string>
     <string name="scope_filters">篩選</string>
     <string name="ask_scope_meeting">此場會議</string>
     <string name="ask_scope_channel">此頻道</string>

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -129,5 +130,56 @@ class LibraryCollectionsTest {
         assertEquals("u1", LC.load(ctx).members[e.id]); assertNull(LC.target)
         val e2 = SessionLibrary.promoteRecording(ctx, File(ctx.cacheDir, "cap2.wav").apply { writeBytes(ByteArray(44)) }, 1)!!
         assertNull("armed once", LC.load(ctx).members[e2.id])
+    }
+
+    @Test fun subscribedChannelWithZeroEpisodesAppearsAndDisappearsOnUnsubscribe() {
+        val sub = LC.SubscribedChannel(id = "podcast-abc", title = "TED Talks Daily", feedUrl = "https://feeds.ted.com/daily", artworkUrl = "https://img/ted.jpg", addedAtMs = 600L, episodeCount = 60)
+        val rows = LC.rows(listOf(meeting("m1", 500)), LC.Doc(), subscriptions = listOf(sub))
+        assertEquals(listOf("ch:podcast-abc", "m1"), rows.map { when (it) { is LC.Row.Item -> it.entry.id; is LC.Row.Coll -> it.collection.key } })
+        val ch = (rows[0] as LC.Row.Coll).collection
+        assertEquals(LC.Kind.CHANNEL, ch.kind)
+        assertEquals("TED Talks Daily", ch.name)
+        assertTrue(ch.items.isEmpty())
+        assertEquals("https://img/ted.jpg", ch.artwork?.artworkUrl)
+
+        // Podcasts filter shows the 0-episode subscribed channel only (no meetings).
+        val podRows = LC.rows(listOf(meeting("m1", 500)), LC.Doc(), podcastsOnly = true, subscriptions = listOf(sub))
+        assertEquals(listOf("ch:podcast-abc"), podRows.map { (it as LC.Row.Coll).collection.key })
+
+        // Unsubscribing removes the 0-episode channel cleanly.
+        val afterUnsub = LC.rows(listOf(meeting("m1", 500)), LC.Doc(), subscriptions = emptyList())
+        assertEquals(listOf("m1"), afterUnsub.map { (it as LC.Row.Item).entry.id })
+    }
+
+    @Test fun subscribedChannelDeduplicatesAgainstDownloadedEpisodesByIdFeedAndTitle() {
+        val subById = LC.SubscribedChannel(id = "A", title = "Show A", feedUrl = "https://example.com/a.xml", addedAtMs = 999L)
+        val subByFeed = LC.SubscribedChannel(id = "redirected-b", title = "Renamed B", feedUrl = "https://example.com/b.xml", addedAtMs = 998L)
+        val subByTitle = LC.SubscribedChannel(id = "new-c", title = "  legacy show  ", feedUrl = "https://example.com/c.xml", addedAtMs = 997L)
+        val subFresh = LC.SubscribedChannel(id = "fresh-d", title = "Fresh Show", feedUrl = "https://example.com/d.xml", addedAtMs = 996L)
+
+        val entries = listOf(
+            episode("e1", 200, "A"),
+            SessionLibrary.Entry("e2", File("/x/e2"), "ep 2", 300, 60, SessionLibrary.Status.DONE,
+                source = Provenance(Provenance.PODCAST, seriesId = "old-b", channelTitle = "Show B", feedUrl = "https://example.com/b.xml")),
+            SessionLibrary.Entry("e3", File("/x/e3"), "ep 3", 400, 60, SessionLibrary.Status.DONE,
+                source = Provenance(Provenance.PODCAST, seriesId = null, channelTitle = "Legacy Show")),
+        )
+        val colls = LC.build(entries, LC.Doc(), subscriptions = listOf(subById, subByFeed, subByTitle, subFresh))
+        // Exactly 4 channels: 3 episode-backed (no duplicates!) + 1 fresh 0-episode subscription.
+        assertEquals(4, colls.size)
+        assertEquals(setOf("ch:A", "ch:old-b", "ch:title:Legacy Show", "ch:fresh-d"), colls.map { it.key }.toSet())
+    }
+
+    @Test fun podcastsFilterVisibilityAndEmptyStateRespectSubscriptions() {
+        val sub = LC.SubscribedChannel(id = "podcast-1", title = "Show 1")
+        // 1 meeting + 0 podcast entries + 0 subs -> no source filter bar.
+        assertFalse(LC.showSourcesFilter(mapOf(Provenance.Category.MEETING to 1), emptyList()))
+        // 1 meeting + 0 podcast entries + 1 sub -> source filter bar IS shown.
+        assertTrue(LC.showSourcesFilter(mapOf(Provenance.Category.MEETING to 1), listOf(sub)))
+        // 0 entries + 1 sub -> only 1 source (Podcasts), so no source filter bar, AND not first-run empty!
+        assertFalse(LC.showSourcesFilter(emptyMap(), listOf(sub)))
+        assertFalse(LC.isFirstRunEmpty(emptyList(), listOf(sub), query = "", scoped = false))
+        // 0 entries + 0 subs -> first-run empty.
+        assertTrue(LC.isFirstRunEmpty(emptyList(), emptyList(), query = "", scoped = false))
     }
 }

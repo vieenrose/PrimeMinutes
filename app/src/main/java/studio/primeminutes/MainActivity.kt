@@ -708,6 +708,8 @@ private fun TranscribeScreen(
     // The library's collections, read once off the main thread; edits write the file and publish the new doc.
     val collDoc by studio.primeminutes.core.library.LibraryCollections.doc.collectAsState()
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { studio.primeminutes.core.library.LibraryCollections.load(context) } }
+    val subscriptions by studio.primeminutes.online.Subscriptions.all.collectAsState()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { studio.primeminutes.online.Subscriptions.load(context) } }
     // A speaker merge (from, into) waiting for its confirmation.
     var mergeAsk by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     // The People screen (the directory of named speakers), over whatever screen opened it.
@@ -2382,6 +2384,19 @@ private fun TranscribeScreen(
                 updateBanner = updateBannerSlot,
                 people = studioPeople,
                 onOpenChannel = { key -> subsOpenId = key; subsOpen = true },
+                subscriptions = remember(subscriptions) {
+                    subscriptions.map {
+                        studio.primeminutes.core.library.LibraryCollections.SubscribedChannel(
+                            id = it.id,
+                            title = it.title,
+                            feedUrl = it.feedUrl,
+                            artworkUrl = it.artworkUrl.ifBlank { null },
+                            addedAtMs = (it.addedAt.takeIf { t -> t > 0 } ?: it.lastChecked) * 1000L,
+                            episodeCount = it.episodes.size,
+                        )
+                    }
+                },
+                onOpenShows = { subsOpenId = null; subsOpen = true },
             )
         }
         Screen.Capture -> {

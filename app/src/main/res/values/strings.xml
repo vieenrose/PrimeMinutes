@@ -84,6 +84,7 @@
 
     <string name="dl_fetch_failed">Couldn\'t download this item</string>
     <string name="podcast_failed">Podcast request failed</string>
+    <string name="podcast_empty_hint">Search for a show by name, then pick an episode to transcribe.</string>
     <string name="podcast_no_series">No podcast series found. Try another spelling or a shorter term.</string>
     <string name="podcast_no_episodes">This series offers no episode audio.</string>
     <string name="settings_inference_failed">Benchmark failed — the previous result is kept</string>
@@ -664,7 +665,10 @@
     <string name="sub_source">Shows</string>
     <string name="sub_source_desc">Subscribed shows · check for new episodes</string>
     <string name="sub_subscribe">Subscribe to this show</string>
+    <string name="sub_subscribe_hint">Follows this show without auto-downloading episodes.</string>
     <string name="sub_subscribed">Subscribed</string>
+    <string name="sub_subscribed_view">Subscribed · View</string>
+    <string name="sub_subscribed_notice">Subscribed to “%1$s” · Episodes are not downloaded automatically — pick one below or open the channel.</string>
     <string name="sub_check">Check for new episodes</string>
     <string name="sub_check_all">Check all</string>
     <string name="sub_checking">Checking…</string>
@@ -867,6 +871,8 @@
     <string name="coll_create">Create</string>
     <string name="coll_skip">Skip</string>
     <string name="coll_channel_info">Channel info</string>
+    <string name="coll_browse_episodes">Browse episodes ›</string>
+    <string name="studio_shows_chip">Shows (%d)</string>
     <string name="scope_filters">Filters</string>
     <string name="ask_scope_meeting">This meeting</string>
     <string name="ask_scope_channel">This channel</string>
