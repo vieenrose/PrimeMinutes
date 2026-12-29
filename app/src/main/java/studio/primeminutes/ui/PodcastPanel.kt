@@ -15,8 +15,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.Icon
@@ -67,10 +71,14 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val resources = LocalResources.current
+    val haptics = LocalHapticFeedback.current
     var query by remember { mutableStateOf("") }
+    var searched by remember { mutableStateOf("") }
     var series by remember { mutableStateOf<List<PodcastSeries>>(emptyList()) }
     var episodes by remember { mutableStateOf<List<Episode>>(emptyList()) }
     var selected by remember { mutableStateOf<PodcastSeries?>(null) }
+    var subscribedId by remember { mutableStateOf<String?>(null) }
+    var justSubscribedTitle by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var statusRes by remember { mutableIntStateOf(R.string.dl_searching) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -87,10 +95,12 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
     ) {
         val search: () -> Unit = {
             if (query.isNotBlank() && !busy) scope.launch {
-                busy = true; error = null; selected = null; episodes = emptyList()
+                busy = true; error = null; selected = null; subscribedId = null; justSubscribedTitle = null; episodes = emptyList()
                 statusRes = R.string.dl_searching
-                series = runCatching { Podcast.searchSeries(query) }
-                    .getOrElse { error = it.userMessage(context) ?: resources.getString(R.string.podcast_failed); emptyList() }
+                val q = query.trim()
+                val res = runCatching { Podcast.searchSeries(q) }
+                series = res.getOrElse { error = it.userMessage(context) ?: resources.getString(R.string.podcast_failed); emptyList() }
+                if (res.isSuccess) searched = q
                 busy = false
             }
         }
@@ -124,16 +134,16 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
 
         val sel = selected
         if (sel == null) {
-            // Empty search results were just an empty column: say why, announced politely so a
-            // TalkBack user typing a query hears "no series" land (the library's no-match row).
-            if (!busy && series.isEmpty()) Text(
-                stringResource(R.string.podcast_no_series), color = pal.Slate400, style = MaterialTheme.typography.bodyMedium,
+            // Before any search, show a neutral prompt; only show "no series" after an actual empty search.
+            if (!busy && error == null && series.isEmpty()) Text(
+                stringResource(if (searched.isEmpty()) R.string.podcast_empty_hint else R.string.podcast_no_series),
+                color = pal.Slate400, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
             series.forEach { s ->
                 RowCard(onClick = {
                     scope.launch {
-                        busy = true; error = null; selected = s
+                        busy = true; error = null; selected = s; subscribedId = null; justSubscribedTitle = null
                         statusRes = R.string.dl_loading_episodes
                         episodes = runCatching { Podcast.fetchEpisodes(s.feedUrl) }
                             .getOrElse { error = it.userMessage(context) ?: resources.getString(R.string.podcast_failed); emptyList() }
@@ -148,26 +158,69 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
                 }
             }
         } else {
-            TextButton(onClick = { selected = null; episodes = emptyList() }) {
+            TextButton(onClick = { selected = null; subscribedId = null; justSubscribedTitle = null; episodes = emptyList() }) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp)); Text(shownGen(sel.title))
             }
-            // Subscribe (offline write once the feed is read; "Transcribe" below is unchanged).
-            val subId = studio.primeminutes.online.SubscriptionLogic.idOf(sel.feedUrl)
-            if (subs.any { it.id == subId }) {
-                TextButton(onClick = { onOpenShow(subId) }, modifier = Modifier.testTag("sub-subscribed")) {
-                    Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.sub_subscribed))
+            // Subscribe (offline write once the feed is read; stays on the sheet with clear confirmation and a direct link to the channel).
+            val sid = subscribedId ?: studio.primeminutes.online.SubscriptionLogic.idOf(sel.feedUrl)
+            if (subs.any { it.id == sid }) {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { onOpenShow(sid) },
+                    border = BorderStroke(1.dp, pal.Sky),
+                    modifier = Modifier.testTag("sub-subscribed"),
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = pal.Sky, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.sub_subscribed_view), color = pal.Sky)
+                    Spacer(Modifier.width(2.dp))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = pal.Sky, modifier = Modifier.size(18.dp))
+                }
+                justSubscribedTitle?.let { subTitle ->
+                    Surface(
+                        color = pal.ActiveTint,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth().testTag("sub-confirmed-banner")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = pal.Sky, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(Spacing.sm))
+                            Text(
+                                stringResource(R.string.sub_subscribed_notice, shownGen(subTitle)),
+                                color = pal.Slate200,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                 }
             } else {
-                androidx.compose.material3.OutlinedButton(enabled = !busy, modifier = Modifier.testTag("sub-subscribe"), onClick = {
-                    scope.launch {
-                        busy = true; statusRes = R.string.sub_checking
-                        studio.primeminutes.online.SubscriptionActions.subscribe(context, sel)
-                            .onFailure { e -> error = (e as? studio.primeminutes.online.SubscriptionActions.CheckFailed)?.error?.let { resources.getString(it.label()) } ?: resources.getString(R.string.podcast_failed) }
-                        busy = false
-                    }
-                }) { Text(stringResource(R.string.sub_subscribe)) }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    androidx.compose.material3.OutlinedButton(enabled = !busy, modifier = Modifier.testTag("sub-subscribe"), onClick = {
+                        val targetFeed = sel.feedUrl
+                        scope.launch {
+                            busy = true; error = null; statusRes = R.string.sub_checking
+                            studio.primeminutes.online.SubscriptionActions.subscribe(context, sel)
+                                .onSuccess { sub ->
+                                    if (selected?.feedUrl == targetFeed) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        subscribedId = sub.id
+                                        justSubscribedTitle = sub.title.ifBlank { sel.title }
+                                    }
+                                }
+                                .onFailure { e -> error = (e as? studio.primeminutes.online.SubscriptionActions.CheckFailed)?.error?.let { resources.getString(it.label()) } ?: resources.getString(R.string.podcast_failed) }
+                            busy = false
+                        }
+                    }) { Text(stringResource(R.string.sub_subscribe)) }
+                    Text(
+                        stringResource(R.string.sub_subscribe_hint),
+                        color = pal.Slate400,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
             // A feed with no enclosures: say so instead of leaving just the Transcribe button gone.
             if (!busy && episodes.isEmpty()) Text(
@@ -194,7 +247,7 @@ fun PodcastPanel(onStarted: () -> Unit, onOpenShow: (String) -> Unit = {}) {
                             error = null
                             // The item appears in the library at once and shows its own download.
                             ImportDownloads.submit(context, e.title, studio.primeminutes.core.library.SessionLibrary.PendingDownload.PODCAST, e.audioUrl,
-                                channel = studio.primeminutes.online.Podcast.channelOf(sel, e, subs.firstOrNull { it.id == subId }))
+                                channel = studio.primeminutes.online.Podcast.channelOf(sel, e, subs.firstOrNull { it.id == sid }))
                             onStarted()
                         })
                     }

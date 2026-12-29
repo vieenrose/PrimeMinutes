@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material.icons.filled.MicOff
@@ -275,6 +276,10 @@ fun StudioScreen(
     /** The library's collections (channels are derived, the user's are stored) and their edits. */
     collections: LibraryCollections.Doc = LibraryCollections.Doc(),
     onEditCollections: ((LibraryCollections.Doc) -> LibraryCollections.Doc) -> Unit = {},
+    /** Active podcast subscriptions (rendered as channels on Studio even with 0 downloaded episodes). */
+    subscriptions: List<LibraryCollections.SubscribedChannel> = emptyList(),
+    /** Opens the Shows / Subscriptions screen directly from Studio (outside +). */
+    onOpenShows: () -> Unit = {},
 ) {
     // Times and dates follow the interface language (it can differ from the device's).
     val uiLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
@@ -467,28 +472,39 @@ fun StudioScreen(
     // The library's rows: items outside any collection mixed with the collection rows by their latest item
     // (the Podcasts filter: channel rows only). Grouped ONCE by day (LinkedHashMap keeps the order) instead of
     // allocating a Calendar per row on every recomposition inside the LazyColumn lambda.
-    val rows = remember(entries, collections, statusFilter, sourceFilter, personIds, openKey) {
+    val rows = remember(entries, collections, statusFilter, sourceFilter, personIds, openKey, subscriptions) {
         if (openKey != null) emptyList()
-        else LibraryCollections.rows(entries, collections, podcastsOnly = sourceFilter == SourceFilter.PODCASTS, keep = ::wanted)
+        else LibraryCollections.rows(
+            entries, collections,
+            podcastsOnly = sourceFilter == SourceFilter.PODCASTS,
+            keep = ::wanted,
+            subscriptions = subscriptions,
+            includeEmptySubscribed = LibraryCollections.includeEmptySubscribed(
+                sourceFilter.category(),
+                statusFilter == StatusFilter.ALL && personFilter == null,
+            ),
+        )
     }
     // Collections sit in their own strip above the day groups, which hold meetings only.
     val collRows = remember(rows) { rows.filterIsInstance<LibraryCollections.Row.Coll>() }
     val groups = remember(rows) { rows.filterIsInstance<LibraryCollections.Row.Item>().groupBy { dayStart(it.date) } }
     val visibleItems = if (searching || openKey != null) shown else rows.mapNotNull { (it as? LibraryCollections.Row.Item)?.entry }
-    val openColl = remember(openKey, entries, collections) {
-        openKey?.let { k -> LibraryCollections.build(entries, collections).firstOrNull { it.key == k } }
+    val openColl = remember(openKey, entries, collections, subscriptions) {
+        openKey?.let { k -> LibraryCollections.build(entries, collections, subscriptions).firstOrNull { it.key == k } }
     }
     // A suggestion card (≥ 3 meetings with the same title once numbers and dates are removed), on the plain library only.
     val suggestion = remember(entries, collections) { LibraryCollections.suggestion(entries, collections) }
     fun askLevels() = LibraryCollections.askLevels(entries, collections, openKey, sourceFilter.category())
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     fun ask(q: String) { onAsk?.invoke(q, askLevels()) }
-    // Source counts over the whole library; a source chip shows only when there are two sources or more.
+    // Source counts over the whole library; a source chip shows when there are two sources or more
+    // (counting active podcast subscriptions even when 0 episodes have been downloaded yet).
     val sourceCounts = remember(entries) { entries.groupingBy { it.category }.eachCount() }
-    val showSources = sourceCounts.size >= 2
-    LaunchedEffect(sourceCounts) {
+    val showSources = remember(sourceCounts, subscriptions) { LibraryCollections.showSourcesFilter(sourceCounts, subscriptions) }
+    LaunchedEffect(sourceCounts, subscriptions) {
         val c = sourceFilter.category()
-        if (c != null && (sourceCounts[c] ?: 0) == 0) sourceFilter = SourceFilter.ALL
+        val hasPodSubs = c == Provenance.Category.PODCAST && subscriptions.isNotEmpty()
+        if (c != null && (sourceCounts[c] ?: 0) == 0 && !hasPodSubs) sourceFilter = SourceFilter.ALL
     }
     val inSourceEntries = remember(entries, sourceFilter) { entries.filter(::inSource) }
     // Day anchors: remember keyed on an hourly bucket so StudioScreen's per-progress-tick
@@ -593,6 +609,11 @@ fun StudioScreen(
                                 leadingIcon = { Icon(Icons.Filled.CheckCircle, null, Modifier.size(18.dp)) },
                                 text = { Text(stringResource(R.string.menu_select)) },
                                 onClick = { libMenu = false; selectionMode = true },
+                            )
+                            androidx.compose.material3.DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Filled.Subscriptions, null, Modifier.size(18.dp)) },
+                                text = { Text(stringResource(R.string.sub_source)) },
+                                onClick = { libMenu = false; onOpenShows() },
                             )
                             androidx.compose.material3.DropdownMenuItem(
                                 leadingIcon = { Icon(Icons.Filled.Tune, null, Modifier.size(18.dp)) },
@@ -719,7 +740,8 @@ fun StudioScreen(
                         for ((f, res) in listOf(SourceFilter.MEETINGS to R.string.filter_meetings, SourceFilter.PODCASTS to R.string.filter_podcasts,
                                 SourceFilter.RECEIVED to R.string.filter_received)) {
                             val n = sourceCounts[f.category()!!] ?: 0
-                            if (n > 0) FilterChip(stringResource(res, n), sourceFilter == f) { sourceFilter = if (sourceFilter == f) SourceFilter.ALL else f }
+                            val chipCount = if (f == SourceFilter.PODCASTS && n == 0) subscriptions.size else n
+                            if (chipCount > 0) FilterChip(stringResource(res, chipCount), sourceFilter == f) { sourceFilter = if (sourceFilter == f) SourceFilter.ALL else f }
                         }
                     }
                     if (showSources && (showNew || showDone)) Box(Modifier.width(1.dp).height(24.dp).background(pal.Hairline))
@@ -748,12 +770,12 @@ fun StudioScreen(
 
         }
 
-        if (shown.isEmpty() && !isRecording) {
+        if (LibraryCollections.showEmptyState(shown.isEmpty(), searching, collRows.isEmpty(), isRecording)) {
             Column(
                 Modifier.weight(1f).fillMaxWidth().padding(32.dp),
                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val firstRun = query.isBlank() && !scoped
+                val firstRun = LibraryCollections.isFirstRunEmpty(entries, subscriptions, query, scoped)
                 if (firstRun) {
                     // First run: a clear invitation, not a faint glyph in a void. Record is the big
                     // button below; importing a file is the other way in, so it gets a button here.
@@ -887,6 +909,28 @@ fun StudioScreen(
                                 onSkip = { onEditCollections { LibraryCollections.dismiss(it, sg.key) } })
                         }
                     }
+                    if (subscriptions.isNotEmpty() && (sourceFilter == SourceFilter.ALL || sourceFilter == SourceFilter.PODCASTS)) item(key = "shows-link", contentType = "shows-link") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = Spacing.sm),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clip(CircleShape)
+                                    .clickable(role = Role.Button, onClick = onOpenShows)
+                                    .heightIn(min = 36.dp).padding(horizontal = Spacing.sm, vertical = 4.dp)
+                                    .testTag("studio-shows-link"),
+                            ) {
+                                Icon(Icons.Filled.Subscriptions, contentDescription = null, tint = pal.Sky, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(Spacing.xs))
+                                Text(
+                                    stringResource(R.string.studio_shows_chip, subscriptions.size),
+                                    color = pal.Sky, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                                )
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = pal.Sky, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
                     if (collRows.isNotEmpty()) item(key = "collections", contentType = "collections") {
                         androidx.compose.foundation.lazy.LazyRow(
                             Modifier.fillMaxWidth().padding(top = Spacing.sm),
@@ -904,8 +948,37 @@ fun StudioScreen(
                                 }
                                 CollectionCard(c, newCount = c.newCount(collections), processing = live.size, fraction = frac,
                                     dateFmt = formats.date,
-                                    onClick = { if (!selectionMode) openCollection(c.key) },
+                                    onClick = {
+                                        if (!selectionMode) {
+                                            if (c.kind == LibraryCollections.Kind.CHANNEL && c.items.isEmpty()) {
+                                                onOpenChannel(c.key.removePrefix("ch:"))
+                                            } else {
+                                                openCollection(c.key)
+                                            }
+                                        }
+                                    },
                                     onLongClick = { if (!selectionMode && c.kind == LibraryCollections.Kind.USER) collActionsFor = c.key })
+                            }
+                        }
+                    }
+                    if (entries.isEmpty() && !scoped && !isRecording) item(key = "empty-with-subs", contentType = "empty-with-subs") {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = Spacing.xxl),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                stringResource(R.string.library_empty),
+                                color = pal.Slate400, style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(Spacing.lg))
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = onImport,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, pal.Slate600),
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = pal.Sky, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(Spacing.sm))
+                                Text(stringResource(R.string.studio_empty_import), color = pal.Sky)
                             }
                         }
                     }
@@ -1117,7 +1190,8 @@ fun StudioScreen(
                 for ((f, res) in listOf(SourceFilter.MEETINGS to R.string.filter_meetings, SourceFilter.PODCASTS to R.string.filter_podcasts,
                         SourceFilter.RECEIVED to R.string.filter_received)) {
                     val n = sourceCounts[f.category()!!] ?: 0
-                    if (n > 0) FilterChip(stringResource(res, n), sourceFilter == f) { sourceFilter = if (sourceFilter == f) SourceFilter.ALL else f }
+                    val chipCount = if (f == SourceFilter.PODCASTS && n == 0) subscriptions.size else n
+                    if (chipCount > 0) FilterChip(stringResource(res, chipCount), sourceFilter == f) { sourceFilter = if (sourceFilter == f) SourceFilter.ALL else f }
                 }
             }
             if (newCount > 0 || doneCount > 0) chipRow {
@@ -1689,12 +1763,14 @@ private fun CollectionCard(c: LibraryCollections.Collection, newCount: Int, proc
     val pct = (fraction * 100).toInt()
     val procLine = if (processing > 0) stringResource(if (channel) R.string.coll_processing_episodes else R.string.coll_processing_meetings, processing, pct) else null
     val kindLabel = stringResource(if (channel) R.string.coll_channel else R.string.coll_user)
+    val emptySubscribedChannel = channel && c.items.isEmpty() && c.subscribedChannel != null
+    val browseLine = if (emptySubscribedChannel) stringResource(R.string.coll_browse_episodes) else null
     val badge = if (newCount > 0) stringResource(R.string.coll_new_badge, newCount) else null
     Column(
         Modifier.width(240.dp).clip(RoundedCornerShape(12.dp)).background(pal.Slate800)
             .border(1.dp, pal.Hairline, RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(name, kindLabel, count, badge, procLine, latestLine).joinToString(", ") }
+            .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(name, kindLabel, count, badge, procLine, latestLine, browseLine).joinToString(", ") }
             .padding(Spacing.md).testTag("collection-row"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1706,8 +1782,15 @@ private fun CollectionCard(c: LibraryCollections.Collection, newCount: Int, proc
             }
         }
         Spacer(Modifier.height(Spacing.sm))
-        Text(procLine ?: latestLine ?: kindLabel, color = if (procLine != null) pal.SuccessText else pal.Slate400,
-            style = TypeRole.meta(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            procLine ?: latestLine ?: browseLine ?: kindLabel,
+            color = when {
+                procLine != null -> pal.SuccessText
+                browseLine != null -> pal.Sky
+                else -> pal.Slate400
+            },
+            style = TypeRole.meta(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
         if (badge != null) {
             Spacer(Modifier.height(Spacing.xs))
             StatusPill(badge, pal.Sky)

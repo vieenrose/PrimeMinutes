@@ -708,6 +708,8 @@ private fun TranscribeScreen(
     // The library's collections, read once off the main thread; edits write the file and publish the new doc.
     val collDoc by studio.primeminutes.core.library.LibraryCollections.doc.collectAsState()
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { studio.primeminutes.core.library.LibraryCollections.load(context) } }
+    val subscriptions by studio.primeminutes.online.Subscriptions.all.collectAsState()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { studio.primeminutes.online.Subscriptions.load(context) } }
     // A speaker merge (from, into) waiting for its confirmation.
     var mergeAsk by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     // The People screen (the directory of named speakers), over whatever screen opened it.
@@ -716,6 +718,12 @@ private fun TranscribeScreen(
     var peopleFromSettings by remember { mutableStateOf(false) }
     var subsOpen by remember { mutableStateOf(false) }
     var subsOpenId by remember { mutableStateOf<String?>(null) }
+    // Podcast search / Shows: a one-time notice first (personal use; the right to download is the user's to have).
+    var onlineAsk by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun gateOnline(go: () -> Unit) {
+        if (context.getSharedPreferences("primeminutes", android.content.Context.MODE_PRIVATE).getBoolean(MainActivity.ONLINE_NOTICE_KEY, false)) go()
+        else onlineAsk = go
+    }
     var peopleOpenId by remember { mutableStateOf<String?>(null) }
     // Names given before the directory existed become its people (once, in the background).
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { studio.primeminutes.core.people.PeopleStore.migrateIfNeeded(context) } } }
@@ -2382,6 +2390,19 @@ private fun TranscribeScreen(
                 updateBanner = updateBannerSlot,
                 people = studioPeople,
                 onOpenChannel = { key -> subsOpenId = key; subsOpen = true },
+                subscriptions = remember(subscriptions) {
+                    subscriptions.map {
+                        studio.primeminutes.core.library.LibraryCollections.SubscribedChannel(
+                            id = it.id,
+                            title = it.title,
+                            feedUrl = it.feedUrl,
+                            artworkUrl = it.artworkUrl.ifBlank { null },
+                            addedAtMs = (it.addedAt.takeIf { t -> t > 0 } ?: it.lastChecked) * 1000L,
+                            episodeCount = it.episodes.size,
+                        )
+                    }
+                },
+                onOpenShows = { gateOnline { subsOpenId = null; subsOpen = true } },
             )
         }
         Screen.Capture -> {
@@ -3044,12 +3065,6 @@ private fun TranscribeScreen(
         if (s.utterances.isEmpty() || askScope == null) return@LaunchedEffect
         studio.primeminutes.core.ask.AskEngine.devRepeat = devExtras.getInt("vox_ask_repeat")
         delay(3_000); devAskMeetingAsked = true; askMeeting = devExtras.getString("vox_ask_meeting")!!.trim()
-    }
-    // Podcast search / Shows: a one-time notice first (personal use; the right to download is the user's to have).
-    var onlineAsk by remember { mutableStateOf<(() -> Unit)?>(null) }
-    fun gateOnline(go: () -> Unit) {
-        if (context.getSharedPreferences("primeminutes", android.content.Context.MODE_PRIVATE).getBoolean(MainActivity.ONLINE_NOTICE_KEY, false)) go()
-        else onlineAsk = go
     }
     if (s.showAddSourceSheet) {
         AddSourceSheet(

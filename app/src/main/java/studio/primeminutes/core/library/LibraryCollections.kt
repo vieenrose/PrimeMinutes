@@ -38,11 +38,33 @@ object LibraryCollections {
 
     enum class Kind { CHANNEL, USER }
 
+    /** A subscribed podcast channel (may have 0 downloaded episodes in [SessionLibrary]). */
+    data class SubscribedChannel(
+        val id: String,
+        val title: String,
+        val feedUrl: String = "",
+        val artworkUrl: String? = null,
+        val addedAtMs: Long = 0L,
+        val episodeCount: Int = 0,
+    )
+
     /** A collection as the library shows it: its key ("ch:<groupKey>" / "uc:<id>"), its items newest first. */
-    data class Collection(val kind: Kind, val key: String, val name: String?, val items: List<SessionLibrary.Entry>) {
-        val latest: Long get() = items.maxOfOrNull { it.createdAt } ?: 0
+    data class Collection(
+        val kind: Kind,
+        val key: String,
+        val name: String?,
+        val items: List<SessionLibrary.Entry>,
+        val subscribedChannel: SubscribedChannel? = null,
+    ) {
+        val latest: Long get() = items.maxOfOrNull { it.createdAt } ?: subscribedChannel?.addedAtMs ?: 0
         val latestItem: SessionLibrary.Entry? get() = items.maxByOrNull { it.createdAt }
         val artwork: Provenance? get() = items.firstNotNullOfOrNull { it.source?.takeIf { s -> s.artworkUrl != null } }
+            ?: subscribedChannel?.let {
+                Provenance(
+                    Provenance.PODCAST, seriesId = it.id, channelTitle = it.title.ifBlank { null },
+                    artworkUrl = it.artworkUrl?.ifBlank { null }, feedUrl = it.feedUrl.ifBlank { null },
+                )
+            }
         val totalSec: Int get() = items.sumOf { it.durationSec }
         /** Finished items added after the page was last opened (an unfinished episode is not "new" yet). */
         fun newCount(doc: Doc): Int = if (kind != Kind.CHANNEL) 0 else {
@@ -64,14 +86,43 @@ object LibraryCollections {
     fun keyOf(e: SessionLibrary.Entry, doc: Doc): String? =
         channelKey(e) ?: doc.members[e.id]?.takeIf { id -> doc.collections.any { it.id == id } }?.let { "uc:$it" }
 
-    /** Every collection with at least one item (the empty user collections too, so a new one shows), newest first. */
-    fun build(entries: List<SessionLibrary.Entry>, doc: Doc): List<Collection> {
+    /**
+     * Every collection with at least one item, plus empty user collections and subscribed channels with
+     * 0 downloaded episodes (deduplicated against episode-backed channels by id, feed URL, or title fallback),
+     * newest first.
+     */
+    fun build(
+        entries: List<SessionLibrary.Entry>,
+        doc: Doc,
+        subscriptions: List<SubscribedChannel> = emptyList(),
+    ): List<Collection> {
         val by = entries.groupBy { keyOf(it, doc) }
         val channels = by.filterKeys { it != null && it.startsWith("ch:") }.map { (k, v) ->
             Collection(Kind.CHANNEL, k!!, v.firstNotNullOfOrNull { it.source?.channelTitle }, sortItems(Kind.CHANNEL, v))
         }
+        val existingKeys = channels.mapTo(HashSet()) { it.key }
+        val existingFeeds = channels.flatMap { c ->
+            c.items.mapNotNull { it.source?.feedUrl?.trim()?.takeIf { u -> u.isNotEmpty() } }
+        }.toHashSet()
+        // Legacy episodes without seriesId fall back to groupKey = "title:<channelTitle>": match by normalized title.
+        val existingTitleOnly = channels
+            .filter { c -> c.items.all { it.source?.seriesId == null } }
+            .mapNotNull { it.name?.trim()?.lowercase()?.takeIf { t -> t.isNotEmpty() } }
+            .toHashSet()
+        val seenSubIds = HashSet<String>()
+        val emptySubscribed = subscriptions.mapNotNull { sub ->
+            if (sub.id.isBlank() || !seenSubIds.add(sub.id)) return@mapNotNull null
+            val key = "ch:${sub.id}"
+            val feed = sub.feedUrl.trim()
+            val normTitle = sub.title.trim().lowercase()
+            val represented = key in existingKeys ||
+                (feed.isNotEmpty() && feed in existingFeeds) ||
+                (normTitle.isNotEmpty() && normTitle in existingTitleOnly)
+            if (represented) null
+            else Collection(Kind.CHANNEL, key, sub.title.ifBlank { null }, emptyList(), subscribedChannel = sub)
+        }
         val users = doc.collections.map { c -> Collection(Kind.USER, "uc:${c.id}", c.name, sortItems(Kind.USER, by["uc:${c.id}"].orEmpty())) }
-        return (channels + users).sortedWith(compareByDescending<Collection> { it.latest }.thenBy { it.key })
+        return (channels + emptySubscribed + users).sortedWith(compareByDescending<Collection> { it.latest }.thenBy { it.key })
     }
 
     private fun sortItems(kind: Kind, v: List<SessionLibrary.Entry>) =
@@ -81,17 +132,52 @@ object LibraryCollections {
     /**
      * The library's rows: [podcastsOnly] (the Podcasts filter) lists channel rows only; otherwise the
      * items outside any collection and the collection rows, mixed by their latest item's date. [keep]
-     * narrows the items first (a collection with none left is not listed, an empty user collection is).
+     * narrows the items first (a collection with none left is not listed, except empty user collections
+     * and subscribed channels with 0 downloaded episodes when [includeEmptySubscribed] is true).
      */
-    fun rows(entries: List<SessionLibrary.Entry>, doc: Doc, podcastsOnly: Boolean = false,
-             keep: (SessionLibrary.Entry) -> Boolean = { true }): List<Row> {
+    fun rows(
+        entries: List<SessionLibrary.Entry>,
+        doc: Doc,
+        podcastsOnly: Boolean = false,
+        keep: (SessionLibrary.Entry) -> Boolean = { true },
+        subscriptions: List<SubscribedChannel> = emptyList(),
+        includeEmptySubscribed: Boolean = true,
+    ): List<Row> {
         val kept = entries.filter(keep)
-        val colls = build(kept, doc).filter { c ->
-            (c.kind == Kind.CHANNEL || !podcastsOnly) && (c.items.isNotEmpty() || (c.kind == Kind.USER && kept.size == entries.size))
+        val subs = if (includeEmptySubscribed) subscriptions else emptyList()
+        val colls = build(kept, doc, subs).filter { c ->
+            (c.kind == Kind.CHANNEL || !podcastsOnly) && (
+                c.items.isNotEmpty() ||
+                (c.kind == Kind.USER && kept.size == entries.size) ||
+                (c.kind == Kind.CHANNEL && c.subscribedChannel != null && includeEmptySubscribed)
+            )
         }
         val loose = if (podcastsOnly) emptyList() else kept.filter { keyOf(it, doc) == null }.map { Row.Item(it) }
         return (loose + colls.map { Row.Coll(it) }).sortedByDescending { it.date }
     }
+
+    /** Whether the source filter chip bar should be visible (at least 2 sources, counting active subscriptions as Podcasts). */
+    fun showSourcesFilter(sourceCounts: Map<Provenance.Category, Int>, subscriptions: List<SubscribedChannel>): Boolean {
+        val present = sourceCounts.filterValues { it > 0 }.keys +
+            if (subscriptions.isNotEmpty()) setOf(Provenance.Category.PODCAST) else emptySet()
+        return present.size >= 2
+    }
+
+    /** Whether 0-episode subscribed channels should be included for the active source/status/person filter. */
+    fun includeEmptySubscribed(category: Provenance.Category?, unfilteredByStatusOrPerson: Boolean): Boolean =
+        (category == null || category == Provenance.Category.PODCAST) && unfilteredByStatusOrPerson
+
+    /** Whether Studio should render its empty/no-match state instead of the list (0-hit search always shows no-match). */
+    fun showEmptyState(shownEmpty: Boolean, searching: Boolean, collRowsEmpty: Boolean, isRecording: Boolean): Boolean =
+        shownEmpty && (searching || collRowsEmpty) && !isRecording
+
+    /** True only when Studio has neither library entries nor subscribed channels to display (and is unfiltered). */
+    fun isFirstRunEmpty(
+        entries: List<SessionLibrary.Entry>,
+        subscriptions: List<SubscribedChannel>,
+        query: String,
+        scoped: Boolean,
+    ): Boolean = entries.isEmpty() && subscriptions.isEmpty() && query.isBlank() && !scoped
 
     /** The items of collection [key] among [entries]. */
     fun itemsOf(key: String, entries: List<SessionLibrary.Entry>, doc: Doc): List<SessionLibrary.Entry> =
