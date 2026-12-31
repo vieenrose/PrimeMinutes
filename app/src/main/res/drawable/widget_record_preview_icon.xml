@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget picker only: the record button with a microphone, so it does not read as a bare red dot. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/widget_record_start" />
+    <item
+        android:width="28dp"
+        android:height="28dp"
+        android:gravity="center"
+        android:drawable="@drawable/ic_stat_mic" />
+</layer-list>

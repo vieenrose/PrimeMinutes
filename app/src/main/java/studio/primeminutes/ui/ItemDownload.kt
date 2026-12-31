@@ -1,5 +1,6 @@
 package studio.primeminutes.ui
 
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -95,14 +96,26 @@ fun ItemDownloadCard(
             }
         }
     }
-    if (confirming) AlertDialog(
-        onDismissRequest = { confirming = false },
+    if (confirming) DeleteMeetingDialog(
+        entry.title ?: SessionLibrary.defaultTitle(context, entry.createdAt),
+        onConfirm = { confirming = false; onDelete() },
+        onDismiss = { confirming = false },
+    )
+}
+
+/** Deleting a meeting removes its audio for good: every single-meeting delete asks first. */
+@Composable
+internal fun DeleteMeetingDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
         icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Delete, contentDescription = null) },
         title = { Text(stringResource(R.string.action_delete)) },
-        text = { Text(stringResource(R.string.delete_confirm, entry.title ?: SessionLibrary.defaultTitle(context, entry.createdAt))) },
+        text = { Text(stringResource(R.string.delete_confirm, title)) },
         confirmButton = {
-            TextButton(onClick = { confirming = false; onDelete() }) { Text(stringResource(R.string.action_delete), color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("delete-confirm")) {
+                Text(stringResource(R.string.action_delete), color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+            }
         },
-        dismissButton = { TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }

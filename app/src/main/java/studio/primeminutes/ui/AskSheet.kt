@@ -216,8 +216,10 @@ fun AskSheet(
     }
     // The refused question, kept so it can be searched or sent again once the job ends.
     var refused by remember { mutableStateOf("") }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     fun send() {
         val q = followUp.trim(); if (q.isEmpty() || busy) return
+        focus.clearFocus()   // the keyboard would cover the answer
         followUp = ""; refused = q; AskEngine.ask(context, entries, q, lang, scope)
     }
     val eta = remember(jobKey) { EtaEstimator() }
@@ -250,8 +252,10 @@ fun AskSheet(
                         maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                 }
-                if (busy) IconButton(onClick = { AskEngine.cancel() }) {
-                    Icon(Icons.Filled.Stop, contentDescription = stringResource(R.string.ask_cancel), tint = pal.Slate400)
+                if (busy) androidx.compose.material3.TextButton(onClick = { AskEngine.cancel() }) {
+                    Icon(Icons.Filled.Stop, contentDescription = null, tint = pal.Sky, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.ask_cancel), color = pal.Sky)
                 }
                 // Start over: a new conversation (library-wide; closing the sheet would also unload the
                 // reader), and in-meeting it also forgets this meeting's earlier questions (iOS: both).
@@ -317,9 +321,11 @@ fun AskSheet(
                         CustomAccessibilityAction(stringResource(R.string.ask_source_cd, x.sec / 60, x.sec % 60)) { onOpenAt(x.entry, x.at); true }
                     }
                     if (t.answer.isNotBlank()) AiSelection(stringResource(R.string.ask_ai_notice)) {
-                        Text(
+                        // Same citation pills as the summary.
+                        CiteText(
                             answerText(gen(answer), t.pool, cited, pal.Sky, onOpenAt,
                                 speakerN = { n -> resources.getString(R.string.speaker_n, n) }),
+                            anchorColor = pal.Sky,
                             style = studio.primeminutes.ui.theme.TypeRole.readingBody(), color = pal.Slate200,
                             modifier = Modifier.semantics { customActions = jumps },
                         )
@@ -436,7 +442,7 @@ private fun AskScopeSwitch(levels: List<LibraryCollections.AskLevel>, at: Int, e
     }
     val l = levels[at]
     if (l.level != LibraryCollections.Level.ALL && l.meeting == null) Text(
-        stringResource(R.string.ask_scope_only, l.entries.size), style = MaterialTheme.typography.labelSmall, color = pal.Slate400,
+        androidx.compose.ui.res.pluralStringResource(R.plurals.ask_scope_only, l.entries.size, l.entries.size), style = MaterialTheme.typography.labelSmall, color = pal.Slate400,
         modifier = Modifier.padding(top = 4.dp, start = 4.dp),
     )
 }
@@ -448,7 +454,7 @@ private fun named(x: AskEngine.Excerpt, speakerN: (Int) -> String): String {
 }
 
 /** The answer with `[[id@sec]]` tags turned into superscript `[n · m:ss]` links, n = the passage's place in [cited]. */
-private fun answerText(
+internal fun answerText(
     raw: String, excerpts: List<AskEngine.Excerpt>, cited: List<AskEngine.Excerpt>, color: androidx.compose.ui.graphics.Color,
     onOpenAt: (SessionLibrary.Entry, Double) -> Unit,
     /** The localized "Speaker N" (1-based) for a speaker without a custom name. */
@@ -469,12 +475,18 @@ private fun answerText(
         bold = runs.last().second
     }
     var last = 0
-    for (m in CITE_RE.findAll(raw)) {
+    val matches = CITE_RE.findAll(raw).toList()
+    fun passage(m: MatchResult) = AskEngine.cite(m.groupValues[1], m.groupValues[2].toIntOrNull() ?: 0, excerpts)
+    for ((i, m) in matches.withIndex()) {
         appendText(raw.substring(last, m.range.first).trimEnd(' '))
         last = m.range.last + 1
         // Checked against the excerpts the model was shown in this conversation: a tag pointing anywhere else is dropped silently.
-        val x = AskEngine.cite(m.groupValues[1], m.groupValues[2].toIntOrNull() ?: 0, excerpts) ?: continue
+        val x = passage(m) ?: continue
         val e = x.entry
+        // A run of the same passage cited again and again keeps one pill, the last.
+        val next = matches.getOrNull(i + 1)
+        if (next != null && raw.substring(last, next.range.first).isBlank() &&
+            passage(next)?.let { it.entry.id == e.id && it.sec == x.sec } == true) continue
         append('⁠')
         withLink(LinkAnnotation.Clickable(
             tag = "cite-${e.id}@${x.sec}",

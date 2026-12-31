@@ -442,3 +442,8 @@ internal fun computeRunInfoStepStates(
     val titleDone = (phase == SummaryPhase.WRITING_SUMMARY && isPrime8) || phase == SummaryPhase.FINALIZING
     return RunInfoStepStates(asrDone = asrDone, prefillDone = prefillDone, writeDone = writeDone, titleDone = titleDone)
 }
+
+/** The phase to show: a finished meeting with a summary reads as done, whatever the state was left at. */
+internal fun shownSummaryPhase(running: Boolean, hasSummary: Boolean, phase: SummaryPhase): SummaryPhase =
+    if (!running && hasSummary && (phase == SummaryPhase.IDLE || phase == SummaryPhase.FAILED || phase == SummaryPhase.CANCELLED)) SummaryPhase.DONE
+    else phase
