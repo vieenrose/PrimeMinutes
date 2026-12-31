@@ -380,7 +380,7 @@ struct UserCollectionPage: View {
                         Button(L("coll_move_to"), systemImage: "square.stack.3d.up") { moving = s.id }
                         Button(L("coll_remove_from"), systemImage: "minus.circle", role: .destructive) { store.remove([s.id]) }
                     }
-                    .swipeActions { Button(L("coll_remove_from"), role: .destructive) { store.remove([s.id]) } }
+                    .swipeActions { Button(L("coll_remove_from"), role: .destructive) { store.remove([s.id]) }.tint(.red) }
                     .accessibilityIdentifier("collection-item")
                 }
             } footer: {

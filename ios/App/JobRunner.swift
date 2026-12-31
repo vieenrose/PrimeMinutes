@@ -589,7 +589,7 @@ import os
         guard liveJob == nil else { return false }
         continuedAsk.reset()
         UIApplication.shared.isIdleTimerDisabled = true   // iOS suspends a locked app: stay awake while the queue works (Android: wake lock)
-        if UIApplication.shared.applicationState != .background { Notifier.requestPermission() }   // stands down in scripted runs (Dev.quiet): no permission prompt over the UI
+        if UIApplication.shared.applicationState != .background, !waiting.isEmpty, !Model.shared.downloads.blocksProcessing { Notifier.requestPermission() }   // stands down in scripted runs (Dev.quiet): no permission prompt over the UI
         return await stops.pass(self)
     }
 }

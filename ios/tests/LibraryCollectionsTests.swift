@@ -24,6 +24,7 @@ import Foundation
                                                     (ids[4], "Standup 1"), (ids[5], "standup 2"), (ids[6], "未命名"), (ids[7], "")]
         let sg = Collections.suggestions(titles, excluded: [], skipped: [])
         check(sg.map(\.name), ["產品週會"], "one group of 3")
+        check(Collections.suggestions([(ids[0], "No speech detected"), (ids[1], "No speech detected"), (ids[2], "No speech detected")], excluded: [], skipped: []).isEmpty, true, "default titles are not a series")
         check(sg.first?.ids, [ids[0], ids[1], ids[3]], "group members in order")
         check(Collections.suggestions(titles, excluded: [ids[1]], skipped: []).isEmpty, true, "a member in a collection drops below 3")
         check(Collections.suggestions(titles, excluded: [], skipped: ["產品週會"]).isEmpty, true, "skipped is permanent")

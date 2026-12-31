@@ -494,22 +494,6 @@ struct SessionTabPage: View {
     }
 }
 
-/// The pinned header over the scroll page: the tab picker, then (transcript tab) the speaker strip.
-struct SessionStickyHeader: View {
-    @Binding var tab: Int
-    let speakers: [Int]
-    let tint: (Int) -> Color
-    let name: (Int) -> String
-    /// The meta line: date · length, then the speakers as tinted chips.
-    var meta = ""
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SessionMetaLine(meta: meta, speakers: speakers, tint: tint, name: name)
-            SessionTabPicker(tab: $tab)
-        }
-    }
-}
-
 /// The meeting's meta line (redesign): date · length, then each speaker as a tinted chip with its name.
 struct SessionMetaLine: View {
     let meta: String
@@ -517,11 +501,36 @@ struct SessionMetaLine: View {
     let tint: (Int) -> Color
     let name: (Int) -> String
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                if !meta.isEmpty { Text(meta).font(Vox.fontMeta).foregroundStyle(Vox.ink2).padding(.trailing, 2) }
-                ForEach(speakers, id: \.self) { k in VoxSpeakerChip(name: name(k), color: tint(k)) }
-            }.padding(.horizontal, Vox.gutter)
+        // Wraps: at large text sizes a one-line strip cut the date and the chips.
+        WrapLayout(spacing: 6) {
+            if !meta.isEmpty { Text(meta).font(Vox.fontMeta).foregroundStyle(Vox.ink2).padding(.trailing, 2) }
+            ForEach(speakers, id: \.self) { k in VoxSpeakerChip(name: name(k), color: tint(k)) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Vox.gutter).padding(.top, 4).padding(.bottom, 8)
+    }
+}
+
+/// Items left to right, on as many lines as they need; one wider than the line gets the whole line.
+struct WrapLayout: Layout {
+    var spacing: CGFloat = 6
+    private func place(_ subviews: Subviews, width: CGFloat) -> (size: CGSize, frames: [CGRect]) {
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, widest: CGFloat = 0, frames: [CGRect] = []
+        for v in subviews {
+            var s = v.sizeThatFits(.unspecified)
+            if s.width > width { s = v.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+            if x > 0, x + s.width > width { x = 0; y += row + spacing; row = 0 }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: s))
+            x += s.width + spacing; row = max(row, s.height); widest = max(widest, x - spacing)
+        }
+        return (CGSize(width: widest, height: y + row), frames)
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        place(subviews, width: proposal.width ?? .infinity).size
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (v, f) in zip(subviews, place(subviews, width: bounds.width).frames) {
+            v.place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY), proposal: ProposedViewSize(f.size))
         }
     }
 }
@@ -661,7 +670,6 @@ struct SessionInsets: ViewModifier {
     let busy: Bool
     let playerAvailable: Bool
     let playerBar: AnyView
-    let header: AnyView
     var preview: AnyView? = nil
     func body(content: Content) -> some View {
         content
@@ -671,11 +679,11 @@ struct SessionInsets: ViewModifier {
             }
             // A run's status stays pinned above the scrollable content (Android TranscriptSearchBar),
             // not in it: scrolling either tab kept pushing it off screen.
-            // So do the Summary/Transcript tabs and the speaker strip (a pinned header, as in native iOS apps).
             .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 8) { SessionRunStatusTop(id: sessionId, busy: busy); header }
-                    .padding(.vertical, 8).frame(maxWidth: .infinity).background(Vox.bg)
-                    .overlay(alignment: .bottom) { Vox.hairline.frame(height: 1) }
+                if busy {
+                    SessionRunStatusTop(id: sessionId, busy: busy)
+                        .padding(.vertical, 8).frame(maxWidth: .infinity).background(Vox.bg)
+                }
             }
             .modifier(SessionFollow(scroll: follow))
     }
@@ -712,6 +720,30 @@ struct SessionTextEditSheet: View {
     }
 }
 
+/// Rename a meeting. A sheet, not an alert: at accessibility text sizes an alert clipped its field and buttons.
+struct TitleRenameSheet: View {
+    @Binding var draft: String
+    let onCancel: () -> Void
+    let onDone: () -> Void
+    @FocusState private var focused: Bool
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField(L("title"), text: $draft, axis: .vertical).focused($focused).submitLabel(.done)
+                    .onChange(of: draft) { _, t in if t.contains("\n") { draft = t.replacingOccurrences(of: "\n", with: ""); onDone() } }
+                    .accessibilityIdentifier("rename-field")
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(L("cancel")) { onCancel() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L("done")) { onDone() } }
+            }
+            .navigationTitle(L("rename")).navigationBarTitleDisplayMode(.inline)
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 /// The session-export progress overlay.
 struct SessionExporting: View {
     /// 0…1 while the audio encodes (nil: indeterminate); `onCancel` adds a Cancel button.
@@ -744,22 +776,30 @@ struct SessionScrollPage: View {
     let busy: Bool
     let playerAvailable: Bool
     let playerBar: AnyView
-    let header: AnyView
+    /// Date · length and the speakers: under the title, scrolling with it.
+    let meta: AnyView
     var preview: AnyView? = nil
     /// The meeting's full title, scrolling with the page.
     var title: AnyView = AnyView(EmptyView())
     var body: some View {
+        // Title, meta line, then the tabs, which alone stay pinned once the two above have scrolled away.
         ScrollView {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                 title
-                SessionTabPage(tab: $tab, summary: summary, transcript: transcript)
+                meta
+                Section {
+                    SessionTabPage(tab: $tab, summary: summary, transcript: transcript)
+                } header: {
+                    SessionTabPicker(tab: $tab).padding(.vertical, 8).frame(maxWidth: .infinity).background(Vox.bg)
+                        .overlay(alignment: .bottom) { Vox.hairline.frame(height: 1) }
+                }
             }
         }
         .scrollDismissesKeyboard(.interactively)   // the transcript search keyboard: dragging the transcript drops it
         .modifier(UserScrollWatch { scrolled() })   // on the scroll view only: a drag on the player bar's slider is not a scroll
         .background(Vox.page)
         .onAppear { appear() }
-        .modifier(SessionInsets(follow: follow, sessionId: sessionId, busy: busy, playerAvailable: playerAvailable, playerBar: playerBar, header: header, preview: preview))
+        .modifier(SessionInsets(follow: follow, sessionId: sessionId, busy: busy, playerAvailable: playerAvailable, playerBar: playerBar, preview: preview))
     }
 }
 

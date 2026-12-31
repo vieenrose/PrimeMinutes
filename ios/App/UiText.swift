@@ -25,6 +25,13 @@ enum UiText {
         s.replacingOccurrences(of: #"(?<=\p{Han}) +(?=\p{Han})"#, with: "", options: .regularExpression)
     }
 
+    /// A heading the model cut after "的" ("搬遷時程與搬家公司的") loses it; words ending in 的 keep theirs.
+    static func trimHeading(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        guard t.count > 3, t.hasSuffix("的"), !["目的", "标的", "標的", "是的", "有的", "的的"].contains(where: t.hasSuffix) else { return s }
+        return String(t.dropLast())
+    }
+
     private static let cite = try! NSRegularExpression(pattern: #"[ \t\x{00A0}\x{2060}]*\[(\d+(?::\d{2}){1,2})\]"#)
     /// Within one paragraph, a citation that repeats the one just before it is dropped ("甲 [1:27]。乙 [1:27]。" → "甲 [1:27]。乙。").
     static func dedupCites(_ paragraph: String) -> String {

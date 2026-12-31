@@ -33,7 +33,7 @@ enum Markdown {
         let lines = UiText.stripHanSpaces(md).trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
         for (i, raw) in lines.enumerated() {
             if let h = raw.firstMatch(of: #/^\s{0,3}#{1,6}\s+(.*)$/#) {
-                var a = withAnchors(String(h.1), anchors); for r in a.runs { a[r.range][Attr.Intent.self] = (r[Attr.Intent.self] ?? []).union(.stronglyEmphasized) }; out += a
+                var a = withAnchors(UiText.trimHeading(String(h.1)), anchors); for r in a.runs { a[r.range][Attr.Intent.self] = (r[Attr.Intent.self] ?? []).union(.stronglyEmphasized) }; out += a
             } else if let b = raw.firstMatch(of: #/^(\s*)[-*+]\s+(.*)$/#) {
                 out += AttributedString("•  ") + withAnchors(String(b.2), anchors)
             } else { out += withAnchors(raw, anchors) }

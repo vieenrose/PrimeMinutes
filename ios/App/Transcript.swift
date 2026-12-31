@@ -13,15 +13,18 @@ struct Utterance: Identifiable, Hashable, Codable {
 /// The engine's segment encoding (nemo_c.h; same as Android's nemo_jni.cpp):
 /// records separated by RS (0x1e), fields by US (0x1f): speaker, start, end, text [, ms,ms,... per codepoint].
 enum SegmentCodec {
+    /// The engine leaves "， " in Chinese lines: full-width punctuation takes no space after it.
+    static func tidy(_ s: String) -> String { s.replacingOccurrences(of: #"(?<=[，。！？、；：]) +"#, with: "", options: .regularExpression) }
     static func decode(_ s: String) -> [Utterance] {
         s.split(separator: "\u{1e}").compactMap { rec in
             let f = rec.split(separator: "\u{1f}", maxSplits: 4, omittingEmptySubsequences: false)
             guard f.count >= 4, let sp = Int(f[0]), let a = Double(f[1]), let b = Double(f[2]) else { return nil }
-            var u = Utterance(speaker: sp, start: a, end: b, text: String(f[3]))
+            let raw = String(f[3])
+            var u = Utterance(speaker: sp, start: a, end: b, text: tidy(raw))
             // Optional 5th field (final pass): each codepoint's start, ms after start -> per-token times.
             if f.count == 5, !f[4].isEmpty {
                 let ms = f[4].split(separator: ",").compactMap { Double($0) }
-                if let t = TokenTimes.fromCodepoints(raw: u.text, starts: ms.map { a + $0 / 1000 }, text: u.text) { u.tokenTimes = TokenTimes.relative(t, a) }
+                if let t = TokenTimes.fromCodepoints(raw: raw, starts: ms.map { a + $0 / 1000 }, text: u.text) { u.tokenTimes = TokenTimes.relative(t, a) }
             }
             return u
         }

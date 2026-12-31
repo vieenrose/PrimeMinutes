@@ -942,3 +942,4 @@
 "sub_subscribed_banner" = "Subscribed to “%@”. No episodes are downloaded automatically — pick one below or view the show.";
 "sub_subscribe_note" = "Follows the show without auto-downloading episodes.";
 "library_empty_with_subs" = "No recordings or downloaded episodes yet — tap a subscribed show above to browse episodes, or tap Record below.";
+"open_settings" = "Open Settings";
