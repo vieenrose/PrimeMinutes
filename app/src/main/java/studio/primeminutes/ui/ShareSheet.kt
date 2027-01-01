@@ -37,7 +37,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -74,7 +73,7 @@ import studio.primeminutes.ui.theme.Spacing
  * then WHERE (Nearby = Quick Share, e-mail with the files attached, or any other app). Sizes on every "what"; a privacy hint on a recording's
  * voices, a copyright hint on an online source's audio.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ShareSheet(
     title: String,
@@ -111,8 +110,9 @@ fun ShareSheet(
             // Redesign: one format choice, the content toggles, one 分享… button; destinations (Quick Share,
             // mail, any app) are the system share sheet's job.
             Section(stringResource(R.string.share_format))
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.lg).selectableGroup(),
+            // Wraps rather than scrolls: a fourth format off screen is not found.
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = Spacing.lg).selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
                 FormatChip(stringResource(R.string.share_format_pdf), what == What.PDF && fmt == ShareKit.DocFormat.PDF, hasSession, "share-format-pdf") {

@@ -1,5 +1,6 @@
 package studio.primeminutes
 
+import studio.primeminutes.ui.shownSummaryPhase
 import studio.primeminutes.ui.components.readingColumn
 import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.SideEffect
@@ -910,6 +911,7 @@ private fun TranscribeScreen(
     var sessTab by remember { mutableIntStateOf(2) }
     /** The Agent panel as a sheet ("看過程" on the summary's AI status line). */
     var agentSheet by remember { mutableStateOf(false) }
+    var deleteAsk by remember { mutableStateOf<SessionLibrary.Entry?>(null) }
     var playerExpanded by remember { mutableStateOf(false) }
     var playbackSpeed by remember { mutableStateOf(1f) }
     // Title changes — the LLM title arriving OR a user edit — propagate to the library entry's meta +
@@ -1333,10 +1335,16 @@ private fun TranscribeScreen(
     }
     LaunchedEffect(dlAsk != null) { onDownloadPrompt(dlAsk != null) }
     var wasRecording by rememberSaveable { mutableStateOf(false) }
+    var recStartedAt by rememberSaveable { mutableStateOf(0L) }
     LaunchedEffect(s.isRecording, s.pendingNextTalk) {
         // "Split & next": the capture only pauses between two recordings, nothing is asked over the next one.
         if (s.pendingNextTalk) return@LaunchedEffect
-        if (wasRecording && !s.isRecording) onRecordingStopped()
+        if (s.isRecording && recStartedAt == 0L) recStartedAt = vm.recordingStartedAt() ?: System.currentTimeMillis()
+        if (wasRecording && !s.isRecording) {
+            // A few seconds of recording is not the long job the question is about.
+            if (System.currentTimeMillis() - recStartedAt >= MainActivity.LONG_JOB_SEC * 1000) onRecordingStopped()
+            recStartedAt = 0L
+        }
         wasRecording = s.isRecording
     }
     /** A downloaded podcast / YouTube item, tapped: processed now, or after the job that runs (one at a time). */
@@ -1918,11 +1926,7 @@ private fun TranscribeScreen(
                 )
             }
             // The reading agent at work (live during recording/processing; stays after as a log).
-            val effectivePhase = if (!s.running && s.summary != null &&
-                (s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.IDLE ||
-                 s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.FAILED ||
-                 s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.CANCELLED)
-            ) studio.primeminutes.core.events.SummaryPhase.DONE else s.summaryPhase
+            val effectivePhase = shownSummaryPhase(s.running, s.summary != null, s.summaryPhase)
             // Redesign: one line for the reader; 看過程 opens the full Agent panel in a sheet.
             if (showsAgentLine(s.running, s.summary != null, s.summaryPhase)) AgentStatusLine(
                 running = s.running,
@@ -1932,8 +1936,9 @@ private fun TranscribeScreen(
                 totalParts = s.totalPartsEst,
                 doneMeta = s.summaryRunMeta,
             )
-            // Portrait: the title is in the top bar; the card only appears to edit it.
-            (if (s.editingTitle) titleDraft[0] else s.title?.takeIf { it.isNotBlank() && twoPane })?.let { t ->
+            // Two panes only: in portrait the header (or its editor) below the top bar carries the title,
+            // and a second card here would mean two editors for one title.
+            (if (s.editingTitle) titleDraft[0] else s.title?.takeIf { it.isNotBlank() })?.takeIf { twoPane }?.let { t ->
                 val useCrossfade = studio.primeminutes.ui.theme.EinkPolicy.motionAllowed(pal) && !s.editingTitle
                 if (useCrossfade) {
                     androidx.compose.animation.Crossfade(
@@ -1984,7 +1989,8 @@ private fun TranscribeScreen(
                 )
             } else {
                 s.summary?.let { sm ->
-                    if (s.editingSummary) UtteranceTextEditor(initial = sm, onSave = { vm.saveSummary(it) }, onCancel = { vm.editSummary(false) }, minLines = 4)
+                    // A long summary scrolls inside a short field under Save / Cancel, all above the keyboard.
+                    if (s.editingSummary) UtteranceTextEditor(initial = sm, onSave = { vm.saveSummary(it) }, onCancel = { vm.editSummary(false) }, minLines = 4, maxLines = 5, actionsOnTop = true)
                     else SummaryProse(studio.primeminutes.ui.LocalSpeakerRefs.current(sm), anchorSeek, paragraphActions)
                 }
             }
@@ -2264,6 +2270,9 @@ private fun TranscribeScreen(
             !s.showAddSourceSheet,
     ) { closeSearch() }
 
+    // Back while adjusting speaker segments leaves the mode, not the meeting (declared last: it wins).
+    BackHandler(s.screen == Screen.Session && showSeams && !s.showConfigSheet && !s.showPodcastSheet && !s.showAddSourceSheet) { showSeams = false }
+
     when (s.screen) {
         Screen.Studio -> {
             // Read once in place (so the first frame is not an empty library), then off the main
@@ -2439,6 +2448,13 @@ private fun TranscribeScreen(
             }
         }
         Screen.Session -> {
+    deleteAsk?.let { e ->
+        studio.primeminutes.ui.DeleteMeetingDialog(
+            e.title ?: SessionLibrary.defaultTitle(context, e.createdAt),
+            onConfirm = { deleteAsk = null; vm.deleteEntries(listOf(e)); vm.leaveToStudio() },
+            onDismiss = { deleteAsk = null },
+        )
+    }
     if (agentSheet) androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = { agentSheet = false },
         containerColor = pal.PanelSurface,
@@ -2448,7 +2464,7 @@ private fun TranscribeScreen(
                 studio.primeminutes.ui.AgentPanel(
                     agent = if (s.watchingQueue) queueAgent else agent,
                     onSeek = if (s.audioUri != null) ({ ms -> agentSheet = false; seekAndPlay(ms) }) else null,
-                    phase = s.summaryPhase,
+                    phase = shownSummaryPhase(s.running, s.summary != null, s.summaryPhase),
                     partIndex = s.partIndex,
                     totalParts = s.totalPartsEst,
                     runMeta = s.summaryRunMeta,
@@ -2458,10 +2474,9 @@ private fun TranscribeScreen(
             }
         }
     }
-    val sessionBarScroll = androidx.compose.material3.TopAppBarDefaults.enterAlwaysScrollBehavior()
+    // Pinned: Back, the title and the ⋯ menu stay reachable, and the title never slides under the status bar.
     Scaffold(
-        modifier = Modifier.fillMaxSize().background(pal.Slate900Grad)
-            .nestedScroll(sessionBarScroll.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize().background(pal.Slate900Grad),
         containerColor = Color.Transparent,
         topBar = {
             // No generated title yet (just recorded / still processing): show the entry's provisional
@@ -2479,14 +2494,11 @@ private fun TranscribeScreen(
                 // carries its own title card, so the bar stays blank there.
                 title = if (twoPane && (!s.title.isNullOrBlank() || s.editingTitle)) "" else refs(s.title?.takeIf { it.isNotBlank() }, screen = true) ?: entryTitle,
                 onTitleClick = if (!twoPane && titleToEdit != null) ({ sessTab = 0; vm.editTitle(titleToEdit ?: s.title) }) else null,
-                status = s.status,
+                // The body already says there is no speech.
+                status = if (s.status == stringResource(R.string.status_no_speech)) "" else s.status,
                 running = s.running,
                 progress = s.progress,
-                summaryPhase = if (!s.running && s.summary != null &&
-                    (s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.IDLE ||
-                     s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.FAILED ||
-                     s.summaryPhase == studio.primeminutes.core.events.SummaryPhase.CANCELLED)
-                ) studio.primeminutes.core.events.SummaryPhase.DONE else s.summaryPhase,
+                summaryPhase = shownSummaryPhase(s.running, s.summary != null, s.summaryPhase),
                 partIndex = s.partIndex,
                 totalPartsEst = s.totalPartsEst,
                 engineFlavor = s.summaryRunMeta?.engineFlavor ?: studio.primeminutes.core.events.SummaryEngineFlavor.PRIME6,
@@ -2524,14 +2536,14 @@ private fun TranscribeScreen(
                 // No pre-decode here; the picker callback hands the build+write to the service.
                 onAskMeeting = if (askMeetingAvailable) ({ askMeeting = "" }) else null,
                 onShare = s.libraryDir?.takeIf { !s.running }?.let { d -> { SessionLibrary.byId(context, d.name)?.let { openShare(it) } ?: vm.notify(resources.getString(R.string.session_share_failed)) } },
-                scrollBehavior = sessionBarScroll,
+                scrollBehavior = null,
                 // Redesign: the title sits in the content header (portrait); ⋯ gains rename, copy/edit summary, delete.
                 showTitle = twoPane,
                 onReplace = if (canReplace) ({ replaceFrom = "" }) else null,
                 onRename = if (titleToEdit != null) ({ vm.editTitle(titleToEdit ?: s.title) }) else null,
                 onCopySummary = if (s.summary != null && !s.editingSummary) ({ copySummary() }) else null,
                 onEditSummary = if (s.summary != null && !s.running && !s.editingSummary) ({ sessTab = 0; vm.editSummary(true) }) else null,
-                onDelete = meetingEntry?.takeIf { !s.running }?.let { e -> { vm.deleteEntries(listOf(e)); vm.leaveToStudio() } },
+                onDelete = meetingEntry?.takeIf { !s.running }?.let { e -> { deleteAsk = e } },
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -2596,15 +2608,18 @@ private fun TranscribeScreen(
                                     skipSilence = on
                                     uiHints.edit().putBoolean("skip_silence", on).apply()
                                 },
+                                speed = playbackSpeed,
+                                onSpeed = { playbackSpeed = nextSpeed(playbackSpeed) },
+                                onCollapse = {
+                                    playerExpanded = false
+                                    focusSpeaker = null   // its chips are gone with the bar
+                                },
                             )
-                            CompactPlayer(
+                            else CompactPlayer(
                                 utterances = utterances, positionMs = positionMs, durationMs = durationMs, dragMs = dragMs,
                                 isPlaying = isPlaying, buffering = buffering, activeIndex = activeIndex,
                                 speed = playbackSpeed,
-                                onSpeed = {
-                                    val steps = listOf(1f, 1.25f, 1.5f, 2f, 0.75f)
-                                    playbackSpeed = steps[(steps.indexOf(playbackSpeed) + 1) % steps.size]
-                                },
+                                onSpeed = { playbackSpeed = nextSpeed(playbackSpeed) },
                                 expanded = playerExpanded, onExpand = {
                                     playerExpanded = !playerExpanded
                                     if (!playerExpanded) focusSpeaker = null   // its chips are gone with the bar
@@ -2628,6 +2643,7 @@ private fun TranscribeScreen(
         ) {
             Spacer(Modifier.height(2.dp))
             updateBannerSlot()
+            if (showSeams && canAdjustSpeakers) studio.primeminutes.ui.AdjustSpeakersBar(onDone = { showSeams = false })
             // Add audio / Stop / Re-run live in the top bar (top = functions, middle = text,
             // bottom = player), so the content area is just the empty state or the transcript.
 
@@ -2745,8 +2761,10 @@ private fun TranscribeScreen(
                         // A silent meeting and a not-yet-transcribed one are different states: the
                         // entry's persisted no-speech flag (SpeechCheck at save, like iOS) tells
                         // them apart once the transcript is in. While it loads, say nothing.
-                        if (utterances.isEmpty() && !s.running && !s.opening && s.transcriptReady) {
-                            val silent = meetingEntry?.noSpeech == true
+                        val silent = meetingEntry?.noSpeech == true
+                        // A silent meeting named after it says so already: one message, the title.
+                        val titleSaysSilent = silent && meetingEntry?.title?.trim() in studio.primeminutes.core.library.SpeechCheck.LEGACY_TITLES
+                        if (utterances.isEmpty() && !s.running && !s.opening && s.transcriptReady && !titleSaysSilent) {
                             Column(modifier = Modifier.padding(top = Spacing.xxl)) {
                                 Text(
                                     stringResource(if (silent) R.string.status_no_speech else R.string.transcript_empty_title),
@@ -3181,4 +3199,9 @@ private suspend fun exportOriginal(context: Context, e: SessionLibrary.Entry) {
     val send = Intent(Intent.ACTION_SEND).setType(type?.mime ?: "*/*").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = android.content.ClipData.newRawUri(null, uri)
     runCatching { context.startActivity(Intent.createChooser(send, null)) }
+}
+
+private fun nextSpeed(speed: Float): Float {
+    val steps = listOf(1f, 1.25f, 1.5f, 2f, 0.75f)
+    return steps[(steps.indexOf(speed) + 1) % steps.size]
 }

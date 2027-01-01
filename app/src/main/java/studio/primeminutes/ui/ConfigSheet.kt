@@ -83,7 +83,7 @@ fun ConfigSheet(
         topBar = {
             LargeTopAppBar(
                 title = {
-                    Text(stringResource(R.string.settings_title), fontWeight = FontWeight.Bold,
+                    Text(stringResource(settingsPageTitle(page.value)), fontWeight = FontWeight.Bold,
                         modifier = Modifier.semantics { heading() })
                 },
                 navigationIcon = {

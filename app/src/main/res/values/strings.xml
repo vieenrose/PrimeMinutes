@@ -504,7 +504,10 @@
     <string name="people_note">Note (tells people with the same name apart)</string>
     <string name="people_delete_title">Delete %s?</string>
     <string name="people_delete_text">The meetings keep the name as a plain label.</string>
-    <string name="people_delete_clear">Also clear the name in %d meetings</string>
+    <plurals name="people_delete_clear">
+        <item quantity="one">Also clear the name in %d meeting</item>
+        <item quantity="other">Also clear the name in %d meetings</item>
+    </plurals>
     <string name="people_meetings_of">Meetings with %s</string>
     <string name="people_split">Not %s here (split)</string>
     <string name="people_split_title">Who is it in this meeting?</string>
@@ -837,8 +840,14 @@
     <!-- Library collections: a channel (podcast series, automatic) or a user collection -->
     <string name="coll_channel">Channel</string>
     <string name="coll_user">Collection</string>
-    <string name="coll_count_episodes">%d episodes</string>
-    <string name="coll_count_meetings">%d meetings</string>
+    <plurals name="coll_count_episodes">
+        <item quantity="one">%d episode</item>
+        <item quantity="other">%d episodes</item>
+    </plurals>
+    <plurals name="coll_count_meetings">
+        <item quantity="one">%d meeting</item>
+        <item quantity="other">%d meetings</item>
+    </plurals>
     <string name="coll_latest">Latest: %1$s · %2$s</string>
     <string name="coll_new_badge">%d new</string>
     <string name="coll_processing_episodes">Processing %1$d episode · %2$d%%</string>
@@ -850,7 +859,10 @@
     <string name="scope_elsewhere">%d more in All ›</string>
     <string name="scope_search_all">Search in All</string>
     <string name="scope_none_here">Nothing for “%s” in this scope</string>
-    <string name="search_all_hint">Search all · %d items</string>
+    <plurals name="search_all_hint">
+        <item quantity="one">Search all · %d item</item>
+        <item quantity="other">Search all · %d items</item>
+    </plurals>
     <string name="search_in_channel">Search in this channel…</string>
     <string name="search_in_collection">Search in this collection…</string>
     <string name="ask_this_channel">Ask this channel</string>
@@ -882,7 +894,10 @@
     <string name="ask_scope_received">Received</string>
     <string name="ask_scope_all">All meetings</string>
     <string name="ask_scope_count">%1$s · %2$d</string>
-    <string name="ask_scope_only">Answers only from these %d items</string>
+    <plurals name="ask_scope_only">
+        <item quantity="one">Answers only from this %d item</item>
+        <item quantity="other">Answers only from these %d items</item>
+    </plurals>
     <string name="queue_step_1">Transcribing</string>
     <string name="queue_step_2">Model reading</string>
     <string name="queue_step_3">Writing summary</string>

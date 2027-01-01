@@ -1,5 +1,6 @@
 package studio.primeminutes.ui
 
+import studio.primeminutes.ui.components.readingColumn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -560,7 +561,7 @@ fun StudioScreen(
     var queueOpen by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(pal.Slate900Grad).statusBarsPadding().navigationBarsPadding()) {
     Column(
-        Modifier.fillMaxSize().nestedScroll(topBarScroll.nestedScrollConnection),
+        Modifier.fillMaxSize().nestedScroll(topBarScroll.nestedScrollConnection).readingColumn(),
     ) {
         if (selectionMode) {
             SelectionHeader(
@@ -651,7 +652,7 @@ fun StudioScreen(
                         decorationBox = { field ->
                             Box(contentAlignment = Alignment.CenterStart) {
                                 if (query.isEmpty()) Text(when {
-                                    openKey == null && !scoped -> stringResource(R.string.search_all_hint, entries.size)
+                                    openKey == null && !scoped -> pluralStringResource(R.plurals.search_all_hint, entries.size, entries.size)
                                     openKey == null -> stringResource(R.string.studio_search_hint)
                                     LibraryCollections.kindOf(openKey!!) == LibraryCollections.Kind.CHANNEL -> stringResource(R.string.search_in_channel)
                                     else -> stringResource(R.string.search_in_collection)
@@ -697,7 +698,7 @@ fun StudioScreen(
                     StatusFilter.DONE -> stringResource(R.string.cd_status_done)
                 }
                 val collName = openKey?.let { openColl?.name ?: LibraryCollections.nameOf(it, entries, collections) ?: stringResource(R.string.podcasts_other) }
-                val collCount = openColl?.let { c -> stringResource(if (c.kind == LibraryCollections.Kind.CHANNEL) R.string.coll_count_episodes else R.string.coll_count_meetings, c.items.size) }
+                val collCount = openColl?.let { c -> pluralStringResource(if (c.kind == LibraryCollections.Kind.CHANNEL) R.plurals.coll_count_episodes else R.plurals.coll_count_meetings, c.items.size, c.items.size) }
                 val parts = listOfNotNull(collName, sourceName, people.firstOrNull { it.first.id == personFilter }?.first?.name, statusName)
                 ScopePill(parts.joinToString(" · ") + (collCount?.let { " · $it" } ?: ""), onOpen = { filterPanel = true }, onClear = { clearScope() })
             }
@@ -1121,7 +1122,7 @@ fun StudioScreen(
                     modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm).semantics { heading() })
                 collections.collections.sortedByDescending { it.createdAt }.forEach { c ->
                     val n = entries.count { collections.members[it.id] == c.id }
-                    ActionRow(Icons.Filled.Layers, c.name + " · " + stringResource(R.string.coll_count_meetings, n)) {
+                    ActionRow(Icons.Filled.Layers, c.name + " · " + pluralStringResource(R.plurals.coll_count_meetings, n, n)) {
                         pickerFor = null; exitSelection(); onEditCollections { LibraryCollections.move(it, ids, c.id) }
                     }
                 }
@@ -1756,7 +1757,7 @@ private fun CollectionCard(c: LibraryCollections.Collection, newCount: Int, proc
     val pal = LocalPrimeMinutesPalette.current
     val channel = c.kind == LibraryCollections.Kind.CHANNEL
     val name = c.name ?: stringResource(if (channel) R.string.podcasts_other else R.string.coll_user)
-    val count = stringResource(if (channel) R.string.coll_count_episodes else R.string.coll_count_meetings, c.items.size)
+    val count = pluralStringResource(if (channel) R.plurals.coll_count_episodes else R.plurals.coll_count_meetings, c.items.size, c.items.size)
     val latest = c.latestItem
     val uiLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val latestLine = latest?.let { stringResource(R.string.coll_latest, it.title ?: SessionLibrary.defaultTitle(it.createdAt, uiLocale), dateFmt.format(Date(it.createdAt))) }
@@ -1836,7 +1837,7 @@ private fun CollectionHeader(
             val n = coll?.items?.size ?: 0
             val total = coll?.totalSec?.takeIf { it > 0 }?.let { stringResource(R.string.coll_total, studio.primeminutes.fmtSec(it)) }
             Text(listOfNotNull(stringResource(if (channel) R.string.coll_channel else R.string.coll_user),
-                stringResource(if (channel) R.string.coll_count_episodes else R.string.coll_count_meetings, n), total).joinToString(" · "),
+                pluralStringResource(if (channel) R.plurals.coll_count_episodes else R.plurals.coll_count_meetings, n, n), total).joinToString(" · "),
                 style = TypeRole.meta(), color = pal.Slate400, maxLines = 1)
         }
     }

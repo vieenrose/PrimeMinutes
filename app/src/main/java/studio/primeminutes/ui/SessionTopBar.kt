@@ -171,8 +171,11 @@ fun SessionTopBar(
                     }
                 }
                 if (running) {
-                    IconButton(onClick = onStop) {
-                        Icon(Icons.Filled.Stop, contentDescription = stringResource(R.string.stop_resumable), tint = PrimeMinutesPalette.Red)
+                    // Labelled: a lone red square does not say that the work can be resumed or that it stops processing.
+                    androidx.compose.material3.TextButton(onClick = onStop) {
+                        Icon(Icons.Filled.Stop, contentDescription = stringResource(R.string.stop_resumable), tint = PrimeMinutesPalette.Red,
+                            modifier = Modifier.size(18.dp))
+                        Text(stringResource(R.string.stop), color = PrimeMinutesPalette.Red, maxLines = 1)
                     }
                 }
                 if (canUndo || canRedo) {

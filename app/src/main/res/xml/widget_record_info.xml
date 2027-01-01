@@ -11,5 +11,6 @@
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/widget_record"
     android:previewImage="@drawable/widget_record_start"
+    android:previewLayout="@layout/widget_record_preview"
     android:description="@string/rec_entry_widget_description"
     android:widgetCategory="home_screen" />

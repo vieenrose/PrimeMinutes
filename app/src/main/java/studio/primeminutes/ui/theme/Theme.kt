@@ -90,7 +90,7 @@ data class PrimeMinutesColors(
 )
 
 /** Wash of the playing transcript line: the text colour at low alpha, never a hue a speaker could own. */
-fun PrimeMinutesColors.playingLineWash(): Color = Slate200.copy(alpha = if (isEink) 0.12f else 0.07f)
+fun PrimeMinutesColors.playingLineWash(): Color = Slate200.copy(alpha = if (isEink) 0.12f else 0.13f)
 
 /** Backing of a speaker chip: a wash of its colour, but an opaque one on the playing line, where wash on wash
  *  drops under 4.5:1. */

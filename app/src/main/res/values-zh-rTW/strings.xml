@@ -495,7 +495,9 @@
     <string name="people_note">備註（區分同名的人）</string>
     <string name="people_delete_title">刪除 %s？</string>
     <string name="people_delete_text">會議中仍保留這個名字，只是不再連結到名錄。</string>
-    <string name="people_delete_clear">同時清除 %d 場會議中的名字</string>
+    <plurals name="people_delete_clear">
+        <item quantity="other">同時清除 %d 場會議中的名字</item>
+    </plurals>
     <string name="people_meetings_of">有 %s 的會議</string>
     <string name="people_split">這場不是 %s（分開）</string>
     <string name="people_split_title">這場會議中是誰？</string>
@@ -820,8 +822,12 @@
     <!-- Library collections: a channel (podcast series, automatic) or a user collection -->
     <string name="coll_channel">頻道</string>
     <string name="coll_user">合集</string>
-    <string name="coll_count_episodes">%d 集</string>
-    <string name="coll_count_meetings">%d 場</string>
+    <plurals name="coll_count_episodes">
+        <item quantity="other">%d 集</item>
+    </plurals>
+    <plurals name="coll_count_meetings">
+        <item quantity="other">%d 場</item>
+    </plurals>
     <string name="coll_latest">最新：%1$s · %2$s</string>
     <string name="coll_new_badge">%d 新</string>
     <string name="coll_processing_episodes">處理中 %1$d 集 · %2$d%%</string>
@@ -833,7 +839,9 @@
     <string name="scope_elsewhere">%d 筆在全部 ›</string>
     <string name="scope_search_all">在全部中搜尋</string>
     <string name="scope_none_here">此範圍中找不到「%s」</string>
-    <string name="search_all_hint">搜尋全部 · %d 項</string>
+    <plurals name="search_all_hint">
+        <item quantity="other">搜尋全部 · %d 項</item>
+    </plurals>
     <string name="search_in_channel">在此頻道中搜尋…</string>
     <string name="search_in_collection">在此合集中搜尋…</string>
     <string name="ask_this_channel">提問此頻道</string>
@@ -865,7 +873,9 @@
     <string name="ask_scope_received">收到的</string>
     <string name="ask_scope_all">全部會議</string>
     <string name="ask_scope_count">%1$s · %2$d</string>
-    <string name="ask_scope_only">只根據這 %d 項回答</string>
+    <plurals name="ask_scope_only">
+        <item quantity="other">只根據這 %d 項回答</item>
+    </plurals>
     <string name="queue_step_1">轉錄</string>
     <string name="queue_step_2">模型閱讀</string>
     <string name="queue_step_3">撰寫摘要</string>

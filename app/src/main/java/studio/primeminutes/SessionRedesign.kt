@@ -74,6 +74,8 @@ import studio.primeminutes.ui.theme.Radius
 import studio.primeminutes.ui.theme.Spacing
 import studio.primeminutes.ui.theme.TypeRole
 
+private const val HEADER_SPEAKERS = 3
+
 /** The meeting header: tappable title (21/700, wraps), then date · length and the speakers as tinted chips. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -111,7 +113,15 @@ internal fun MeetingHeader(
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             if (meta.isNotBlank()) Text(meta, style = TypeRole.meta(), color = pal.Slate400)
-            speakers.forEach { (id, name) -> TintTag(name, Color(speakerColorOn(id, pal.isDark))) }
+            var allSpeakers by androidx.compose.runtime.saveable.rememberSaveable(title) { androidx.compose.runtime.mutableStateOf(false) }
+            val folds = speakers.size > HEADER_SPEAKERS
+            if (folds) Text(
+                androidx.compose.ui.res.pluralStringResource(R.plurals.speakers_count, speakers.size, speakers.size) + if (allSpeakers) " ▴" else " ▾",
+                style = TypeRole.meta(), color = pal.Sky,
+                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { allSpeakers = !allSpeakers }
+                    .heightIn(min = 48.dp).wrapContentHeight().padding(horizontal = Spacing.sm).testTag("meeting-speakers-toggle"),
+            )
+            if (!folds || allSpeakers) speakers.forEach { (id, name) -> TintTag(name, Color(speakerColorOn(id, pal.isDark))) }
             if (onNameSpeakers != null) Text(
                 stringResource(R.string.speaker_name_action), style = TypeRole.meta(), color = pal.Sky,
                 modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onNameSpeakers)
@@ -338,20 +348,27 @@ internal fun CompactPlayer(
             }
         }
         Spacer(Modifier.width(Spacing.sm))
-        val sp = if (speed % 1f == 0f) "${speed.toInt()}×" else "${speed}×"
-        val spLabel = stringResource(R.string.player_speed, sp)
-        Box(
-            Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSpeed)
-                .semantics { contentDescription = spLabel },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(sp, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = pal.Slate200,
-                modifier = Modifier.clip(CircleShape).background(pal.Fill).padding(horizontal = 8.dp, vertical = 4.dp))
-        }
+        SpeedChip(speed, onSpeed)
         IconButton(onClick = onExpand) {
             Icon(if (expanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
                 contentDescription = stringResource(R.string.player_more), tint = pal.Slate400)
         }
+    }
+}
+
+@Composable
+internal fun SpeedChip(speed: Float, onSpeed: () -> Unit) {
+    val pal = LocalPrimeMinutesPalette.current
+    val sp = if (speed % 1f == 0f) "${speed.toInt()}×" else "${speed}×"
+    val spLabel = stringResource(R.string.player_speed, sp)
+    Box(
+        Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSpeed)
+            .semantics { contentDescription = spLabel }.testTag("player-speed"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(sp, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = pal.Slate200,
+            maxLines = 1, softWrap = false,
+            modifier = Modifier.clip(CircleShape).background(pal.Fill).padding(horizontal = 6.dp, vertical = 4.dp))
     }
 }
 

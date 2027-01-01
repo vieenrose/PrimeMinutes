@@ -3,6 +3,8 @@ package studio.primeminutes
 // The Session screen's stateless pieces (cards, player bar, timeline, transcript rows), split out of
 // MainActivity: they take state and callbacks and own no session logic.
 
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -450,8 +452,24 @@ internal fun LineMenu(
     val open = expanded
     val others = if (current == null) emptyList() else speakerIds.filter { it != current }
     // No per-line ⋮ any more (it cost ~40 dp on every line): the menu opens on a long-press of the line.
+    // Two entries open their own list of speakers: two lists in one menu read as one.
+    var merging by remember(open) { mutableStateOf<Boolean?>(null) }
     Box {
         DropdownMenu(expanded = open, onDismissRequest = { onExpandedChange(false) }) {
+            val merge = merging
+            if (merge != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(if (merge) R.string.speaker_merge_into else R.string.speaker_move_line), color = pal.Slate400) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = { merging = null },
+                )
+                HorizontalDivider()
+                others.forEach { sid ->
+                    val label = speakerNames[sid]?.name ?: stringResource(R.string.speaker_n, sid + 1)
+                    DropdownMenuItem(text = { Text(label) }, onClick = { onExpandedChange(false); if (merge) onMerge(sid) else onReassign(sid) })
+                }
+                return@DropdownMenu
+            }
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.cd_edit)) },
                 leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -469,18 +487,12 @@ internal fun LineMenu(
             )
             if (others.isEmpty()) return@DropdownMenu
             HorizontalDivider()
-            DropdownMenuItem(enabled = false, onClick = {},
-                text = { Text(stringResource(R.string.speaker_move_line), style = MaterialTheme.typography.labelSmall, color = pal.Slate400) })
-            others.forEach { sid ->
-                val label = speakerNames[sid]?.name ?: stringResource(R.string.speaker_n, sid + 1)
-                DropdownMenuItem(text = { Text(label) }, onClick = { onExpandedChange(false); onReassign(sid) })
-            }
-            HorizontalDivider()
-            DropdownMenuItem(enabled = false, onClick = {},
-                text = { Text(stringResource(R.string.speaker_merge_into), style = MaterialTheme.typography.labelSmall, color = pal.Slate400) })
-            others.forEach { sid ->
-                val label = speakerNames[sid]?.name ?: stringResource(R.string.speaker_n, sid + 1)
-                DropdownMenuItem(text = { Text(label) }, onClick = { onExpandedChange(false); onMerge(sid) })
+            listOf(false, true).forEach { m ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(if (m) R.string.speaker_merge_into else R.string.speaker_move_line)) },
+                    trailingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = { merging = m },
+                )
             }
         }
     }
@@ -535,6 +547,7 @@ internal fun SectionCard(content: @Composable androidx.compose.foundation.layout
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun PlayerBar(
     utterances: List<TranscriptEvent.Utterance>,
@@ -558,6 +571,9 @@ internal fun PlayerBar(
     onFocusSpeaker: (Int?) -> Unit = {},
     skipSilence: Boolean = false,
     onSkipSilence: (Boolean) -> Unit = {},
+    speed: Float = 1f,
+    onSpeed: () -> Unit = {},
+    onCollapse: () -> Unit = {},
 ) {
     val pal = LocalPrimeMinutesPalette.current
     val shownMs = dragMs ?: positionMs
@@ -605,7 +621,7 @@ internal fun PlayerBar(
         Box(Modifier.fillMaxWidth()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 modifier = Modifier.align(Alignment.Center),
             ) {
                 SkipButton(onClick = { onSkip(-5000) }) {
@@ -614,7 +630,7 @@ internal fun PlayerBar(
                 Box(contentAlignment = Alignment.Center) {
                     androidx.compose.material3.FilledIconButton(
                         onClick = onPlayPause,
-                        modifier = Modifier.size(playSize),
+                        modifier = Modifier.size(playSize).testTag("player-play"),
                         // The one accent; the ink is the theme's contrasting ground (never white on light blue).
                         colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
                             containerColor = pal.Sky, contentColor = pal.OnSky,
@@ -639,14 +655,18 @@ internal fun PlayerBar(
                     Icon(Icons.Filled.Forward5, contentDescription = stringResource(R.string.cd_forward5))
                 }
             }
-            Box(Modifier.align(Alignment.CenterEnd)) {
-                VolumeControl(volume = volume, muted = muted, onVolume = onVolume, onToggleMute = onToggleMute, btnSize = btnSize)
+            Box(Modifier.align(Alignment.CenterStart)) { SpeedChip(speed, onSpeed) }
+            IconButton(onClick = onCollapse, modifier = Modifier.align(Alignment.CenterEnd).testTag("player-collapse")) {
+                Icon(Icons.Filled.ExpandMore, contentDescription = stringResource(R.string.player_more), tint = pal.Slate400)
             }
         }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        // Wrapped, not scrolled sideways: every chip is visible. Landscape keeps one line (height is scarce).
+        androidx.compose.foundation.layout.FlowRow(
+            if (compact) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            maxItemsInEachRow = Int.MAX_VALUE,
         ) {
+            VolumeControl(volume = volume, muted = muted, onVolume = onVolume, onToggleMute = onToggleMute, btnSize = btnSize)
             PlayerChip(stringResource(R.string.player_skip_silence), skipSilence, "skip-silence") { onSkipSilence(!skipSilence) }
             if (speakers.size > 1) speakers.forEach { (id, name) ->
                 PlayerChip(name, focusSpeaker == id, "focus-speaker-$id", Color(speakerColorOn(id, pal.isDark))) {
@@ -799,9 +819,8 @@ internal fun TimelineStrip(
             val played = endX <= playX
             val alpha = when {
                 focusSpeaker != null -> if (u.speaker == focusSpeaker) 1f else 0.2f
-                active -> 0.9f
-                played -> 0.55f
-                else -> 0.2f
+                active || played -> 1f
+                else -> 0.7f
             }
             drawRoundRect(
                 color = base.copy(alpha = alpha),
@@ -1003,11 +1022,22 @@ internal fun TranscriptSpeakerChip(label: String, speaker: Int, playing: Boolean
 private const val INLINE_CHIP = "speakerChip"
 
 @Composable
-internal fun UtteranceTextEditor(initial: String, onSave: (String) -> Unit, onCancel: () -> Unit, minLines: Int = 2, onText: (String) -> Unit = {}) {
+internal fun UtteranceTextEditor(initial: String, onSave: (String) -> Unit, onCancel: () -> Unit, minLines: Int = 2, onText: (String) -> Unit = {}, maxLines: Int = Int.MAX_VALUE, actionsOnTop: Boolean = false) {
     var text by remember(initial) { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Column(Modifier.fillMaxWidth().padding(top = Spacing.xs)) {
+        val actions: @Composable () -> Unit = {
+            Row(Modifier.padding(top = Spacing.xs)) {
+                Button(
+                    onClick = { onSave(text.trim()) },
+                    enabled = text.trim().isNotEmpty(),
+                    modifier = Modifier.padding(end = 6.dp),
+                ) { Text(stringResource(R.string.save)) }
+                OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
+            }
+        }
+        if (actionsOnTop) actions()
         OutlinedTextField(
             value = text,
             onValueChange = { text = it; onText(it) },
@@ -1015,15 +1045,9 @@ internal fun UtteranceTextEditor(initial: String, onSave: (String) -> Unit, onCa
             textStyle = MaterialTheme.typography.bodyMedium,
             colors = primeMinutesTextFieldColors(),
             minLines = minLines,
+            maxLines = maxLines,
         )
-        Row(Modifier.padding(top = Spacing.xs)) {
-            Button(
-                onClick = { onSave(text.trim()) },
-                enabled = text.trim().isNotEmpty(),
-                modifier = Modifier.padding(end = 6.dp),
-            ) { Text(stringResource(R.string.save)) }
-            OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
-        }
+        if (!actionsOnTop) actions()
     }
 }
 

@@ -342,7 +342,7 @@ private fun PersonPage(
                     if (meetings.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .toggleable(value = clear, role = Role.Checkbox, onValueChange = { clear = it })) {
                         Checkbox(checked = clear, onCheckedChange = null)
-                        Text(stringResource(R.string.people_delete_clear, meetings.size))
+                        Text(androidx.compose.ui.res.pluralStringResource(R.plurals.people_delete_clear, meetings.size, meetings.size))
                     }
                 }
             },

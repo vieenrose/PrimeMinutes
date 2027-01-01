@@ -225,7 +225,7 @@ fun CiteText(
     overflow: TextOverflow = TextOverflow.Clip,
     onTextLayout: (TextLayoutResult) -> Unit = {},
 ) {
-    val links = text.getLinkAnnotations(0, text.length).filter { (it.item as? LinkAnnotation.Clickable)?.tag?.startsWith("anchor-") == true }
+    val links = text.getLinkAnnotations(0, text.length).filter { (it.item as? LinkAnnotation.Clickable)?.tag?.let { t -> t.startsWith("anchor-") || t.startsWith("cite-") } == true }
     if (anchorColor == null || links.isEmpty()) {
         Text(text, style = style, color = color, modifier = modifier, maxLines = maxLines, overflow = overflow, onTextLayout = onTextLayout)
         return
@@ -241,10 +241,10 @@ fun CiteText(
         var last = 0
         links.sortedBy { it.start }.forEachIndexed { i, range ->
             val link = range.item as LinkAnnotation.Clickable
-            val label = text.text.substring(range.start, range.end).trim()
+            val label = text.text.substring(range.start, range.end).trim().removeSurrounding("[", "]")
             append(text.subSequence(last, range.start))
             val id = "cite-$i"
-            val secs = link.tag.removePrefix("anchor-").toIntOrNull() ?: 0
+            val secs = link.tag.removePrefix("anchor-").substringAfterLast('@').toIntOrNull() ?: 0
             val spoken = resources.getString(R.string.cd_cite_seek, secs / 60, secs % 60)
             appendInlineContent(id, label)
             val size = measurer.measure(label, chip).size

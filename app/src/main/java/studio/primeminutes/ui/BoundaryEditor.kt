@@ -1,5 +1,6 @@
 package studio.primeminutes.ui
 
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -341,4 +342,23 @@ private fun fmtPrecise(sec: Double): String {
     // unreadable); Locale.ROOT: machine-adjacent fixed text.
     return String.format(Locale.ROOT, if (ms >= 3_600_000) "%d:%02d:%02d.%d" else "%d:%02d.%d",
         ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60, (ms % 1000) / 100)
+}
+
+/** The visible state of "adjust speaker segments", with its way out. */
+@Composable
+internal fun AdjustSpeakersBar(onDone: () -> Unit) {
+    val pal = studio.primeminutes.ui.theme.LocalPrimeMinutesPalette.current
+    androidx.compose.foundation.layout.Row(
+        Modifier.fillMaxWidth().testTag("adjust-speakers-bar"),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.Text(
+            androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.menu_adjust_speakers),
+            style = androidx.compose.material3.MaterialTheme.typography.titleSmall, color = pal.Slate200,
+            modifier = Modifier.weight(1f),
+        )
+        androidx.compose.material3.TextButton(onClick = onDone, modifier = Modifier.testTag("adjust-speakers-done")) {
+            androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(studio.primeminutes.R.string.menu_adjust_speakers_done), color = pal.Sky)
+        }
+    }
 }

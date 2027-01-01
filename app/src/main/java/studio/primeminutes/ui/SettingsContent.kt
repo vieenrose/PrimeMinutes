@@ -124,13 +124,15 @@ fun SettingsContent(
         val ctx = androidx.compose.ui.platform.LocalContext.current
         // The first-use model download in progress, with Cancel: Settings covers the library while it runs.
         val prefetch by studio.primeminutes.core.models.ModelPrefetch.status.collectAsState()
-        prefetch?.let { st -> studio.primeminutes.ui.components.ModelDownloadCard(st, onCancel = { studio.primeminutes.core.models.ModelPrefetch.cancel() }) }
-        studio.primeminutes.ui.components.ModelDownloadError()
         // Redesign: the top level is one-line rows in grouped hairline blocks; a row opens its detail page.
         // The host (ConfigSheet) owns the page so its top-bar back and scroll follow it.
         val ownPage = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
         var page by (pageState ?: ownPage)
         androidx.activity.compose.BackHandler(page != null) { page = null }
+        if (page == null || page == "storage") {
+            prefetch?.let { st -> studio.primeminutes.ui.components.ModelDownloadCard(st, onCancel = { studio.primeminutes.core.models.ModelPrefetch.cancel() }) }
+            studio.primeminutes.ui.components.ModelDownloadError()
+        }
         if (page == null) {
             val theme = LocalThemeController.current.mode
             val lang = LocalLanguageController.current.code
@@ -165,16 +167,9 @@ fun SettingsContent(
                 NavRow(stringResource(R.string.settings_background), "", "settings-row-background") { page = "background" }
                 NavRow(stringResource(R.string.settings_about), BuildConfig.VERSION_NAME, "settings-row-about") { page = "about" }
             }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .clickable(role = Role.Button) { page = null }.testTag("settings-subpage-back")) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = pal.Sky,
-                    modifier = Modifier.graphicsLayer { rotationZ = 180f })
-                Text(stringResource(R.string.settings_title), color = pal.Sky, style = MaterialTheme.typography.labelLarge)
-            }
         }
         // Everyday choices first (look, language, the notes model), tuning and housekeeping after.
-        if (page == "appearance") Section(stringResource(R.string.settings_appearance)) {
+        if (page == "appearance") Section(stringResource(R.string.settings_appearance), header = false) {
         AppearanceSelector(enabled)
         FontScaleSlider(enabled)
         var hwOn by remember { mutableStateOf(studio.primeminutes.core.config.ThemeStore.loadHwMonitor(ctx)) }
@@ -188,7 +183,7 @@ fun SettingsContent(
         )
         }
 
-        if (page == "language") Section(stringResource(R.string.settings_language)) {
+        if (page == "language") Section(stringResource(R.string.settings_language), header = false) {
         val lang = LocalLanguageController.current
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(
@@ -223,7 +218,7 @@ fun SettingsContent(
         }
 
         // The people directory (names shared by all meetings; voice recognition lives there too).
-        if (page == "people" && onOpenPeople != null) Section(stringResource(R.string.people_title)) {
+        if (page == "people" && onOpenPeople != null) Section(stringResource(R.string.people_title), header = false) {
             val people by studio.primeminutes.core.people.PeopleStore.doc.collectAsState()
             androidx.compose.material3.ListItem(
                 headlineContent = { Text(stringResource(R.string.people_settings_open, people.people.size)) },
@@ -236,11 +231,11 @@ fun SettingsContent(
             )
         }
 
-        if (page == "reader") Section(stringResource(R.string.settings_reader_model)) {
+        if (page == "reader") Section(stringResource(R.string.settings_reader_model), header = false) {
         ReaderModelSelector(config.llmModelId, enabled) { onChange(config.copy(llmModelId = it)) }
         }
 
-        if (page == "recording") Section(stringResource(R.string.settings_recording)) {
+        if (page == "recording") Section(stringResource(R.string.settings_recording), header = false) {
         SliderRow(
             stringResource(R.string.settings_speaker_delay),
             config.speakerDelaySec.toFloat(),
@@ -260,9 +255,9 @@ fun SettingsContent(
         }
 
         // Editable while recording (not `enabled`): the recording watches the new words at once.
-        if (page == "alerts") Section(stringResource(R.string.alerts_title)) { KeywordAlertsPanel() }
+        if (page == "alerts") Section(stringResource(R.string.alerts_title), header = false) { KeywordAlertsPanel() }
 
-        if (page == "inference") Section(stringResource(R.string.settings_inference)) {
+        if (page == "inference") Section(stringResource(R.string.settings_inference), header = false) {
             InferencePanel(enabled)
             if (BuildConfig.DEBUG) AiBenchmark(enabled)   // its 60 s clip ships in debug builds only
         }
@@ -290,15 +285,15 @@ fun SettingsContent(
         )
         }
 
-        if (page == "storage") Section(stringResource(R.string.settings_storage)) {
+        if (page == "storage") Section(stringResource(R.string.settings_storage), header = false) {
         StoragePanel(enabled, summaryReady = LlmRegistry.byId(config.llmModelId).id in readyLlm, llmId = config.llmModelId)
         }
 
-        if (page == "background") Section(stringResource(R.string.settings_background)) {
+        if (page == "background") Section(stringResource(R.string.settings_background), header = false) {
             BackgroundReliabilityPanel(enabled)
         }
 
-        if (page == "about") Section(stringResource(R.string.settings_about)) {
+        if (page == "about") Section(stringResource(R.string.settings_about), header = false) {
             AboutContent(onUpdateFound)
         }
     }
@@ -459,7 +454,9 @@ private fun StoragePanel(enabled: Boolean, summaryReady: Boolean, llmId: String)
     LaunchedEffect(version) {
         models = withContext(Dispatchers.IO) { ModelManager(context).storedModels() }
     }
-    if (!summaryReady) {
+    // Not while the download runs: its card above says where it is.
+    val downloading = studio.primeminutes.core.models.ModelPrefetch.status.collectAsState().value != null
+    if (!summaryReady && !downloading) {
         // The one summary model is fetched on first use — say so where its size would be listed.
         val mb = SizeFormat.bytes(LlmRegistry.byId(llmId).totalBytes)
         Text(
@@ -521,6 +518,7 @@ private fun SearchModelPanel(enabled: Boolean, onChanged: () -> Unit) {
     val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(EmbedHost.ready(context)) }
     var download by remember { mutableStateOf<Float?>(null) }
+    var downloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var stale by remember { mutableIntStateOf(-1) }
     val pending by LibraryIndexer.pending.collectAsState()
     val indexing by LibraryIndexer.indexing.collectAsState()
@@ -535,7 +533,7 @@ private fun SearchModelPanel(enabled: Boolean, onChanged: () -> Unit) {
             enabled = enabled && dl == null,
             onClick = {
                 download = 0f
-                scope.launch {
+                downloadJob = scope.launch {
                     val r = runCatching { ModelManager(context).ensureEmbed(spec) { f -> download = f } }
                     download = null
                     ready = EmbedHost.ready(context)
@@ -549,6 +547,13 @@ private fun SearchModelPanel(enabled: Boolean, onChanged: () -> Unit) {
                 else stringResource(R.string.search_semantic_downloading, (dl * 100).toInt()),
                 color = pal.Sky,
             )
+        }
+        if (dl != null) {
+            androidx.compose.material3.LinearProgressIndicator(progress = { dl }, modifier = Modifier.fillMaxWidth())
+            androidx.compose.material3.TextButton(
+                onClick = { downloadJob?.cancel(); download = null },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+            ) { Text(stringResource(R.string.cancel), color = pal.Sky) }
         }
         return
     }
@@ -748,11 +753,12 @@ private fun LicensesDialog(onDismiss: () -> Unit) {
 
 /** Redesign: a group header (12.5/600, ink3) over a grouped block — raised surface, 14 dp, hairline edge. */
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun Section(title: String, header: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     val pal = LocalPrimeMinutesPalette.current
     Column(Modifier.fillMaxWidth()) {
         // Section title marked as a heading: TalkBack's heading swipe jumps group to group.
-        Text(title, style = studio.primeminutes.ui.theme.TypeRole.groupHeader(), color = pal.Ink3,
+        // Not on a page's first group: the top bar already carries that name.
+        if (header) Text(title, style = studio.primeminutes.ui.theme.TypeRole.groupHeader(), color = pal.Ink3,
             modifier = Modifier.padding(start = Spacing.xs, bottom = 6.dp).semantics { heading() })
         Column(
             Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(pal.Slate800)
@@ -973,4 +979,19 @@ private fun NavRow(label: String, value: String, tag: String, enabled: Boolean =
             modifier = Modifier.padding(start = Spacing.sm).widthIn(max = 130.dp), overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = pal.Ink3)
     }
+}
+
+/** The title of a Settings page, for the top bar. */
+internal fun settingsPageTitle(page: String?): Int = when (page) {
+    "language" -> R.string.settings_language
+    "appearance" -> R.string.settings_appearance
+    "reader" -> R.string.settings_reader_model
+    "recording" -> R.string.settings_recording
+    "alerts" -> R.string.alerts_title
+    "inference" -> R.string.settings_inference
+    "storage" -> R.string.settings_storage
+    "background" -> R.string.settings_background
+    "about" -> R.string.settings_about
+    "people" -> R.string.people_title
+    else -> R.string.settings_title
 }
