@@ -2761,8 +2761,10 @@ private fun TranscribeScreen(
                         // A silent meeting and a not-yet-transcribed one are different states: the
                         // entry's persisted no-speech flag (SpeechCheck at save, like iOS) tells
                         // them apart once the transcript is in. While it loads, say nothing.
-                        if (utterances.isEmpty() && !s.running && !s.opening && s.transcriptReady) {
-                            val silent = meetingEntry?.noSpeech == true
+                        val silent = meetingEntry?.noSpeech == true
+                        // A silent meeting named after it says so already: one message, the title.
+                        val titleSaysSilent = silent && meetingEntry?.title?.trim() in studio.primeminutes.core.library.SpeechCheck.LEGACY_TITLES
+                        if (utterances.isEmpty() && !s.running && !s.opening && s.transcriptReady && !titleSaysSilent) {
                             Column(modifier = Modifier.padding(top = Spacing.xxl)) {
                                 Text(
                                     stringResource(if (silent) R.string.status_no_speech else R.string.transcript_empty_title),

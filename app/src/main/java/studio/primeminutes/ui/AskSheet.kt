@@ -216,10 +216,11 @@ fun AskSheet(
     }
     // The refused question, kept so it can be searched or sent again once the job ends.
     var refused by remember { mutableStateOf("") }
-    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    // Set from inside the sheet: it is its own window, with its own focus and keyboard.
+    val dismissKeyboard = remember { arrayOf<() -> Unit>({}) }
     fun send() {
         val q = followUp.trim(); if (q.isEmpty() || busy) return
-        focus.clearFocus()   // the keyboard would cover the answer
+        dismissKeyboard[0]()   // the keyboard would cover the answer
         followUp = ""; refused = q; AskEngine.ask(context, entries, q, lang, scope)
     }
     val eta = remember(jobKey) { EtaEstimator() }
@@ -229,6 +230,9 @@ fun AskSheet(
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = pal.Slate800) {
+        val sheetFocus = androidx.compose.ui.platform.LocalFocusManager.current
+        val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+        androidx.compose.runtime.SideEffect { dismissKeyboard[0] = { keyboard?.hide(); sheetFocus.clearFocus() } }
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = Spacing.lg).padding(bottom = Spacing.lg)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Title and chip on one line, the meeting's name under them (in-meeting); the actions keep the right.
