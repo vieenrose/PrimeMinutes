@@ -105,7 +105,7 @@ struct LibraryView: View {
     /// Unread (Android): done and never opened.
     private func isNew(_ s: Session) -> Bool { isDone(s) && !seen.contains(s.id.uuidString) }
     /// Done = processed with something to read: a recording without speech is not (Android RowStatus.NoSpeech).
-    private func isDone(_ s: Session) -> Bool { !s.noSpeech }
+    private func isDone(_ s: Session) -> Bool { !s.noSpeech && !s.untranscribed }
     private func kind(_ s: Session) -> SourceKind { LibrarySources.kind(received: s.isReceived, source: sources[s.id.uuidString]) }
     private func kind(_ j: Job) -> SourceKind { LibrarySources.kind(received: false, source: sources[j.id.uuidString]) }
     private var subscribedChannels: [SubscribedChannel] {
@@ -946,8 +946,8 @@ struct LibraryRow: View {
     private var content: some View {
         // Redesign: no status glyph on a finished row (title + meta line); a podcast row keeps its cover.
         (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))) {
-            let symbol = s.noSpeech ? "mic.slash" : "checkmark"
-            let status = L(isNew ? "cd_status_new" : s.noSpeech ? "status_no_speech" : "cd_status_done")
+            let symbol = s.noSpeech ? "mic.slash" : s.untranscribed ? "text.alignleft" : "checkmark"
+            let status = L(isNew ? "cd_status_new" : s.noSpeech ? "status_no_speech" : s.untranscribed ? "transcript_empty_title" : "cd_status_done")
             if let source {
                 EpisodeTile(source: source, symbol: symbol, tint: done ? Vox.success.color : Color.gray, status: status)
             }
@@ -969,7 +969,7 @@ struct LibraryRow: View {
                         Text(speakers.count == 1 ? L("speakers_one") : L("speakers_n", speakers.count)).font(Vox.fontMeta).foregroundStyle(Vox.ink2)
                     } }
                 }.lineLimit(2)
-                if s.noSpeech { VoxPill(text: L("status_no_speech"), color: Vox.ink2).padding(.top, 2) }
+                if s.noSpeech || s.untranscribed { VoxPill(text: L(s.noSpeech ? "status_no_speech" : "transcript_empty_title"), color: Vox.ink2).padding(.top, 2) }
                 if searching { passageList }
                 if indexing { Vox.micro(L("studio_indexing")) }
             }

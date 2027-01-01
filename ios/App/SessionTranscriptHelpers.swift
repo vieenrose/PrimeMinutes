@@ -366,7 +366,7 @@ struct SessionMoreMenu: View {
             }
             if hasAudio {
                 Button(L("re_transcribe")) { onRetranscribe() }.disabled(busy)
-                if !noSpeech && Prefs.summarizerSupported { Button(L("re_summarize")) { onResummarize() }.disabled(busy) }   // nothing to summarize (Android canReSummarize)
+                if hasLines && !noSpeech && Prefs.summarizerSupported { Button(L("re_summarize")) { onResummarize() }.disabled(busy) }   // nothing to summarize (Android canReSummarize)
             }
             if let onDelete { Divider(); Button(L("delete"), systemImage: "trash", role: .destructive) { onDelete() }.disabled(busy) }
         } label: { Image(systemName: "ellipsis.circle").accessibilityLabel(L("cd_more_options")) }

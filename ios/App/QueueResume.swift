@@ -603,3 +603,16 @@ enum MicTap {
         }
     }
 }
+
+/// "Remove from queue": the meeting stays in the library with the transcript the run had done (#143).
+enum QueueRemoval {
+    /// `existing`: the saved meeting's lines (nil: none saved yet); `full`, `partial`: the job's checkpoint. False: the
+    /// save failed, the checkpoint stays.
+    @MainActor static func keep<Line>(existing: [Line]?, full: [Line]?, partial: [Line]?, save: ([Line]) async throws -> Void, drop: () -> Void) async -> Bool {
+        let done = full ?? partial ?? []
+        if existing.map({ $0.isEmpty && !done.isEmpty }) ?? true {
+            do { try await save(done) } catch { return false }
+        }
+        drop(); return true
+    }
+}
