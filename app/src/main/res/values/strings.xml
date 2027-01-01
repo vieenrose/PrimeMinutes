@@ -234,7 +234,7 @@
     <string name="resume_prompt_message">“%s” was stopped before it finished. Resume where it left off?</string>
 
     <!-- Batch recording: "Next talk" + deferred processing queue -->
-    <string name="cd_next_talk">Split &amp; next (save and start a new recording)</string>
+    <string name="cd_next_talk">Save this recording and start the next one</string>
     <string name="split_next_hint">Saves this recording and starts a new one right away</string>
     <string name="status_saved_for_later">Recording saved — process it later from Add audio</string>
     <string name="source_process_all">Process pending (%d)</string>
@@ -250,7 +250,7 @@
     <!-- Studio refonte -->
     <string name="back">Back</string>
     <string name="capture_title">Record</string>
-    <string name="capture_next_talk">Split &amp; next</string>
+    <string name="capture_next_talk">Save &amp; record next</string>
     <string name="capture_stop">Stop &amp; save</string>
     <string name="capture_listening_hint">Listening — the transcript appears here as people speak.</string>
     <string name="menu_adjust_speakers_done">Done adjusting</string>
@@ -303,7 +303,7 @@
     <string name="summary_pending_hint">No summary yet — it appears here once processing finishes.</string>
     <string name="summary_missing_hint">No summary yet — choose Re-summarize from the menu to generate one.</string>
     <string name="cd_dismiss">Dismiss</string>
-    <string name="summary_english_notice">Summaries are currently written in Traditional Chinese — open Ask to query this meeting in English.</string>
+    <string name="summary_english_notice">Summaries are currently written in Chinese — open Ask to query this meeting in English.</string>
     <string name="summary_unsupported_hint">No summary on this phone: summaries need %1$d GB of RAM or more. The transcript is saved.</string>
 
     <string name="mic_capture_failed">Microphone failed — nothing was recorded. Close other apps using the mic and try again.</string>
@@ -334,7 +334,7 @@
     <string name="opening_session">Opening…</string>
     <string name="action_remove_from_queue">Remove from queue</string>
     <string name="action_stop_processing">Stop processing</string>
-    <string name="cd_status_new">New</string>
+    <string name="cd_status_new">Unread</string>
     <string name="cd_status_queued">Queued</string>
     <string name="cd_status_processing">Processing</string>
     <string name="cd_status_done">Done</string>
@@ -366,7 +366,7 @@
         <item quantity="other">%d episodes</item>
     </plurals>
     <string name="settings_ask">Ask the meetings</string>
-    <string name="settings_ask_hint">Tap Ask on the home screen (or type a question in the search and tap Ask): Prime6 v2 answers directly from the passages the search finds, citing where. Uses the summary model (no extra LLM download) plus the small search-by-meaning model, and needs a free device (no recording, transcription or summary running).</string>
+    <string name="settings_ask_hint">Tap Ask on the home screen (or type a question in the search and tap Ask): the summary model answers from the passages the search finds, citing where. Needs the summary model and the search-by-meaning model, and a free device (no recording, transcription or summary running).</string>
     <string name="ask_title">Ask</string>
     <string name="ask_experimental">Experimental</string>
     <string name="ask_cd">Ask the meetings</string>
@@ -955,7 +955,7 @@
     <string name="run_info_step_asr">Speech transcribed</string>
     <string name="run_info_step_asr_cached">Cached transcript</string>
     <string name="run_info_step_prefill">Transcript read into context</string>
-    <string name="run_info_prefill_meta">%1$d part(s) · %2$d tokens</string>
+    <string name="run_info_prefill_meta">Parts: %1$d · %2$d tokens</string>
     <string name="run_info_step_prefill_deferred">Deferred until recording stopped to save RAM</string>
     <string name="run_info_step_write">Writing summary</string>
     <string name="run_info_step_write_done">Summary written</string>
