@@ -129,28 +129,33 @@ struct SourceChips: View {
     var trailing: AnyView? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(options, id: \.0) { o in
-                    let on = selection == o.0
-                    Button { withAnimation(.snappy) { selection = o.0 } } label: {
-                        HStack(spacing: 4) { Text(L("source_" + o.0.rawValue)); Text("\(o.1)").foregroundStyle(on ? Vox.onAccent : .secondary) }
-                            .font(.subheadline.weight(on ? .semibold : .regular))
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .foregroundStyle(on ? Vox.onAccent : Color.primary)
-                            .background(on ? Color.accentColor : Color(.secondarySystemGroupedBackground), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.primary.opacity(on ? 0 : 0.12), lineWidth: 1))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(L("source_" + o.0.rawValue)), \(o.1)")
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                    .accessibilityIdentifier("source-" + o.0.rawValue)
-                }
-                if let trailing { trailing }
-            }.padding(.horizontal, Vox.gutter)
+        Group {
+            if typeSize.isAccessibilitySize {
+                WrapLayout(spacing: 8) { chips }.padding(.horizontal, Vox.gutter).frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) { chips }.padding(.horizontal, Vox.gutter) }
+            }
         }
         .accessibilityElement(children: .contain).accessibilityLabel(L("cd_source_filter"))
+    }
+    @ViewBuilder private var chips: some View {
+        ForEach(options, id: \.0) { o in
+            let on = selection == o.0
+            Button { withAnimation(.snappy) { selection = o.0 } } label: {
+                HStack(spacing: 4) { Text(L("source_" + o.0.rawValue)); Text("\(o.1)").foregroundStyle(on ? Vox.onAccent : .secondary) }
+                    .font(.subheadline.weight(on ? .semibold : .regular))
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .foregroundStyle(on ? Vox.onAccent : Color.primary)
+                    .background(on ? Color.accentColor : Color(.secondarySystemGroupedBackground), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(on ? 0 : 0.12), lineWidth: 1))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(L("source_" + o.0.rawValue)), \(o.1)")
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityIdentifier("source-" + o.0.rawValue)
+        }
+        if let trailing { trailing }
     }
 }
 

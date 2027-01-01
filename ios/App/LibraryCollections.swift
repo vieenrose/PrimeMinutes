@@ -125,10 +125,11 @@ enum Collections {
     /// The comparison key: the base title, case-folded.
     static func normalizeTitle(_ t: String) -> String { baseTitle(t).lowercased() }
 
-    /// Groups of ≥ `min` meetings with the same normalized title, outside any collection and not skipped; biggest
-    /// group first. `items` newest first: a group's name comes from its newest title.
     /// What a meeting is called when nothing named it: not a series.
     private static let defaultTitles: Set<String> = ["no speech detected", "未偵測到語音", "未检测到语音", "untitled meeting", "未命名會議", "未命名会议"]
+
+    /// Groups of ≥ `min` meetings with the same normalized title, outside any collection and not skipped; biggest
+    /// group first. `items` newest first: a group's name comes from its newest title.
     static func suggestions(_ items: [(id: UUID, title: String)], excluded: Set<UUID>, skipped: Set<String>, min: Int = minSuggestion) -> [CollectionSuggestion] {
         var order: [String] = []; var by: [String: CollectionSuggestion] = [:]
         for it in items where !excluded.contains(it.id) {

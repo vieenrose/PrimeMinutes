@@ -97,6 +97,7 @@ struct SessionView: View {
     /// (Android: only while playing, 4 s after a manual scroll), so scrolling back to re-read is not snapped away.
     @State private var userScrolledAt = Date.distantPast
     @State private var renamingTitle = false
+    @Environment(\.verticalSizeClass) private var vSize
     @State private var draft = ""
     @State private var renamingSpeaker: Int?
     @State private var editingLine: UUID?
@@ -568,7 +569,7 @@ struct SessionView: View {
             onCopySummary: { UIPasteboard.general.string = ShareCore.withNotice(refs(v.summary, screen: false), L("export_ai_notice")); Haptics.success(); announce(L("summary_copied")) },
             onEditSummary: { draft = v.summary; editingSummary = true },
             onDelete: { deletingMeeting = true },
-            adjustingSeams: adjustingSeams, onAdjustSeams: { toggleSeams() }, onReplace: { replaceFrom = searching ? query.trimmingCharacters(in: .whitespaces) : "" }, showTitle: !titleVisible)
+            adjustingSeams: adjustingSeams, onAdjustSeams: { toggleSeams() }, onReplace: { replaceFrom = searching ? query.trimmingCharacters(in: .whitespaces) : "" }, showTitle: vSize == .compact || !titleVisible)
     }
     private func toggleSeams() { withAnimation { adjustingSeams.toggle(); if adjustingSeams { tab = 1 } } }
     /// The scroll page, out of the body chain so the solver sees one call.
@@ -578,7 +579,8 @@ struct SessionView: View {
             follow: followScroll(proxy), sessionId: s.id, busy: busy,
             playerAvailable: player.available, playerBar: AnyView(playerBar), meta: AnyView(metaLine),
             preview: adjustingSeams ? AnyView(seamDoneBar) : (cite == nil ? nil : AnyView(citePreview)),
-            title: AnyView(SessionTitleHeader(title: refs(v.title, screen: false), busy: busy, visible: $titleVisible) { draft = v.title; renamingTitle = true }))
+            // Landscape: the title sits in the bar's empty middle, which gives its height back to the text.
+            title: vSize == .compact ? AnyView(EmptyView()) : AnyView(SessionTitleHeader(title: refs(v.title, screen: false), busy: busy, visible: $titleVisible) { draft = v.title; renamingTitle = true }))
     }
     /// The way out of boundary adjusting, on screen while it is on (it was only in the ⋯ menu).
     private var seamDoneBar: some View {

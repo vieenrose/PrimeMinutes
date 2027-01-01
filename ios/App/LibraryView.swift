@@ -270,10 +270,10 @@ struct LibraryView: View {
             Button(L("action_stop_processing"), systemImage: "stop.circle", role: .destructive) { m.runner.stopProcessing() }
         } else if m.runner.parked.contains(j.id) {
             Button(L(m.runner.failed[j.id] != nil ? "retry" : "action_resume"), systemImage: m.runner.failed[j.id] != nil ? "arrow.clockwise" : "play.circle") { m.runner.resume(j) }
-            Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j) }
+            Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j) }.tint(.red)
         } else if j.id != m.capture.recordingJob {
             Button(L("action_process_now"), systemImage: "text.line.first.and.arrowtriangle.forward") { m.runner.processNext(j) }
-            Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j) }
+            Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j) }.tint(.red)
         }
     }
     /// A waiting row's second line: date · length (its state is the pill); progress and errors keep their own text.
@@ -914,7 +914,8 @@ struct LibraryRow: View {
         let cc = ScreenScript.of(AppLanguage.current.script)   // in the app's script, like the meeting screen
         if p.kind == .chunk { return cc.tr(p.snippet) }
         let known = Set(s.lines.map(\.speaker))
-        return SpeakerRefs.resolve(cc.gen(p.snippet), label: { ScreenScript.name(s, $0) }, known: known.isEmpty ? nil : known)   // contact names as stored
+        let plain = cc.gen(p.snippet).replacingOccurrences(of: "#{2,6}[ \t]+", with: "", options: .regularExpression)   // summary headings
+        return SpeakerRefs.resolve(plain, label: { ScreenScript.name(s, $0) }, known: known.isEmpty ? nil : known)   // contact names as stored
     }
     private var passageList: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -1024,6 +1025,7 @@ struct LibraryHeader: View {
     var ask: AnyView? = nil
     @ObservedObject private var indexer = LibraryIndexer.shared
     @ObservedObject private var resumer = DownloadResumer.shared
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var filterButton: some View {
         Button(action: openFilters) { Image(systemName: "line.3.horizontal.decrease.circle").font(.title3).tapTarget() }
             .accessibilityLabel(L("scope_filters")).accessibilityIdentifier("scope-filters").padding(.trailing, Vox.gutter - 8)
@@ -1071,11 +1073,13 @@ struct LibraryHeader: View {
             if let ask { ask.padding(.horizontal, Vox.gutter).padding(.top, 10) }
             // One filter row: the source chips (else the shows chip), then the status menu and the filter panel's button.
             HStack(spacing: 0) {
-                if !sourceOptions.isEmpty { SourceChips(options: sourceOptions, selection: $source, trailing: showsCount > 0 ? AnyView(showsButton) : nil) }
+                // Large text: the chips wrap and the two buttons flow after them, nothing is clipped under the buttons.
+                if !sourceOptions.isEmpty && typeSize.isAccessibilitySize {
+                    SourceChips(options: sourceOptions, selection: $source, trailing: AnyView(HStack(spacing: 0) { if showsCount > 0 { showsButton }; statusMenu; filterButton }))
+                } else if !sourceOptions.isEmpty { SourceChips(options: sourceOptions, selection: $source, trailing: showsCount > 0 ? AnyView(showsButton) : nil) }
                 else if showsCount > 0 { showsButton.padding(.leading, Vox.gutter); Spacer() }
                 else { Spacer() }
-                statusMenu
-                filterButton
+                if sourceOptions.isEmpty || !typeSize.isAccessibilitySize { statusMenu; filterButton }
             }.padding(.top, 10).padding(.bottom, 4)
             if let pill { pill }
             PeopleFilterChips(sessions: m.library.sessions, selected: $personFilter)
@@ -1357,9 +1361,9 @@ struct LibraryFooter: View {
                         Button(L("retry"), action: f.retry).buttonStyle(.bordered).frame(minHeight: 44).accessibilityIdentifier("downloadRetry")
                     }.padding(.horizontal, Vox.gutter)
                 }
-                if m.screen.status == L("mic_permission_required") {
+                if m.capture.micDenied {   // its own flag: a running job's progress overwrites the status line
                     VStack(spacing: 4) {
-                        Text(m.screen.status).font(.subheadline).foregroundStyle(Vox.ink).multilineTextAlignment(.center)
+                        Text(L("mic_permission_required")).font(.subheadline).foregroundStyle(Vox.ink).multilineTextAlignment(.center)
                         if let url = URL(string: UIApplication.openSettingsURLString) { Link(L("open_settings"), destination: url).buttonStyle(.bordered).accessibilityIdentifier("open-settings") }
                     }.padding(.horizontal, Vox.gutter)
                 } else if m.runner.activeJob == nil && waiting == 0 && !m.screen.status.isEmpty && m.screen.status != m.downloads.failure?.text { Text(m.screen.status).font(Vox.fontMeta).foregroundStyle(Vox.ink3).lineLimit(1).padding(.horizontal, Vox.gutter) }
@@ -1453,13 +1457,14 @@ struct QueueSheet: View {
     let open: (UUID) -> Void
     /// Runs a Resume / Process now (closing this sheet first when the size prompt has to show).
     let start: (@escaping () -> Void) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             List {
                 ForEach(m.runner.waiting, id: \.id) { j in
                     let active = m.runner.activeJob == j.id, parked = m.runner.parked.contains(j.id), failed = m.runner.failed[j.id] != nil
-                    HStack(spacing: 12) {
+                    (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))) {
                         Button { open(j.id) } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(j.title ?? L("meeting")).font(Vox.fontRowTitle).foregroundStyle(Vox.ink).lineLimit(2)
