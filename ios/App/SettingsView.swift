@@ -109,7 +109,7 @@ private struct SettingsModelsPage: View {
                         else { Button(L("settings_search_model_get", SizeFormat.bytes(DownloadPlan.searchPackBytes(embedReady: false, embedBytes: ReaderModel.embed.totalBytes)))) { m.downloads.downloadEmbed() } }
                     } else {
                         let stale = LibraryIndexer.stale(m.library.sessions).count
-                        if indexer.pending > 0 || !indexer.indexing.isEmpty { Text(L("settings_index_pending", indexer.pending + indexer.indexing.count)).foregroundStyle(.secondary) }
+                        if indexer.pending > 0 || !indexer.indexing.isEmpty { Text(L(indexer.pending + indexer.indexing.count == 1 ? "settings_index_pending_one" : "settings_index_pending", indexer.pending + indexer.indexing.count)).foregroundStyle(.secondary) }
                         else if stale == 0 { Text(L("settings_index_all_done")).foregroundStyle(.secondary) }
                         else { Button(L("settings_index_old") + " (\(stale))") { indexer.catchUp(m.library.sessions) } }
                     }

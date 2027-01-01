@@ -563,7 +563,7 @@ struct AskSheet: View {
                 Group {
                     switch ask.phase {
                     case .retrieving: Text(L(here != nil ? "ask_meeting_stage_searching" : "ask_stage_searching", secs))
-                    case .reading(let n): Text(L("ask_stage_reading", n, secs))
+                    case .reading(let n): Text(L(n == 1 ? "ask_stage_reading_one" : "ask_stage_reading", n, secs))
                     default: Text(L("ask_stage_answering", secs))
                     }
                 }.font(.subheadline).foregroundStyle(.secondary).monospacedDigit()

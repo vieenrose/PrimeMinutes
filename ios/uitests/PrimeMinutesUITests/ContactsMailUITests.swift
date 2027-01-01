@@ -313,7 +313,7 @@ final class MeEnrolUITests: XCTestCase {
         guard let gear = first(["Settings", "設定", "设置"]) else { return XCTFail("settings button") }
         gear.tap(); sleep(2)
         app.buttons["settings-page-general"].tap(); sleep(1)
-        let people = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'People' OR label BEGINSWITH '說話者名錄' OR label BEGINSWITH '说话人名录'")).firstMatch
+        let people = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Speakers' OR label BEGINSWITH '語者名錄' OR label BEGINSWITH '说话人名录'")).firstMatch
         for _ in 0..<6 where !people.isHittable { app.swipeUp(); sleep(1) }
         people.tap(); sleep(2)
         shot("01-people")

@@ -301,7 +301,7 @@ struct PeopleScreen: View {
         .alert(deletingRow.map { L("people_delete_title", $0.name) } ?? "", isPresented: Binding(get: { deletingRow != nil }, set: { if !$0 { deletingRow = nil } }), presenting: deletingRow) { p in
             let n = meetings[p.id]?.count ?? 0
             Button(L("people_delete"), role: .destructive) { Task { await store.delete(p.id, clearNames: false) }; Haptics.destructive() }
-            if n > 0 { Button(L("people_delete_clear", n), role: .destructive) { Task { await store.delete(p.id, clearNames: true) }; Haptics.destructive() } }
+            if n > 0 { Button(L(n == 1 ? "people_delete_clear_one" : "people_delete_clear", n), role: .destructive) { Task { await store.delete(p.id, clearNames: true) }; Haptics.destructive() } }
             Button(L("cancel"), role: .cancel) {}
         } message: { _ in Text(L("people_delete_text")) }
         .voxPage()
@@ -399,7 +399,7 @@ private struct PersonPage: View {
         }
         .alert(L("people_delete_title", p.name), isPresented: $deleting) {
             Button(L("people_delete"), role: .destructive) { Task { await store.delete(p.id, clearNames: false) }; Haptics.destructive() }
-            if !meetings.isEmpty { Button(L("people_delete_clear", meetings.count), role: .destructive) { Task { await store.delete(p.id, clearNames: true) }; Haptics.destructive() } }
+            if !meetings.isEmpty { Button(L(meetings.count == 1 ? "people_delete_clear_one" : "people_delete_clear", meetings.count), role: .destructive) { Task { await store.delete(p.id, clearNames: true) }; Haptics.destructive() } }
             Button(L("cancel"), role: .cancel) {}
         } message: { Text(L("people_delete_text")) }
         .alert(L("people_merge_pick", p.name), isPresented: Binding(get: { mergeConfirm != nil }, set: { if !$0 { mergeConfirm = nil } }), presenting: mergeConfirm) { o in
