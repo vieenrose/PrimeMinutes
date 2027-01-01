@@ -10,10 +10,14 @@
 - Settings sub-pages have a single header, and the search model download has a progress bar and Cancel (#141).
 - Smaller layout fixes: transcript line sub-menus, wrapping share formats, plurals, reading width on tablets, citation chips in Ask, Save/Cancel above the keyboard in the summary editor, and the widget picker preview (#141).
 
+## How this build was checked
+
+The signed APK was installed over 0.62.1 on two phones (Galaxy Note10+ and Galaxy A53): no crash, existing meetings kept, and imported audio (Chinese and English) was transcribed and summarized. Some of the smaller visual fixes above were only checked on an emulator.
+
 ## Not tried
 
 - Live microphone recording.
-- In-place upgrade over an existing production install.
+- The notification permission request on first use.
 - A device with Android 8.
 
-No model weights or runtime dependencies changed; existing installations will not re-download models or rebuild caches. Install the APK over the existing app; meetings, subscriptions, and models are kept.
+No model weights or runtime dependencies changed since 0.62.1, so updating from it does not re-download models. Updating from a version older than 0.59.0 downloads the newer summary model (about 3.7 GB). Install the APK over the existing app; meetings and subscriptions are kept.
