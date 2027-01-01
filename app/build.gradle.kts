@@ -29,8 +29,8 @@ android {
         applicationId = "studio.primeminutes"
         minSdk = 26          // MediaCodec PCM-float output + reasonable native perf
         targetSdk = 35
-        versionCode = 229
-        versionName = "0.62.1"
+        versionCode = 230
+        versionName = "0.62.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "LITERT_VERSION", "\"$litertVersion\"")
