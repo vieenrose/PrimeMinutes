@@ -164,6 +164,10 @@ import Foundation
         check(DownloadPlan.pending(speechReady: true, speechBytes: 0, readerReady: true, readerBytes: 0).total, 0, "no second Ask LLM pending after RC2")
 
         // SpeechCheck
+        check(SpeechCheck.noSpeech([], summary: ""), false, "#143 not transcribed yet is not silence")
+        check(SpeechCheck.noSpeech([], summary: "No speech detected"), true, "a finished silent run")
+        check(SpeechCheck.noSpeech(["[noise]"], summary: ""), true, "only noise tags")
+        check(SpeechCheck.noSpeech(["尾牙定在十二月"], summary: ""), false, "transcript without a summary")
         check(SpeechCheck.hasSpeech([]), false, "no lines")
         check(SpeechCheck.hasSpeech(["[noise]", "  ", "…"]), false, "noise tags and punctuation")
         check(SpeechCheck.hasSpeech(["[noise]", "尾牙定在十二月"]), true, "one real line")

@@ -56,7 +56,9 @@ struct Session: Identifiable, Codable, Hashable {
     /// The meeting's start for the mail's date and time; nil when unknown (an import without a media date).
     var meetingStart: Date? { captureStart.map { $0 < 0 ? nil : Date(timeIntervalSince1970: $0) } ?? date }
     /// Processed, but nothing was said (SpeechCheck): shown as such, never as "Done", and never read by the reader.
-    var noSpeech: Bool { !SpeechCheck.hasSpeech(lines.map(\.text)) }
+    var noSpeech: Bool { SpeechCheck.noSpeech(lines.map(\.text), summary: summary) }
+    /// Saved without a run (taken off the queue before anything was transcribed).
+    var untranscribed: Bool { lines.isEmpty && summary.isEmpty }
     func name(_ spk: Int) -> String { Self.name(spk, speakerNames) }
     static func name(_ spk: Int, _ names: [String: String]?) -> String { names?[String(spk)].flatMap { $0.isEmpty ? nil : $0 } ?? L("speaker_n", spk + 1) }
     static func == (a: Session, b: Session) -> Bool { a.id == b.id }

@@ -2,6 +2,33 @@ import Foundation
 
 // "Process all" on the queue bar resumes a job the user stopped (it used to stay parked until a relaunch).
 @main struct QueueResumeTests {
+    /// #143: "Remove from queue" keeps the transcript already done.
+    @MainActor static func removedFromQueue() async {
+        struct DiskFull: Error {}
+        func run(existing: [String]? = nil, full: [String]? = nil, partial: [String]? = nil, fails: Bool = false) async -> (log: [String], ok: Bool) {
+            var log: [String] = []
+            let ok = await QueueRemoval.keep(existing: existing, full: full, partial: partial,
+                                             save: { if fails { throw DiskFull() }; log.append("save " + $0.joined(separator: "|")) }, drop: { log.append("drop") })
+            return (log, ok)
+        }
+        var r = await run(full: ["a", "b"])
+        check(r.log == ["save a|b", "drop"], "#143 paused after transcription: the transcript is saved, then the checkpoint goes (\(r.log))")
+        r = await run(partial: ["a"])
+        check(r.log == ["save a", "drop"], "paused during transcription: the transcribed part is saved (\(r.log))")
+        r = await run()
+        check(r.log == ["save ", "drop"], "removed before transcription: the recording is listed, with no lines (\(r.log))")
+        r = await run(full: ["a", "b"], partial: ["a"])
+        check(r.log == ["save a|b", "drop"], "the complete transcript wins over the partial one (\(r.log))")
+        r = await run(existing: ["old"], full: ["new"])
+        check(r.log == ["drop"], "a re-run taken off the queue leaves the saved meeting as it was (\(r.log))")
+        r = await run(existing: [], partial: ["a"])
+        check(r.log == ["save a", "drop"], "a saved meeting with no lines yet takes the transcript (\(r.log))")
+        r = await run(existing: [])
+        check(r.log == ["drop"], "nothing transcribed: the saved meeting is left alone (\(r.log))")
+        r = await run(full: ["a"], fails: true)
+        check(r.log.isEmpty && !r.ok, "a failed save keeps the checkpoint (\(r.log))")
+    }
+
     static func check(_ c: Bool, _ m: String) { if !c { print("FAIL: \(m)"); exit(1) } }
     /// Models landed while the app is in the background: attempt once, then one notification, withdrawn when it is moot.
     static func modelsReady() {
@@ -803,6 +830,7 @@ import Foundation
         await windowEdges()
         await askedOnceStopped()
         await cancelledOnceStopped()
+        await removedFromQueue()
         print("QueueResumeTests PASS")
     }
 }

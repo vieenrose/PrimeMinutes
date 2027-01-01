@@ -107,13 +107,27 @@ import os
     func unqueue(_ j: Job) { guard j.id != activeJob else { return }; failed[j.id] = nil
         if j.download != nil { Model.shared.imports.remove(j); return }   // not downloaded yet: its download stops, its partial file goes
         Task {
-        await queue.remove(j.id); Checkpoint.remove(j.id)
-        // Android: removing from the queue keeps the recording in the library (unprocessed), so it can be transcribed later
-        if FileManager.default.fileExists(atPath: JobQueue.url(j).path), !(await library.all()).contains(where: { $0.id == j.id }) {
-            var s = Session(title: j.title ?? L("meeting"), summary: "", seconds: AudioDecode.duration(JobQueue.url(j)) ?? 0, lines: [], notes: [])
-            s.id = j.id; s.date = j.date; s.audio = j.audio; s.captureStart = j.captureStart; s.bookmarks = j.bookmarks
-            try? await library.store.save(s); await library.refresh()
-        }
+        await queue.remove(j.id); resummarized[j.id] = nil
+        // Android: removing from the queue keeps the recording in the library, so it can be transcribed later. What a
+        // paused run had transcribed goes with it (#143).
+        let url = JobQueue.url(j), audio = FileManager.default.fileExists(atPath: url.path)
+        let current = await library.all().first { $0.id == j.id }
+        let full = Checkpoint.load(j.id)
+        let kept = await QueueRemoval.keep(existing: current?.lines, full: full, partial: Checkpoint.loadPartial(j.id)?.lines, save: { done in
+            guard audio || !done.isEmpty else { return }
+            let lines = TextConv().utterances(done)
+            var s: Session
+            if let current { s = current; s.lines = lines }
+            else {
+                s = Session(title: j.title ?? lines.first.map { String($0.text.prefix(20)) } ?? L("meeting"), summary: "", seconds: AudioDecode.duration(url) ?? 0, lines: lines, notes: [])
+                s.id = j.id; s.date = j.date; s.audio = j.audio; s.captureStart = j.captureStart; s.bookmarks = j.bookmarks
+            }
+            // The whole recording was transcribed and holds no speech: as a finished run says it.
+            if full != nil && !SpeechCheck.hasSpeech(lines.map(\.text)) { s.summary = L("status_no_speech") }
+            try await library.store.save(s); await library.refresh()
+            if !lines.isEmpty { LibraryIndexer.shared.request(s); VoiceStore.shared.request(s.id) }
+        }, drop: { Checkpoint.remove(j.id) })
+        if !kept { await queue.add(j); screen.status = L("session_save_failed") }
         await syncQueue()
     } }
     private func archive(lines: [Utterance], notes: [Note], title: String, summary: String, seconds: Double, job: Job? = nil, marks: [Double] = []) async {

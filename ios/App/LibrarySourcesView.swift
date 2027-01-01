@@ -302,7 +302,7 @@ struct ChannelPage: View {
                     ForEach(shown, id: \.0.id) { s, src in
                         Button { onOpen(s.id) } label: {
                             HStack(spacing: 12) {
-                                EpisodeTile(source: src, symbol: s.noSpeech ? "mic.slash" : "checkmark", tint: s.noSpeech ? .gray : Vox.success.color, status: L(s.noSpeech ? "status_no_speech" : "cd_status_done"))
+                                EpisodeTile(source: src, symbol: s.noSpeech ? "mic.slash" : s.untranscribed ? "text.alignleft" : "checkmark", tint: s.noSpeech || s.untranscribed ? .gray : Vox.success.color, status: L(s.noSpeech ? "status_no_speech" : s.untranscribed ? "transcript_empty_title" : "cd_status_done"))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Vox.head(s.title.isEmpty ? L("recent_untitled") : ScreenScript.gen(s.title)).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                                     Vox.meta(episodeMeta(src, s, channel: false))

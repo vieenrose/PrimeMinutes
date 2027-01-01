@@ -171,6 +171,8 @@ enum ReaderChoice {
 /// recording comes back with no lines, or only fillers and noise tags ("嗯", "[noise]"). Such a meeting
 /// is not "Done": it gets its own status and no AI notes.
 enum SpeechCheck {
+    /// A saved meeting that was processed and holds no speech. No lines and no summary: not transcribed yet (#143).
+    static func noSpeech(_ texts: [String], summary: String) -> Bool { !(texts.isEmpty && summary.isEmpty) && !hasSpeech(texts) }
     static func hasSpeech(_ texts: [String]) -> Bool {
         texts.contains { ReaderProtocol.cleanText($0).contains { $0.isLetter || $0.isNumber } }
     }
