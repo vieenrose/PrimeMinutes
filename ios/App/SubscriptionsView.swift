@@ -273,7 +273,7 @@ private struct ShowRow: View {
                     if checking { Text(L("sub_checking")) }
                     else if s.paused { Text(L("sub_paused")) }
                     else if let e = s.error { Text(L(e.key)).voxFore(Vox.danger) }
-                    else { Text(L("sub_episodes_n", s.episodes.count) + " · " + lastCheckedText(s)) }
+                    else { Text(L(s.episodes.count == 1 ? "sub_episodes_n_one" : "sub_episodes_n", s.episodes.count) + " · " + lastCheckedText(s)) }
                 }.font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -302,7 +302,7 @@ struct PasteFeedView: View {
                 if let p = preview {
                     VStack(alignment: .leading) {
                         Text(ScreenScript.gen(p.feed.title)).font(.headline)
-                        Text([ScreenScript.gen(p.feed.artist), L("sub_episodes_n", p.feed.episodes.count)].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                        Text([ScreenScript.gen(p.feed.artist), L(p.feed.episodes.count == 1 ? "sub_episodes_n_one" : "sub_episodes_n", p.feed.episodes.count)].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }

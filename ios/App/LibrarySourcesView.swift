@@ -175,7 +175,7 @@ struct ChannelHeader: View {
             }.contentShape(Rectangle())
         }
         .buttonStyle(.plain).textCase(nil)
-        .accessibilityLabel(L("cd_channel_header", group.title, group.sessionIds.count))
+        .accessibilityLabel(L(group.sessionIds.count == 1 ? "cd_channel_header_one" : "cd_channel_header", group.title, group.sessionIds.count))
         .accessibilityHint(L("cd_channel_open"))
         .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("channel-header")

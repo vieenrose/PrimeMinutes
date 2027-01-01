@@ -525,7 +525,7 @@ import os
                 guard live || !self.recording else { return (resTitle, resSummary) }
                 self.screen.lines = fl; self.screen.notes = []; self.screen.title = resTitle; self.screen.summary = resSummary
                 let ns = Set(fl.map(\.speaker)).count
-                self.screen.status = !summarize ? L("summary_unsupported") : why.map { L("summary_failed") + " [\($0)]" } ?? (ns > 1 ? L("status_transcript_lines_speakers", fl.count, ns) : L("status_transcript_lines", fl.count))
+                self.screen.status = !summarize ? L("summary_unsupported") : why.map { L("summary_failed") + " [\($0)]" } ?? (ns > 1 ? L("status_transcript_lines_speakers", fl.count, ns) : L(fl.count == 1 ? "status_transcript_lines_one" : "status_transcript_lines", fl.count))
                 self.screen.agent.apply(.state(.done, notes: 0))
                 return (resTitle, resSummary)
             }

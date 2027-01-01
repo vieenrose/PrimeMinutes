@@ -75,7 +75,7 @@ struct CollectionIcon: View {
 }
 
 /// "12 episodes" / "5 meetings".
-func collectionCount(_ r: CollectionRow) -> String { L(r.kind == .channel ? "coll_episodes_n" : "coll_meetings_n", r.sessionIds.count) }
+func collectionCount(_ r: CollectionRow) -> String { L((r.kind == .channel ? "coll_episodes_n" : "coll_meetings_n") + (r.sessionIds.count == 1 ? "_one" : ""), r.sessionIds.count) }
 
 /// A collection row of the library: icon, name, count, "N new", the latest item (or the processing state + bar).
 struct CollectionRowView: View {
@@ -153,7 +153,7 @@ struct ScopePill: View {
     if let s = source, s != .all { parts.append(L("source_" + s.rawValue)) }
     if let p = person, let n = PeopleStore.shared.doc.people.first(where: { $0.id == p })?.name { parts.append(n) }
     if date != .any { parts.append(L("date_" + date.rawValue)) }
-    parts.append(L("scope_items_n", count))
+    parts.append(L(count == 1 ? "scope_items_n_one" : "scope_items_n", count))
     return parts.joined(separator: " · ")
 }
 
@@ -212,7 +212,7 @@ struct AddToCollectionSheet: View {
                                     Image(systemName: "square.stack.3d.up").foregroundStyle(Vox.accent).accessibilityHidden(true)
                                     Text(ScreenScript.gen(c.name)).foregroundStyle(Vox.ink)
                                     Spacer()
-                                    Text(L("coll_meetings_n", c.members.count)).font(Vox.fontMeta).foregroundStyle(Vox.ink2)
+                                    Text(L(c.members.count == 1 ? "coll_meetings_n_one" : "coll_meetings_n", c.members.count)).font(Vox.fontMeta).foregroundStyle(Vox.ink2)
                                     if filedIn == [c.id] { Image(systemName: "checkmark").foregroundStyle(Vox.accent) }
                                 }
                             }.accessibilityIdentifier("coll-pick")
@@ -343,7 +343,7 @@ struct UserCollectionPage: View {
                     if let c = coll { CollectionIcon(row: CollectionRow(kind: .user, key: c.id, name: c.name, sessionIds: [], latest: Date(), latestTitle: ""), size: 72) }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(ScreenScript.gen(coll?.name ?? "")).font(.title3.bold())
-                        Text(L("coll_meetings_n", members.count) + (minutes > 0 ? " · " + L("coll_minutes_n", minutes) : "")).font(.caption).foregroundStyle(.secondary)
+                        Text(L(members.count == 1 ? "coll_meetings_n_one" : "coll_meetings_n", members.count) + (minutes > 0 ? " · " + L("coll_minutes_n", minutes) : "")).font(.caption).foregroundStyle(.secondary)
                     }
                 }.accessibilityElement(children: .combine)
                 Button { asking = "" } label: { Label(L("ask_this_collection"), systemImage: "sparkles").frame(maxWidth: .infinity) }

@@ -159,7 +159,7 @@
 "cd_exit_selection" = "Exit selection";
 "cd_status_queued" = "Queued";
 "action_remove_from_queue" = "Remove from queue";
-"capture_next_talk" = "Split & next";
+"capture_next_talk" = "Save & record next";
 "speaker_count" = "%d speakers";
 "settings_font_size_hint" = "Scales all text in the app, on top of the system font size.";
 "reader_model_e2b" = "Mobile E2B";
@@ -236,7 +236,7 @@
 "stop_resumable" = "Stop (can be resumed)";
 "cd_manage" = "Manage";
 "cd_more_options" = "More options";
-"cd_next_talk" = "Split & next (save this recording and start the next)";
+"cd_next_talk" = "Save this recording and start the next one";
 "search_transcript" = "Search transcript";
 "settings_experimental" = "Experimental";
 "card_action_items" = "Action items";
@@ -268,7 +268,7 @@
 "speaker_merge" = "Merge";
 "transcript_changed_resummarize" = "Transcript edited — tap Re-summarize to update the summary.";
 "summary_pending_hint" = "No summary yet — it appears here once processing finishes.";
-"summary_missing_hint" = "No summary for this meeting — choose Re-summarize in the ⋮ menu to try again.";
+"summary_missing_hint" = "No summary for this meeting — choose Re-summarize in the menu to try again.";
 "status_no_speech" = "No speech detected";
 "cd_back5" = "back 5 seconds";
 "cd_forward5" = "forward 5 seconds";
@@ -281,6 +281,7 @@
 "show_less" = "Show less";
 "status_stopped" = "Stopped";
 "status_transcript_lines" = "Transcript: %d lines";
+"status_transcript_lines_one" = "Transcript: %d line";
 "status_transcript_lines_speakers" = "Transcript: %1$d lines, %2$d speakers";
 "import_failed" = "Couldn't import that file";
 "mic_permission_required" = "Microphone permission is required to record";
@@ -324,6 +325,7 @@
 "studio_indexing" = "Indexing…";
 "settings_index_old" = "Index older meetings";
 "settings_index_pending" = "%d meetings to index";
+"settings_index_pending_one" = "%d meeting to index";
 "settings_index_all_done" = "All meetings are indexed for search.";
 "settings_search_model_get" = "Download the search model (%@)";
 "settings_search_hint" = "Search by meaning finds passages that say the same thing in other words (≈). The index is built on the device after each meeting.";
@@ -337,7 +339,7 @@
 "ask_loading" = "Loading the model…";
 "ask_thinking" = "Thinking…";
 "ask_busy" = "Ask waits until the current recording, transcription or summary is done.";
-"ask_no_model" = "The summary model is not downloaded yet (Settings › Storage).";
+"ask_no_model" = "The summary model is not downloaded yet (Settings › AI models and storage).";
 "ask_failed" = "Ask failed: %@";
 "ask_cancel" = "Stop";
 "ask_followup_hint" = "Follow-up question…";
@@ -361,6 +363,7 @@
 "first_run_download_notice_speech" = "The first recording downloads the speech model (%1$@) — Wi-Fi recommended. Summaries need a phone with 6 GB of memory or more.";
 "ask_stage_searching" = "Searching the meetings… %1$d s";
 "ask_stage_reading" = "Reading %1$d excerpts… %2$d s";
+"ask_stage_reading_one" = "Reading %1$d excerpt… %2$d s";
 "ask_stage_answering" = "Answering… %1$d s";
 "ask_open_hint" = "Ask a question about your meetings…";
 "ask_entry_cd" = "Ask a question about your meetings";
@@ -400,7 +403,7 @@
 "people_same_no" = "Someone else named %@";
 "people_linked" = "Speaker named";
 "people_names_kept" = "Names kept from the previous run (%d)";
-"people_title" = "People";
+"people_title" = "Speakers";
 "people_settings_desc" = "The names you gave to speakers, shared by all your meetings";
 "people_none" = "No one yet. Tap a speaker’s name in a transcript to name them.";
 "people_none_title" = "No people yet";
@@ -415,6 +418,7 @@
 "people_delete_title" = "Delete %@?";
 "people_delete_text" = "The meetings keep the name as a plain label.";
 "people_delete_clear" = "Also clear the name in %d meetings";
+"people_delete_clear_one" = "Also clear the name in %d meeting";
 "people_meetings_of" = "Meetings with %@";
 "people_split" = "Not %@ here (split)";
 "people_split_title" = "Who is it in this meeting?";
@@ -422,7 +426,7 @@
 "people_save" = "Save";
 "cd_people_back" = "Back";
 "people_note_short" = "Note";
-"people_settings_open" = "People (%d)";
+"people_settings_open" = "Speakers (%d)";
 "people_meetings_one" = "%d meeting";
 "people_meetings_other" = "%d meetings";
 /* Speaker-boundary editor */
@@ -600,6 +604,7 @@
 "sub_never_checked" = "Not checked yet";
 "sub_new_count" = "%d new";
 "sub_episodes_n" = "%d episodes";
+"sub_episodes_n_one" = "%d episode";
 "sub_new" = "New";
 "sub_download" = "Download and transcribe";
 "sub_imported" = "Imported";
@@ -655,6 +660,7 @@
 "source_other_podcasts" = "Other podcasts";
 "cd_source_filter" = "Show by source";
 "cd_channel_header" = "%@, %d episodes";
+"cd_channel_header_one" = "%@, %d episode";
 "cd_channel_open" = "Opens the channel page";
 "channel_in_library" = "%d in library";
 "channel_in_library_header" = "In library";
@@ -734,7 +740,9 @@
 "coll_channel" = "Channel";
 "coll_collection" = "Collection";
 "coll_episodes_n" = "%d episodes";
+"coll_episodes_n_one" = "%d episode";
 "coll_meetings_n" = "%d meetings";
+"coll_meetings_n_one" = "%d meeting";
 "coll_minutes_n" = "%d min";
 "coll_new_n" = "%d new";
 "coll_latest" = "Latest: %@";
@@ -758,6 +766,7 @@
 "coll_suggest" = "%d meetings are titled “%@”. Make them a collection?";
 "scope_label" = "Scope: %@";
 "scope_items_n" = "%d items";
+"scope_items_n_one" = "%d item";
 "scope_clear_cd" = "Clear scope";
 "scope_filters" = "Filters";
 "scope_source" = "Source";
@@ -835,7 +844,7 @@
 "timeline_step_writing" = "Writing summary";
 "timeline_step_title" = "Generating title";
 "timeline_deferred_low_ram" = "Deferred until recording stopped to save RAM";
-"timeline_prefill_meta" = "%d part(s) · %d tokens";
+"timeline_prefill_meta" = "Parts: %d · %d tokens";
 "timeline_total_duration" = "Total: %ds";
 "summary_line_done_legacy" = "Summarized on-device";
 "summary_line_naming_prime8" = "Generating meeting title…";
@@ -862,7 +871,7 @@
 "seam_adjust" = "Adjust speaker boundaries";
 "seam_adjust_done" = "Done adjusting";
 "ask_unsupported_ram" = "Ask needs an iPhone with 6 GB of RAM. You can still search the transcript.";
-"summary_english_banner" = "Summaries are currently written in Traditional Chinese — open Ask to query this meeting in English.";
+"summary_english_banner" = "Summaries are currently written in Chinese — open Ask to query this meeting in English.";
 "dismiss" = "Dismiss";
 "capture_split_hint" = "Saves this recording and starts a new one right away";
 "capture_offline_banner" = "Recording offline — it will be transcribed once the models are downloaded.";
