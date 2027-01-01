@@ -97,6 +97,7 @@ struct SessionView: View {
     /// (Android: only while playing, 4 s after a manual scroll), so scrolling back to re-read is not snapped away.
     @State private var userScrolledAt = Date.distantPast
     @State private var renamingTitle = false
+    @Environment(\.verticalSizeClass) private var vSize
     @State private var draft = ""
     @State private var renamingSpeaker: Int?
     @State private var editingLine: UUID?
@@ -568,7 +569,7 @@ struct SessionView: View {
             onCopySummary: { UIPasteboard.general.string = ShareCore.withNotice(refs(v.summary, screen: false), L("export_ai_notice")); Haptics.success(); announce(L("summary_copied")) },
             onEditSummary: { draft = v.summary; editingSummary = true },
             onDelete: { deletingMeeting = true },
-            adjustingSeams: adjustingSeams, onAdjustSeams: { toggleSeams() }, onReplace: { replaceFrom = searching ? query.trimmingCharacters(in: .whitespaces) : "" }, showTitle: !titleVisible)
+            adjustingSeams: adjustingSeams, onAdjustSeams: { toggleSeams() }, onReplace: { replaceFrom = searching ? query.trimmingCharacters(in: .whitespaces) : "" }, showTitle: vSize == .compact || !titleVisible)
     }
     private func toggleSeams() { withAnimation { adjustingSeams.toggle(); if adjustingSeams { tab = 1 } } }
     /// The scroll page, out of the body chain so the solver sees one call.
@@ -576,14 +577,20 @@ struct SessionView: View {
         SessionScrollPage(proxy: proxy, tab: $tab, summary: AnyView(summaryTab.contentShape(Rectangle()).simultaneousGesture(TapGesture().onEnded { summaryTapped() })), transcript: AnyView(transcriptTab),
             appear: { appear(proxy) }, scrolled: { userScrolledAt = Date() },
             follow: followScroll(proxy), sessionId: s.id, busy: busy,
-            playerAvailable: player.available, playerBar: AnyView(playerBar), header: AnyView(stickyHeader),
-            preview: cite == nil ? nil : AnyView(citePreview),
-            title: AnyView(SessionTitleHeader(title: refs(v.title, screen: false), busy: busy, visible: $titleVisible) { draft = v.title; renamingTitle = true }))
+            playerAvailable: player.available, playerBar: AnyView(playerBar), meta: AnyView(metaLine),
+            preview: adjustingSeams ? AnyView(seamDoneBar) : (cite == nil ? nil : AnyView(citePreview)),
+            // Landscape: the title sits in the bar's empty middle, which gives its height back to the text.
+            title: vSize == .compact ? AnyView(EmptyView()) : AnyView(SessionTitleHeader(title: refs(v.title, screen: false), busy: busy, visible: $titleVisible) { draft = v.title; renamingTitle = true }))
     }
-    /// The pinned tabs + speaker strip (SessionInsets' top inset).
-    private var stickyHeader: some View {
-        SessionStickyHeader(tab: $tab, speakers: Array(Set(s.lines.map(\.speaker))).sorted(), tint: { tint($0) }, name: { [v] in v.name($0) },
-            meta: UiText.dateTime(v.meetingStart ?? v.date, locale: AppLanguage.current.locale) + " · " + Export.mmss(v.seconds))
+    /// The way out of boundary adjusting, on screen while it is on (it was only in the ⋯ menu).
+    private var seamDoneBar: some View {
+        Button { toggleSeams() } label: { Text(L("seam_adjust_done")).frame(maxWidth: .infinity, minHeight: 32) }
+            .buttonStyle(.voxProminent).padding(.horizontal, Vox.gutter).padding(.vertical, 8).background(Vox.raised)
+            .accessibilityIdentifier("seam-done")
+    }
+    private var metaLine: some View {
+        SessionMetaLine(meta: UiText.dateTime(v.meetingStart ?? v.date, locale: AppLanguage.current.locale) + " · " + Export.mmss(v.seconds),
+            speakers: Array(Set(s.lines.map(\.speaker))).sorted(), tint: { tint($0) }, name: { [v] in v.name($0) })
     }
     /// Whether the line-edit Done button is enabled (non-blank draft).
     private var lineEditDoneEnabled: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -657,11 +664,8 @@ struct SessionView: View {
         .sheet(isPresented: Binding(get: { askMeeting != nil }, set: { if !$0 { askMeeting = nil } })) {
             AskSheet(m: Model.shared, initial: askMeeting ?? "", open: { _, t in askCitation(t) }, meeting: s, searchTranscript: { askMeeting = nil; openSearch() })
         }
-        .alert(L("rename"), isPresented: $renamingTitle) {
-            TextField(L("title"), text: $draft)
-                .submitLabel(.done).onSubmit { commitTitle() }
-            Button(L("done")) { commitTitle() }
-            Button(L("cancel"), role: .cancel) {}
+        .sheet(isPresented: $renamingTitle) {
+            TitleRenameSheet(draft: $draft, onCancel: { renamingTitle = false }, onDone: { renamingTitle = false; commitTitle() })
         }
         // Naming a speaker: the people picker (docs/design/speaker-tags.md §2.1), not a free-text alert any more.
         .environment(\.renameSpeaker, busy ? nil : { renamingSpeaker = $0 })
@@ -1050,6 +1054,7 @@ struct PlayerBar: View {
     var speakerName: (Int) -> String = { _ in "" }
     var speakerTint: (Int) -> Color = { _ in .clear }
     @State private var expanded = false
+    @Environment(\.verticalSizeClass) private var vSize
     @ScaledMetric(relativeTo: .title2) private var side: CGFloat = 44
     private var target: CGFloat { min(max(side, 44), 60) }
     private var speed: String { player.rate == 1 ? "1×" : String(format: "%g×", player.rate) }
@@ -1060,19 +1065,19 @@ struct PlayerBar: View {
                     Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.body.weight(.semibold)).foregroundStyle(Vox.onAccent)
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 40, height: 40).background(Vox.accent, in: Circle()).frame(width: 44, height: 44).contentShape(Circle())
-                }.buttonStyle(.plain).accessibilityLabel(L(player.playing ? "pause" : "play"))
+                }.buttonStyle(.plain).accessibilityLabel(L(player.playing ? "pause" : "play")).dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 PlayerLaneScrubber(player: player, lanes: lanes)
                 Text(Export.mmss(player.time) + " / " + Export.mmss(player.duration)).font(.caption.monospacedDigit()).foregroundStyle(Vox.ink2)
                     .lineLimit(1).fixedSize().accessibilityHidden(true).dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 Button { player.cycleRate() } label: {
-                    Text(speed).font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(Vox.ink).frame(minWidth: 36, minHeight: 44)
-                }.buttonStyle(.plain).accessibilityLabel(L("cd_speed")).accessibilityValue(speed)
+                    Text(speed).font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(Vox.ink).lineLimit(1).fixedSize().frame(minWidth: 36, minHeight: 44)
+                }.buttonStyle(.plain).accessibilityLabel(L("cd_speed")).accessibilityValue(speed).dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 Button { withAnimation(.snappy) { expanded.toggle() } } label: {
                     Image(systemName: "chevron.up").rotationEffect(.degrees(expanded ? 180 : 0)).font(.footnote.weight(.semibold)).foregroundStyle(Vox.ink3)
                         .frame(width: 32, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(L(expanded ? "cd_player_less" : "cd_player_more"))
             }
-            .frame(minHeight: 56)
+            .frame(minHeight: vSize == .compact ? 44 : 56)
             if expanded {
                 HStack(spacing: 24) {
                     PlayerSkipBack(player: player, side: target)

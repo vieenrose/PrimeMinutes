@@ -589,13 +589,14 @@ import os
         guard liveJob == nil else { return false }
         continuedAsk.reset()
         UIApplication.shared.isIdleTimerDisabled = true   // iOS suspends a locked app: stay awake while the queue works (Android: wake lock)
-        if UIApplication.shared.applicationState != .background { Notifier.requestPermission() }   // stands down in scripted runs (Dev.quiet): no permission prompt over the UI
         return await stops.pass(self)
     }
 }
 
 /// The queue's steps; `QueueStops.pass` decides what runs, stops and stays queued.
 extension JobRunner: QueueSteps, WindowedQueue, QueueStarts {
+    /// Stands down in scripted runs (Dev.quiet): no permission prompt over the UI.
+    func askToNotify() { if appState != .background, !Model.shared.downloads.blocksProcessing { Notifier.requestPermission() } }
     static var appState: AppState { AppState(rawValue: UIApplication.shared.applicationState.rawValue) ?? .background }
     var appState: AppState { Self.appState }
     var batteryLow: Bool { Power.mustPause }

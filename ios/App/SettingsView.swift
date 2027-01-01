@@ -123,7 +123,7 @@ private struct SettingsModelsPage: View {
                     ForEach(models) { i in
                         HStack { VStack(alignment: .leading) { Text(i.label); Vox.micro(L(i.kind))
                             if i.cacheBytes > 0 { Vox.micro(L("storage_compile_cache", SizeFormat.bytes(i.cacheBytes))) } }; Spacer(); Text(SizeFormat.bytes(i.bytes)).foregroundStyle(.secondary) }
-                            .swipeActions { if !locked(m) { Button(L("storage_delete"), role: .destructive) { toDelete = i } } }   // not under a run: its models are mmaped
+                            .swipeActions { if !locked(m) { Button(L("storage_delete"), role: .destructive) { toDelete = i }.tint(.red) } }   // not under a run: its models are mmaped
                     }
                 } header: { Text(L("settings_storage")) } footer: { if !models.isEmpty { Text(L("storage_total", SizeFormat.bytes(models.reduce(0) { $0 + $1.bytes }))) } }
             }

@@ -158,7 +158,7 @@ struct LibraryView: View {
     }
     /// The suggestion card's group (All, no filter): titles equal once dates / numbers go, ≥ 3 meetings.
     private var suggestion: CollectionSuggestion? {
-        guard collectionMode, source == .all, !editing else { return nil }
+        guard collectionMode, source == .all, !editing, !m.downloadBanner, !m.runner.recovered else { return nil }
         let filed = Set(colls.doc.collections.flatMap(\.members).compactMap(UUID.init(uuidString:)))
         let ms = m.library.sessions.filter { kind($0) == .meeting }.sorted { $0.date > $1.date }.map { (id: $0.id, title: $0.title) }
         return Collections.suggestions(ms, excluded: filed, skipped: Set(colls.doc.skipped)).first
@@ -228,7 +228,7 @@ struct LibraryView: View {
     }
     /// One session row as the list draws it (actions wired to this screen's state).
     private func row(_ s: Session) -> LibraryRow {
-        LibraryRow(s: s, isNew: isNew(s), done: isDone(s), source: sources[s.id.uuidString], collection: collectionMode ? nil : collectionName(s), searching: !query.isEmpty, passages: passages(s),
+        LibraryRow(s: s, isNew: isNew(s), done: isDone(s), source: sources[s.id.uuidString], collection: collectionMode ? nil : collectionName(s), query: query, searching: !query.isEmpty, passages: passages(s),
                    indexing: indexer.indexing.contains(s.id), editing: editing, audio: audioURL(s),
                    onActivate: { activate(s) }, onPassage: { p in if p.kind == .meeting { activate(s) } else { openAt(s, p.timeSec) } },
                    onSelect: { setEditing(true); selected.insert(s.id) }, onShare: { sharing = .of(s) },
@@ -270,10 +270,10 @@ struct LibraryView: View {
             Button(L("action_stop_processing"), systemImage: "stop.circle", role: .destructive) { m.runner.stopProcessing() }
         } else if m.runner.parked.contains(j.id) {
             Button(L(m.runner.failed[j.id] != nil ? "retry" : "action_resume"), systemImage: m.runner.failed[j.id] != nil ? "arrow.clockwise" : "play.circle") { m.runner.resume(j) }
-            Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j) }
+            Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j) }.tint(.red)
         } else if j.id != m.capture.recordingJob {
             Button(L("action_process_now"), systemImage: "text.line.first.and.arrowtriangle.forward") { m.runner.processNext(j) }
-            Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j) }
+            Button(L("action_remove_from_queue"), systemImage: "xmark.circle", role: .destructive) { m.runner.unqueue(j) }.tint(.red)
         }
     }
     /// A waiting row's second line: date · length (its state is the pill); progress and errors keep their own text.
@@ -344,7 +344,9 @@ struct LibraryView: View {
                                                 showsCount: subs.subs.count, onShows: onShows,
                                                 pill: scope.isAll ? nil : ScopePill(text: scopeText(source: source, collection: nil, person: personFilter, date: dateFilter, count: scopeItemCount),
                                                                                     onTap: { scopeSheet = true }, onClear: { clearScope() }),
-                                                openFilters: { scopeSheet = true }),
+                                                openFilters: { scopeSheet = true },
+                                                // In the list, not as a search suggestion: suggestions cover the results while typing.
+                                                ask: askReady && !query.trimmingCharacters(in: .whitespaces).isEmpty ? AnyView(LibraryAskSuggestion(query: query.trimmingCharacters(in: .whitespaces)) { asking = query.trimmingCharacters(in: .whitespaces) }) : nil),
                     sections: sections, jobs: shownJobs, searching: searching, densePending: densePending != nil,
                     filtered: filter != .all || !scope.isAll, hasSubscriptions: !subs.subs.isEmpty, elsewhere: elsewhere, selection: $selected, row: row, rowKey: rowKey, job: { jobCard($0) },
                     collection: { r in AnyView(CollectionRowView(row: r, processing: processing(r)) { openCollection(r) }) },
@@ -375,7 +377,6 @@ struct LibraryView: View {
                                         onAsk: askReady && !m.library.sessions.isEmpty ? { asking = "" } : nil) }
         // Native search in the nav-bar drawer: the large title collapses as the list scrolls.
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Text(L(askReady ? "search_or_ask_hint" : EmbedHost.ready ? "studio_search_hint" : "search_sessions")))
-        .searchSuggestions { if askReady { LibraryAskSuggestion(query: query.trimmingCharacters(in: .whitespaces)) { asking = query.trimmingCharacters(in: .whitespaces) } } }
         .submitLabel(.search)
         .autocorrectionDisabled()
         // Return only closes the keyboard and keeps the results; Ask starts from the suggestion row alone.
@@ -387,11 +388,8 @@ struct LibraryView: View {
             guard countArmed else { return }   // the first change is the launch load: not a completion
             if now > prev { Haptics.success() }
         }
-        .alert(L("rename"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField(L("title"), text: $draft)
-                .submitLabel(.done).onSubmit { commitRename() }
-            Button(L("done")) { commitRename() }
-            Button(L("cancel"), role: .cancel) {}
+        .sheet(isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TitleRenameSheet(draft: $draft, onCancel: { renaming = nil }, onDone: { commitRename(); renaming = nil })
         }
         // Alerts, not confirmation dialogs: on iOS 26 a dialog from the List became a popover pinned to the
         // search field, far from the row, with no Cancel button.
@@ -617,7 +615,7 @@ struct LiveJobView: View {
             sessionId: id, busy: true, playerAvailable: player.available,
             playerBar: AnyView(PlayerBar(player: player, lanes: v.lines.map { ($0.start, $0.end, tint($0.speaker), $0.speaker) },
                 speakerName: { m.screen.name(max(0, $0)) }, speakerTint: { tint($0) })),
-            header: AnyView(SessionStickyHeader(tab: $tab, speakers: speakers, tint: { tint($0) }, name: { m.screen.name($0) }, meta: meta)))
+            meta: AnyView(SessionMetaLine(meta: meta, speakers: speakers, tint: { tint($0) }, name: { m.screen.name($0) })))
     }
     var body: some View {
         Group {
@@ -872,17 +870,6 @@ func pausedText(_ b: (Int64, Int64)?) -> String {
     }
 }
 
-/// The library's All / New / Done filter as a native segmented control; each segment keeps its count.
-struct LibraryFilterPicker: View {
-    let options: [(LibraryView.Filter, String)]
-    @Binding var selection: LibraryView.Filter
-    var body: some View {
-        Picker(L("cd_filter"), selection: $selection) {
-            ForEach(options, id: \.0) { o in Text(o.1).tag(o.0) }
-        }.pickerStyle(.segmented)
-    }
-}
-
 /// The library's nav-bar buttons (the screen title is the app name, large): add a source, then Settings.
 struct LibraryToolbar: ToolbarContent {
     let onAdd: () -> Void
@@ -907,6 +894,7 @@ struct LibraryRow: View {
     var source: EpisodeSource? = nil
     /// The user collection it is filed in (search hits and filtered lists name it).
     var collection: String? = nil
+    var query = ""
     let searching: Bool
     let passages: [LibrarySearch.Passage]
     let indexing: Bool
@@ -926,16 +914,17 @@ struct LibraryRow: View {
         let cc = ScreenScript.of(AppLanguage.current.script)   // in the app's script, like the meeting screen
         if p.kind == .chunk { return cc.tr(p.snippet) }
         let known = Set(s.lines.map(\.speaker))
-        return SpeakerRefs.resolve(cc.gen(p.snippet), label: { ScreenScript.name(s, $0) }, known: known.isEmpty ? nil : known)   // contact names as stored
+        let plain = cc.gen(p.snippet).replacingOccurrences(of: "#{2,6}[ \t]+", with: "", options: .regularExpression)   // summary headings
+        return SpeakerRefs.resolve(plain, label: { ScreenScript.name(s, $0) }, known: known.isEmpty ? nil : known)   // contact names as stored
     }
     private var passageList: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(passages.enumerated()), id: \.offset) { _, p in
                 Button { onPassage(p) } label: {
                     HStack(alignment: .top, spacing: 6) {
-                        if p.semanticOnly { Text("≈").font(.caption.bold()).foregroundStyle(Color.accentColor).accessibilityLabel(L("search_semantic_marker")) }
+                        if p.semanticOnly { Text("≈ " + L("search_semantic_marker")).font(.caption.bold()).foregroundStyle(Color.accentColor) }
                         if p.kind != .meeting { Text(Export.mmss(p.timeSec)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
-                        Text((p.speaker.map { $0 + ": " } ?? "") + snippet(p)).font(.caption).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(.primary)
+                        Text(SessionView.marked((p.speaker.map { $0 + ": " } ?? "") + snippet(p), query.trimmingCharacters(in: .whitespaces))).font(.caption).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(.primary)
                     }
                 }.buttonStyle(.borderless).disabled(editing)
             }
@@ -951,7 +940,7 @@ struct LibraryRow: View {
     private var metaText: String {
         var t = source.map { episodeMeta($0, s) } ?? "\(UiText.time(s.date, locale: AppLanguage.current.locale)) · \(Export.mmss(s.seconds))"
         if let c = collection, source == nil { t = ScreenScript.gen(c) + " · " + t }
-        if source == nil, !speakers.isEmpty { t += " · " }
+        if source == nil, !speakers.isEmpty, !s.isReceived, !typeSize.isAccessibilitySize { t += " · " }
         return t
     }
     private var content: some View {
@@ -968,14 +957,17 @@ struct LibraryRow: View {
                     Text(s.title.isEmpty ? L("recent_untitled") : ScreenScript.title(s.title)).font(Vox.fontRowTitle).foregroundStyle(Vox.ink)
                         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 }
-                HStack(spacing: 0) {
+                // At accessibility sizes the speakers get their own line: beside "Received" they squeezed it to "Re…".
+                let line = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 0))
+                line {
                     Group {
                         if s.isReceived && source == nil { receivedText(metaText).accessibilityIdentifier("received-label") } else { Text(metaText) }
                     }.font(Vox.fontMeta).foregroundStyle(Vox.ink2)
-                    if source == nil && !speakers.isEmpty {
+                    if source == nil && !speakers.isEmpty { HStack(spacing: 0) {
+                        if s.isReceived && !typeSize.isAccessibilitySize { Text(" · ").font(Vox.fontMeta).foregroundStyle(Vox.ink2) }
                         speakerDots.padding(.trailing, 4)
                         Text(speakers.count == 1 ? L("speakers_one") : L("speakers_n", speakers.count)).font(Vox.fontMeta).foregroundStyle(Vox.ink2)
-                    }
+                    } }
                 }.lineLimit(2)
                 if s.noSpeech { VoxPill(text: L("status_no_speech"), color: Vox.ink2).padding(.top, 2) }
                 if searching { passageList }
@@ -992,7 +984,7 @@ struct LibraryRow: View {
             else { Button(action: onActivate) { content }.buttonStyle(.plain) }   // press highlight, button trait, Full Keyboard Access
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) { onDelete() } label: { Label(L("delete"), systemImage: "trash") }
+            Button(role: .destructive) { onDelete() } label: { Label(L("delete"), systemImage: "trash") }.tint(.red)
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
             Button { onRename() } label: { Label(L("rename"), systemImage: "pencil") }.tint(Color.accentColor)
@@ -1030,11 +1022,27 @@ struct LibraryHeader: View {
     /// The scope pill (hidden at All) and the filter panel's button.
     var pill: ScopePill? = nil
     var openFilters: () -> Void = {}
+    var ask: AnyView? = nil
     @ObservedObject private var indexer = LibraryIndexer.shared
     @ObservedObject private var resumer = DownloadResumer.shared
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var filterButton: some View {
         Button(action: openFilters) { Image(systemName: "line.3.horizontal.decrease.circle").font(.title3).tapTarget() }
             .accessibilityLabel(L("scope_filters")).accessibilityIdentifier("scope-filters").padding(.trailing, Vox.gutter - 8)
+    }
+    /// All / Unread / Done as a menu beside the filter button: a second row of chips read as a second "All".
+    @ViewBuilder private var statusMenu: some View {
+        if filterOptions.count > 1 {
+            Menu {
+                Picker(L("cd_filter"), selection: $filter) { ForEach(filterOptions, id: \.0) { o in Text(o.1).tag(o.0) } }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: filter == .all ? "checklist" : "checklist.checked").font(.title3)
+                    if filter != .all, let o = filterOptions.first(where: { $0.0 == filter }) { Text(o.1).font(.caption.weight(.semibold)).lineLimit(1).fixedSize() }
+                }.tapTarget()
+            }
+            .accessibilityLabel(L("cd_filter")).accessibilityValue(filterOptions.first { $0.0 == filter }?.1 ?? "").accessibilityIdentifier("status-filter")
+        }
     }
     private var showsButton: some View {
         Button(action: onShows) {
@@ -1062,26 +1070,26 @@ struct LibraryHeader: View {
             if !indexer.indexing.isEmpty || indexer.pending > 0 {
                 HStack(spacing: 6) { ProgressView().controlSize(.mini); Vox.meta(L("studio_indexing") + (indexer.pending > 0 ? " (\(indexer.pending + indexer.indexing.count))" : "")) }.padding(.horizontal, Vox.gutter).padding(.top, 6)
             }
-            // The filter panel's button ends the first filter row: the source chips, else the shows chip / status picker.
-            if !sourceOptions.isEmpty {
-                HStack(spacing: 0) {
-                    SourceChips(options: sourceOptions, selection: $source, trailing: showsCount > 0 ? AnyView(showsButton) : nil)
-                    filterButton
-                }.padding(.top, 10)
-            } else if showsCount > 0 {
-                HStack(spacing: 8) { showsButton; Spacer(); filterButton }.padding(.leading, Vox.gutter).padding(.top, 10)
-            }
+            if let ask { ask.padding(.horizontal, Vox.gutter).padding(.top, 10) }
+            // One filter row: the source chips (else the shows chip), then the status menu and the filter panel's button.
+            HStack(spacing: 0) {
+                // Large text: the chips wrap and the two buttons flow after them, nothing is clipped under the buttons.
+                if !sourceOptions.isEmpty && typeSize.isAccessibilitySize {
+                    SourceChips(options: sourceOptions, selection: $source, trailing: AnyView(HStack(spacing: 0) { if showsCount > 0 { showsButton }; statusMenu; filterButton }))
+                } else if !sourceOptions.isEmpty { SourceChips(options: sourceOptions, selection: $source, trailing: showsCount > 0 ? AnyView(showsButton) : nil) }
+                else if showsCount > 0 { showsButton.padding(.leading, Vox.gutter); Spacer() }
+                else { Spacer() }
+                if sourceOptions.isEmpty || !typeSize.isAccessibilitySize { statusMenu; filterButton }
+            }.padding(.top, 10).padding(.bottom, 4)
             if let pill { pill }
-            let showInlineFilter = sourceOptions.isEmpty && showsCount == 0
-            if filterOptions.count > 1 || showInlineFilter {
-                HStack(spacing: 4) {
-                    if filterOptions.count > 1 { LibraryFilterPicker(options: filterOptions, selection: $filter) } else { Spacer() }
-                    if showInlineFilter { filterButton }
-                }.padding(.leading, Vox.gutter).padding(.trailing, showInlineFilter ? 0 : Vox.gutter).padding(.vertical, 8)
-            }
             PeopleFilterChips(sessions: m.library.sessions, selected: $personFilter)
         }
     }
+}
+
+extension Model {
+    /// The library header shows a download banner (running, or paused).
+    var downloadBanner: Bool { downloads.prefetchProgress != nil || (DownloadResumer.shared.paused > 0 && !imports.dlPaused) }
 }
 
 /// A run's own model download, waiting to resume.
@@ -1257,6 +1265,10 @@ struct LibraryFooter: View {
     /// A start asked for in the queue sheet that needs the size prompt: run once the sheet is gone, so the prompt
     /// is not presented under it (and dropped).
     @State private var afterSheet: (() -> Void)?
+    @ObservedObject private var downloads = Model.shared.downloads
+    @ObservedObject private var resumer = DownloadResumer.shared
+    @Environment(\.verticalSizeClass) private var vSize
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var waiting: Int { m.runner.waiting.filter { MediaCheck.isWork(corrupt: $0.corrupt) }.count }
     private var plan: (run: [UUID], unpark: Set<UUID>) {
         QueueResume.plan(waiting: m.runner.waiting.map { ($0.id, $0.download != nil || $0.corrupt == true) }, parked: m.runner.parked, failed: Set(m.runner.failed.keys))
@@ -1307,7 +1319,7 @@ struct LibraryFooter: View {
             else { Image(systemName: paused ? "pause.circle.fill" : "list.bullet").foregroundStyle(paused ? Vox.warning.color : Vox.ink2).accessibilityHidden(true) }
         } content: {
             VStack(alignment: .leading, spacing: 3) {
-                Text(line).font(.subheadline.weight(.semibold)).foregroundStyle(Vox.ink).lineLimit(1).truncationMode(.middle)
+                Text(line).font(.subheadline.weight(.semibold)).foregroundStyle(Vox.ink).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(typeSize.isAccessibilitySize ? .tail : .middle)
                 if active { steps(m.runner.jobStage) }
                 else if paused, let pct = pausedPercent { Text(L("queue_paused_at", pct)).font(Vox.fontMeta).foregroundStyle(Vox.ink2).lineLimit(2) }
             }
@@ -1338,7 +1350,8 @@ struct LibraryFooter: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            if m.runner.recovered { notice(L("recovered_banner"), id: "recoveredBanner") { m.runner.recovered = false } }
+            // One banner at a time: a full disk, then the download (in the list header), then this one.
+            if m.runner.recovered && !m.capture.diskStopped && !m.downloadBanner { notice(L("recovered_banner"), id: "recoveredBanner") { m.runner.recovered = false } }
             if m.capture.diskStopped { notice(L("rec_disk_full"), id: "diskStopped") { m.capture.diskStopped = false } }
             if m.runner.activeJob != nil || waiting > 0 { queueStrip }
             VStack(spacing: 6) {
@@ -1348,19 +1361,24 @@ struct LibraryFooter: View {
                         Button(L("retry"), action: f.retry).buttonStyle(.bordered).frame(minHeight: 44).accessibilityIdentifier("downloadRetry")
                     }.padding(.horizontal, Vox.gutter)
                 }
-                if m.runner.activeJob == nil && waiting == 0 && !m.screen.status.isEmpty && m.screen.status != m.downloads.failure?.text { Text(m.screen.status).font(Vox.fontMeta).foregroundStyle(Vox.ink3).lineLimit(1).padding(.horizontal, Vox.gutter) }
+                if m.capture.micDenied {   // its own flag: a running job's progress overwrites the status line
+                    VStack(spacing: 4) {
+                        Text(L("mic_permission_required")).font(.subheadline).foregroundStyle(Vox.ink).multilineTextAlignment(.center)
+                        if let url = URL(string: UIApplication.openSettingsURLString) { Link(L("open_settings"), destination: url).buttonStyle(.bordered).accessibilityIdentifier("open-settings") }
+                    }.padding(.horizontal, Vox.gutter)
+                } else if m.runner.activeJob == nil && waiting == 0 && !m.screen.status.isEmpty && m.screen.status != m.downloads.failure?.text { Text(m.screen.status).font(Vox.fontMeta).foregroundStyle(Vox.ink3).lineLimit(1).padding(.horizontal, Vox.gutter) }
                 Button { Haptics.toggle(!m.capture.recording); m.capture.toggleRecord() } label: {
                     ZStack {
-                        Circle().fill(Vox.record).frame(width: Vox.fab, height: Vox.fab).shadow(color: .black.opacity(0.18), radius: 6, y: 2)
-                        Image(systemName: m.capture.recording ? "stop.fill" : "mic.fill").font(.title.weight(.semibold)).foregroundStyle(Vox.onAccent)
+                        Circle().fill(Vox.record).frame(width: vSize == .compact ? 44 : Vox.fab, height: vSize == .compact ? 44 : Vox.fab).shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+                        Image(systemName: m.capture.recording ? "stop.fill" : "mic.fill").font((vSize == .compact ? Font.body : .title).weight(.semibold)).foregroundStyle(Vox.onAccent)
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(m.capture.recording ? L("stop") : L("record"))
-                .padding(.bottom, 6)
+                .padding(.bottom, vSize == .compact ? 0 : 6)
             }
-            .padding(.top, 10)
+            .padding(.top, vSize == .compact ? 2 : 10)
         }
         .frame(maxWidth: .infinity)
         // Solid, docked: the list ends above the strip and the button (it scrolls fully into view).
@@ -1439,13 +1457,14 @@ struct QueueSheet: View {
     let open: (UUID) -> Void
     /// Runs a Resume / Process now (closing this sheet first when the size prompt has to show).
     let start: (@escaping () -> Void) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             List {
                 ForEach(m.runner.waiting, id: \.id) { j in
                     let active = m.runner.activeJob == j.id, parked = m.runner.parked.contains(j.id), failed = m.runner.failed[j.id] != nil
-                    HStack(spacing: 12) {
+                    (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))) {
                         Button { open(j.id) } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(j.title ?? L("meeting")).font(Vox.fontRowTitle).foregroundStyle(Vox.ink).lineLimit(2)
@@ -1462,7 +1481,7 @@ struct QueueSheet: View {
                             Button { start { m.runner.processNext(j) } } label: { Text(L("action_process_now")) }.buttonStyle(.bordered).controlSize(.small)
                         }
                     }
-                    .swipeActions { if !active { Button(L("action_remove_from_queue"), role: .destructive) { m.runner.unqueue(j) } } }
+                    .swipeActions { if !active { Button(L("action_remove_from_queue"), role: .destructive) { m.runner.unqueue(j) }.tint(.red) } }
                 }
             }
             .listStyle(.plain)

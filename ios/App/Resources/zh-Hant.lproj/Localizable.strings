@@ -942,3 +942,4 @@
 "sub_subscribed_banner" = "已訂閱「%@」。不會自動下載單集，可在下方選擇單集轉錄或查看節目。";
 "sub_subscribe_note" = "追蹤此節目，不會自動下載單集。";
 "library_empty_with_subs" = "尚無錄音或已下載的單集——點擊上方已訂閱節目瀏覽單集，或按下方開始錄音。";
+"open_settings" = "開啟設定";

@@ -57,6 +57,8 @@ enum JobEnd { case stopped, kept, ended }
     /// A recording is running and the app is in the background (`RecordingFirst`).
     var recordingAway: Bool { get }
     func nextJob() async -> QueuedJob?
+    /// Work is about to be done: the moment to ask for the "meeting ready" notification.
+    func askToNotify()
     /// Calls `QueueStops.jobOpened` in the same step as it shows the job as the active one.
     func openJob(_ job: QueuedJob) async -> QueueOpening<Opened>
     func runJob(_ job: QueuedJob, _ opened: Opened) async
@@ -101,6 +103,7 @@ enum QueueOpening<Opened> { case opened(Opened), skip, wait }
         defer { reset() }   // at the end, not at the start: a stop asked for before the first job is for this pass
         while let job = await s.nextJob() {
             guard goesOn(s) else { break }
+            s.askToNotify()   // from the queue itself: the published list may not be synced yet (a first file import)
             let opened: S.Opened
             switch await s.openJob(job) {
             case .skip: continue

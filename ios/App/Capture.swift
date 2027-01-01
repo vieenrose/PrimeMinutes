@@ -15,6 +15,8 @@ import AVFoundation
     @Published private(set) var micInterrupted = false { didSet { recorder?.interrupted = micInterrupted; if !micInterrupted { Notifier.micResumed() } } }
     /// The last recording was stopped because the disk was nearly full.
     @Published var diskStopped = false
+    /// The last record tap was refused the microphone: the library offers Settings until one is allowed.
+    @Published var micDenied = false
     private var diskWatch: Task<Void, Never>?
     /// Time the microphone was away: not part of the recording's clock.
     private var lost: TimeInterval = 0, lostSince: Date?
@@ -56,7 +58,8 @@ import AVFoundation
         diskStopped = false; lost = 0; lostSince = nil
         Task {
             defer { startingRecord = false }   // early returns; cleared as soon as the recorder exists
-            guard await Recorder.requestPermission() else { screen.status = L("mic_permission_required"); return }
+            guard await Recorder.requestPermission() else { micDenied = true; screen.status = L("mic_permission_required"); return }
+            micDenied = false
             // Recording never waits for a download: with no recognizer yet the audio is kept and queued.
             offline = Dev.env["VOX_BASE"] == nil && !ModelDownloads.speechRunnable
             if offline { downloads.maybePrefetchSpeech() } else { guard await downloads.downloadSpeech() else { return } }

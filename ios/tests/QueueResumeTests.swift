@@ -392,6 +392,8 @@ import Foundation
     /// The real pass, gate and windows over queued jobs. `act` happens once, at a given moment of the first job; nothing
     /// waits for what it sets off, and every step takes `pace` turns of the main actor: a waiter gets no time to register late.
     @MainActor final class Bench: QueueSteps, WindowedQueue, QueueStarts {
+        var notifyAsks = 0
+        func askToNotify() { notifyAsks += 1 }
         enum Moment: CaseIterable { case opening, running, ending, afterLast, leaving }
         /// `window`: the processing window "p" expires. `cancel`: the continued task "c" does.
         enum Stop { case user, window, cancel, battery, charged }
@@ -757,6 +759,15 @@ import Foundation
         progress = 0; first.tell { progress = 0.65 }; check(progress == 0, "nor the next one put forward: \(progress)")
         second.tell { progress = 0.1 }; check(progress == 0.1, "the next one counts its own")
     }
+    /// A first file import: the job is in the queue and nothing else was told about it. The pass asks for the notification.
+    @MainActor static func notifyAsked() async {
+        let b = Bench(.running, .active, pace: 0) { _ in }
+        b.queue = []; b.drain(); await b.passEnd()
+        check(b.notifyAsks == 0, "empty queue: no notification prompt")
+        b.queue = [1]; b.drain(); await b.passEnd()
+        check(b.notifyAsks == 1, "the first queued job asks for the notification: \(b.notifyAsks)")
+    }
+
     static func main() async {
         let a = UUID(), b = UUID(), c = UUID(), d = UUID()
         let w = [(id: a, downloading: false), (id: b, downloading: false), (id: c, downloading: true), (id: d, downloading: false)]
@@ -770,6 +781,7 @@ import Foundation
         modelsReady()
         await attempt()
         await passEnd()
+        await notifyAsked()
         await speechLoad()
         await notesDownload()
         await stopDuringDownload()
