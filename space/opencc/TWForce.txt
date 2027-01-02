@@ -1,0 +1,15 @@
+# Prime Minutes Taiwan force list (generated text only: summary, title, notes). A span written entirely in
+# Traditional characters is normally left alone (span gating); a span holding one of these mainland words in
+# Traditional form (copied by the model from a character-converted transcript: 网络 -> 網絡) still goes
+# through the Taiwan stage (TWVariants + TWLexicon), so 網絡 reads 網路. Every word must be a TWLexicon key.
+# One word per line, Traditional form. Same file on Android and iOS.
+網絡
+視頻
+軟件
+硬件
+默認
+屏幕
+鼠標
+服務器
+數據庫
+博客
